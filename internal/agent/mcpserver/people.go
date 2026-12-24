@@ -115,8 +115,26 @@ const (
 		`in place of the data."}}}`
 )
 
-// right is what a caller must be allowed to do to the Kubernetes resource that a tool reads.
+// right is what a caller must be allowed to do to the Kubernetes resource that a tool reads or writes.
 type right struct{ verb, group, resource string }
+
+// decides is the right to record a Verdict.
+var decides = right{verbCreate, triageGroup, verdictsResource}
+
+// investigatorRole names the role that writes Investigations, and reads them.
+const investigatorRole = "soc-investigator (vexplain-soc-investigator as vexplain installs it)"
+
+// role names the role that vexplain ships for the right and binds to nobody, as it is called and as the default
+// install names it. The roles that a site made of its own aren't known here.
+func (r right) role() string {
+	switch {
+	case r.verb == verbGet || r.verb == verbList:
+		return "soc-reader (vexplain-hub-soc-reader as vexplain installs it)"
+	case r.resource == verdictsResource:
+		return "soc-decider (vexplain-soc-decider as vexplain installs it)"
+	}
+	return investigatorRole
+}
 
 // personTool is one tool of the people's view: what tools/list says of it, and what answers a call. serve takes the
 // whole request, since a tool that writes reads the person's answer from it, and may answer a *mcp.CallToolResult of
@@ -135,7 +153,7 @@ func personal[A any](s *Server, name, description, schema string, object func(A)
 	raw := json.RawMessage(schema)
 	compiled := compile(name, raw)
 	return personTool{
-		definition: &mcp.Tool{Name: name, Description: description, InputSchema: raw},
+		definition: &mcp.Tool{Name: name, Description: description, InputSchema: raw, Annotations: reads},
 		serve: func(ctx context.Context, call *mcp.CallToolRequest, who identity.Caller) (any, error) {
 			arguments, err := checked(compiled, name, call.Params.Arguments)
 			if err != nil {
@@ -175,21 +193,13 @@ func (s *Server) mayListResults(ctx context.Context) bool {
 // +kubebuilder:rbac:groups=authorization.k8s.io,resources=subjectaccessreviews,verbs=create
 
 // mayRead returns nil when the API server says that the caller may do what each of needs says to the object, "" for
-// every object. A refusal names every right that the caller lacks. An answer that can't be had is an error and never
-// a yes.
+// every object. Otherwise it refuses as mayAll does.
 func (s *Server) mayRead(ctx context.Context, who identity.Caller, needs []right, name string) error {
 	asked := make([]access, 0, len(needs))
 	for _, n := range needs {
 		asked = append(asked, access{right: n, name: name})
 	}
-	missing, err := s.missing(ctx, who, asked...)
-	if err != nil {
-		return err
-	}
-	if len(missing) > 0 {
-		return gateway.Refuse("the caller may not %s, which this tool reads", strings.Join(missing, " nor "))
-	}
-	return nil
+	return s.mayAll(ctx, who, "this tool reads", asked...)
 }
 
 // access is a right in a namespace, "" for a cluster-scoped resource or every namespace, to an object by name, "" for
@@ -200,24 +210,53 @@ type access struct {
 	untold          bool
 }
 
-// missing returns what of needs the API server says that the caller may not do, each as verb resource.group, and in
-// the namespace where one is named. An answer that can't be had is an error and never a yes.
-func (s *Server) missing(ctx context.Context, who identity.Caller, needs ...access) ([]string, error) {
-	var missing []string
+// nothingWritten goes on after why a tool that writes in a person's name needs a right.
+const nothingWritten = ", so nobody was asked and nothing was written"
+
+// mayAll returns nil when the API server says that the caller may do all of needs. A refusal names every right that
+// the caller lacks, each as verb resource.group, with the type of a right on rows and the namespace where one is named,
+// then why the tool needs them, and vexplain's role for each. soc-investigator grants the reading of Investigations
+// too, so a right that writes them, which stands first in needs, spares the name of soc-reader for theirs. An answer
+// that can't be had is an error and never a yes.
+func (s *Server) mayAll(ctx context.Context, who identity.Caller, why string, needs ...access) error {
+	var lacks, roles []string
+	meanwhile := ""
 	for _, n := range needs {
 		allowed, err := identity.Allowed(ctx, s.o.Authorizer, who, n.verb, n.group, n.resource, n.namespace, n.name)
 		if err != nil {
-			return nil, s.unavailable(ctx, "ask whether the caller may "+n.verb+" "+n.resource, err)
+			return s.unavailable(ctx, "ask whether the caller may "+n.verb+" "+n.resource, err)
 		}
-		if !allowed {
-			text := n.verb + " " + n.resource + "." + n.group
-			if n.namespace != "" && !n.untold {
-				text += " in " + n.namespace
-			}
-			missing = append(missing, text)
+		if allowed {
+			continue
+		}
+		lack := n.verb + " " + n.resource + "." + n.group
+		// A row's name is its type, which the caller didn't write and needs to know to ask for the right.
+		if n.resource == evidenceRows && n.name != "" {
+			lack += " of the type " + n.name
+		}
+		if n.namespace != "" && !n.untold {
+			lack += " in " + n.namespace
+		}
+		lacks = append(lacks, lack)
+		covered := n.resource == investigationsResource && slices.Contains(roles, investigatorRole) &&
+			(n.verb == verbGet || n.verb == verbList)
+		if role := n.role(); !covered && !slices.Contains(roles, role) {
+			roles = append(roles, role)
+		}
+		if n.right == decides {
+			meanwhile = " Until then, somebody who may decide has to record the Verdict. The proposals that wait for one " +
+				"are in list_assessments with awaitingVerdict."
 		}
 	}
-	return missing, nil
+	if len(lacks) == 0 {
+		return nil
+	}
+	are := "role for it is"
+	if len(roles) > 1 {
+		are = "roles for it are"
+	}
+	return gateway.Refuse("You may not %s, which %s. vexplain's %s %s: ask whoever grants roles at your site.%s",
+		strings.Join(lacks, " nor "), why, are, strings.Join(roles, " and "), meanwhile)
 }
 
 // peopleTools returns the people's tools.

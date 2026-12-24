@@ -183,7 +183,7 @@ answer for 10 seconds, so a right that you grant or take away counts for lists w
 - A type that you may not read is forbidden, whether it exists or not.
 - With `list` and no type to read, the overview is empty, and kubectl warns of the missing right.
 - The ClusterRole `vexplain-hub-soc-reader` gets and lists every type, withheld fields included. vexplain binds it to
-  nobody: bind it to your SOC.
+  nobody: bind it to your SOC, as the [sample](../config/samples/rbac_v1_soc_bindings.yaml) does.
 - The ClusterRole `vexplain-hub-dashboard-reader` lists the rows, and gets the built-in types with their withheld
   fields, such as the labels that name a workload's owner, but not config-secrets, which says where credentials lie. It
   lists the results too, which a panel asks by a label selector: a list without a limit of more than 4 MiB by

@@ -293,17 +293,28 @@ func TestAPersonWithoutARightTakesNothing(t *testing.T) {
 				slices.Delete(slices.Clone(workRights), i, i+1)...)
 
 			text := refused(t, s.Session(t, aliceName, group), takeCase, theInvestigation())
-			require.Contains(t, text, "the caller may not "+named)
+			require.Contains(t, text, "You may not "+named)
 			require.NotContains(t, text, " nor ", "a right that the person holds isn't named")
 			for _, name := range []string{s.Assessment.Name, secondCase()} {
 				require.Empty(t, runOf(t, s, name), "no Start is written")
 			}
-			if lacking.resource == resEvidences {
+			if lacking.resource != resInvestigations { // a right to read, which is asked before the case is read
 				require.Contains(t, refused(t, s.Session(t, aliceName, group), takeCase,
-					map[string]any{argAssessment: "no-such-case"}), named, "whether a case exists is no answer to her")
+					map[string]any{argAssessment: absent}), named, "whether a case exists is no answer to her")
 			}
 		})
 	}
+}
+
+// Both rights to read are asked before the case that a call names is read: one refusal names both, the same for a case
+// that exists and for one that doesn't.
+func TestANamedCaseNeedsBothRightsToReadFirst(t *testing.T) {
+	s := persons(t, interactive)
+	handOut(t, s)
+	alice := s.Session(t, aliceName, "nobody-"+flat(t))
+	text := refused(t, alice, takeCase, map[string]any{argAssessment: s.Assessment.Name})
+	require.Contains(t, text, "You may not list "+resEvidences+"."+fleetGroup+" nor list "+resResults+"."+fleetGroup+",")
+	require.Equal(t, text, refused(t, alice, takeCase, map[string]any{argAssessment: absent}))
 }
 
 func TestACallForAnotherPersonsCaseIsRefused(t *testing.T) {

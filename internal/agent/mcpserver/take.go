@@ -93,7 +93,7 @@ func (s *Server) takingTools() []personTool {
 			"tools: the next one that waits in an Investigation, in the hub's order, or the one named. It waits up to a " +
 			"minute until the case is handed to you, and answers its handle and what get_case gives. It takes the " +
 			"rights to create Investigations in the Investigation's namespace, and to list the hub's evidence and results.",
-			InputSchema: json.RawMessage(takeCaseArg)},
+			InputSchema: json.RawMessage(takeCaseArg), Annotations: adds},
 		serve: func(ctx context.Context, call *mcp.CallToolRequest, who identity.Caller) (any, error) {
 			arguments, err := checked(take, toolTakeCase, call.Params.Arguments)
 			if err != nil {
@@ -113,7 +113,7 @@ func (s *Server) takingTools() []personTool {
 		definition: &mcp.Tool{Name: toolReturnCase, Description: "Give a case back before it is done, such as at the " +
 			"end of the day: its run ends, and the case waits in its queue again. Your next take_case passes over it, " +
 			"unless it names it. To say that the evidence can't settle the case, call submit_no_verdict instead.",
-			InputSchema: json.RawMessage(returnCaseArg)},
+			InputSchema: json.RawMessage(returnCaseArg), Annotations: takesAway},
 		serve: func(ctx context.Context, call *mcp.CallToolRequest, who identity.Caller) (any, error) {
 			arguments, err := checked(give, toolReturnCase, call.Params.Arguments)
 			if err != nil {
@@ -132,19 +132,11 @@ func (s *Server) takingTools() []personTool {
 
 // mayWork returns nil when the caller may do all that working a case of an Investigation in the namespace takes: create
 // Investigations there, as the one that handed the case out was, and list the hub's evidence and its results, since the
-// agent reads whatever the case holds and what its results say. A refusal names each right that the caller lacks, and
-// the namespace when told is.
+// agent reads whatever the case holds and what its results say. A refusal names the namespace when told is.
 func (s *Server) mayWork(ctx context.Context, who identity.Caller, namespace string, told bool) error {
-	missing, err := s.missing(ctx, who,
+	return s.mayAll(ctx, who, "working a case takes",
 		access{right: right{verbCreate, triageGroup, investigationsResource}, namespace: namespace, untold: !told},
 		access{right: right{verbList, fleetGroup, evidences}}, access{right: right{verbList, fleetGroup, results}})
-	if err != nil {
-		return err
-	}
-	if len(missing) > 0 {
-		return gateway.Refuse("the caller may not %s, which working a case takes", strings.Join(missing, " nor "))
-	}
-	return nil
 }
 
 // takeCase takes a case for the caller's agent and answers it once the triage controller handed it out. In order:
@@ -268,8 +260,10 @@ func (s *Server) scopeOf(ctx context.Context, who identity.Caller, args takeArgs
 		namespace, name = args.Investigation.Namespace, args.Investigation.Name
 	} else {
 		// Whether a case exists tells which subject has which open finding, which only who may read the evidence
-		// learns. The rights are then asked in the namespace of the Investigation that handed the case out.
-		if err := s.mayRead(ctx, who, []right{{verbList, fleetGroup, evidences}}, ""); err != nil {
+		// learns. Both rights to read are asked first, so that one refusal names them, and the right to create in the
+		// namespace of the Investigation that handed the case out, which only the case says.
+		if err := s.mayRead(ctx, who, []right{{verbList, fleetGroup, evidences}, {verbList, fleetGroup, results}},
+			""); err != nil {
 			return t, err
 		}
 		// A name that no object can have is never sent to the API server.

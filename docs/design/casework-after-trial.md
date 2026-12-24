@@ -523,10 +523,12 @@ around a role that the site keeps back, and the lead who applied it would become
 
 - **The usual setup** binds all three roles to the SOC's analysts, who decide what they worked. Each Verdict names its
   author either way.
-- **A site that wants a second person** on every decision binds `soc-decider` to its leads alone. The others'
-  proposals then wait for the leads in `list_assessments` with `awaitingVerdict`, and the ledger keeps who worked each
-  case. GitHub's delegated alert dismissal has the same two shapes: whoever may write dismisses an alert, unless an
-  organisation turns on reviews, and then a security manager approves each request.
+- **A site that wants a second person** on every pass, skip or warn binds `soc-decider` to its leads alone, together
+  with `soc-reader`, and leaves them out of `soc-investigator`: a lead who holds both can decide what they worked. The
+  others' proposals then wait for the leads in `list_assessments` with `awaitingVerdict`, and the ledger keeps who
+  worked each case. An agent's proposed fail counts at once either way. GitHub's delegated alert dismissal has the same
+  two shapes: whoever may write dismisses an alert, unless an organisation turns on reviews, and then a security manager
+  approves each request.
 - **The guide's example binds all three** **[call]**: today's binds the reader and the investigator, and leaves
   `vexplain-soc-decider` out, though its text names it. One line says how a site keeps a second person.
 - **A sample does the same,** `config/samples/rbac_v1_soc_bindings.yaml` **[call]**, for one group that the site
@@ -556,6 +558,9 @@ It keeps that, and adds the role that vexplain ships for it, and what happens me
 | To read results, Assessments, Verdicts, Investigations, the ledger, evidence and rows | `soc-reader` | `vexplain-hub-soc-reader` |
 | To create or stop an Investigation, and, with `soc-reader`, to take a case | `soc-investigator` | `vexplain-soc-investigator` |
 | To create or delete a Verdict | `soc-decider` | `vexplain-soc-decider` |
+
+`soc-investigator` reads Investigations too, so a refusal names it alone for reading them when the right to write one is
+lacking as well.
 
 - **The role's name is vexplain's** **[call]**: `vexplain-mcp` can't know the roles that a site made of its own, nor a
   name prefix that an install changed, so it names the role as vexplain ships it and as the default install names it.
@@ -599,7 +604,9 @@ before a write. They are hints, which a client believes of a server that it trus
   schema alone leaves the type untyped while a rollout is under way, which isn't worth one sentence.
 - **Who owns a workload:** `vexplain-mcp` names no owner (section 2). With `--owner-link`, a URL with `{value}` in it,
   each value's answer carries `ownerLink`, one click to the dashboards' table of that value's workloads with their
-  owners **[call]**. Without it, the note says that the fleet view shows owners.
+  owners **[call]**. Without it, the note says that the fleet view shows owners. The values `.` and `..` get no link,
+  since a path reads them as steps, escaped or not. One link serves every value, and the example's dashboard looks up
+  vulnerability IDs only, so for any other value its table is empty, which says nothing about who is affected.
 - **Reach `vexplain-mcp` at an address of its own.** The first paragraph after the tool list in "Reach `vexplain-mcp`
   from outside" becomes:
 
@@ -607,8 +614,9 @@ before a write. They are hints, which a client believes of a server that it trus
   > Service, with a certificate that names that host. Give `--external-url` that URL of `/mcp`. A `kubectl
   > port-forward` doesn't work, for two reasons:
   > - **The MCP library refuses it.** A request that reaches the pod on its loopback address, as a port-forward's
-  >   does, must say `Host: localhost`; any other host gets 403, as a guard against DNS rebinding.
-  > - **The certificate doesn't fit.** With `Host: localhost`, the serving certificate names only the Service, so the
+  >   does, must name a loopback host, such as `Host: localhost`; any other host gets 403, as a guard against DNS
+  >   rebinding.
+  > - **The certificate doesn't fit.** The serving certificate names only the Service and no loopback host, so the
   >   client's TLS check fails.
   >
   > A sign-in at an identity provider needs the public address as well: a client checks that the metadata's

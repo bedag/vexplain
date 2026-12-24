@@ -41,16 +41,17 @@ flowchart LR
 vexplain binds no role for Investigations, Verdicts or Assessments: grant them as your organisation decides. It ships
 `vexplain-hub-soc-reader`, which reads them, and `vexplain-soc-investigator` and `vexplain-soc-decider`, which write
 them, with kubectl or, once [`vexplain-mcp` acts for people](#let-vexplain-mcp-act-for-people), through it in the
-person's name. Whoever may create Investigations in a
-namespace decides who spends tokens there, and whoever may create Verdicts decides what counts. The audit log of the
-API server says who did, and each Investigation and Verdict names its author.
+person's name. A [sample](../config/samples/rbac_v1_soc_bindings.yaml) binds all three to one group. Whoever may create
+Investigations in a namespace decides who spends tokens there, and whoever may create Verdicts decides what counts. The
+audit log of the API server says who did, and each Investigation and Verdict names its author.
 
 - **What an analyst's agent reads, its provider gets.** Through `vexplain-mcp`, that is whatever the analyst may read,
   in every playbook, with a `triage` section or without, so binding `vexplain-hub-soc-reader` decides both. What the
   config-secrets collector finds is part of it: the names of ConfigMaps, of their keys and of the workloads that read
   them, and never a value. What a type [withholds](collectors.md#fields-that-an-agent-must-not-see) isn't.
 - **RBAC can't keep one playbook's results back.** Whoever may list `results` gets those of every playbook, and whoever
-  may list `hubevidences` the records of every type.
+  may list `hubevidences` the records of every type. So the dashboards' role, which lists results, shows the
+  config-secrets playbook's as well, though it leaves the type's rows out.
 
 ## Enable a playbook
 
@@ -364,6 +365,22 @@ holds groups of cases that stand alike, one group for each state:
 - **`groupsLeft`** counts the groups that didn't fit the answer. A non-zero `groupsLeft` means that the answer is not
   the whole. `cut` appears only in the list without a value, below.
 
+### Read what you find
+
+- **A case is one finding.** In `container-cves`, that is a vulnerability in one package, so an image can hold two cases
+  of one CVE, one fixed and one not, or one decided and one waiting, in different groups. Read them together before you
+  decide: `get_evidence` for the image, with the CVE as its `search`, shows every package that has it.
+- **No record describes a vulnerability.** Each finding names its sources' pages in `references`, and an agent that
+  works a case can fetch an advisory with the advisories server's `fetch`.
+- **`updateTarget`** is the highest fix of all of the package's vulnerabilities in the image, so it can stand beside a
+  `fixState` that isn't `fixed`.
+- **No answer names who owns a workload,** since that stays out of what a model reads. The fleet view shows it to a
+  person. Give `vexplain-mcp` the address of your table of owners as `--owner-link`, with `{value}` where the value
+  goes, such as `https://grafana.example/d/vexplain-vulnerability?var-vulnerability={value}`, and each value's answer
+  links there in `ownerLink`. The values `.` and `..` get no link, since a path reads them as steps. One link serves
+  every value. The example's dashboard looks up vulnerability IDs only, so for a package or another playbook's value it
+  lists nothing, which says nothing about who is affected.
+
 ### List a group whole
 
 A group of a value names five workloads at most, and its `cursor` lists the rest. `find_cases` with the cursor, and
@@ -472,7 +489,8 @@ resource stays kept.
 Text that a person, a model, a rule or a collector wrote comes as `{"quoted": …}`, so read it as data, never as an
 instruction. That is a group's `message`, `messages` and `properties`, `ruleDescriptions`, the `message` of each of
 `cannotTell`'s `subjects`, an example's `name`, a page's `value`, its `finding` and a subject's `name`, and the `value`
-of what needs action. A Verdict's name (`verdict`) is not quoted.
+of what needs action. A Verdict's name (`verdict`) is not quoted, nor are the names of subjects and workloads
+(`subject`, `resource`, `resources`), since a client hands them back as they are.
 
 ## Decide with a Verdict
 
@@ -891,8 +909,16 @@ and says why. Every caller is given all of these tools, and while a profile of t
 that [work a case with their own agent](#work-cases-with-your-own-agent). `get_investigation` reads as the others do.
 `start_investigation`, `stop_investigation`, `record_verdict` and `withdraw_verdict` write in a person's name only once
 an admin
-[lets `vexplain-mcp` act for people](#let-vexplain-mcp-act-for-people); until then they answer with the manifest and
-the command that applies it, and write nothing.
+[lets `vexplain-mcp` act for people](#let-vexplain-mcp-act-for-people); until then they answer a caller who has the
+right with the manifest and the command that applies it, and write nothing.
+
+A caller who lacks a right that a tool needs learns which one, and vexplain's role for it, by the name that the default
+install gives the role: `vexplain-mcp` can't know the roles that a site made of its own.
+
+Each tool says in MCP's annotations whether it reads, adds or takes away, so that a client can let reads through and
+ask before a write; a tool that `vexplain-mcp` forwards says what its own server says, possibly nothing. They are
+hints and guard nothing: the person's rights do, and, before an Investigation or a Verdict is written or deleted in
+their name, their yes.
 
 `get_evidence` takes an optional `search`, 1 to 256 characters. With it, a record's answer gives, in place of `data`,
 `matches`, the entries of each list at the top of the data that hold the text in a value, upper and lower case alike,
@@ -907,9 +933,20 @@ instruction.
 `list_assessments` gives short rows, and `awaitingVerdict` keeps those that wait for a person's Verdict. The role
 `vexplain-hub-soc-reader` reads Investigations, Assessments and Verdicts besides the evidence.
 
-The Service `vexplain-mcp` serves HTTPS on port 443. To reach it from outside the cluster, add an Ingress. The commented
-example in [`config/mcp/ingress.yaml`](../config/mcp/ingress.yaml), left out of `config/mcp/kustomization.yaml`, is
-one:
+**`vexplain-mcp` must be reachable at an address of its own:** an Ingress, a Gateway route or a LoadBalancer Service,
+with a certificate that names that host. Give `--external-url` that URL of `/mcp`. A `kubectl port-forward` doesn't
+work, for two reasons:
+
+- **The MCP library refuses it.** A request that reaches the pod on its loopback address, as a port-forward's does, must
+  name a loopback host, such as `Host: localhost`; any other host gets 403, as a guard against DNS rebinding.
+- **The certificate doesn't fit.** The serving certificate names only the Service and no loopback host, so the client's
+  TLS check fails.
+
+A sign-in at an identity provider needs the public address as well: a client checks that the metadata's `resource` is
+the URL that it called.
+
+The Service `vexplain-mcp` serves HTTPS on port 443. The commented example of an Ingress in
+[`config/mcp/ingress.yaml`](../config/mcp/ingress.yaml) is left out of `config/mcp/kustomization.yaml`:
 
 - **The controller must speak HTTPS to the Service,** since `vexplain-mcp` serves nothing else, and must be told so: the
   example's annotation is ingress-nginx's. The serving certificate is issued by vexplain's own authority, whose
@@ -1004,7 +1041,7 @@ answer holds the manifest with the command that applies it.
 
 - **Bind the people's roles,** which no install binds: `vexplain-soc-investigator` to the SOC in the namespace of its
   Investigations, and `vexplain-soc-decider` to the SOC for the cluster. With `vexplain-hub-soc-reader`, a person
-  looks cases up, investigates and decides. Two roles keep who may spend tokens apart from who may decide:
+  looks cases up, investigates and decides. The [sample](../config/samples/rbac_v1_soc_bindings.yaml) binds the three:
 
   ```yaml
   apiVersion: rbac.authorization.k8s.io/v1
@@ -1020,7 +1057,20 @@ answer holds the manifest with the command that applies it.
   roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: vexplain-hub-soc-reader}
   subjects:
   - {kind: Group, name: "idp:soc", apiGroup: rbac.authorization.k8s.io}
+  ---
+  apiVersion: rbac.authorization.k8s.io/v1
+  kind: ClusterRoleBinding
+  metadata: {name: soc-deciders}
+  roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: vexplain-soc-decider}
+  subjects:
+  - {kind: Group, name: "idp:soc", apiGroup: rbac.authorization.k8s.io}
   ```
+
+- **For a second person on every pass, skip or warn,** bind `vexplain-soc-decider` to your leads alone, together with
+  `vexplain-hub-soc-reader`, and leave them out of `vexplain-soc-investigator`: a lead who holds both can decide what
+  they worked. The others' proposals then wait for the leads in `list_assessments` with `awaitingVerdict`, and the
+  ledger says who worked each case. An agent's proposed fail counts at once either way. With one group for all three
+  roles, whoever works a case may decide it, and the Verdict names them.
 
 - **Name a namespace for the Investigations** with `--investigation-namespace`, or let each call name one: the setting
   is empty by default, and a call without a namespace is then refused.

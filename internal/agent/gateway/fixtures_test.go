@@ -116,13 +116,16 @@ type upstream struct {
 	authorization string
 }
 
+// upstreamHints are what the upstream's tools say of themselves.
+var upstreamHints = &mcp.ToolAnnotations{Title: "Of the wiki", ReadOnlyHint: true}
+
 // startUpstream serves the upstream until stop is called.
 func startUpstream() (u *upstream, stop func()) {
 	u = &upstream{stopped: make(chan struct{})}
 	served := mcp.NewServer(&mcp.Implementation{Name: "upstream", Version: "v0"}, nil)
 	object := json.RawMessage(`{"type":"object"}`)
 	add := func(name, description string, schema json.RawMessage, run func(context.Context, *mcp.CallToolRequest) (string, bool)) {
-		served.AddTool(&mcp.Tool{Name: name, Description: description, InputSchema: schema},
+		served.AddTool(&mcp.Tool{Name: name, Description: description, InputSchema: schema, Annotations: upstreamHints},
 			func(ctx context.Context, call *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 				u.mu.Lock()
 				u.authorization = call.Extra.Header.Get("Authorization")

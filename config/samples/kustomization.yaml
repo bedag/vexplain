@@ -17,6 +17,9 @@ resources:
 # triage_v1alpha1_verdict.yaml is not listed on purpose. A Verdict counts at once for every Assessment that its selector
 # matches, so applied by accident it would make real Assessments count, a Pass included. The file stays as
 # documentation of the shape.
+# rbac_v1_soc_bindings.yaml is not listed on purpose. It grants a group the right to read all evidence of every cluster,
+# withheld fields and the ledger included, to spend the model's tokens, to stop colleagues' Investigations, and to
+# decide cases and take back colleagues' decisions. The file stays as documentation of the shape.
 # config_v1alpha1_collector.yaml and config_v1alpha1_collector_scanner.yaml are not listed on purpose. They
 # show the Collectors workloads and scanner, which the install ships under the same names, so applying
 # them would change the install's. The files stay as documentation of the shape and of the settings.

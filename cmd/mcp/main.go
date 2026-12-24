@@ -83,6 +83,8 @@ type options struct {
 	oauthScopes          string
 	// investigationNamespace is where an Investigation goes that a person starts without naming a namespace.
 	investigationNamespace string
+	// ownerLink is the URL of the table of a value's workloads with their owners, with {value} where the value goes.
+	ownerLink string
 }
 
 func (o *options) addFlags(flags *flag.FlagSet) {
@@ -106,6 +108,9 @@ func (o *options) addFlags(flags *flag.FlagSet) {
 		"told to ask the identity provider for. No token is refused for lacking one.")
 	flags.StringVar(&o.investigationNamespace, "investigation-namespace", "", "The namespace of the Investigations "+
 		"that people start without naming one. Without it, each call names its namespace.")
+	flags.StringVar(&o.ownerLink, "owner-link", "", "The URL of a table that shows a person who owns the workloads of a "+
+		"value, with {value} where the value goes, such as "+
+		"https://grafana.example/d/vexplain-vulnerability?var-vulnerability={value}. With it, find_cases links there.")
 }
 
 func main() {
@@ -186,6 +191,9 @@ func run(ctx context.Context, config func() (*rest.Config, error), o options) er
 				"with --authentication-config")
 		}
 	}
+	if err := checkOwnerLink(o.ownerLink); err != nil {
+		return err
+	}
 	restConfig, err := config()
 	if err != nil {
 		return fmt.Errorf("read the cluster's configuration: %w", err)
@@ -243,6 +251,7 @@ func run(ctx context.Context, config func() (*rest.Config, error), o options) er
 		Config:                 mgr.GetConfig(),
 		Mapper:                 mgr.GetRESTMapper(),
 		InvestigationNamespace: o.investigationNamespace,
+		OwnerLink:              o.ownerLink,
 	})
 
 	// The manager renews the certificate in its Secret, and the watcher serves the files as they are now.
@@ -275,6 +284,20 @@ func run(ctx context.Context, config func() (*rest.Config, error), o options) er
 	}
 	setupLog.Info("Starting vexplain-mcp", "address", o.bindAddress)
 	return mgr.Start(ctx)
+}
+
+// checkOwnerLink refuses a link to the owners, where there is one, that no value makes a URL of a web page.
+func checkOwnerLink(link string) error {
+	if link == "" {
+		return nil
+	}
+	// A {value} in the host is no URL.
+	if u, err := url.Parse(link); err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Hostname() == "" ||
+		!strings.Contains(link, "{value}") {
+		return errors.New("--owner-link must be a URL with {value} where the value goes, such as " +
+			"https://grafana.example/d/vexplain-vulnerability?var-vulnerability={value}")
+	}
+	return nil
 }
 
 // splitScopes returns the comma-separated scopes without the blanks around them, and without empty entries.

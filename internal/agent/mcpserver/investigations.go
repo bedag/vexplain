@@ -145,24 +145,25 @@ func (s *Server) investigationTools() []personTool {
 			"what needs action at once: one for each playbook in which the value has open cases, which runs once and "+
 			"hands at most maxCases of them to the model. It asks the person in their client first, so don't ask in "+
 			"the chat; it writes in their name after a yes. Where nothing is open, it starts nothing and answers the "+
-			"lookup.", startArg, s.startInvestigation),
+			"lookup.", startArg, adds, s.startInvestigation),
 		inPersonsName(toolGetInvestigation, "Read how far an Investigation is: its status, and the Assessments "+
 			"that it handed out in short rows. Nothing says when it is done: ask again.", investigationArg,
-			s.getInvestigation),
+			reads, s.getInvestigation),
 		inPersonsName(toolStopInvestigation, "Stop an Investigation: its waiting cases leave the queue, its "+
 			"running ones are cancelled, and what is assessed stays. It asks the person in their client first, so "+
-			"don't ask in the chat; it writes in their name after a yes.", investigationArg, s.stopInvestigation),
+			"don't ask in the chat; it writes in their name after a yes.", investigationArg, takesAway,
+			s.stopInvestigation),
 	}
 }
 
 // inPersonsName returns the people's tool whose arguments are those of the schema, a type A. It refuses a caller
 // without a name before anything else, and checks the arguments against the schema; serve asks the person's rights.
-func inPersonsName[A any](name, description, schema string,
+func inPersonsName[A any](name, description, schema string, hints *mcp.ToolAnnotations,
 	serve func(ctx context.Context, call *mcp.CallToolRequest, who identity.Caller, args A) (any, error)) personTool {
 	raw := json.RawMessage(schema)
 	compiled := compile(name, raw)
 	return personTool{
-		definition: &mcp.Tool{Name: name, Description: description, InputSchema: raw},
+		definition: &mcp.Tool{Name: name, Description: description, InputSchema: raw, Annotations: hints},
 		serve: func(ctx context.Context, call *mcp.CallToolRequest, who identity.Caller) (any, error) {
 			if who.Name == "" {
 				return nil, errNoCaller
@@ -208,20 +209,6 @@ func (s *Server) namespaceOf(named string) (string, error) {
 	return "", gateway.Refuse("name the namespace of the Investigation: vexplain-mcp is set up with none")
 }
 
-// mayAll refuses, with every right that the caller lacks, unless the API server says that the caller may do all of
-// needs; what says why the tool needs them.
-func (s *Server) mayAll(ctx context.Context, who identity.Caller, what string, needs ...access) error {
-	missing, err := s.missing(ctx, who, needs...)
-	if err != nil {
-		return err
-	}
-	if len(missing) > 0 {
-		return gateway.Refuse("the caller may not %s, which %s: nobody was asked, and nothing was written",
-			strings.Join(missing, " nor "), what)
-	}
-	return nil
-}
-
 // picked is what one Investigation that start_investigation writes picks, as its question counts it: the open cases
 // that go to the model, the cases settled or decided already, and the mean tokens of the playbook's judged runs.
 type picked struct {
@@ -262,7 +249,7 @@ func (s *Server) startInvestigation(ctx context.Context, call *mcp.CallToolReque
 	if err != nil {
 		return nil, err
 	}
-	if err := s.mayAll(ctx, who, "starting an Investigation needs",
+	if err := s.mayAll(ctx, who, "starting an Investigation needs"+nothingWritten,
 		access{right: right{verbCreate, triageGroup, investigationsResource}, namespace: namespace},
 		// The question counts the namespace's Investigations of the same cases.
 		access{right: right{verbList, triageGroup, investigationsResource}, namespace: namespace},
@@ -772,7 +759,7 @@ func (s *Server) stopInvestigation(ctx context.Context, call *mcp.CallToolReques
 	if err != nil {
 		return nil, err
 	}
-	if err := s.mayAll(ctx, who, "stopping an Investigation needs",
+	if err := s.mayAll(ctx, who, "stopping an Investigation needs"+nothingWritten,
 		access{right: right{"patch", triageGroup, investigationsResource}, namespace: namespace, name: args.Name},
 		access{right: right{verbGet, triageGroup, investigationsResource}, namespace: namespace, name: args.Name},
 	); err != nil {
