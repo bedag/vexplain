@@ -179,11 +179,12 @@ var _ = Describe("Phase 4: rules, playbooks and the engine", Ordered, func() {
 			for _, r := range results {
 				ref := role(r.Resource.Name)
 				g.Expect(r.Labels).To(Equal(map[string]string{
-					fleetv1alpha1.LabelPlaybook: roleReview,
-					fleetv1alpha1.LabelSubject:  ref.LabelValue(),
-					fleetv1alpha1.LabelResource: ref.LabelValue(),
-					fleetv1alpha1.LabelCluster:  hubCluster,
-					fleetv1alpha1.LabelFinding:  fleetv1alpha1.FindingNone,
+					fleetv1alpha1.LabelPlaybook:  roleReview,
+					fleetv1alpha1.LabelSubject:   ref.LabelValue(),
+					fleetv1alpha1.LabelResource:  ref.LabelValue(),
+					fleetv1alpha1.LabelCluster:   hubCluster,
+					fleetv1alpha1.LabelNamespace: *ref.Namespace,
+					fleetv1alpha1.LabelFinding:   fleetv1alpha1.FindingNone,
 				}))
 				g.Expect(r.OwnerReferences).To(ConsistOf(owner))
 			}

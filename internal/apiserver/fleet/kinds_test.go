@@ -237,7 +237,7 @@ func TestAResultsLabelsAndNameFollowItsFields(t *testing.T) {
 	}
 	for _, key := range []string{
 		fleetv1alpha1.LabelPlaybook, fleetv1alpha1.LabelSubject, fleetv1alpha1.LabelResource, fleetv1alpha1.LabelCluster,
-		fleetv1alpha1.FindingLabelPrefix + "vulnerabilityID",
+		fleetv1alpha1.LabelNamespace, fleetv1alpha1.FindingLabelPrefix + "vulnerabilityID",
 	} {
 		path := field.NewPath("metadata", "labels").Key(key).String()
 		cases["without "+key] = change{func(r *fleetv1alpha1.Result) { delete(r.Labels, key) }, field.ErrorTypeRequired, path}
@@ -250,6 +250,11 @@ func TestAResultsLabelsAndNameFollowItsFields(t *testing.T) {
 	cases["with a finding label of no field"] = forbidden(fleetv1alpha1.FindingLabelPrefix+"other", "x")
 	cases["with none as the finding beside one"] = forbidden(fleetv1alpha1.LabelFinding, fleetv1alpha1.FindingNone)
 	cases["with another label of the group"] = forbidden("fleet.vexplain.bedag.ch/other", "x")
+	cases["about a cluster-scoped resource, with a namespace label"] = change{func(r *fleetv1alpha1.Result) {
+		r.Resource.Namespace = nil
+		r.Name, r.Labels[fleetv1alpha1.LabelResource] = fleetv1alpha1.ResultName(r.Playbook, r.Subject, r.Finding,
+			r.Resource), r.Resource.LabelValue()
+	}, field.ErrorTypeForbidden, field.NewPath("metadata", "labels").Key(fleetv1alpha1.LabelNamespace).String()}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			r := example(t)

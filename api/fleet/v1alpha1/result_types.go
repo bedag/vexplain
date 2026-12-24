@@ -27,7 +27,8 @@ import (
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 )
 
-// The labels of every Result, by which a reader lists the results of a playbook, a subject, a resource or a cluster.
+// The labels of every Result, by which a reader lists the results of a playbook, a subject, a resource, a cluster or a
+// namespace.
 const (
 	// LabelPlaybook holds the playbook's name.
 	LabelPlaybook = "fleet.vexplain.bedag.ch/playbook"
@@ -37,6 +38,8 @@ const (
 	LabelResource = "fleet.vexplain.bedag.ch/resource"
 	// LabelCluster holds the resource's cluster.
 	LabelCluster = "fleet.vexplain.bedag.ch/cluster"
+	// LabelNamespace holds the resource's namespace, on a Result whose resource has one.
+	LabelNamespace = "fleet.vexplain.bedag.ch/namespace"
 	// LabelNeedsAction holds the urgency of a result that needs action, and no other result carries it.
 	LabelNeedsAction = "fleet.vexplain.bedag.ch/needs-action"
 	// LabelFinding holds FindingNone, on a Result without a finding alone: one label of the group selects those
@@ -115,8 +118,9 @@ func ResultName(playbook string, subject ObjectRef, finding map[string]string, r
 }
 
 // DerivedLabels returns the labels that r's fields give it: LabelPlaybook, LabelSubject, LabelResource, LabelCluster
-// when its resource names a cluster, as the resource of every Result that the hub takes does, and FindingLabels of its
-// finding, or LabelFinding as FindingNone without one, and LabelNeedsAction when it needs action.
+// when its resource names a cluster, as the resource of every Result that the hub takes does, LabelNamespace when its
+// resource names a namespace that is a label value, as every namespace's name is, and FindingLabels of its finding, or
+// LabelFinding as FindingNone without one, and LabelNeedsAction when it needs action.
 func (r Result) DerivedLabels() map[string]string {
 	labels := FindingLabels(r.Finding)
 	labels[LabelPlaybook] = r.Playbook
@@ -127,6 +131,10 @@ func (r Result) DerivedLabels() map[string]string {
 	}
 	if r.Resource.Cluster != nil {
 		labels[LabelCluster] = *r.Resource.Cluster
+	}
+	// The schema bounds a namespace's length alone, and a label that is no label value would refuse the whole Result.
+	if ns := r.Resource.Namespace; ns != nil && *ns != "" && len(validation.IsValidLabelValue(*ns)) == 0 {
+		labels[LabelNamespace] = *ns
 	}
 	if urgency := r.Properties[PropertyUrgency]; NeedsAction(r.Outcome, urgency) {
 		labels[LabelNeedsAction] = urgency
@@ -157,18 +165,18 @@ const (
 //
 // There is one Result per playbook, subject, finding and resource. Its name is the playbook's name and the first 40 hex
 // digits of the SHA-256 of the JSON of the subject, the finding and the resource, joined by a dash. Its labels let a
-// reader list the results of a playbook, a subject, a resource, a cluster or a finding:
+// reader list the results of a playbook, a subject, a resource, a cluster, a namespace or a finding:
 // fleet.vexplain.bedag.ch/playbook holds the playbook's name, fleet.vexplain.bedag.ch/subject and
 // fleet.vexplain.bedag.ch/resource the first 40 hex digits of the SHA-256 of the JSON of the subject and of the
-// resource, and fleet.vexplain.bedag.ch/cluster the resource's cluster. A result that needs action, whose property
-// urgency is Immediate or OutOfCycle and whose outcome is neither pass nor skip, carries that urgency in
-// fleet.vexplain.bedag.ch/needs-action. Each field of the finding has a label finding.vexplain.bedag.ch/<field> with
-// its value, digested where it is no label value, except a field whose name makes no label key; a Result without a
-// finding has fleet.vexplain.bedag.ch/finding: none instead. The hub refuses a Result whose labels disagree with its
-// fields, or that has another label of either group, or whose name isn't its playbook's name, a dash and 40 lowercase
-// hex digits; it can't recompute the digest, which the engine takes of the finding as the rule gave it. It has one
-// ownerReference, to its Playbook, so that it goes with it. time is when the result last changed, since a run that
-// changes nothing writes nothing.
+// resource, fleet.vexplain.bedag.ch/cluster the resource's cluster, and fleet.vexplain.bedag.ch/namespace the
+// resource's namespace, where it has one. A result that needs action, whose property urgency is Immediate or OutOfCycle
+// and whose outcome is neither pass nor skip, carries that urgency in fleet.vexplain.bedag.ch/needs-action. Each field
+// of the finding has a label finding.vexplain.bedag.ch/<field> with its value, digested where it is no label value,
+// except a field whose name makes no label key; a Result without a finding has fleet.vexplain.bedag.ch/finding: none
+// instead. The hub refuses a Result whose labels disagree with its fields, or that has another label of either group,
+// or whose name isn't its playbook's name, a dash and 40 lowercase hex digits; it can't recompute the digest, which the
+// engine takes of the finding as the rule gave it. It has one ownerReference, to its Playbook, so that it goes with it.
+// time is when the result last changed, since a run that changes nothing writes nothing.
 // +kubebuilder:object:root=true
 type Result struct {
 	metav1.TypeMeta `json:",inline"`
