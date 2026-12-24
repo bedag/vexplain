@@ -759,6 +759,29 @@ func TestAnEmptyListBesideAPlaybookThatIsntReady(t *testing.T) {
 	require.Equal(t, "the Rule base-image doesn't exist", got.Playbooks[0].CannotTell["notReady"])
 }
 
+// Only results with an urgency are listed, so an empty list beside a Ready playbook says nothing about the others.
+func TestAnEmptyListIsNoAllClear(t *testing.T) {
+	s := persons(t, func(c *mcpservertest.Setup) {
+		c.Playbook.Spec.Findings = nil
+		c.Playbook.Status.Conditions = []metav1.Condition{{Type: configv1alpha1.ConditionReady,
+			Status: metav1.ConditionTrue, Reason: "Ready"}}
+		for _, name := range []string{"a", "b", "c"} {
+			c.Objects = append(c.Objects, found(mcpservertest.Playbook, "sha256:0001", nil,
+				fleetv1alpha1.OutcomeError, name, nil))
+		}
+		c.Objects = append(c.Objects, found(mcpservertest.Playbook, "sha256:0001", nil, fleetv1alpha1.OutcomeWarn, "d",
+			map[string]string{fleetv1alpha1.PropertyMissingEvidence: mcpservertest.SBOMType}))
+	})
+	grant(t, user(t), lookupRights...)
+
+	got, _ := listNeedsAction(t, s)
+	require.Len(t, got.Playbooks, 1)
+	require.Empty(t, got.Playbooks[0].Groups)
+	require.NotContains(t, got.Playbooks[0].CannotTell, "notReady")
+	require.Contains(t, got.Note, "can have none, and then no count of this answer holds it")
+	require.Contains(t, got.Note, "An empty list is no all-clear.")
+}
+
 func TestAListOfOutOfCycleIsCut(t *testing.T) {
 	setup := func(c *mcpservertest.Setup) {
 		for i := range 8 {

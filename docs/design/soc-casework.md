@@ -563,8 +563,9 @@ sequenceDiagram
 - **The case stays in its queue.** An Investigation queues cases as always. The controller sends those of such a profile
   to nobody, and their `Ready` message says that they wait for a person's agent.
 - **`take_case` takes the next one of an Investigation,** in the hub's order, or one by its name.
-- **It takes two rights:** to create Investigations in that namespace, and to read the hub's evidence, since the agent
-  reads whatever the case holds. Both are asked again at every call for the case.
+- **It takes three rights:** to create Investigations in that namespace, and to list the hub's evidence and its
+  results, since the agent reads whatever the case holds and what its results say. All three are asked again at every
+  call for the case.
 - **The ledger says who was first.** Once `vexplain-mcp` knows that the case's evidence is there, it writes the first
   entry of the next attempt, of the new kind `Start` **[call]**, with the person and the client that they use. The next
   attempt is the one after the last that the Assessment or the ledger knows. Of two agents at the same moment one gets
@@ -618,7 +619,10 @@ hold an instruction.
   numbers and not the model's.
 - **The note for vexplain's own agent is a way in for such text,** since a person's agent words it. It is short, the
   question shows its start, and the agent takes it as context and never as proof.
-- **A rule's message can copy an owner's value,** and answers show it. The guide for playbook authors warns of that.
+- **A rule's message can copy a value from a record,** and answers show it. A rule that writes a field its type
+  withholds, such as an owner's, is refused when the playbook compiles
+  ([casework after the analyst trial](casework-after-trial.md), section 5.2). A value in a field without the mark can
+  still be copied.
 
 ## 11. The tools
 

@@ -20,6 +20,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"strings"
@@ -710,4 +711,27 @@ func TestAFailingConditionQuotesNoFinding(t *testing.T) {
 	text := result.Content[0].(*mcp.TextContent).Text
 	require.Contains(t, text, "matchConditions[ours]: failed")
 	require.NotContains(t, text, secret)
+}
+
+// The note and what didn't start stand around the lookup, which gives way to them.
+func TestNothingStartedFitsAnAnswer(t *testing.T) {
+	const n = 300
+	s, _ := investigationsOf(t, asMCP, settledOnly, func(c *mcpservertest.Setup) {
+		for i := range n { // a rule each, so a group each
+			c.Objects = append(c.Objects, ruled(found(mcpservertest.Playbook, fmt.Sprintf("sha256:9%03d", i),
+				keyOf(lookedUp), fleetv1alpha1.OutcomePass, "web", nil), fmt.Sprintf("rule-%03d", i)))
+		}
+		for i := range 8 { // and playbooks that no agent investigates, which notStarted names one by one
+			untriaged := c.Playbook.DeepCopy()
+			untriaged.Name, untriaged.Spec.Triage = fmt.Sprintf("untriaged-%d", i), nil
+			c.Objects = append(c.Objects, untriaged,
+				found(untriaged.Name, "sha256:0001", keyOf(lookedUp), fleetv1alpha1.OutcomeWarn, "web", nil))
+		}
+	})
+
+	text, isError := call(t, asks(t, s, alice, accept, "", nil), startInvestigation, map[string]any{argValue: lookedUp})
+	require.False(t, isError, text)
+	require.Contains(t, text, "nothing was started")
+	require.NotContains(t, text, `"groupsLeft":0`)
+	require.LessOrEqual(t, len(text), maxAnswer)
 }

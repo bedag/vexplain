@@ -81,6 +81,7 @@ type casePage struct {
 		Cases           []struct {
 			Assessment string                    `json:"assessment"`
 			TooLarge   bool                      `json:"tooLarge"`
+			Stale      bool                      `json:"stale"`
 			Finding    map[string]map[string]any `json:"finding"`
 		} `json:"cases"`
 	} `json:"subjects"`
@@ -229,11 +230,12 @@ func TestSubjectsOfOneNameHaveTheirOwnPages(t *testing.T) {
 }
 
 // A finding comes from the row of its key: of two records the one that isn't stale, and then the newer. A row of a
-// subject that no case is about stays out, and a case without a row shows its key.
+// subject that no case is about stays out, and a case without a row shows its key. A case whose every record is stale
+// says so.
 func TestAFindingComesFromItsRow(t *testing.T) {
-	const stale, older, newer = "stale", "older", "newer"
+	const stale, older, newer, staleOnly = "stale", "older", "newer", "stale-only"
 	s := persons(t, func(c *mcpservertest.Setup) {
-		for _, pkg := range []string{"in-two", "stale-beside", "without-a-row"} {
+		for _, pkg := range []string{"in-two", "stale-beside", staleOnly, "without-a-row"} {
 			c.Objects = append(c.Objects, found(mcpservertest.Playbook, "sha256:0001", inPackage(pkg), fleetv1alpha1.OutcomeWarn,
 				"web", nil))
 		}
@@ -247,6 +249,7 @@ func TestAFindingComesFromItsRow(t *testing.T) {
 			at(rowOf("sha256:0001", inPackage("stale-beside"), stale), fleetv1alpha1.EvidenceStale, 3),
 			at(rowOf("sha256:0001", inPackage("stale-beside"), older), fleetv1alpha1.EvidenceCurrent, 1),
 			at(rowOf("sha256:0001", inPackage("stale-beside"), stale), fleetv1alpha1.EvidenceStale, 4),
+			at(rowOf("sha256:0001", inPackage(staleOnly), stale), fleetv1alpha1.EvidenceStale, 3),
 			rowOf("sha256:not-running", inPackage("in-two"), "nobody runs it"),
 			rowOf("sha256:0001", inPackage("no-case"), "no result is about it"),
 		}
@@ -255,14 +258,20 @@ func TestAFindingComesFromItsRow(t *testing.T) {
 
 	page := pageAt(t, s.Session(t, userOf(t)), cursorOf(t, s))
 	require.Len(t, page.Subjects, 1)
-	got := map[any]any{}
+	got, marked := map[any]any{}, []any{}
 	for _, c := range page.Subjects[0].Cases {
 		finding := c.Finding[quotedKey]
 		require.Equal(t, lookedUp, finding[vulnerabilityID])
 		require.NotContains(t, finding, "distribution", "the record's own fields aren't the finding's")
 		got[finding[packageID]] = finding["title"]
+		if c.Stale {
+			marked = append(marked, finding[packageID])
+		}
 	}
-	require.Equal(t, map[any]any{"in-two": newer, "stale-beside": older, "without-a-row": nil}, got)
+	require.Equal(t, []any{staleOnly}, marked)
+	require.Contains(t, page.Note, "A case marked stale")
+	require.Equal(t, map[any]any{"in-two": newer, "stale-beside": older, staleOnly: stale,
+		"without-a-row": nil}, got)
 }
 
 // The hub refuses to list the rows of a type whose schema doesn't name the findings, or that has none.
@@ -496,6 +505,10 @@ func TestAKeyThatPassesAnAnswerIsCut(t *testing.T) {
 	require.True(t, shown.TooLarge)
 	require.Equal(t, lookedUp, shown.Finding[quotedKey][vulnerabilityID])
 	require.Len(t, shown.Finding[quotedKey], len(key))
+	// A lookup takes whole values, so a cut one says that it is cut.
+	cutValue := shown.Finding[quotedKey][packageID].(string)
+	require.True(t, strings.HasSuffix(cutValue, "…"), cutValue)
+	require.LessOrEqual(t, len(cutValue), 128)
 }
 
 // A cursor can come from anybody, such as from text in a record. A page says its words back only where a case of the
