@@ -209,7 +209,7 @@ volume claim of 10 GiB. `make undeploy` removes the Spokes first, then the Colle
 the rest.
 
 `make deploy` also deploys the six built-in Collectors, under their default image names such as `scanner:latest`
-unless the `*_IMG` variables name others, and the vulnerabilities collector's database: a volume claim of 8 GiB, which
+unless the `*_IMG` variables name others, and the vulnerabilities collector's database: a volume claim of 20 GiB, which
 the collector fills by download and updates every six hours.
 
 The default and hub installs also deploy the triage plane's `vexplain-mcp`, `vexplain-agent` and advisories server, under

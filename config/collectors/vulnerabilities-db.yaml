@@ -1,5 +1,6 @@
-# The volume of the vulnerabilities collector's database, which its runtime config mounts at /db. The database is a few
-# GiB, and an update unpacks the new one next to the one in use before it replaces it, so the claim has room for two.
+# The volume of the vulnerabilities collector's database, which its runtime config mounts at /db. An update unpacks the
+# new database next to the one in use before it replaces it, so the claim has room for two, and for both to double: one
+# took 4 GiB in December 2026, and it grows. Without that room every update fails, and the database in use gets old.
 # Keeping it on a volume means a restart loads the database it had, where an emptyDir would download it again. The claim
 # is the install's, so that removing a Collector never deletes a database that took long to download. Its name is the
 # one that the runtime config names, and has no vexplain- prefix added: the defaults keep the names they carry.
@@ -16,4 +17,4 @@ spec:
   - ReadWriteOnce
   resources:
     requests:
-      storage: 8Gi
+      storage: 20Gi
