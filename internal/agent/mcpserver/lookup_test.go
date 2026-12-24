@@ -370,7 +370,8 @@ func TestAValueLinksToItsOwners(t *testing.T) {
 	for value, escaped := range map[string]string{defaultCVE: defaultCVE, "a b&c=d/e+f": "a%20b%26c%3Dd%2Fe%2Bf"} {
 		got := answer(t, session, findCases, map[string]any{argValue: value})
 		require.Equal(t, "https://grafana.example/d/a/"+escaped+"?var-vulnerability="+escaped, got["ownerLink"])
-		require.Contains(t, got["note"], "ownerLink opens the table that does, for a person.")
+		require.Contains(t, got["note"], "ownerLink opens this installation's table of owners, for a person.")
+		require.Contains(t, got["note"], "An empty table there doesn't mean that no workload is affected")
 	}
 	require.NotContains(t, answer(t, session, findCases, map[string]any{}), "ownerLink", "a list without a value")
 	// No escape keeps a browser from resolving these in a path.

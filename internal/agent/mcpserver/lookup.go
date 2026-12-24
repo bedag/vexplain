@@ -53,7 +53,8 @@ const lookupNote = "Whole values only, upper and lower case as given. Another ID
 // What the note goes on with, as no answer of vexplain-mcp names an owner: where a person finds them.
 const (
 	ownersElsewhere = " No answer names who owns a workload: the fleet view does."
-	ownersLinked    = " No answer names who owns a workload: ownerLink opens the table that does, for a person."
+	ownersLinked    = " No answer names who owns a workload: ownerLink opens this installation's table of owners, for " +
+		"a person. An empty table there doesn't mean that no workload is affected: the groups here say which are."
 )
 
 // states are the states of a case in the order that a group of each shows when others rank it alike, the first that
