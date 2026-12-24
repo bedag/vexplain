@@ -300,8 +300,12 @@ func TestWhatManyPlaybooksCantTellStillFits(t *testing.T) {
 	require.LessOrEqual(t, len(text), 40000)
 	require.GreaterOrEqual(t, len(got.Playbooks), 9)
 	for _, p := range got.Playbooks[1:] {
-		require.Positive(t, p.CannotTell["collectorsAwayLeft"], p.Playbook)
-		require.Positive(t, p.CannotTell["subjectsLeft"], p.Playbook)
+		for list, total := range map[string]int{"collectorsAway": len(away), subjectsKey: 30} {
+			shown, _ := p.CannotTell[list].([]any) // absent once it has shrunk to its count
+			left, _ := p.CannotTell[list+"Left"].(float64)
+			require.Empty(t, shown, "%s of %s", list, p.Playbook)
+			require.Equal(t, total, len(shown)+int(left), "%s of %s", list, p.Playbook)
+		}
 		require.LessOrEqual(t, len([]rune(p.CannotTell["notReady"].(string))), 201, "cut, and marked")
 	}
 }
