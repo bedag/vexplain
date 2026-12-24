@@ -233,7 +233,12 @@ func withRows(c client.WithWatch, rows []fleetv1alpha1.EvidenceRow) client.WithW
 				return c.List(ctx, list, opts...)
 			}
 			o := (&client.ListOptions{}).ApplyOptions(opts)
-			asked, _ := o.FieldSelector.RequiresExactMatch("type")
+			// The hub gets the selector as text, and reads it back.
+			selector, err := fields.ParseSelector(o.FieldSelector.String())
+			if err != nil {
+				return apierrors.NewBadRequest(err.Error())
+			}
+			asked, _ := selector.RequiresExactMatch("type")
 			known := false
 			var chosen []fleetv1alpha1.EvidenceRow
 			for _, row := range rows {
@@ -247,7 +252,7 @@ func withRows(c client.WithWatch, rows []fleetv1alpha1.EvidenceRow) client.WithW
 				for field, value := range entry {
 					held["data."+*row.Each+"."+field] = fmt.Sprint(value)
 				}
-				if o.FieldSelector.Matches(held) {
+				if selector.Matches(held) {
 					chosen = append(chosen, row)
 				}
 			}

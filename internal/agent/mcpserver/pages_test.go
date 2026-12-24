@@ -449,3 +449,18 @@ func TestFindCasesNamesWhereItsTextsAre(t *testing.T) {
 		require.Contains(t, listed.Tools[at].Description, field)
 	}
 }
+
+// A value can hold what a field selector is written with: the hub still gets it whole.
+func TestAPageFindsTheRowsOfAValueWithASelectorsCharacters(t *testing.T) {
+	const value = `shop, a=b \c ==d`
+	key := map[string]string{vulnerabilityID: value, packageID: "p"}
+	s := persons(t, func(c *mcpservertest.Setup) {
+		c.Objects = append(c.Objects, found(mcpservertest.Playbook, "sha256:1", key, fleetv1alpha1.OutcomeWarn, "web", nil))
+		c.Rows = append(c.Rows, rowOf("sha256:1", key, "from the row"))
+	})
+	grant(t, user(t), pageRights...)
+	got, _ := lookUp(t, s, map[string]any{argValue: value})
+	page := pageAt(t, s.Session(t, userOf(t)), got.Playbooks[0].Groups[0][argCursor].(string))
+	require.Len(t, page.Subjects, 1)
+	require.Equal(t, "from the row", page.Subjects[0].Cases[0].Finding[quotedKey]["title"])
+}
