@@ -440,6 +440,26 @@ func TestTheWritersQueueCarriesItsName(t *testing.T) {
 	}, 10*time.Second, 50*time.Millisecond)
 }
 
+// The hub's store can be emptied while the writer runs. A Collector whose status no longer changes, as one that isn't
+// Ready, gets its heartbeat back all the same: the copier copies none of its records without it.
+func TestTheHeartbeatOfAnUnchangedCollectorComesBack(t *testing.T) {
+	e := newEnv(t)
+	e.collector("workloads", renewed)
+	w := heartbeats.New(heartbeats.Options{Collectors: e.collectors.(client.WithWatch), Hub: e.hub, HubReader: e.hub,
+		Role: configv1alpha1.CollectorRoleSpoke, Queue: "heartbeats-resync", Resync: time.Second,
+		Cluster: func(context.Context) (string, error) { return clusterA, nil }})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error)
+	go func() { done <- w.Start(ctx) }()
+	defer func() { cancel(); require.NoError(t, <-done) }()
+	written := func() bool { _, err := e.heartbeat(workloadsHeartbeat); return err == nil }
+	require.Eventually(t, written, 10*time.Second, 50*time.Millisecond)
+
+	require.NoError(t, e.hub.Delete(t.Context(), &fleetv1alpha1.CollectorHeartbeat{
+		ObjectMeta: metav1.ObjectMeta{Name: workloadsHeartbeat}}))
+	require.Eventually(t, written, 10*time.Second, 50*time.Millisecond)
+}
+
 func TestTheWriterNotesWhatItReads(t *testing.T) {
 	e := newEnv(t)
 	type note struct {
