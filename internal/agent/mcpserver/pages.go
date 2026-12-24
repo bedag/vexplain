@@ -137,12 +137,9 @@ func (s *Server) page(ctx context.Context, text string) (any, error) {
 	}
 	// What the hub asks of every reader of rows, asked for the caller, since vexplain-mcp reads them with its own account.
 	who, _ := ctx.Value(callerKey{}).(identity.Caller)
-	for _, need := range []struct {
-		verb, name string
-	}{{verbList, ""}, {verbGet, p.Spec.Findings.Type}} {
-		if err := s.mayRead(ctx, who, []right{{need.verb, fleetGroup, evidenceRows}}, need.name); err != nil {
-			return nil, err
-		}
+	if err := s.mayAll(ctx, who, "this tool reads", access{right: right{verbList, fleetGroup, evidenceRows}},
+		access{right: right{verbGet, fleetGroup, evidenceRows}, name: p.Spec.Findings.Type}); err != nil {
+		return nil, err
 	}
 	groups, sides, found, _, err := s.casesOf(ctx, &p, at.Value)
 	if err != nil {

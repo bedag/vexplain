@@ -211,8 +211,8 @@ type access struct {
 const nothingWritten = ", so nobody was asked and nothing was written"
 
 // mayAll returns nil when the API server says that the caller may do all of needs. A refusal names every right that
-// the caller lacks, each as verb resource.group and in the namespace where one is named, then why the tool needs them,
-// and vexplain's role for each. An answer that can't be had is an error and never a yes.
+// the caller lacks, each as verb resource.group, with the type of a right on rows and the namespace where one is named,
+// then why the tool needs them, and vexplain's role for each. An answer that can't be had is an error and never a yes.
 func (s *Server) mayAll(ctx context.Context, who identity.Caller, why string, needs ...access) error {
 	var lacks, roles []string
 	meanwhile := ""
@@ -225,6 +225,10 @@ func (s *Server) mayAll(ctx context.Context, who identity.Caller, why string, ne
 			continue
 		}
 		lack := n.verb + " " + n.resource + "." + n.group
+		// A row's name is its type, which the caller didn't write and needs to know to ask for the right.
+		if n.resource == evidenceRows && n.name != "" {
+			lack += " of the type " + n.name
+		}
 		if n.namespace != "" && !n.untold {
 			lack += " in " + n.namespace
 		}

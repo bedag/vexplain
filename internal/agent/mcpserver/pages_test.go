@@ -406,16 +406,24 @@ func TestACursorIsTakenAsItWasGiven(t *testing.T) {
 }
 
 // A page reads rows with vexplain-mcp's own account, so it asks for the caller what the hub asks of a reader: list, and
-// get on the type of the findings.
+// get on the type of the findings. A refusal names both at once, and the type.
 func TestAPageNeedsTheRightsOnTheRows(t *testing.T) {
+	const (
+		group  = ".fleet.vexplain.bedag.ch"
+		list   = "list evidencerows" + group
+		getIt  = "get evidencerows" + group + " of the type " + mcpservertest.FindingsType
+		ending = ", which this tool reads. vexplain's role for it is soc-reader (vexplain-hub-soc-reader as vexplain " +
+			"installs it): ask whoever grants roles at your site."
+	)
 	for name, tc := range map[string]struct {
 		verbs []string
 		names []string
 		want  string
 	}{
-		"none":                {nil, nil, "list evidencerows"},
-		"no get":              {[]string{verbList}, nil, "get evidencerows"},
-		"get of another type": {[]string{verbList}, []string{mcpservertest.SBOMType}, "get evidencerows"},
+		"none":                {nil, nil, list + " nor " + getIt},
+		"no list":             {nil, []string{mcpservertest.FindingsType}, list},
+		"no get":              {[]string{verbList}, nil, getIt},
+		"get of another type": {[]string{verbList}, []string{mcpservertest.SBOMType}, getIt},
 		"get of the type":     {[]string{verbList}, []string{mcpservertest.FindingsType}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -436,7 +444,7 @@ func TestAPageNeedsTheRightsOnTheRows(t *testing.T) {
 			}
 			session, args := s.Session(t, userOf(t)), map[string]any{argCursor: cursorOf(t, s)}
 			if tc.want != "" {
-				require.Contains(t, refused(t, session, findCases, args), "You may not "+tc.want)
+				require.Equal(t, "You may not "+tc.want+ending, refused(t, session, findCases, args))
 				return
 			}
 			require.Eventually(t, func() bool { _, isError := call(t, session, findCases, args); return !isError }, wait, tick)
