@@ -334,7 +334,7 @@ func TestStartWhatNeedsActionAtOnce(t *testing.T) {
 			assessed("sha256:0005", inForce(metav1.ConditionTrue, triagev1alpha1.ReasonVerdict), nil))
 	})
 	session := asks(t, s, alice, accept, "", nil)
-	args := map[string]any{"needsAction": immediate}
+	args := map[string]any{argNeedsAction: immediate}
 
 	message, state := askedFor(t, session, startInvestigation, args)
 	require.Equal(t, "Start an investigation in "+namespace+": up to 1 open cases of container-cves go to the model.\n"+
@@ -375,13 +375,16 @@ func TestNothingOpenStartsNothing(t *testing.T) {
 	require.Empty(t, investigationsIn(t, namespace))
 }
 
+// argNeedsAction is the argument of start_investigation that stands in place of a value.
+const argNeedsAction = "needsAction"
+
 // What needs action in a playbook whose cases no agent investigates starts nothing, and says why.
 func TestWhatNoAgentInvestigatesStartsNothing(t *testing.T) {
 	s, namespace := investigationsOf(t, asMCP, withSecrets)
 	session := asks(t, s, alice, accept, "", nil)
 
-	got := answer(t, session, startInvestigation, map[string]any{"needsAction": immediate})
-	require.Equal(t, []any{map[string]any{"playbook": secrets,
+	got := answer(t, session, startInvestigation, map[string]any{argNeedsAction: immediate})
+	require.Equal(t, []any{map[string]any{argPlaybook: secrets,
 		"why": "no agent investigates its cases: it has no triage section"}}, got["notStarted"])
 	require.Empty(t, investigationsIn(t, namespace))
 }
@@ -399,7 +402,7 @@ func TestWhatNeedsActionStartsWithoutAFindingsLine(t *testing.T) {
 			map[string]string{fleetv1alpha1.PropertyUrgency: immediate}))
 	})
 	session := asks(t, s, alice, accept, "", nil)
-	args := map[string]any{"needsAction": immediate, "playbook": secrets}
+	args := map[string]any{argNeedsAction: immediate, argPlaybook: secrets}
 
 	_, state := askedFor(t, session, startInvestigation, args)
 	answeredFor(t, session, startInvestigation, args, state)
