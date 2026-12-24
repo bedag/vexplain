@@ -386,6 +386,28 @@ func TestWhatNoAgentInvestigatesStartsNothing(t *testing.T) {
 	require.Empty(t, investigationsIn(t, namespace))
 }
 
+// A playbook without a findings line that has a triage section starts like any other, a case for each subject.
+func TestWhatNeedsActionStartsWithoutAFindingsLine(t *testing.T) {
+	s, namespace := investigationsOf(t, asMCP, withSecrets, func(c *mcpservertest.Setup) {
+		for _, o := range c.Objects {
+			if pb, ok := o.(*configv1alpha1.Playbook); ok && pb.Name == secrets {
+				pb.Spec.Triage = c.Playbook.Spec.Triage.DeepCopy()
+			}
+		}
+		// Only a warn is open. It stands without a finding, on the subject that is its own resource.
+		c.Objects = append(c.Objects, found(secrets, "sha256:0001", nil, fleetv1alpha1.OutcomeWarn, "web",
+			map[string]string{fleetv1alpha1.PropertyUrgency: immediate}))
+	})
+	session := asks(t, s, alice, accept, "", nil)
+	args := map[string]any{"needsAction": immediate, "playbook": secrets}
+
+	_, state := askedFor(t, session, startInvestigation, args)
+	answeredFor(t, session, startInvestigation, args, state)
+	started := investigationsIn(t, namespace)
+	require.Len(t, started, 1)
+	require.Equal(t, secrets, started[0].Spec.PlaybookRef.Name)
+}
+
 // neverAsked connects as the person with a client that can ask, and fails the test when it is asked.
 func neverAsked(t *testing.T, s *mcpservertest.Served, person string) *mcp.ClientSession {
 	t.Helper()
