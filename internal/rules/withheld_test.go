@@ -90,6 +90,8 @@ func TestWhatAModelReadsCopiesNoWithheldField(t *testing.T) {
 		tags   = "reads finding.tags, "
 		env    = "reads finding.env.*, "
 		labels = "reads host.workloads.*.labels, "
+
+		overTyped = "typed"
 	)
 	for _, tc := range []struct {
 		expr    string
@@ -133,15 +135,20 @@ func TestWhatAModelReadsCopiesNoWithheldField(t *testing.T) {
 		{expr: "finding.teams.transformList(k, variables, .variables.m).join(',')", refused: match},
 		{expr: "optional.of('a').optMap(host, .host.workloads[0].labels[0].value).orValue('b')", refused: labels},
 		// Whatever is built from it holds it.
-		{expr: "[finding.match, 'a'].join(',')", refused: match, only: "typed"},
+		{expr: "[finding.match, 'a'].join(',')", refused: match, only: overTyped},
 		{expr: "{'a': finding.match}['a']", refused: match},
 		{expr: "'%s'.format([finding.match])", refused: match},
+		{expr: "{finding.match: 'a'}.map(k, k).join(',')", refused: match},
+		{expr: "vexplain.finding{match: finding.match}.match", refused: match, only: overTyped},
+		{expr: "dyn(finding).?teams.optMap(t, string(t.a.lead)).orValue('none')", refused: lead},
 		{expr: "(true ? finding : finding).match", refused: match},
 		{expr: "[finding][0].match", refused: match},
 		{expr: "'%s'.format([finding])", refused: match, only: "untyped"},
 		// What it is compared with, whether it is there and how long it is say something of it.
 		{expr: "finding.match == 'x' ? 'a' : 'b'", refused: match},
 		{expr: "has(finding.match) ? 'found' : 'nothing'", refused: match},
+		{expr: "['b', 'a'].sortBy(x, finding.match + x).join(',')", refused: match},
+		{expr: "string(dyn(host).name[finding.match])", refused: match},
 		{expr: "string(size(finding.match))", refused: match},
 		// A variable reads what its expression reads, however it is named.
 		{expr: "variables.m", refused: match},
@@ -173,7 +180,7 @@ func TestWhatAModelReadsCopiesNoWithheldField(t *testing.T) {
 		t.Run(tc.expr, func(t *testing.T) {
 			rule := configv1alpha1.RuleSpec{Condition: always, MessageExpression: ptr.To(tc.expr), Variables: variables,
 				Inputs: []configv1alpha1.RuleInput{host}}
-			for over, typed := range map[string]bool{"typed": true, "untyped": false} {
+			for over, typed := range map[string]bool{overTyped: true, "untyped": false} {
 				if tc.only != "" && tc.only != over {
 					continue
 				}
