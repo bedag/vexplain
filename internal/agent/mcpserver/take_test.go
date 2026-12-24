@@ -300,7 +300,7 @@ func TestAPersonWithoutARightTakesNothing(t *testing.T) {
 			}
 			if lacking.resource != resInvestigations { // a right to read, which is asked before the case is read
 				require.Contains(t, refused(t, s.Session(t, aliceName, group), takeCase,
-					map[string]any{argAssessment: "no-such-case"}), named, "whether a case exists is no answer to her")
+					map[string]any{argAssessment: absent}), named, "whether a case exists is no answer to her")
 			}
 		})
 	}
@@ -314,7 +314,7 @@ func TestANamedCaseNeedsBothRightsToReadFirst(t *testing.T) {
 	alice := s.Session(t, aliceName, "nobody-"+flat(t))
 	text := refused(t, alice, takeCase, map[string]any{argAssessment: s.Assessment.Name})
 	require.Contains(t, text, "You may not list "+resEvidences+"."+fleetGroup+" nor list "+resResults+"."+fleetGroup+",")
-	require.Equal(t, text, refused(t, alice, takeCase, map[string]any{argAssessment: "no-such-case"}))
+	require.Equal(t, text, refused(t, alice, takeCase, map[string]any{argAssessment: absent}))
 }
 
 func TestACallForAnotherPersonsCaseIsRefused(t *testing.T) {
