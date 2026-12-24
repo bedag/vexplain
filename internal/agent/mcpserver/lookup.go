@@ -213,10 +213,10 @@ func (s *Server) findCases(ctx context.Context, args findArgs) (any, error) {
 	case err != nil:
 		return nil, err
 	case byValue != nil:
-		fitAnswer(byValue)
+		fitAnswer(byValue, 0)
 		return *byValue, nil
 	}
-	fitAnswer(needed)
+	fitAnswer(needed, 0)
 	return *needed, nil
 }
 
@@ -274,8 +274,9 @@ func (s *Server) lookup(ctx context.Context, args findArgs) (*findAnswer[caseGro
 // fitAnswer keeps each playbook's groups, in order, as many as fit beside everything else, which counts as if no group
 // fit. The playbooks take turns, so that one with a long list doesn't push the others out. The groups go in without
 // their texts first, since the list matters more, and then the texts of the first ones, as many as fit, each with the
-// descriptions of the rules that it names. Those left without are counted.
-func fitAnswer[G interface{ detail() *details }](answer *findAnswer[G]) {
+// descriptions of the rules that it names. Those left without are counted. around is what stands around the answer,
+// where it is a part of another one.
+func fitAnswer[G interface{ detail() *details }](answer *findAnswer[G], around int) {
 	bare := func() findAnswer[G] {
 		b := *answer
 		b.Playbooks = slices.Clone(answer.Playbooks)
@@ -291,13 +292,13 @@ func fitAnswer[G interface{ detail() *details }](answer *findAnswer[G]) {
 	// its count of what is left, until the answer without groups does.
 	// shortcut: a playbook's groups give way to everything else, and the lists above stop at one entry each, so more
 	// than about 40 playbooks with a findings line can pass maxAnswerChars; cap the playbooks themselves by then.
-	for n := maxAway; len(raw) > maxAnswerChars-answerAround && n > 0; n /= 2 {
+	for n := maxAway; len(raw) > maxAnswerChars-answerAround-around && n > 0; n /= 2 {
 		for i := range answer.Playbooks {
 			answer.Playbooks[i].CannotTell.shrink(min(n, maxUnjudged), n)
 		}
 		raw, _ = json.Marshal(bare())
 	}
-	used := len(raw) + answerAround
+	used := len(raw) + answerAround + around
 	// fits takes the room of the JSON of more, with a comma each, if the answer has it.
 	fits := func(more ...any) bool {
 		size := 0
