@@ -39,6 +39,7 @@ import (
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/evidence"
 	"github.com/bedag/vexplain/internal/agent/ledger"
+	"github.com/bedag/vexplain/internal/fleetclient"
 )
 
 // gzipAboveBytes is the size of output above which an entry stores it gzipped.
@@ -67,7 +68,7 @@ func (l hubLedger) Append(ctx context.Context, assessment string, attempt int32,
 	for {
 		names := &metav1.PartialObjectMetadataList{}
 		names.SetGroupVersionKind(fleetv1alpha1.SchemeGroupVersion.WithKind("LedgerEntryList"))
-		if err := l.hub.List(ctx, names, runOf(assessment, attempt)); err != nil {
+		if err := fleetclient.List(ctx, l.hub, names, runOf(assessment, attempt)); err != nil {
 			return ledger.Entry{}, err
 		}
 		n := taken
@@ -160,7 +161,7 @@ func (l hubLedger) Submission(ctx context.Context, assessment string, attempt in
 // list returns the entries that selector takes, in the order of their numbers.
 func (l hubLedger) list(ctx context.Context, selector client.MatchingLabels) ([]fleetv1alpha1.LedgerEntry, error) {
 	var list fleetv1alpha1.LedgerEntryList
-	if err := l.hub.List(ctx, &list, selector); err != nil {
+	if err := fleetclient.List(ctx, l.hub, &list, selector); err != nil {
 		return nil, err
 	}
 	slices.SortFunc(list.Items, func(a, b fleetv1alpha1.LedgerEntry) int {

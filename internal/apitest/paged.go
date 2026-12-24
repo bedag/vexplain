@@ -21,21 +21,22 @@ import (
 	"fmt"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 )
 
-// Paged returns c, whose lists of Results and of HubEvidence fail unless they carry a limit: the hub API server builds
-// the reply to a list without one whole in its memory, however many objects the hub holds.
+// Paged returns c, whose lists of the hub API server's kinds fail unless they carry a limit, lists of metadata
+// included: the hub API server answers a list without one only when it fits in one page of its own, however many
+// objects the hub holds.
 func Paged(c client.WithWatch) client.WithWatch {
 	return interceptor.NewClient(c, interceptor.Funcs{
 		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
-			switch list.(type) {
-			case *fleetv1alpha1.ResultList, *fleetv1alpha1.HubEvidenceList:
-				if (&client.ListOptions{}).ApplyOptions(opts).Limit <= 0 {
-					return fmt.Errorf("a list of %T without a limit", list)
-				}
+			gvk, err := apiutil.GVKForObject(list, c.Scheme())
+			if err == nil && gvk.Group == fleetv1alpha1.SchemeGroupVersion.Group &&
+				(&client.ListOptions{}).ApplyOptions(opts).Limit <= 0 {
+				return fmt.Errorf("a list of %s without a limit", gvk.Kind)
 			}
 			return c.List(ctx, list, opts...)
 		},

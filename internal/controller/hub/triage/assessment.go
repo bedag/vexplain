@@ -42,6 +42,7 @@ import (
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
+	"github.com/bedag/vexplain/internal/fleetclient"
 )
 
 // ledgerFinalizer keeps an Assessment until the controller has deleted its ledger entries, of every attempt: the ledger
@@ -350,7 +351,7 @@ func (r *assessments) ledgerOf(ctx context.Context, a *triagev1alpha1.Assessment
 	entries := &metav1.PartialObjectMetadataList{}
 	entries.SetGroupVersionKind(fleetv1alpha1.SchemeGroupVersion.WithKind("LedgerEntryList"))
 	run := fleetv1alpha1.LedgerEntry{Assessment: a.Name}.DerivedLabels()
-	if err := r.opts.Hub.List(ctx, entries,
+	if err := fleetclient.List(ctx, r.opts.Hub, entries,
 		client.MatchingLabels{fleetv1alpha1.LabelAssessment: run[fleetv1alpha1.LabelAssessment]}); err != nil {
 		return nil, fmt.Errorf("list the ledger entries of the Assessment %s: %w", a.Name, err)
 	}

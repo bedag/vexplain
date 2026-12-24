@@ -285,7 +285,8 @@ func (h *Hub) Records(ctx context.Context, evidenceType string, subject fleetv1a
 	if !h.synced.Load() {
 		return nil, ErrNotSynced
 	}
-	// In pages: the hub API server builds the reply to a list without a limit whole, and a record can be large.
+	// In pages: the hub API server answers a list without a limit only when it fits in one page, and a record can be
+	// large.
 	var items []fleetv1alpha1.HubEvidence
 	for next := ""; ; {
 		var page fleetv1alpha1.HubEvidenceList

@@ -52,8 +52,8 @@ func New(config *rest.Config, mapper meta.RESTMapper) (client.WithWatch, error) 
 const PageSize = 500
 
 // ListResults lists the hub's Results that opts select, in pages, and hands each page to f as it comes. The hub API
-// server builds the reply to a list without a limit whole in its memory, so that a playbook's results on a fleet are
-// read only in pages, and folded into what the caller keeps of them.
+// server answers a list without a limit only when it fits in one page of its own, so that a playbook's results on a
+// fleet are read only in pages, and folded into what the caller keeps of them.
 func ListResults(ctx context.Context, r client.Reader, f func([]fleetv1alpha1.Result), opts ...client.ListOption) error {
 	_, err := ListResultsUpTo(ctx, r, f, 0, opts...)
 	return err
@@ -84,6 +84,26 @@ func ListResultsUpTo(ctx context.Context, r client.Reader, f func([]fleetv1alpha
 	}
 }
 
+// List lists what opts select into list, in pages of PageSize, and answers whole: the hub API server answers a list
+// without a limit only when it fits in one page of its own, which a few ledger entries can fill.
+func List(ctx context.Context, r client.Reader, list client.ObjectList, opts ...client.ListOption) error {
+	var items []runtime.Object
+	for next := ""; ; {
+		page := list.DeepCopyObject().(client.ObjectList) // keeps the kind of a list of metadata
+		if err := r.List(ctx, page, append(slices.Clip(opts), client.Limit(PageSize), client.Continue(next))...); err != nil {
+			return err
+		}
+		some, err := meta.ExtractList(page)
+		if err != nil {
+			return err
+		}
+		items = append(items, some...)
+		if next = page.GetContinue(); next == "" {
+			return meta.SetList(list, items)
+		}
+	}
+}
+
 // NoWatchList turns client-go's watch-list off in this process, for every informer made after it, so that each starts
 // with a list, which InPages reads in pages: vexplain's API servers keep no watch cache, and a watch-list that fails
 // falls back to a list that, at a version the informer knows, carries no limit.
@@ -101,10 +121,10 @@ func (g noWatchList) Enabled(key clientfeatures.Feature) bool {
 
 // InPages returns lw, whose lists read lw's in pages of PageSize, whatever limit they are asked for, and answer whole.
 // An informer asks for none when it lists again at a version it knows, unless its first list took more than one page,
-// and its pager falls back to a list without one when a continue token expires, while vexplain's API servers build
-// a list without a limit whole in their memory. The answer has the first page's version, from which a watch sees every
-// change since, and no continue token, so that the pager never falls back: a continue token that expires fails the
-// list, and the informer lists again from the newest version.
+// and its pager falls back to a list without one when a continue token expires, which vexplain's API servers refuse
+// with 410 once it doesn't fit in one page of theirs. The answer has the first page's version, from which a watch sees
+// every change since, and no continue token, so that the pager never falls back: a continue token that expires fails
+// the list, and the informer lists again from the newest version.
 func InPages(lw toolscache.ListerWatcher) toolscache.ListerWatcher {
 	return inPages{toolscache.ToListerWatcherWithContext(lw)}
 }

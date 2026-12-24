@@ -290,8 +290,8 @@ func ofClusterA() []string {
 
 // The informer's list reads the cluster's results in pages, and answers them whole and trimmed, whatever limit the
 // reflector asks for: client-go asks for none on a relist at a known version, unless its first list took more than one
-// page, and after a continue token expired, and takes the answer as the whole list. The hub API server would build a
-// list without a limit whole in its memory.
+// page, and after a continue token expired, and takes the answer as the whole list. The hub API server would refuse a
+// list without a limit that doesn't fit in one page of its own.
 func TestTheInformersListReadsInPagesAndAnswersWhole(t *testing.T) {
 	hub, spoke := servers(t)
 	put(t, hub, fixtures()...)

@@ -38,6 +38,7 @@ import (
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/controller/hub/reports"
+	"github.com/bedag/vexplain/internal/fleetclient"
 )
 
 // The heartbeats are written into the hub API server, which only the hub holds.
@@ -240,11 +241,13 @@ func DeleteGone(ctx context.Context, hub client.Client, hubReader client.Reader,
 	})
 }
 
-// deleteWhere deletes the heartbeats that carry the labels matching, and that want says.
+// deleteWhere deletes the heartbeats that carry the labels matching, and that want says. It reads them in pages: those
+// of every cluster, which DeleteGone reads, can pass what the hub API server answers to a list without a limit, since
+// each carries its collector's declaration with the schemas of its types.
 func deleteWhere(ctx context.Context, hub client.Client, hubReader client.Reader, matching map[string]string,
 	want func(*fleetv1alpha1.CollectorHeartbeat) (bool, error)) error {
 	var held fleetv1alpha1.CollectorHeartbeatList
-	if err := hubReader.List(ctx, &held, client.MatchingLabels(matching)); err != nil {
+	if err := fleetclient.List(ctx, hubReader, &held, client.MatchingLabels(matching)); err != nil {
 		return fmt.Errorf("list the heartbeats: %w", err)
 	}
 	for _, h := range held.Items {
