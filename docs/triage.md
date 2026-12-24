@@ -389,7 +389,8 @@ nothing beside it, answers with the group's cases, each under its subject:
                              "packageName": "openssl", "packageVersion": "3.0.11-1", "fixState": "not-fixed"}}
     }]
   }],
-  "nextCursor": "eyJ2IjoxLCJ2YWx1ZSI6..."
+  "nextCursor": "eyJ2IjoxLCJ2YWx1ZSI6...",
+  "note": "..."
 }
 ```
 
@@ -397,7 +398,10 @@ nothing beside it, answers with the group's cases, each under its subject:
   answer, and a subject whose cases don't fit goes on on the next page.
 - **A `finding`** is the entry as the [fleet view](fleet-view.md) shows it, or the fields of its key alone where the
   fleet view has no row of it. A case with `tooLarge` has an entry that no page holds: its `finding` is the key alone,
-  with long values cut where the key is too long as well. A subject names up to 20 workloads, and `resourcesLeft` counts the others.
+  with long values cut, and ending in `…`, where the key is too long as well. A subject names up to 20 workloads, and
+  `resourcesLeft` counts the others.
+- **`stale`** marks a case whose entry comes from a record that is stale, since no record of the finding is current: the
+  entry, and a `coveragePercent` taken from it, is the last known and not the current one.
 - **No case comes twice,** since the order is that of the subjects' names and follows no count. Each page is read anew:
   a case that has changed its state since is no longer in the group, and one that joined it behind the cursor shows
   only in a new lookup.

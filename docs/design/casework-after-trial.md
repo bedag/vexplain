@@ -135,7 +135,8 @@ find the others.
   **[call]**.
 - **Each case** comes with its Assessment's name, where it has one, and its `finding`: the fields of its key, and the
   rest as the fleet view's row holds it. A case whose entry passes an answer by itself shows its key alone, its long
-  values cut where the key is too long as well, and says `tooLarge`.
+  values cut, and ending in `…`, where the key is too long as well, and says `tooLarge`. A case whose row is a stale
+  record's says `stale`: its entry, and a coverage taken from it, is the last known and not the current one.
 
 ```json
 {
@@ -153,7 +154,8 @@ find the others.
                              "fixState": "fixed", "fixTarget": "3.0.13-1"}}
     }]
   }],
-  "nextCursor": "eyJ2IjoxLCJ2YWx1ZSI6..."
+  "nextCursor": "eyJ2IjoxLCJ2YWx1ZSI6...",
+  "note": "..."
 }
 ```
 
