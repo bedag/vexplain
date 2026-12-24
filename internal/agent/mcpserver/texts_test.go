@@ -17,6 +17,7 @@ limitations under the License.
 package mcpserver_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -76,8 +77,8 @@ func TestAGroupShowsItsMostCommonTexts(t *testing.T) {
 	require.Equal(t, float64(1), group["messagesLeft"])
 	require.Equal(t, map[string]any{"severity": []any{"High"}, epss: []any{"0.6", "0.0", "0.1", "0.2", "0.3"}},
 		quotedOf(t, group, "properties"))
-	require.Equal(t, map[string]any{epss: float64(2)}, group["propertiesLeft"])
-	require.NotContains(t, got.Playbooks[0].CannotTell, "detailsLeft")
+	require.Equal(t, map[string]any{epss: float64(2)}, quotedOf(t, group, "propertiesLeft"), "a rule named it")
+	require.NotContains(t, group, "propertyNamesLeft")
 }
 
 // What a rule wrote reaches the model as text from others: quoted, and without its invisible characters.
@@ -153,9 +154,69 @@ func TestLongTextsLeaveRoomForTheNextGroups(t *testing.T) {
 	list, text := listNeedsAction(t, s)
 	require.Zero(t, list.Playbooks[0].DetailsLeft)
 	first := list.Playbooks[0].Groups[0]
-	require.Len(t, first["propertiesLeft"], 29, "three values of a thousand characters fit beside the rest")
+	require.Len(t, quotedOf(t, first, "propertiesLeft"), 29, "three values of a thousand characters fit beside the rest")
 	require.Equal(t, []any{"short"}, quotedOf(t, list.Playbooks[0].Groups[1], "messages"))
 	require.Less(t, len(text), 8000)
+}
+
+// The names of properties take their room too: those that don't fit are counted in one number, and the group after
+// keeps its texts.
+func TestPropertyNamesCountWithinTheTextsRoom(t *testing.T) {
+	const names = 512
+	s := persons(t, func(c *mcpservertest.Setup) {
+		properties := urgent(configv1alpha1.RuleUrgencyImmediate, "reachable", nil)
+		for p := range names - len(properties) {
+			properties[fmt.Sprintf("p%03d-%s", p, strings.Repeat("n", 50))] = strings.Repeat("x", 100)
+		}
+		for i := range 2 {
+			c.Objects = append(c.Objects, found(mcpservertest.Playbook, "sha256:0001", keyOf("CVE-2026-1000"),
+				fleetv1alpha1.OutcomeWarn, fmt.Sprintf("web-%d", i), properties))
+		}
+		c.Objects = append(c.Objects, said(found(mcpservertest.Playbook, "sha256:0002", keyOf("CVE-2026-2000"),
+			fleetv1alpha1.OutcomeWarn, "web", urgent(configv1alpha1.RuleUrgencyImmediate, "reachable", nil)), "short"))
+	})
+	grant(t, user(t), lookupRights...)
+
+	list, _ := listNeedsAction(t, s)
+	require.Zero(t, list.Playbooks[0].DetailsLeft)
+	first := list.Playbooks[0].Groups[0]
+	raw, err := json.Marshal(first)
+	require.NoError(t, err)
+	require.Less(t, len(raw), 4500)
+	named := map[string]bool{}
+	for _, key := range []string{"properties", "propertiesLeft"} {
+		for name := range quotedOf(t, first, key).(map[string]any) {
+			named[name] = true
+		}
+	}
+	require.Equal(t, float64(names-len(named)), first["propertyNamesLeft"])
+	require.Equal(t, []any{"short"}, quotedOf(t, list.Playbooks[0].Groups[1], "messages"))
+}
+
+// Playbooks take turns for their texts as for their groups, and each says what its own groups' rules are for.
+func TestPlaybooksTakeTurnsForTheirTexts(t *testing.T) {
+	const other, n, why = "other-cves", 60, "Something reaches the workload."
+	s := persons(t, func(c *mcpservertest.Setup) {
+		second := c.Playbook.DeepCopy()
+		second.Name = other
+		c.Objects = append(c.Objects, second, describedRule("reachable", why))
+		needing(mcpservertest.Playbook, n, 1000)(c)
+		needing(other, n, 1000)(c)
+		c.Options = pagedBy(c.Options)
+	})
+	grant(t, user(t), lookupRights...)
+
+	list, _ := listNeedsAction(t, s)
+	require.Len(t, list.Playbooks, 2)
+	detailed := make([]int, 2)
+	for i, p := range list.Playbooks {
+		require.Len(t, p.Groups, n)
+		require.Positive(t, p.DetailsLeft)
+		detailed[i] = n - p.DetailsLeft
+		require.Positive(t, detailed[i])
+		require.Equal(t, map[string]any{quotedKey: map[string]any{"reachable": why}}, p.RuleDescriptions)
+	}
+	require.InDelta(t, detailed[0], detailed[1], 1)
 }
 
 // A playbook whose list is long leaves room for the next one's.

@@ -272,13 +272,16 @@ shipped rule writes them. Section 5.2 makes that a guarantee.
 
 - **`find_cases`** gives each group, of a value and of the overview, its `messages` and its `properties`, each property
   with its distinct values. At most three messages and five values of a property show, the most common first;
-  `messagesLeft`, and `propertiesLeft` for each property, count the rest **[call]**.
+  `messagesLeft`, and `propertiesLeft` for each property, count the rest **[call]**. The names of properties take their
+  room in the texts' 4,000 bytes too, and `propertyNamesLeft` counts the properties that there was no room to name
+  **[call]**.
 - **The list comes before its texts** **[call].** On the sample's data, about 220 groups of the overview fit an answer
   with their counts alone, and 40 to 70 with their texts. So the groups go in first, as many as fit, and then the texts
   of the first ones, as many as fit beside them. `detailsLeft` counts the groups that show without theirs; a lookup of
   the value has them.
 - **`get_case`** keeps the case's `results.propertyValues`, and shows its `messages` beside them **[call]**, with the
-  same bounds and within the case file's token budget. The line that deletes the values goes. `vexplain-mcp` gathers the
+  same bounds and within the case file's token budget, of which they take half at most, so that the finding stays
+  **[call]**. The line that deletes the values goes. `vexplain-mcp` gathers the
   messages itself, so `case.results`, which a playbook's conditions and validations read, stays as it is. Whoever works
   a case with their own agent then needs `list` on `results` as well **[call]**, which `soc-reader` grants.
 - **They prove nothing.** A claim cites an entry of the ledger, and a message or a property is none. The agent's

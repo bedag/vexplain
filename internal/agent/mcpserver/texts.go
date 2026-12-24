@@ -30,8 +30,8 @@ import (
 const (
 	// maxMessages is the most messages that a group or a case shows, and maxValues the most values of a property.
 	maxMessages, maxValues = 3, 5
-	// maxDetails is the most bytes of JSON that the texts of one group or case take, besides the names of its properties,
-	// so that one with long texts leaves room for what comes after it.
+	// maxDetails is the most bytes of JSON that the texts of one group or case take, the names of its properties among
+	// them, so that one with long texts leaves room for what comes after it.
 	maxDetails = 4000
 	// ofMessage is where texts counts messages. No property has that name.
 	ofMessage = ""
@@ -70,11 +70,13 @@ func (t texts) count(of, text string, n int) {
 // details are the texts that a group shows, the most common first, and how many more there are. Rules are those that the
 // group names, whose descriptions show with its texts.
 type details struct {
-	Messages       any            `json:"messages,omitempty"`
-	MessagesLeft   int            `json:"messagesLeft,omitempty"`
-	Properties     any            `json:"properties,omitempty"`
-	PropertiesLeft map[string]int `json:"propertiesLeft,omitempty"`
-	rules          []string
+	Messages       any `json:"messages,omitempty"`
+	MessagesLeft   int `json:"messagesLeft,omitempty"`
+	Properties     any `json:"properties,omitempty"`
+	PropertiesLeft any `json:"propertiesLeft,omitempty"`
+	// PropertyNamesLeft counts the properties that there was no room to name.
+	PropertyNamesLeft int `json:"propertyNamesLeft,omitempty"`
+	rules             []string
 }
 
 // detail returns d. A group embeds its details, so it is how one takes them out of an answer that they don't fit.
@@ -101,24 +103,38 @@ func (t texts) details(limit int, others func(any) any) *details {
 	if d.MessagesLeft = left; len(messages) > 0 {
 		d.Messages = others(messages)
 	}
-	properties := map[string][]string{}
+	properties, more := map[string][]string{}, map[string]int{}
 	for _, property := range slices.Sorted(maps.Keys(t)) {
 		if property == ofMessage {
 			continue
 		}
+		// A name stands beside its values, beside the count of those left, or both, and takes its room each time.
+		name, _ := json.Marshal(property)
+		counted := len(name) + len(`:999999,`)
+		if counted > limit {
+			d.PropertyNamesLeft++
+			continue
+		}
+		limit -= counted
+		before := limit
+		limit -= len(name) + len(`:[],`)
 		values, left := common(property, maxValues)
 		if len(values) > 0 {
 			properties[property] = values
+		} else {
+			limit = before
 		}
 		if left > 0 {
-			if d.PropertiesLeft == nil {
-				d.PropertiesLeft = map[string]int{}
-			}
-			d.PropertiesLeft[property] = left
+			more[property] = left
+		} else {
+			limit += counted
 		}
 	}
 	if len(properties) > 0 {
 		d.Properties = others(properties)
+	}
+	if len(more) > 0 {
+		d.PropertiesLeft = others(more)
 	}
 	return d
 }
@@ -130,8 +146,11 @@ func (d *details) into(results map[string]any) int {
 	if d.Properties == nil {
 		results["propertyValues"] = map[string]any{}
 	}
-	if len(d.PropertiesLeft) > 0 {
+	if d.PropertiesLeft != nil {
 		results["propertyValuesLeft"] = d.PropertiesLeft
+	}
+	if d.PropertyNamesLeft > 0 {
+		results["propertyNamesLeft"] = d.PropertyNamesLeft
 	}
 	if d.Messages != nil {
 		results["messages"] = d.Messages

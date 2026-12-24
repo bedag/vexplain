@@ -147,7 +147,8 @@ func (s *Server) getCase(ctx context.Context, r *run, _ json.RawMessage) (any, e
 	delete(file.Case, "finding")
 	budget := r.limits.CaseFileMaxTokens * 4
 	if results, isObject := file.Case["results"].(map[string]any); isObject {
-		budget -= wrote.details(maxDetails, r.others).into(results)
+		// Half of a small budget stays for the finding and the records.
+		budget -= wrote.details(min(maxDetails, budget/2), r.others).into(results)
 	}
 	for _, e := range r.entries {
 		switch partOf(e).Part {

@@ -284,7 +284,8 @@ kubectl get ledgerentries.fleet.vexplain.bedag.ch \
   ledger, the people's view and the hash of the case's input leave them out. So a case's ledger holds the SBOM's
   packages without its documents, and a change inside a detail alone doesn't make an Assessment `Superseded`.
 - **The model sees what a case's results say, which the ledger doesn't hold:** their counts, and the most common of
-  their messages and of each property's values, quoted. They are what rules and people have said so far, and prove
+  their messages and of each property's values. A person's own agent gets them quoted, and vexplain's agent as they
+  are. They are what rules and people have said so far, and prove
   nothing, so no claim cites them. No rule can write there what its type withholds. The playbook's conditions, keys and
   validations read every value, in `case.results.propertyValues`, and no message.
 - **Entries are written once** by `vexplain-mcp` alone, and nobody changes them. They are kept while their Assessment
@@ -340,7 +341,9 @@ holds groups of cases that stand alike, one group for each state:
   holds, each once, and its `results` by outcome (`pass`, `fail`, `warn`, `skip`, `error`). `needsAction` counts the
   workloads that need action, by urgency.
 - **`messages` and `properties`** are what the group's results say, the most common first: up to three messages, and up
-  to five values of each property. `messagesLeft` and `propertiesLeft` count the others. Beside the groups,
+  to five values of each property. `messagesLeft` and `propertiesLeft` count the others. The texts of a group, the
+  names of its properties among them, take 4,000 bytes at most, and `propertyNamesLeft` counts the properties that
+  there was no room to name. In `get_case` they take half of the case file's budget at most. Beside the groups,
   `ruleDescriptions` says what each rule that they name is for, in the words of its author. The groups come first:
   where they fill the answer, `detailsLeft` counts those that show without these texts.
 - **`examples`** name up to five workloads, each once. An example's `subject` is the subject as `get_evidence` takes it.

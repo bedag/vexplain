@@ -284,7 +284,7 @@ func TestTheModelSeesWhatTheResultsSay(t *testing.T) {
 
 // The texts of a case's results count within its budget, and leave room for its finding.
 func TestTheResultsTextsCountWithinTheCasesBudget(t *testing.T) {
-	const tokens = 1500
+	const tokens = 2500
 	size := func(texts bool) int {
 		s := mcpservertest.Serve(t, withLimits(configv1alpha1.AgentLimits{CaseFileMaxTokens: ptr.To[int32](tokens)}),
 			withData(mcpservertest.SBOMType, sbom(500, func(i int) string { return fmt.Sprintf("package-%d", i) })),
@@ -305,6 +305,25 @@ func TestTheResultsTextsCountWithinTheCasesBudget(t *testing.T) {
 	without, with := size(false), size(true)
 	require.LessOrEqual(t, without, tokens*4)
 	require.InDelta(t, without-4000, with, 700, "the texts take at most 4000 bytes of it")
+}
+
+// At the smallest budget of a case, long texts take half of it, and the finding is still there.
+func TestLongTextsLeaveRoomForTheFinding(t *testing.T) {
+	s := mcpservertest.Serve(t, withLimits(configv1alpha1.AgentLimits{CaseFileMaxTokens: ptr.To[int32](1000)}),
+		func(c *mcpservertest.Setup) {
+			for _, obj := range c.Objects {
+				if result, isResult := obj.(*fleetv1alpha1.Result); isResult {
+					result.Message, result.Properties = ptr.To(strings.Repeat("m", 1300)), map[string]string{}
+					for p := range 200 {
+						result.Properties[fmt.Sprintf("p%03d-%s", p, strings.Repeat("n", 50))] = strings.Repeat("x", 100)
+					}
+				}
+			}
+		})
+
+	file := readCase(t, s, s.Session(t, mcpservertest.BuiltinRunner))
+	require.Positive(t, file.Finding.Bytes)
+	require.Positive(t, file.Case["results"].(map[string]any)["propertyNamesLeft"])
 }
 
 func TestAFindingLosesWhatItsTypeWithholds(t *testing.T) {

@@ -187,7 +187,10 @@ func theInvestigation() map[string]any {
 
 // takenCase is take_case's answer, as far as the tests read it.
 type takenCase struct {
-	Handle  string `json:"handle"`
+	Handle string `json:"handle"`
+	Case   struct {
+		Results map[string]any `json:"results"`
+	} `json:"case"`
 	Finding struct {
 		ID      string          `json:"id"`
 		Excerpt json.RawMessage `json:"excerpt"`
@@ -460,7 +463,13 @@ func TestAPersonGetsTheCaseToolsWhileAnInteractiveProfileExists(t *testing.T) {
 }
 
 func TestAPersonsCaseComesQuoted(t *testing.T) {
-	s, group := takers(t)
+	s, group := takers(t, func(c *mcpservertest.Setup) {
+		for _, obj := range c.Objects {
+			if result, isResult := obj.(*fleetv1alpha1.Result); isResult {
+				result.Properties = map[string]string{"long": strings.Repeat("x", 4000)}
+			}
+		}
+	})
 	handOut(t, s)
 	alice := s.Session(t, aliceName, group)
 	taken := take(t, alice, theInvestigation())
@@ -473,6 +482,7 @@ func TestAPersonsCaseComesQuoted(t *testing.T) {
 	isQuoted(taken.Finding.Excerpt)
 	isQuoted(taken.Records[0].Excerpt)
 	isQuoted(taken.Instructions.Investigation)
+	require.Contains(t, taken.Case.Results["propertyValuesLeft"], quotedKey)
 	read := answer(t, alice, readEvidence, map[string]any{argCase: taken.Handle, fieldID: taken.Records[0].ID})
 	require.Contains(t, read["text"], quotedKey)
 	found := answer(t, alice, searchEvidence, map[string]any{argCase: taken.Handle, argType: mcpservertest.SBOMType,
