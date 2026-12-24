@@ -23,6 +23,7 @@ package fleetclient
 import (
 	"context"
 	"slices"
+	"time"
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -124,9 +125,16 @@ func (g noWatchList) Enabled(key clientfeatures.Feature) bool {
 // and its pager falls back to a list without one when a continue token expires, which vexplain's API servers refuse
 // with 410 once it doesn't fit in one page of theirs. The answer has the first page's version, from which a watch sees
 // every change since, and no continue token, so that the pager never falls back: a continue token that expires fails
-// the list, and the informer lists again from the newest version.
+// the list, and the informer lists again from the newest version. A version still means at least as new, as it does
+// without a limit: an informer whose watch is too old lists again at the version it knows, to catch up.
 func InPages(lw toolscache.ListerWatcher) toolscache.ListerWatcher {
 	return inPages{toolscache.ToListerWatcherWithContext(lw)}
+}
+
+// NewInformer returns an informer whose lists read lw's as InPages does: the NewInformer of a controller-runtime cache.
+func NewInformer(lw toolscache.ListerWatcher, obj runtime.Object, resync time.Duration,
+	indexers toolscache.Indexers) toolscache.SharedIndexInformer {
+	return toolscache.NewSharedIndexInformer(InPages(lw), obj, resync, indexers)
 }
 
 type inPages struct {
@@ -136,6 +144,10 @@ type inPages struct {
 // ListWithContext implements toolscache.ListerWithContext.
 func (p inPages) ListWithContext(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
 	options.Limit = PageSize
+	if options.ResourceVersion != "" && options.ResourceVersionMatch == "" {
+		// Beside a limit, the API reads a version without a match as exactly that one: the same old list, for minutes.
+		options.ResourceVersionMatch = metav1.ResourceVersionMatchNotOlderThan
+	}
 	var (
 		whole runtime.Object
 		first metav1.ListInterface

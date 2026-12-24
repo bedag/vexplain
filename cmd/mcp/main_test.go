@@ -130,6 +130,11 @@ func TestTheCacheHoldsOnlyTheLabelledSecretsOfTheOperatorsNamespace(t *testing.T
 	}
 }
 
+// The informers of the cache read their lists as those of the manager's cache do, whose tests are the setup package's.
+func TestTheCachesInformersListInPages(t *testing.T) {
+	require.NotNil(t, cacheOptions(operatorNamespace).NewInformer)
+}
+
 // A file of providers is useless without the URL that people reach /mcp by: it names the resource that a token is
 // asked for, and where a client finds out where to sign in.
 func TestTheFileNeedsTheExternalURL(t *testing.T) {

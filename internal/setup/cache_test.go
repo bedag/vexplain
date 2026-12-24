@@ -36,6 +36,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/apiserver/server"
 	"github.com/bedag/vexplain/internal/apiserver/server/servertest"
 	"github.com/bedag/vexplain/internal/apiserver/store"
@@ -116,4 +117,36 @@ func TestTheCachesInformersListInPages(t *testing.T) {
 	require.True(t, slices.ContainsFunc(lists[1:], func(query url.Values) bool {
 		return query.Get("resourceVersion") != "" && query.Get("resourceVersion") != "0"
 	}), "a list again at the version it knows: %v", lists)
+}
+
+// An informer whose list is older than the changes that the server still holds for a watch catches up as soon as it
+// lists again: its watch is refused as too old, and the version that it lists again at must mean at least as new, in
+// pages too. The first list, the one at version 0, is answered here at the version before any write, as a busy API
+// server answers one before it watches the kind itself.
+func TestTheCachesInformersCatchUpFromAnOldList(t *testing.T) {
+	fleetclient.NoWatchList()
+	apiServer(t)
+	missed := verdict("missed-by-the-first-list")
+	create(t, clientOf(t, cluster.admin, ""), missed)
+
+	behind := rest.CopyConfig(cluster.admin)
+	behind.Wrap(func(next http.RoundTripper) http.RoundTripper {
+		return roundTripper(func(req *http.Request) (*http.Response, error) {
+			if query := req.URL.Query(); query.Get("resourceVersion") == "0" {
+				query.Set("resourceVersion", "1")
+				query.Set("resourceVersionMatch", string(metav1.ResourceVersionMatchExact))
+				req = req.Clone(req.Context())
+				req.URL.RawQuery = query.Encode()
+			}
+			return next.RoundTrip(req)
+		})
+	})
+	informers, err := cache.New(behind, cache.Options{Scheme: scheme,
+		NewInformer: setup.CacheOptions("vexplain-system").NewInformer})
+	require.NoError(t, err)
+	go func() { _ = informers.Start(t.Context()) }()
+
+	require.Eventually(t, func() bool {
+		return informers.Get(t.Context(), client.ObjectKeyFromObject(missed), &triagev1alpha1.Verdict{}) == nil
+	}, 30*time.Second, 50*time.Millisecond, "the cache holds what its first list missed")
 }
