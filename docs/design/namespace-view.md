@@ -80,12 +80,14 @@ deployment-shop-821af51496   Deployment   shop       Immediate   4        2     
 
 - **What needs action** is the label selector above; `-l cluster.vexplain.bedag.ch/urgency` lists every report that has
   a step, and `-l '!cluster.vexplain.bedag.ch/urgency'` those that have none.
+- **An empty list alone isn't an all-clear:** a report whose checks couldn't run may have no step, as while a playbook
+  isn't Ready or when an image couldn't be scanned. Look at NOT CHECKED and OPEN in the whole list too.
 - **Why** lies in the report's rows: `kubectl get resourcereport -n team-a deployment-shop-821af51496 -o yaml`, or its
-  urgent rows alone:
+  rows that need action alone:
 
   ```console
   $ kubectl get resourcereport -n team-a deployment-shop-821af51496 \
-      -o jsonpath='{range .results[?(@.properties.urgency=="Immediate")]}{.properties.vulnerabilityID}{"\t"}{.result}{"\t"}{.message}{"\n"}{end}'
+      -o jsonpath='{range .results[?(@.properties.urgencyRule)]}{.properties.vulnerabilityID}{"\t"}{.result}{"\t"}{.message}{"\n"}{end}'
   CVE-2026-1111	warn	CVE-2026-1111 is known to be exploited
   ```
 
@@ -109,7 +111,8 @@ A report without such a step carries no label.
   others; the label still names its step.
 - **What needs action is `urgency in (Immediate,OutOfCycle)`:** a report carries one of these steps exactly when one of
   its results needs action by the rule of [0041](../decisions/0041-one-label-for-what-needs-action.md), the rule that
-  sets the hub's `fleet.vexplain.bedag.ch/needs-action`. So a team's list and the SOC's agree, resource by resource.
+  sets the hub's `fleet.vexplain.bedag.ch/needs-action`. So a team's list and the SOC's agree for every resource that
+  has a report. One that can't be placed and had no report before, or whose namespace is gone, has none.
 - **Four steps, not a yes or no,** so that the label says what its name says, and a team also finds what can wait for
   its next regular update.
 - **Named `urgency`,** as a row's property, the hub's results and 0039 name it; not "priority", which names the order

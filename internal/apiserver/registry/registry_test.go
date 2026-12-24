@@ -390,12 +390,14 @@ func TestTheEvidenceTableShowsItsColumns(t *testing.T) {
 		})
 	}
 
-	// reports keep the default table
+	// a kind without columns keeps the default table
 	scheme := runtime.NewScheme()
 	require.NoError(t, cluster.Install(scheme))
 	options := storage.RESTOptionsGetter{Store: store.NewMemory(store.Options{History: 100, Buffer: 100}),
 		Codec: serializer.NewCodecFactory(scheme).LegacyCodec(clusterv1alpha1.SchemeGroupVersion)}
-	reports, err := registry.NewStore(kindOf(t, report()), scheme, options)
+	k := kindOf(t, report())
+	k.Columns = nil
+	reports, err := registry.NewStore(k, scheme, options)
 	require.NoError(t, err)
 	table, err := reports.TableConvertor.ConvertToTable(t.Context(), report(), &metav1.TableOptions{})
 	require.NoError(t, err)

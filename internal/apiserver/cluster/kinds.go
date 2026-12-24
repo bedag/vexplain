@@ -21,6 +21,7 @@ package cluster
 import (
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -40,6 +41,57 @@ var scopeNamespace = field.NewPath("scope", "namespace")
 // scopeFields returns the fields that a list of reports selects by: the kind and the name of their resource.
 func scopeFields(scope v1alpha1.ReportScope) fields.Set {
 	return fields.Set{"scope.kind": scope.Kind, "scope.name": scope.Name}
+}
+
+// reportColumns are the columns of the tables of both kinds of report. The counts are the summary's, which counts every
+// result, those that the report has no room to list too.
+var reportColumns = []registry.Column{
+	{Definition: registry.StringColumn("Kind", "The kind of the resource that the report is about."),
+		Cell: func(obj runtime.Object, _ time.Time) any { return asReport(obj).Scope.Kind }},
+	{Definition: registry.StringColumn("Resource", "The name of the resource that the report is about."),
+		Cell: func(obj runtime.Object, _ time.Time) any { return asReport(obj).Scope.Name }},
+	{Definition: registry.StringColumn("Urgency",
+		"How soon the most urgent finding that failed, is open or couldn't be checked asks somebody to act."),
+		Cell: func(obj runtime.Object, _ time.Time) any {
+			if step := asReport(obj).Labels[v1alpha1.LabelUrgency]; step != "" {
+				return step
+			}
+			return nil
+		}},
+	countColumn("Failed", "The checks that failed.", 0, func(s v1alpha1.ReportSummary) *int32 { return s.Fail }),
+	countColumn("Open", "The checks that no rule settled yet, which the security team looks at.", 0,
+		func(s v1alpha1.ReportSummary) *int32 { return s.Warn }),
+	countColumn("Not checked", "The checks that couldn't run, such as without the evidence they need.", 0,
+		func(s v1alpha1.ReportSummary) *int32 { return s.Error }),
+	{Definition: registry.StringColumn("Age", "How long ago the report was first written."),
+		Cell: func(obj runtime.Object, now time.Time) any {
+			return registry.AgeCell(asReport(obj).CreationTimestamp.Time, now)
+		}},
+	countColumn("Passed", "The checks that passed.", 1, func(s v1alpha1.ReportSummary) *int32 { return s.Pass }),
+	countColumn("Skipped", "The checks that didn't apply.", 1, func(s v1alpha1.ReportSummary) *int32 { return s.Skip }),
+}
+
+// countColumn returns the column of a count of a report's summary, which count picks; its cell is nil without one.
+// kubectl shows a column whose priority isn't 0 only with -o wide.
+func countColumn(name, description string, priority int32, count func(v1alpha1.ReportSummary) *int32) registry.Column {
+	return registry.Column{
+		Definition: metav1.TableColumnDefinition{Name: name, Type: "integer", Priority: priority, Description: description},
+		Cell: func(obj runtime.Object, _ time.Time) any {
+			if n := count(asReport(obj).Summary); n != nil {
+				return int64(*n) // a table row's deep copy takes an int64, and no int32
+			}
+			return nil
+		},
+	}
+}
+
+// asReport returns obj, a ResourceReport or a ClusterResourceReport, as a ResourceReport: the two kinds have the same
+// fields.
+func asReport(obj runtime.Object) *v1alpha1.ResourceReport {
+	if r, ok := obj.(*v1alpha1.ClusterResourceReport); ok {
+		return (*v1alpha1.ResourceReport)(r)
+	}
+	return obj.(*v1alpha1.ResourceReport)
 }
 
 // Kinds returns the kinds of the group: spokeevidences and clusterresourcereports, which are cluster-scoped, and
@@ -107,6 +159,7 @@ func Kinds() []registry.Kind {
 			}
 			return errs
 		},
+		Columns: reportColumns,
 	}, {
 		Resource:   schema.GroupResource{Group: group, Resource: "clusterresourcereports"},
 		Singular:   "clusterresourcereport",
@@ -123,6 +176,7 @@ func Kinds() []registry.Kind {
 			}
 			return errs
 		},
+		Columns: reportColumns,
 	}}
 }
 

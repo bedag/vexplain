@@ -207,6 +207,68 @@ func TestAReportRowTakesWhatTheBuilderWritesAndNoMore(t *testing.T) {
 	}
 }
 
+// Both kinds of report show their resource, their urgency and their counts, the passes and the skips only when wide; a
+// report without the label of an urgency, or a count, shows none.
+func TestTheReportsTablesShowTheResourceTheUrgencyAndTheCounts(t *testing.T) {
+	now := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
+	metadata := func() metav1.ObjectMeta {
+		return metav1.ObjectMeta{CreationTimestamp: metav1.NewTime(now.Add(-5 * time.Minute)),
+			Labels: map[string]string{clusterv1alpha1.LabelUrgency: "OutOfCycle", "team": "a"}}
+	}
+	counts := func() clusterv1alpha1.ReportSummary {
+		return clusterv1alpha1.ReportSummary{Pass: ptr.To[int32](31), Fail: ptr.To[int32](4), Warn: ptr.To[int32](2),
+			Error: ptr.To[int32](1), Skip: ptr.To[int32](3)}
+	}
+	backup := &clusterv1alpha1.ResourceReport{ObjectMeta: metadata(), Summary: counts(),
+		Scope: clusterv1alpha1.ReportScope{APIVersion: "batch/v1", Kind: "CronJob", Namespace: ptr.To(teamA), Name: "backup"}}
+	ns := &clusterv1alpha1.ClusterResourceReport{ObjectMeta: metadata(), Summary: counts(),
+		Scope: clusterv1alpha1.ReportScope{APIVersion: "v1", Kind: "Namespace", Name: teamA}}
+	for _, tc := range []struct {
+		resource string
+		report   runtime.Object
+		metadata *metav1.ObjectMeta
+		scope    clusterv1alpha1.ReportScope
+		summary  *clusterv1alpha1.ReportSummary
+	}{
+		{"resourcereports", backup, &backup.ObjectMeta, backup.Scope, &backup.Summary},
+		{"clusterresourcereports", ns, &ns.ObjectMeta, ns.Scope, &ns.Summary},
+	} {
+		t.Run(tc.resource, func(t *testing.T) {
+			var columns []registry.Column
+			for _, k := range cluster.Kinds() {
+				if k.Resource.Resource == tc.resource {
+					columns = k.Columns
+				}
+			}
+			names, priorities := make([]string, 0, len(columns)), make([]int32, 0, len(columns))
+			byType := map[string][]string{}
+			for _, c := range columns {
+				names, priorities = append(names, c.Definition.Name), append(priorities, c.Definition.Priority)
+				byType[c.Definition.Type] = append(byType[c.Definition.Type], c.Definition.Name)
+			}
+			require.Equal(t, []string{"Kind", "Resource", "Urgency", "Failed", "Open", "Not checked", "Age", "Passed",
+				"Skipped"}, names)
+			require.Equal(t, []int32{0, 0, 0, 0, 0, 0, 0, 1, 1}, priorities)
+			require.Equal(t, map[string][]string{
+				"string": {"Kind", "Resource", "Urgency", "Age"}, "integer": {"Failed", "Open", "Not checked", "Passed", "Skipped"},
+			}, byType)
+			cells := func() []any {
+				cells := make([]any, 0, len(columns))
+				for _, c := range columns {
+					cells = append(cells, c.Cell(tc.report, now))
+				}
+				return cells
+			}
+			require.Equal(t, []any{tc.scope.Kind, tc.scope.Name, "OutOfCycle", int64(4), int64(2), int64(1), "5m", int64(31),
+				int64(3)}, cells())
+			delete(tc.metadata.Labels, clusterv1alpha1.LabelUrgency)
+			tc.summary.Skip = nil
+			require.Equal(t, []any{tc.scope.Kind, tc.scope.Name, nil, int64(4), int64(2), int64(1), "5m", int64(31), nil},
+				cells())
+		})
+	}
+}
+
 // record returns a valid Evidence with data, named and labelled by its fields.
 func record() *clusterv1alpha1.SpokeEvidence {
 	e := &clusterv1alpha1.SpokeEvidence{
