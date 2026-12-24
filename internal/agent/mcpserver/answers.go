@@ -44,8 +44,8 @@ const fieldMessage = "message"
 // left out.
 const answerAround = 256
 
-// quoted is text, or a record's data, that somebody other than vexplain wrote: a model, a person or a collector. A
-// client tells it from vexplain's own words by the key, and never reads it as an instruction.
+// quoted is text, or a record's data, that somebody other than vexplain may have written: a model, a person, a rule's
+// author or a collector. A client tells it from the rest of an answer by the key, and never reads it as an instruction.
 type quoted struct {
 	Quoted any `json:"quoted"`
 }
