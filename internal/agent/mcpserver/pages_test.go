@@ -233,9 +233,9 @@ func TestSubjectsOfOneNameHaveTheirOwnPages(t *testing.T) {
 // subject that no case is about stays out, and a case without a row shows its key. A case whose every record is stale
 // says so.
 func TestAFindingComesFromItsRow(t *testing.T) {
-	const stale, older, newer = "stale", "older", "newer"
+	const stale, older, newer, staleOnly = "stale", "older", "newer", "stale-only"
 	s := persons(t, func(c *mcpservertest.Setup) {
-		for _, pkg := range []string{"in-two", "stale-beside", "stale-only", "without-a-row"} {
+		for _, pkg := range []string{"in-two", "stale-beside", staleOnly, "without-a-row"} {
 			c.Objects = append(c.Objects, found(mcpservertest.Playbook, "sha256:0001", inPackage(pkg), fleetv1alpha1.OutcomeWarn,
 				"web", nil))
 		}
@@ -249,7 +249,7 @@ func TestAFindingComesFromItsRow(t *testing.T) {
 			at(rowOf("sha256:0001", inPackage("stale-beside"), stale), fleetv1alpha1.EvidenceStale, 3),
 			at(rowOf("sha256:0001", inPackage("stale-beside"), older), fleetv1alpha1.EvidenceCurrent, 1),
 			at(rowOf("sha256:0001", inPackage("stale-beside"), stale), fleetv1alpha1.EvidenceStale, 4),
-			at(rowOf("sha256:0001", inPackage("stale-only"), stale), fleetv1alpha1.EvidenceStale, 3),
+			at(rowOf("sha256:0001", inPackage(staleOnly), stale), fleetv1alpha1.EvidenceStale, 3),
 			rowOf("sha256:not-running", inPackage("in-two"), "nobody runs it"),
 			rowOf("sha256:0001", inPackage("no-case"), "no result is about it"),
 		}
@@ -268,9 +268,9 @@ func TestAFindingComesFromItsRow(t *testing.T) {
 			marked = append(marked, finding[packageID])
 		}
 	}
-	require.Equal(t, []any{"stale-only"}, marked)
+	require.Equal(t, []any{staleOnly}, marked)
 	require.Contains(t, page.Note, "A case marked stale")
-	require.Equal(t, map[any]any{"in-two": newer, "stale-beside": older, "stale-only": stale,
+	require.Equal(t, map[any]any{"in-two": newer, "stale-beside": older, staleOnly: stale,
 		"without-a-row": nil}, got)
 }
 
