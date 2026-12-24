@@ -305,7 +305,8 @@ func (s *Server) lookup(ctx context.Context, args findArgs) (*findAnswer[caseGro
 	}
 	answer := &findAnswer[caseGroup]{Value: value, Playbooks: make([]playbookFound[caseGroup], 0, len(playbooks)),
 		Note: lookupNote + ownersElsewhere, rules: fleet.rules}
-	if s.o.OwnerLink != "" {
+	// A path reads "." and ".." as steps, escaped or not, so these would move the link: they get none.
+	if s.o.OwnerLink != "" && value != "." && value != ".." {
 		// Escaped so for a path and for a query alike.
 		answer.OwnerLink = strings.ReplaceAll(s.o.OwnerLink, "{value}", strings.ReplaceAll(url.QueryEscape(value), "+", "%20"))
 		answer.Note = lookupNote + ownersLinked

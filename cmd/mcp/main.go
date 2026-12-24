@@ -292,7 +292,7 @@ func checkOwnerLink(link string) error {
 		return nil
 	}
 	// A {value} in the host is no URL.
-	if u, err := url.Parse(link); err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Host == "" ||
+	if u, err := url.Parse(link); err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Hostname() == "" ||
 		!strings.Contains(link, "{value}") {
 		return errors.New("--owner-link must be a URL with {value} where the value goes, such as " +
 			"https://grafana.example/d/vexplain-vulnerability?var-vulnerability={value}")

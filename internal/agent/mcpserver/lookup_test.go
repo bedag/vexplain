@@ -356,7 +356,7 @@ func TestAValueAsPeopleTypeIt(t *testing.T) {
 }
 
 // No answer names who owns a workload. A value's says where a person finds it, with a link when one is set up, in which
-// the value is escaped for a path and a query alike.
+// the value is escaped for a path and a query alike. A value that a path reads as a step gets none.
 func TestAValueLinksToItsOwners(t *testing.T) {
 	linked := func(link string) *mcp.ClientSession {
 		s := persons(t, func(c *mcpservertest.Setup) {
@@ -373,6 +373,10 @@ func TestAValueLinksToItsOwners(t *testing.T) {
 		require.Contains(t, got["note"], "ownerLink opens the table that does, for a person.")
 	}
 	require.NotContains(t, answer(t, session, findCases, map[string]any{}), "ownerLink", "a list without a value")
+	// No escape keeps a browser from resolving these in a path.
+	for _, step := range []string{".", ".."} {
+		require.NotContains(t, answer(t, session, findCases, map[string]any{argValue: step}), "ownerLink", step)
+	}
 
 	got := answer(t, linked(""), findCases, map[string]any{argValue: defaultCVE})
 	require.NotContains(t, got, "ownerLink")

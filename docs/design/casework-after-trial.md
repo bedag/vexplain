@@ -598,7 +598,8 @@ before a write. They are hints, which a client believes of a server that it trus
   schema alone leaves the type untyped while a rollout is under way, which isn't worth one sentence.
 - **Who owns a workload:** `vexplain-mcp` names no owner (section 2). With `--owner-link`, a URL with `{value}` in it,
   each value's answer carries `ownerLink`, one click to the dashboards' table of that value's workloads with their
-  owners **[call]**. Without it, the note says that the fleet view shows owners.
+  owners **[call]**. Without it, the note says that the fleet view shows owners. The values `.` and `..` get no link,
+  since a path reads them as steps, escaped or not.
 - **Reach `vexplain-mcp` at an address of its own.** The first paragraph after the tool list in "Reach `vexplain-mcp`
   from outside" becomes:
 
@@ -606,8 +607,9 @@ before a write. They are hints, which a client believes of a server that it trus
   > Service, with a certificate that names that host. Give `--external-url` that URL of `/mcp`. A `kubectl
   > port-forward` doesn't work, for two reasons:
   > - **The MCP library refuses it.** A request that reaches the pod on its loopback address, as a port-forward's
-  >   does, must say `Host: localhost`; any other host gets 403, as a guard against DNS rebinding.
-  > - **The certificate doesn't fit.** With `Host: localhost`, the serving certificate names only the Service, so the
+  >   does, must name a loopback host, such as `Host: localhost`; any other host gets 403, as a guard against DNS
+  >   rebinding.
+  > - **The certificate doesn't fit.** The serving certificate names only the Service and no loopback host, so the
   >   client's TLS check fails.
   >
   > A sign-in at an identity provider needs the public address as well: a client checks that the metadata's

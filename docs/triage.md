@@ -50,7 +50,8 @@ audit log of the API server says who did, and each Investigation and Verdict nam
   config-secrets collector finds is part of it: the names of ConfigMaps, of their keys and of the workloads that read
   them, and never a value. What a type [withholds](collectors.md#fields-that-an-agent-must-not-see) isn't.
 - **RBAC can't keep one playbook's results back.** Whoever may list `results` gets those of every playbook, and whoever
-  may list `hubevidences` the records of every type.
+  may list `hubevidences` the records of every type. So the dashboards' role, which lists results, shows the
+  config-secrets playbook's as well, though it leaves the type's rows out.
 
 ## Enable a playbook
 
@@ -376,7 +377,7 @@ holds groups of cases that stand alike, one group for each state:
 - **No answer names who owns a workload,** since that stays out of what a model reads. The fleet view shows it to a
   person. Give `vexplain-mcp` the address of your table of owners as `--owner-link`, with `{value}` where the value
   goes, such as `https://grafana.example/d/vexplain-vulnerability?var-vulnerability={value}`, and each value's answer
-  links there in `ownerLink`.
+  links there in `ownerLink`. The values `.` and `..` get no link, since a path reads them as steps.
 
 ### List a group whole
 
@@ -927,9 +928,9 @@ with a certificate that names that host. Give `--external-url` that URL of `/mcp
 work, for two reasons:
 
 - **The MCP library refuses it.** A request that reaches the pod on its loopback address, as a port-forward's does, must
-  say `Host: localhost`; any other host gets 403, as a guard against DNS rebinding.
-- **The certificate doesn't fit.** With `Host: localhost`, the serving certificate names only the Service, so the
-  client's TLS check fails.
+  name a loopback host, such as `Host: localhost`; any other host gets 403, as a guard against DNS rebinding.
+- **The certificate doesn't fit.** The serving certificate names only the Service and no loopback host, so the client's
+  TLS check fails.
 
 A sign-in at an identity provider needs the public address as well: a client checks that the metadata's `resource` is
 the URL that it called.

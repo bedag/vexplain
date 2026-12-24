@@ -164,6 +164,7 @@ func TestTheOwnerLinkIsAURLWithTheValue(t *testing.T) {
 	for name, link := range map[string]string{
 		"no place for the value": "https://grafana.example/d/a", "relative": "/d/a?v={value}",
 		"another scheme": "javascript://grafana.example/{value}", "the value as the host": "https://{value}/d/a",
+		"a port without a host": "https://:443/d/a?v={value}",
 	} {
 		t.Run(name, func(t *testing.T) { require.ErrorContains(t, checked(link), "--owner-link") })
 	}
