@@ -314,7 +314,7 @@ func fitAnswer[G interface{ detail() *details }](answer *findAnswer[G]) {
 	// What a playbook can't tell never gives way to its groups, but it has to fit itself: its lists shrink, each into
 	// its count of what is left, until the answer without groups does.
 	// shortcut: a playbook's groups give way to everything else, and the lists above stop at one entry each, so more
-	// than about 40 playbooks with a findings line can pass maxAnswerChars; cap the playbooks themselves by then.
+	// than about 40 playbooks can pass maxAnswerChars; cap the playbooks themselves by then.
 	for n := maxAway; len(raw) > maxAnswerChars-answerAround && n > 0; n /= 2 {
 		for i := range answer.Playbooks {
 			answer.Playbooks[i].CannotTell.shrink(min(n, maxUnjudged), n)

@@ -347,12 +347,12 @@ holds groups of cases that stand alike, one group for each state:
   there was no room to name. In `get_case` they take half of the case file's budget at most. Beside the groups,
   `ruleDescriptions` says what each rule that they name is for, in the words of its author. The groups come first:
   where they fill the answer, `detailsLeft` counts those that show without these texts.
-- **`examples`** name up to five workloads, each once: one of each subject in turn, then a second of each.
-  `subjectsLeft` and `resourcesLeft` count the subjects and the workloads that no example names. An example's `subject`
-  is the subject as `get_evidence` takes it. Its `name` is what people call the subject, as a record of the types that
-  name its kind says it, and is absent where no record does.
-- **`evidenceTypes`** are the types that the playbook's rules read, which `get_evidence` shows for a subject, such as
-  how something outside the cluster reaches a workload.
+- **`examples`** name up to five workloads: one of each subject in turn, then a second of each, so a workload that
+  runs several subjects can show once for each. `subjectsLeft` and `resourcesLeft` count the subjects and the
+  workloads that no example names. An example's `subject` is the subject as `get_evidence` takes it. Its `name` is what
+  people call the subject, as a record of the types that name its kind says it, and is absent where no record does.
+- **`evidenceTypes`** are the types that the playbook's rules read, besides its findings' `evidence`. `get_evidence`
+  shows them for a subject, such as how something outside the cluster reaches a workload.
 - **A workload can stand in two groups,** as when its image has the value in two packages, one settled and one open.
 - **`field`** is the field of the findings key that the value was found in, or the key's first field when it was found
   nowhere.
