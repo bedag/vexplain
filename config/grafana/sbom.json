@@ -1,0 +1,1266 @@
+{
+ "description": "Every image that runs, the state of its SBOM, its Linux distribution, and the packages in one image.",
+ "editable": false,
+ "graphTooltip": 1,
+ "links": [
+  {
+   "asDropdown": false,
+   "includeVars": true,
+   "keepTime": false,
+   "tags": [
+    "vexplain"
+   ],
+   "title": "vexplain",
+   "type": "dashboards"
+  }
+ ],
+ "refresh": "",
+ "schemaVersion": 41,
+ "tags": [
+  "vexplain"
+ ],
+ "time": {
+  "from": "now-1h",
+  "to": "now"
+ },
+ "title": "vexplain: what is in our images",
+ "uid": "vexplain-sbom",
+ "panels": [
+  {
+   "datasource": {
+    "type": "yesoreyeram-infinity-datasource",
+    "uid": "${hub}"
+   },
+   "description": "The images that run, by the state of their SBOM, the list of the packages in them. Current: complete. Partial: some files belong to no package that the scanner knows, so the list may lack some. Stale: too old. Missing: no SBOM, so nothing on this page speaks for that image. If it shows 429 Too Many Requests, the hub was busy: Grafana doesn't ask again by itself, so refresh in a moment. 403 Forbidden: your groups may not read this. 410 Gone: the answer would be more than the hub gives at once, so narrow the page, such as to one namespace.",
+   "fieldConfig": {
+    "defaults": {
+     "color": {
+      "fixedColor": "transparent",
+      "mode": "fixed"
+     },
+     "noValue": "–"
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Partial"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "thresholds"
+        }
+       },
+       {
+        "id": "thresholds",
+        "value": {
+         "mode": "absolute",
+         "steps": [
+          {
+           "color": "transparent",
+           "value": null
+          },
+          {
+           "color": "#fbb315",
+           "value": 1
+          }
+         ]
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Stale"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "thresholds"
+        }
+       },
+       {
+        "id": "thresholds",
+        "value": {
+         "mode": "absolute",
+         "steps": [
+          {
+           "color": "transparent",
+           "value": null
+          },
+          {
+           "color": "#f18a59",
+           "value": 1
+          }
+         ]
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Missing"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "thresholds"
+        }
+       },
+       {
+        "id": "thresholds",
+        "value": {
+         "mode": "absolute",
+         "steps": [
+          {
+           "color": "transparent",
+           "value": null
+          },
+          {
+           "color": "#dc3c3d",
+           "value": 1
+          }
+         ]
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "gridPos": {
+    "h": 11,
+    "w": 12,
+    "x": 0,
+    "y": 0
+   },
+   "id": 1,
+   "options": {
+    "colorMode": "background_solid",
+    "graphMode": "none",
+    "justifyMode": "center",
+    "orientation": "vertical",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "textMode": "value_and_name",
+    "wideLayout": true
+   },
+   "targets": [
+    {
+     "columns": [
+      {
+       "selector": "current",
+       "text": "Current",
+       "type": "number"
+      },
+      {
+       "selector": "partial",
+       "text": "Partial",
+       "type": "number"
+      },
+      {
+       "selector": "stale",
+       "text": "Stale",
+       "type": "number"
+      },
+      {
+       "selector": "missing",
+       "text": "Missing",
+       "type": "number"
+      }
+     ],
+     "datasource": {
+      "type": "yesoreyeram-infinity-datasource",
+      "uid": "${hub}"
+     },
+     "format": "table",
+     "parser": "backend",
+     "refId": "A",
+     "root_selector": "$merge([{\"current\": $count(items[resourceCount > 0 and state = \"Current\"]), \"partial\": $count(items[resourceCount > 0 and state = \"Partial\"]), \"stale\": $count(items[resourceCount > 0 and state = \"Stale\"]), \"missing\": $count(items[resourceCount > 0 and state = \"Missing\"])}])",
+     "source": "url",
+     "type": "json",
+     "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows",
+     "url_options": {
+      "method": "GET",
+      "params": [
+       {
+        "key": "fieldSelector",
+        "value": "type=ch.bedag.vexplain.sbom.v1alpha1${namespaceField}"
+       }
+      ]
+     }
+    }
+   ],
+   "title": "Images that run, by their SBOM",
+   "transformations": [
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {},
+      "indexByName": {
+       "Current": 0,
+       "Missing": 3,
+       "Partial": 1,
+       "Stale": 2
+      },
+      "renameByName": {}
+     }
+    }
+   ],
+   "type": "stat"
+  },
+  {
+   "id": 2,
+   "title": "Images by Linux distribution",
+   "description": "The images that run, by the distribution that their files name. none: an image without a distribution, such as one with a single program. An image without an SBOM isn't counted. If it shows 429 Too Many Requests, the hub was busy: Grafana doesn't ask again by itself, so refresh in a moment. 403 Forbidden: your groups may not read this. 410 Gone: the answer would be more than the hub gives at once, so narrow the page, such as to one namespace.",
+   "type": "bargauge",
+   "datasource": {
+    "type": "yesoreyeram-infinity-datasource",
+    "uid": "${hub}"
+   },
+   "targets": [
+    {
+     "columns": [
+      {
+       "selector": "distro",
+       "text": "Distribution",
+       "type": "string"
+      },
+      {
+       "selector": "image",
+       "text": "Images",
+       "type": "string"
+      }
+     ],
+     "datasource": {
+      "type": "yesoreyeram-infinity-datasource",
+      "uid": "${hub}"
+     },
+     "format": "table",
+     "parser": "backend",
+     "refId": "A",
+     "root_selector": "$exists($.items) ? $append([], $.items[resourceCount > 0].{\"distro\": $exists(data.platforms.distro.id) ? data.platforms.distro.id : \"none\", \"image\": subject.name})",
+     "source": "url",
+     "type": "json",
+     "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows",
+     "url_options": {
+      "method": "GET",
+      "params": [
+       {
+        "key": "fieldSelector",
+        "value": "type=ch.bedag.vexplain.sbom.v1alpha1,each=platforms${namespaceField}"
+       }
+      ]
+     }
+    }
+   ],
+   "gridPos": {
+    "h": 11,
+    "w": 12,
+    "x": 12,
+    "y": 0
+   },
+   "options": {
+    "displayMode": "basic",
+    "maxVizHeight": 26,
+    "minVizHeight": 12,
+    "minVizWidth": 8,
+    "namePlacement": "left",
+    "orientation": "horizontal",
+    "reduceOptions": {
+     "calcs": [],
+     "fields": "",
+     "values": true,
+     "limit": 20
+    },
+    "showUnfilled": false,
+    "sizing": "manual",
+    "valueMode": "text",
+    "legend": {
+     "showLegend": false
+    }
+   },
+   "fieldConfig": {
+    "defaults": {
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#338ced"
+     },
+     "min": 0,
+     "noValue": "–"
+    },
+    "overrides": []
+   },
+   "transformations": [
+    {
+     "id": "groupBy",
+     "options": {
+      "fields": {
+       "Distribution": {
+        "aggregations": [],
+        "operation": "groupby"
+       },
+       "Images": {
+        "aggregations": [
+         "distinctCount"
+        ],
+        "operation": "aggregate"
+       }
+      }
+     }
+    },
+    {
+     "id": "sortBy",
+     "options": {
+      "fields": {},
+      "sort": [
+       {
+        "field": "Images (distinctCount)",
+        "desc": true
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "title": "Images",
+   "description": "Every image that runs and has an SBOM. Click one to list its packages below, or to see where it runs. Covered % is the share of its programs and libraries that belong to a known package. The dropdown Image doesn't narrow this table: it is the list to choose from. If it shows 429 Too Many Requests, the hub was busy: Grafana doesn't ask again by itself, so refresh in a moment. 403 Forbidden: your groups may not read this. 410 Gone: the answer would be more than the hub gives at once, so narrow the page, such as to one namespace.",
+   "type": "table",
+   "datasource": {
+    "type": "yesoreyeram-infinity-datasource",
+    "uid": "${hub}"
+   },
+   "targets": [
+    {
+     "columns": [
+      {
+       "selector": "subjectName",
+       "text": "Image",
+       "type": "string"
+      },
+      {
+       "selector": "data.platforms.distro.id",
+       "text": "Distribution",
+       "type": "string"
+      },
+      {
+       "selector": "data.platforms.distro.version",
+       "text": "Release",
+       "type": "string"
+      },
+      {
+       "selector": "state",
+       "text": "SBOM",
+       "type": "string"
+      },
+      {
+       "selector": "coveragePercent",
+       "text": "Covered %",
+       "type": "number"
+      },
+      {
+       "selector": "counts.packages",
+       "text": "Packages",
+       "type": "number"
+      },
+      {
+       "selector": "resourceCount",
+       "text": "Workloads",
+       "type": "number"
+      },
+      {
+       "selector": "time",
+       "text": "Made",
+       "type": "timestamp"
+      },
+      {
+       "selector": "subject.name",
+       "text": "Image digest",
+       "type": "string"
+      }
+     ],
+     "datasource": {
+      "type": "yesoreyeram-infinity-datasource",
+      "uid": "${hub}"
+     },
+     "format": "table",
+     "parser": "backend",
+     "refId": "A",
+     "root_selector": "$exists($.items) ? $append([], $.items[resourceCount > 0])",
+     "source": "url",
+     "type": "json",
+     "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows",
+     "url_options": {
+      "method": "GET",
+      "params": [
+       {
+        "key": "fieldSelector",
+        "value": "type=ch.bedag.vexplain.sbom.v1alpha1,each=platforms${namespaceField}"
+       }
+      ]
+     }
+    }
+   ],
+   "gridPos": {
+    "h": 12,
+    "w": 24,
+    "x": 0,
+    "y": 11
+   },
+   "options": {
+    "cellHeight": "sm",
+    "footer": {
+     "show": false
+    },
+    "showHeader": true,
+    "sortBy": [
+     {
+      "desc": true,
+      "displayName": "Packages"
+     }
+    ]
+   },
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "align": "auto",
+      "filterable": true
+     },
+     "noValue": "No image with an SBOM is listed. A red mark in the corner means that the hub didn't answer."
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": ".*"
+      },
+      "properties": [
+       {
+        "id": "noValue",
+        "value": "–"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "SBOM"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "mode": "basic",
+         "type": "color-background"
+        }
+       },
+       {
+        "id": "mappings",
+        "value": [
+         {
+          "options": {
+           "Current": {
+            "color": "#0aac23",
+            "index": 0,
+            "text": "Current"
+           },
+           "Missing": {
+            "color": "#dc3c3d",
+            "index": 3,
+            "text": "Missing"
+           },
+           "Partial": {
+            "color": "#fbb315",
+            "index": 1,
+            "text": "Partial"
+           },
+           "Stale": {
+            "color": "#f18a59",
+            "index": 2,
+            "text": "Stale"
+           }
+          },
+          "type": "value"
+         }
+        ]
+       },
+       {
+        "id": "custom.width",
+        "value": 90
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Image"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "What is in it?",
+          "url": "/d/vexplain-sbom?var-image=${__data.fields[\"Image digest\"]}&${hub:queryparam}&${prometheus:queryparam}&${namespace:queryparam}&${type:queryparam}"
+         },
+         {
+          "title": "Where does it run?",
+          "url": "/d/vexplain-images?var-image=${__data.fields[\"Image digest\"]}&${hub:queryparam}&${prometheus:queryparam}&${namespace:queryparam}"
+         }
+        ]
+       },
+       {
+        "id": "custom.width",
+        "value": 520
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Distribution"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 125
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Release"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 105
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Covered %"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 120
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Packages"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 115
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Workloads"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 120
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Made"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "dateTimeFromNow"
+       },
+       {
+        "id": "custom.width",
+        "value": 120
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Image digest"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
+       },
+       {
+        "id": "custom.hideFrom",
+        "value": {
+         "viz": true
+        }
+       },
+       {
+        "id": "custom.width",
+        "value": 160
+       }
+      ]
+     }
+    ]
+   },
+   "transformations": [
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {},
+      "indexByName": {
+       "Image": 0,
+       "Distribution": 1,
+       "Release": 2,
+       "SBOM": 3,
+       "Covered %": 4,
+       "Packages": 5,
+       "Workloads": 6,
+       "Made": 7,
+       "Image digest": 8
+      },
+      "renameByName": {}
+     }
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "title": "What is in the chosen image",
+   "description": "The packages of the image that you chose, narrowed by Package type. An image whose SBOM is Partial may hold more. A few images have more packages than the hub gives at once, and show 410 Gone: choose a Package type for those. If it shows 429 Too Many Requests, the hub was busy: Grafana doesn't ask again by itself, so refresh in a moment. 403 Forbidden: your groups may not read this. 410 Gone: the answer would be more than the hub gives at once, so narrow the page, such as to one namespace.",
+   "type": "table",
+   "datasource": {
+    "type": "yesoreyeram-infinity-datasource",
+    "uid": "${hub}"
+   },
+   "targets": [
+    {
+     "columns": [
+      {
+       "selector": "data.packages.name",
+       "text": "Package",
+       "type": "string"
+      },
+      {
+       "selector": "data.packages.version",
+       "text": "Version",
+       "type": "string"
+      },
+      {
+       "selector": "data.packages.type",
+       "text": "Type",
+       "type": "string"
+      }
+     ],
+     "datasource": {
+      "type": "yesoreyeram-infinity-datasource",
+      "uid": "${hub}"
+     },
+     "format": "table",
+     "parser": "backend",
+     "refId": "A",
+     "root_selector": "$exists($.items) ? $append([], $.items)",
+     "source": "url",
+     "type": "json",
+     "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows",
+     "url_options": {
+      "method": "GET",
+      "params": [
+       {
+        "key": "fieldSelector",
+        "value": "type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,subject.name=${image}${typeField}${namespaceField}"
+       }
+      ]
+     }
+    }
+   ],
+   "gridPos": {
+    "h": 12,
+    "w": 24,
+    "x": 0,
+    "y": 23
+   },
+   "options": {
+    "cellHeight": "sm",
+    "footer": {
+     "show": false
+    },
+    "showHeader": true,
+    "sortBy": [
+     {
+      "desc": false,
+      "displayName": "Package"
+     }
+    ]
+   },
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "align": "auto",
+      "filterable": true
+     },
+     "noValue": "No package is listed: choose an image above. If you did, it has no SBOM, or none of that type. A red mark in the corner means that the hub didn't answer, or that the image has too many packages for one answer: choose a Package type."
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": ".*"
+      },
+      "properties": [
+       {
+        "id": "noValue",
+        "value": "–"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Package"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Where is this package?",
+          "url": "/d/vexplain-package?var-package=${__value.raw:percentencode}&${hub:queryparam}&${prometheus:queryparam}&${namespace:queryparam}"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Type"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 120
+       }
+      ]
+     }
+    ]
+   },
+   "transformations": [
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {},
+      "indexByName": {
+       "Package": 0,
+       "Version": 1,
+       "Type": 2
+      },
+      "renameByName": {}
+     }
+    }
+   ]
+  },
+  {
+   "id": 5,
+   "title": "Images without an SBOM",
+   "description": "The images that run and that vexplain can say nothing about, with the first workload that runs each. The usual reason is that the scanner may not pull them. If it shows 429 Too Many Requests, the hub was busy: Grafana doesn't ask again by itself, so refresh in a moment. 403 Forbidden: your groups may not read this. 410 Gone: the answer would be more than the hub gives at once, so narrow the page, such as to one namespace.",
+   "type": "table",
+   "datasource": {
+    "type": "yesoreyeram-infinity-datasource",
+    "uid": "${hub}"
+   },
+   "targets": [
+    {
+     "columns": [
+      {
+       "selector": "subjectName",
+       "text": "Image",
+       "type": "string"
+      },
+      {
+       "selector": "resourceCount",
+       "text": "Workloads",
+       "type": "number"
+      },
+      {
+       "selector": "resources.0.cluster",
+       "text": "First cluster",
+       "type": "string"
+      },
+      {
+       "selector": "resources.0.namespace",
+       "text": "First namespace",
+       "type": "string"
+      },
+      {
+       "selector": "resources.0.name",
+       "text": "First workload",
+       "type": "string"
+      },
+      {
+       "selector": "subject.name",
+       "text": "Image digest",
+       "type": "string"
+      }
+     ],
+     "datasource": {
+      "type": "yesoreyeram-infinity-datasource",
+      "uid": "${hub}"
+     },
+     "format": "table",
+     "parser": "backend",
+     "refId": "A",
+     "root_selector": "items",
+     "source": "url",
+     "type": "json",
+     "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows",
+     "url_options": {
+      "method": "GET",
+      "params": [
+       {
+        "key": "fieldSelector",
+        "value": "type=ch.bedag.vexplain.sbom.v1alpha1,state=Missing${namespaceField}"
+       }
+      ]
+     }
+    }
+   ],
+   "gridPos": {
+    "h": 9,
+    "w": 24,
+    "x": 0,
+    "y": 35
+   },
+   "options": {
+    "cellHeight": "sm",
+    "footer": {
+     "show": false
+    },
+    "showHeader": true,
+    "sortBy": [
+     {
+      "desc": false,
+      "displayName": "Image"
+     }
+    ]
+   },
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "align": "auto",
+      "filterable": true
+     },
+     "noValue": "No image without an SBOM is listed. A red mark in the corner means that the hub didn't answer."
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": ".*"
+      },
+      "properties": [
+       {
+        "id": "noValue",
+        "value": "–"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Image"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Where does it run?",
+          "url": "/d/vexplain-images?var-image=${__data.fields[\"Image digest\"]}&${hub:queryparam}&${prometheus:queryparam}&${namespace:queryparam}"
+         }
+        ]
+       },
+       {
+        "id": "custom.width",
+        "value": 520
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Workloads"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 120
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "First cluster"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 140
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Image digest"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
+       },
+       {
+        "id": "custom.hideFrom",
+        "value": {
+         "viz": true
+        }
+       },
+       {
+        "id": "custom.width",
+        "value": 160
+       }
+      ]
+     }
+    ]
+   },
+   "transformations": [
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {},
+      "indexByName": {
+       "Image": 0,
+       "Workloads": 1,
+       "First cluster": 2,
+       "First namespace": 3,
+       "First workload": 4,
+       "Image digest": 5
+      },
+      "renameByName": {}
+     }
+    }
+   ]
+  }
+ ],
+ "templating": {
+  "list": [
+   {
+    "description": "The Infinity data source that reaches the hub's API with each person's own token.",
+    "label": "Hub",
+    "name": "hub",
+    "query": "yesoreyeram-infinity-datasource",
+    "type": "datasource"
+   },
+   {
+    "description": "The Prometheus that scrapes vexplain.",
+    "label": "Prometheus",
+    "name": "prometheus",
+    "query": "prometheus",
+    "type": "datasource"
+   },
+   {
+    "allValue": "*",
+    "current": {
+     "text": "All",
+     "value": "$__all"
+    },
+    "datasource": {
+     "type": "yesoreyeram-infinity-datasource",
+     "uid": "${hub}"
+    },
+    "definition": "",
+    "description": "Start to type a part of an image's name and choose one. Beside each name stands the start of its digest, since two images can have the same name. The images are those of the presence records.",
+    "includeAll": true,
+    "label": "Image",
+    "multi": false,
+    "name": "image",
+    "options": [],
+    "query": {
+     "infinityQuery": {
+      "columns": [
+       {
+        "selector": "__text",
+        "text": "__text",
+        "type": "string"
+       },
+       {
+        "selector": "__value",
+        "text": "__value",
+        "type": "string"
+       }
+      ],
+      "filters": [],
+      "format": "table",
+      "parser": "backend",
+      "refId": "variable",
+      "root_selector": "$exists($.items) ? $append([], $.items.{\"__text\": subjectName & \" (\" & $substring(subject.name, 7, 7) & \")\", \"__value\": subject.name})",
+      "source": "url",
+      "type": "json",
+      "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows",
+      "url_options": {
+       "method": "GET",
+       "params": [
+        {
+         "key": "fieldSelector",
+         "value": "type=ch.bedag.vexplain.presence.v1alpha1"
+        }
+       ]
+      }
+     },
+     "queryType": "infinity",
+     "refId": "variable"
+    },
+    "refresh": 1,
+    "regex": "",
+    "sort": 1,
+    "type": "query"
+   },
+   {
+    "name": "type",
+    "label": "Package type",
+    "description": "Narrows the packages of the chosen image to one type, on the hub. java-archive are Java libraries; deb, apk and rpm are packages of the Linux distribution; binary are programs that the scanner recognised by themselves. For a type that isn't listed, type its name.",
+    "type": "custom",
+    "query": "apk,binary,deb,dotnet,gem,go-module,java-archive,npm,php-composer,python,rpm,rust-crate",
+    "multi": false,
+    "includeAll": true,
+    "allValue": "*",
+    "options": [
+     {
+      "selected": true,
+      "text": "All",
+      "value": "$__all"
+     },
+     {
+      "selected": false,
+      "text": "apk",
+      "value": "apk"
+     },
+     {
+      "selected": false,
+      "text": "binary",
+      "value": "binary"
+     },
+     {
+      "selected": false,
+      "text": "deb",
+      "value": "deb"
+     },
+     {
+      "selected": false,
+      "text": "dotnet",
+      "value": "dotnet"
+     },
+     {
+      "selected": false,
+      "text": "gem",
+      "value": "gem"
+     },
+     {
+      "selected": false,
+      "text": "go-module",
+      "value": "go-module"
+     },
+     {
+      "selected": false,
+      "text": "java-archive",
+      "value": "java-archive"
+     },
+     {
+      "selected": false,
+      "text": "npm",
+      "value": "npm"
+     },
+     {
+      "selected": false,
+      "text": "php-composer",
+      "value": "php-composer"
+     },
+     {
+      "selected": false,
+      "text": "python",
+      "value": "python"
+     },
+     {
+      "selected": false,
+      "text": "rpm",
+      "value": "rpm"
+     },
+     {
+      "selected": false,
+      "text": "rust-crate",
+      "value": "rust-crate"
+     }
+    ],
+    "current": {
+     "text": "All",
+     "value": "$__all"
+    }
+   },
+   {
+    "allValue": "*",
+    "current": {
+     "text": "All",
+     "value": "$__all"
+    },
+    "datasource": {
+     "type": "yesoreyeram-infinity-datasource",
+     "uid": "${hub}"
+    },
+    "definition": "",
+    "description": "Narrows the results and the rows to one namespace, on the hub. The namespaces are those of the workloads in the presence records; All narrows nothing, so it keeps the results of resources without a namespace too.",
+    "includeAll": true,
+    "label": "Namespace",
+    "multi": false,
+    "name": "namespace",
+    "options": [],
+    "query": {
+     "infinityQuery": {
+      "columns": [
+       {
+        "selector": "data.workloads.namespace",
+        "text": "Namespace",
+        "type": "string"
+       }
+      ],
+      "filters": [],
+      "format": "table",
+      "parser": "backend",
+      "refId": "variable",
+      "root_selector": "items",
+      "source": "url",
+      "type": "json",
+      "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows",
+      "url_options": {
+       "method": "GET",
+       "params": [
+        {
+         "key": "fieldSelector",
+         "value": "type=ch.bedag.vexplain.presence.v1alpha1,each=workloads"
+        }
+       ]
+      }
+     },
+     "queryType": "infinity",
+     "refId": "variable"
+    },
+    "refresh": 1,
+    "regex": "",
+    "sort": 1,
+    "type": "query"
+   },
+   {
+    "current": {},
+    "datasource": {
+     "type": "yesoreyeram-infinity-datasource",
+     "uid": "${hub}"
+    },
+    "definition": "",
+    "hide": 2,
+    "includeAll": false,
+    "multi": false,
+    "name": "typeField",
+    "options": [],
+    "query": {
+     "infinityQuery": {
+      "columns": [
+       {
+        "selector": "value",
+        "text": "value",
+        "type": "string"
+       }
+      ],
+      "data": "{\"chosen\": \"${type}\"}",
+      "filters": [],
+      "format": "table",
+      "parser": "backend",
+      "refId": "variable",
+      "root_selector": "$.chosen = \"*\" ? [{\"value\": \"\"}] : ($.chosen = \"\" ? [{\"value\": \",data.packages.type=?\"}] : [{\"value\": \",data.packages.type=\" & $.chosen}])",
+      "source": "inline",
+      "type": "json"
+     },
+     "queryType": "infinity",
+     "refId": "variable"
+    },
+    "refresh": 1,
+    "regex": "",
+    "skipUrlSync": true,
+    "sort": 0,
+    "type": "query"
+   },
+   {
+    "current": {},
+    "datasource": {
+     "type": "yesoreyeram-infinity-datasource",
+     "uid": "${hub}"
+    },
+    "definition": "",
+    "hide": 2,
+    "includeAll": false,
+    "multi": false,
+    "name": "namespaceField",
+    "options": [],
+    "query": {
+     "infinityQuery": {
+      "columns": [
+       {
+        "selector": "value",
+        "text": "value",
+        "type": "string"
+       }
+      ],
+      "data": "{\"chosen\": \"${namespace}\"}",
+      "filters": [],
+      "format": "table",
+      "parser": "backend",
+      "refId": "variable",
+      "root_selector": "$.chosen = \"*\" ? [{\"value\": \"\"}] : ($.chosen = \"\" ? [{\"value\": \",resource.namespace=?\"}] : [{\"value\": \",resource.namespace=\" & $.chosen}])",
+      "source": "inline",
+      "type": "json"
+     },
+     "queryType": "infinity",
+     "refId": "variable"
+    },
+    "refresh": 1,
+    "regex": "",
+    "skipUrlSync": true,
+    "sort": 0,
+    "type": "query"
+   }
+  ]
+ }
+}

@@ -168,17 +168,20 @@ func getRaw(request string, as ...string) (string, error) {
 // nothing, and the playbook of the collectors' specs.
 func dashboardsOnAll() map[string]string {
 	return map[string]string{"clusterLabel": "", "namespaceLabel": "", "clusterField": "", "namespaceField": "",
-		"playbookLabel": ",fleet.vexplain.bedag.ch/playbook=" + collectedCVEs, "vulnerability": "CVE-2099-0001",
-		"package": "libxml2", "image": linkedDigest}
+		"imageField": "", "typeField": "", "playbookLabel": ",fleet.vexplain.bedag.ch/playbook=" + collectedCVEs,
+		"vulnerability": "CVE-2099-0001", "package": "libxml2", "image": linkedDigest}
 }
 
-// dashboardsOnTeamD are the same values with the page narrowed to the hub's cluster and teamD.
+// dashboardsOnTeamD are the same values with the page narrowed to the hub's cluster, teamD, one image and one type of
+// package.
 func dashboardsOnTeamD() map[string]string {
 	values := dashboardsOnAll()
 	values["clusterLabel"] = ",fleet.vexplain.bedag.ch/cluster=" + hubCluster
 	values["namespaceLabel"] = ",fleet.vexplain.bedag.ch/namespace=" + teamD
 	values["clusterField"] = ",resource.cluster=" + hubCluster
 	values["namespaceField"] = ",resource.namespace=" + teamD
+	values["imageField"] = ",subject.name=" + linkedDigest
+	values["typeField"] = ",data.packages.type=deb"
 	return values
 }
 
@@ -189,7 +192,7 @@ func dashboardRequests(values map[string]string) []string {
 	Expect(err).NotTo(HaveOccurred())
 	files, err := filepath.Glob(filepath.Join(dir, "config", "grafana", "*.json"))
 	Expect(err).NotTo(HaveOccurred())
-	Expect(files).To(HaveLen(5))
+	Expect(files).To(HaveLen(6))
 	fill := func(s string) string {
 		for name, value := range values {
 			s = strings.ReplaceAll(s, "${"+name+"}", value)

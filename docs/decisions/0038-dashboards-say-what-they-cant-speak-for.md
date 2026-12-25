@@ -1,10 +1,11 @@
-# 0038 vexplain ships five dashboards that ask the hub little, and say what they can't speak for
+# 0038 vexplain ships six dashboards that ask the hub little, and say what they can't speak for
 
 - **Status:** Accepted on 2026-12-23, from the owner's joint review of the drafts on kind on 2026-12-22. It builds on
-  [0029](0029-evidence-as-rows.md), [0031](0031-labels-that-find-results.md), [0035](0035-counts-and-times-from-each-part.md),
-  [0041](0041-one-label-for-what-needs-action.md), [0043](0043-an-answer-holds-one-page.md) and
-  [0045](0045-results-carry-their-namespace.md). On 2026-12-23 the owner asked for a column that names whom to inform;
-  it is in it.
+  [0029](0029-evidence-as-rows.md), [0031](0031-labels-that-find-results.md),
+  [0035](0035-counts-and-times-from-each-part.md), [0041](0041-one-label-for-what-needs-action.md),
+  [0043](0043-an-answer-holds-one-page.md) and [0045](0045-results-carry-their-namespace.md). On 2026-12-23 the owner
+  asked for a column that names whom to inform, and on 2026-12-25 for a page of what is in the images, and for the
+  images' page to narrow to one image; they are in it.
 - **Design:** [the SOC's dashboards](../design/dashboards.md), sections 3, 4, 6 and 8.
 
 ## Context
@@ -17,16 +18,19 @@ reads in flight, and lets 8 lists wait for the rows.
 
 ## Decision
 
-- **Five dashboards, in plain JSON:** needs action now, the start page; where a vulnerability is; where a package is;
-  which images run where; health. They link to each other, and take the site's data sources by two variables. They are
-  kept by hand, and checked by tests.
+- **Six dashboards, in plain JSON:** needs action now, the start page; where a vulnerability is; where a package is;
+  which images run where; what is in the images; health. They link to each other, and take the site's data sources by
+  two variables. They are kept by hand, and checked by tests.
 - **Lookups from the hub, health and counts from Prometheus.** The hub's rows and results come as the hub gives them,
   and Grafana groups, counts and joins them; an expression in a request makes only what no transformation can: a
-  dropdown's requirement, the key that joins a result to its workload's presence row, and the owner. One request feeds
-  every panel that shows its answer, so a dashboard sends 2 to 6 lists to the hub, and one for its namespaces.
+  dropdown's requirement, the key that joins a result to its workload's presence row, the owner, the count of the
+  images in each state of their SBOM, 0 included, and the images that run, or the one that was chosen. One request feeds
+  every panel that shows its answer, so a dashboard sends 2 to 6 lists to the hub, and one for each dropdown of
+  namespaces or images.
 - **Each list is one request, without a limit:** the hub answers it whole or refuses it with 410, never with a part.
   Results are asked only by a label that picks few.
-- **A page narrows on the hub,** to one cluster or one namespace, by dropdowns, so that the bound counts what is left.
+- **A page narrows on the hub,** to one cluster, one namespace or one image, by dropdowns, so that the bound counts what
+  is left. An image is chosen by its name, since nobody knows a digest by heart.
   All narrows nothing, and the panels from Prometheus, which can't narrow, say "whole fleet" in their titles.
 - **Every search shows its summary beside it,** from a second request of one row: current, partial, stale and missing.
 - **A number that Prometheus doesn't have reads "not known".** No query turns a missing series into 0.
@@ -43,11 +47,12 @@ reads in flight, and lets 8 lists wait for the rows.
 
 - An empty table or a 0 never stands alone: the summary or the "not known" is beside it.
 - The SOC reads the gaps on the same page as the findings.
-- Five dashboards to keep in step with the hub's API and the series' names.
+- Six dashboards to keep in step with the hub's API and the series' names.
 - A site sets the owner's key in the files before it provisions them. The start page asks for the presence rows twice,
   once for each table of workloads that it shows.
-- A list above the hub's bound is an error in its panel, never a part that looks whole; the list of what is out of
-  cycle is the first that can reach it, and a cluster or a namespace narrows it below the bound.
+- A list above the hub's bound is an error in its panel, never a part that looks whole; the list of what is out of cycle
+  is the first that can reach it, and a cluster or a namespace narrows it below the bound. An image with a few thousand
+  packages has more than one answer holds, and its page asks for a type of package.
 - When the hub is busy, a panel shows an error until somebody refreshes. Grafana shows a failed request as a panel
   without rows, with a red mark in its corner alone, so a panel without rows says no more than that nothing is listed,
   and points at the mark.

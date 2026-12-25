@@ -165,7 +165,7 @@ refuse its scrapes ([metrics](docs/metrics.md)):
 kubectl apply -f https://github.com/bedag/vexplain/releases/download/<version>/monitoring.yaml
 ```
 
-**Dashboards.** A release also carries the SOC's five dashboards for Grafana, as JSON files such as `needs-action.json`;
+**Dashboards.** A release also carries the SOC's six dashboards for Grafana, as JSON files such as `needs-action.json`;
 [their guide](docs/dashboards.md) connects a Grafana to the hub.
 
 **Upgrading from a release before the renamed kinds.** The API servers keep each object under the name of its

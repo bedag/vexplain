@@ -33,10 +33,11 @@ import (
 // The SOC's dashboards are JSON that a site provisions, and that is changed by hand. Grafana takes a panel that breaks
 // a rule of their design without a word, so these tests hold each dashboard to them.
 
-// dashboardUIDs are the five dashboards, by the file that holds each.
+// dashboardUIDs are the six dashboards, by the file that holds each.
 var dashboardUIDs = map[string]string{
 	"needs-action.json": "vexplain-needs-action", "vulnerability.json": "vexplain-vulnerability",
-	"package.json": "vexplain-package", "images.json": "vexplain-images", "health.json": "vexplain-health",
+	"package.json": "vexplain-package", "images.json": "vexplain-images", "sbom.json": "vexplain-sbom",
+	"health.json": "vexplain-health",
 }
 
 // infinity is the type of the data source through which a dashboard asks the hub.
@@ -65,8 +66,11 @@ var resultSelections = []string{
 	"finding.vexplain.bedag.ch/vulnerabilityID=${vulnerability}", "fleet.vexplain.bedag.ch/finding=none${playbookLabel}",
 }
 
-// namespaceDropdown is the name of the dropdown of namespaces.
-const namespaceDropdown = "namespace"
+// The names of the dropdown of namespaces and of the images'.
+const (
+	namespaceDropdown = "namespace"
+	imageDropdown     = "image"
+)
 
 // hiddenRequirements are the hidden variables that turn a dropdown's choice into a requirement of a selector: the key
 // that each requires, and its dropdown.
@@ -76,6 +80,8 @@ var hiddenRequirements = map[string]struct{ key, chosen string }{
 	"playbookLabel":  {"fleet.vexplain.bedag.ch/playbook", "playbook"},
 	"clusterField":   {"resource.cluster", "cluster"},
 	"namespaceField": {"resource.namespace", namespaceDropdown},
+	"imageField":     {"subject.name", imageDropdown},
+	"typeField":      {"data.packages.type", "type"},
 }
 
 // variableName finds the variables that a string names.
@@ -157,7 +163,7 @@ func variables(d dashboard) map[string]map[string]any {
 	return out
 }
 
-func TestTheDashboardsAreTheFive(t *testing.T) {
+func TestTheDashboardsAreTheSix(t *testing.T) {
 	dashboards := readDashboards(t)
 	require.Len(t, dashboards, len(dashboardUIDs))
 	for file, d := range dashboards {
@@ -208,8 +214,8 @@ func TestEveryListIsNarrowedOnItsPage(t *testing.T) {
 					require.Contains(t, vars, m[1], "%s, %s names ${%s}, which the page doesn't have", file, r.where, m[1])
 				}
 			}
-			if _, ok := vars[namespaceDropdown]; !ok || r.where == namespaceDropdown {
-				continue // the namespace dropdown's own values come from the whole fleet
+			if _, ok := vars[namespaceDropdown]; !ok || r.where == namespaceDropdown || r.where == imageDropdown {
+				continue // the values of these two dropdowns come from the whole fleet
 			}
 			if s, ok := r.params["labelSelector"]; ok {
 				narrow := "${namespaceLabel}"
@@ -223,10 +229,28 @@ func TestEveryListIsNarrowedOnItsPage(t *testing.T) {
 				if _, ok := vars["cluster"]; ok {
 					narrow = "${clusterField}${namespaceField}"
 				}
+				if _, ok := vars["imageField"]; ok {
+					narrow = "${imageField}" + narrow
+				}
 				require.True(t, strings.HasSuffix(s, narrow), "%s, %s: %s isn't narrowed by %s", file, r.where, s, narrow)
 			}
 		}
 	}
+}
+
+func TestAnImageIsChosenByItsName(t *testing.T) {
+	pages := 0
+	for file, d := range readDashboards(t) {
+		image, ok := variables(d)[imageDropdown]
+		if !ok {
+			continue
+		}
+		pages++
+		require.Equal(t, "query", image["type"], "%s: nobody knows a digest by heart", file)
+		require.Equal(t, true, image["includeAll"], file)
+		require.Equal(t, "*", image["allValue"], file)
+	}
+	require.Equal(t, 2, pages, "the images' page and the SBOMs'")
 }
 
 func TestAChoiceThatIsNoneIsAQueryTheHubRefuses(t *testing.T) {
