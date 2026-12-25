@@ -85,8 +85,14 @@ func holding(t *testing.T, records []fleetv1alpha1.HubEvidence, beats []fleetv1a
 // following runs rows over s in the file at path until the test ends.
 func following(t *testing.T, s store.Store, path string) *Rows {
 	t.Helper()
-	r := New(s, Options{Path: path, MaxBytes: maxTestBytes, MaxAnswerBytes: maxTestAnswerBytes})
-	r.follower.patience = testPatience
+	return limited(t, s, path, 0)
+}
+
+// limited is following, with at most maxWaiting lists that wait at once.
+func limited(t *testing.T, s store.Store, path string, maxWaiting int) *Rows {
+	t.Helper()
+	r := New(s, Options{Path: path, MaxBytes: maxTestBytes, MaxAnswerBytes: maxTestAnswerBytes, MaxWaiting: maxWaiting})
+	r.follower.patience, r.follower.soon = testPatience, testPatience
 	go r.Run(context.Background())
 	t.Cleanup(func() { require.NoError(t, r.Close()) })
 	return r
@@ -317,32 +323,125 @@ func TestAListIsRefusedWhatItCantDo(t *testing.T) {
 	}
 }
 
-// A list of a type waits twice, and one whose second wait finds as many lists waiting as may is refused and asked to
-// try again in a second, as at its first, never answered with a crash.
-func TestAListRefusedAtItsSecondWaitAsksToTryAgain(t *testing.T) {
+// A list that needn't wait takes no place: while other lists take every one, as many as the server lets in at once are
+// answered.
+func TestUpToDateRowsRefuseNoList(t *testing.T) {
 	records, heartbeats := fixture(t, time.Now())
-	s := holding(t, records, heartbeats)
-	r := New(s, Options{Path: filepath.Join(t.TempDir(), rowsFile), MaxBytes: maxTestBytes, MaxAnswerBytes: maxTestAnswerBytes,
-		MaxWaiting: 1})
-	r.follower.patience = testPatience
-	go r.Run(context.Background())
-	t.Cleanup(func() { require.NoError(t, r.Close()) })
-	allowed := allowing(sdkevidence.TypeSBOM)
-	var filled sync.Once
-	// The authorizer is asked between the two waits: another list takes the one place there.
-	st := r.REST(authorizer.AuthorizerFunc(func(ctx context.Context, a authorizer.Attributes) (authorizer.Decision,
-		string, error) {
-		filled.Do(func() { r.waiting <- struct{}{} })
-		return allowed.Authorize(ctx, a)
-	}))
+	r := limited(t, holding(t, records, heartbeats), filepath.Join(t.TempDir(), rowsFile), 1)
+	st, selector := r.REST(nil), "type="+sdkevidence.TypeSBOM
+	_, _, err := listed(t, st, selector, 0, "") // waits for the rows and their indexes
+	require.NoError(t, err)
 
-	_, _, err := listed(t, st, "type="+sdkevidence.TypeSBOM, 0, "")
+	r.follower.waiting <- struct{}{}
+	var lists sync.WaitGroup
+	for range 16 {
+		lists.Go(func() {
+			list, _, err := listed(t, st, selector, 0, "")
+			if assert.NoError(t, err) {
+				assert.NotEmpty(t, list.Items)
+			}
+		})
+	}
+	lists.Wait()
+}
+
+// While the rows are behind, as many lists wait as may, and the next one that would have to is refused at once, and
+// asked to try again in a second, whatever holds the rows up.
+func TestAListThatFindsNoPlaceToWaitIsRefused(t *testing.T) {
+	records, heartbeats := fixture(t, time.Now())
+	for name, hold := range map[string]func(*testing.T) (r *Rows, release func()){
+		"the worker makes a record's rows": func(t *testing.T) (*Rows, func()) {
+			s := gated(holding(t, records, heartbeats))
+			r := limited(t, s, filepath.Join(t.TempDir(), rowsFile), 2)
+			requireEqual(t, r.follower, s)
+			s.shut()
+			write(t, s, 0, 1)
+			return r, s.open
+		},
+		"the worker makes a type's rows again": func(t *testing.T) (*Rows, func()) {
+			s := gated(holding(t, records, heartbeats))
+			r := limited(t, s, filepath.Join(t.TempDir(), rowsFile), 2)
+			requireEqual(t, r.follower, s)
+			s.shut()
+			setBeat(t, s, scannerOf(t, heartbeats, widened))
+			return r, s.open
+		},
+		"the reader fills the file": func(t *testing.T) (*Rows, func()) {
+			s := busyStore{gated(holding(t, records, heartbeats))}
+			s.shut()
+			r := limited(t, s, filepath.Join(t.TempDir(), rowsFile), 2)
+			require.Eventually(t, func() bool { return generation(r.follower) == 1 }, testPatience, time.Millisecond)
+			return r, s.open
+		},
+		"the reader doesn't answer": func(t *testing.T) (*Rows, func()) {
+			s := busyStore{gated(holding(t, records, heartbeats))}
+			r := limited(t, s, filepath.Join(t.TempDir(), rowsFile), 2)
+			requireEqual(t, r.follower, s)
+			r.follower.soon = 10 * time.Millisecond
+			s.shut()
+			return r, s.open
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, release := hold(t)
+			st, selector := r.REST(nil), "type="+sdkevidence.TypeSBOM
+			waited := make(chan error, 2)
+			for range 2 {
+				go func() {
+					_, _, err := listed(t, st, selector, 0, "")
+					waited <- err
+				}()
+			}
+			require.Eventually(t, func() bool { return len(r.follower.waiting) == 2 }, testPatience, time.Millisecond)
+
+			began := time.Now()
+			_, _, err := listed(t, st, selector, 0, "")
+			requireRefused(t, err)
+			require.Less(t, time.Since(began), testPatience/2, "it waited all the same")
+
+			release()
+			for range 2 {
+				require.NoError(t, <-waited)
+			}
+		})
+	}
+}
+
+// requireRefused checks that err is the refusal of a list that finds no place to wait: a 429 that asks to try again in
+// a second.
+func requireRefused(t *testing.T, err error) {
+	t.Helper()
 	require.True(t, apierrors.IsTooManyRequests(err), "%v", err)
 	delay, ok := apierrors.SuggestsClientDelay(err)
 	require.True(t, ok)
 	require.Equal(t, 1, delay)
+}
 
-	<-r.waiting
+// A list of a type waits twice, and one whose second wait finds as many lists waiting as may is refused and asked to
+// try again in a second, as at its first, never answered with a crash.
+func TestAListRefusedAtItsSecondWaitAsksToTryAgain(t *testing.T) {
+	records, heartbeats := fixture(t, time.Now())
+	s := gated(holding(t, records, heartbeats))
+	r := limited(t, s, filepath.Join(t.TempDir(), rowsFile), 1)
+	requireEqual(t, r.follower, s)
+	allowed := allowing(sdkevidence.TypeSBOM)
+	var behind sync.Once
+	// The authorizer is asked between the two waits: the rows fall behind there, and another list takes the one place.
+	st := r.REST(authorizer.AuthorizerFunc(func(ctx context.Context, a authorizer.Attributes) (authorizer.Decision,
+		string, error) {
+		behind.Do(func() {
+			s.shut()
+			write(t, s, 0, 1)
+			r.follower.waiting <- struct{}{}
+		})
+		return allowed.Authorize(ctx, a)
+	}))
+
+	_, _, err := listed(t, st, "type="+sdkevidence.TypeSBOM, 0, "")
+	requireRefused(t, err)
+
+	s.open()
+	<-r.follower.waiting
 	list, _, err := listed(t, st, "type="+sdkevidence.TypeSBOM, 0, "")
 	require.NoError(t, err)
 	require.NotEmpty(t, list.Items)

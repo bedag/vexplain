@@ -43,8 +43,7 @@ type Options struct {
 type Rows struct {
 	follower *follower
 	decl     *declarations
-	maxBytes int           // the most bytes of text in the rows of one answer
-	waiting  chan struct{} // a place for each list that waits; nil: every one waits
+	maxBytes int // the most bytes of text in the rows of one answer
 
 	mu   sync.Mutex
 	ran  chan struct{}      // closed once Run has ended; nil while it never began
@@ -67,7 +66,7 @@ func New(s store.Store, o Options) *Rows {
 	}
 	r := &Rows{follower: newFollower(s, open, d), decl: d, maxBytes: int(o.MaxAnswerBytes)}
 	if o.MaxWaiting > 0 {
-		r.waiting = make(chan struct{}, o.MaxWaiting)
+		r.follower.waiting = make(chan struct{}, o.MaxWaiting)
 	}
 	r.ctx, r.stop = context.WithCancel(context.Background())
 	return r
