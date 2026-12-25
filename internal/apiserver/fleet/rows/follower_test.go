@@ -103,15 +103,25 @@ func (g *gatedStore) open() {
 	close(g.gate)
 }
 
-func (g *gatedStore) Get(ctx context.Context, key store.Key) (store.Object, error) {
+// pass waits while the gate is shut.
+func (g *gatedStore) pass(ctx context.Context) error {
 	g.mu.Lock()
 	gate := g.gate
-	g.gets[key.Name]++
 	g.mu.Unlock()
 	select {
 	case <-gate:
+		return nil
 	case <-ctx.Done():
-		return store.Object{}, ctx.Err()
+		return ctx.Err()
+	}
+}
+
+func (g *gatedStore) Get(ctx context.Context, key store.Key) (store.Object, error) {
+	g.mu.Lock()
+	g.gets[key.Name]++
+	g.mu.Unlock()
+	if err := g.pass(ctx); err != nil {
+		return store.Object{}, err
 	}
 	return g.Store.Get(ctx, key)
 }
@@ -121,6 +131,25 @@ func (g *gatedStore) counted() map[string]int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return maps.Clone(g.gets)
+}
+
+// busyStore is a gatedStore whose lists and version wait at its gate too, which keeps the follower's reader from
+// answering.
+type busyStore struct{ *gatedStore }
+
+func (b busyStore) CurrentVersion(ctx context.Context) (uint64, error) {
+	if err := b.pass(ctx); err != nil {
+		return 0, err
+	}
+	return b.gatedStore.CurrentVersion(ctx)
+}
+
+func (b busyStore) List(ctx context.Context, resource schema.GroupResource, opts store.ListOptions) (store.ListResult,
+	error) {
+	if err := b.pass(ctx); err != nil {
+		return store.ListResult{}, err
+	}
+	return b.gatedStore.List(ctx, resource, opts)
 }
 
 // newTestFollower returns a follower of s on the file at path, with testPatience, which it doesn't start.

@@ -83,7 +83,7 @@ func (s *storage) Get(ctx context.Context, name string, _ *metav1.GetOptions) (r
 	if may, err := s.may(ctx, name); err != nil || !may {
 		return nil, cmp.Or(err, forbidden(name))
 	}
-	tx, err := s.snapshot(ctx)
+	tx, err := s.rows.follower.wait(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -114,7 +114,7 @@ func (s *storage) List(ctx context.Context, options *metainternalversion.ListOpt
 	}
 	// The rows wait before the choice is read: until they have caught up, a type that a heartbeat has just declared
 	// would be unknown, and a list right after a write would be refused instead of asked to try again.
-	tx, err := s.snapshot(ctx)
+	tx, err := s.rows.follower.wait(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -136,7 +136,7 @@ func (s *storage) List(ctx context.Context, options *metainternalversion.ListOpt
 				waitFor = append(waitFor, n)
 			}
 		}
-		typed, err := s.snapshot(ctx, waitFor...)
+		typed, err := s.rows.follower.wait(ctx, waitFor...)
 		if err != nil {
 			return nil, err
 		}
@@ -236,20 +236,6 @@ func (s *storage) row(ctx context.Context, tx *sql.Tx, c choice, now time.Time) 
 	title, lists := visible(c.typ.table, c.withheld).described()
 	return &fleetv1alpha1.EvidenceRow{ObjectMeta: metav1.ObjectMeta{Name: c.evidenceType}, Type: c.evidenceType,
 		Summary: &r.summary, Title: title, Lists: lists}, nil
-}
-
-// snapshot waits for the rows, unless as many lists wait as may, and returns a snapshot of them that holds the rows of
-// types in the fields that the caller knows them by. The caller rolls it back before it answers.
-func (s *storage) snapshot(ctx context.Context, types ...declared) (*sql.Tx, error) {
-	if s.rows.waiting != nil {
-		select {
-		case s.rows.waiting <- struct{}{}:
-			defer func() { <-s.rows.waiting }()
-		default:
-			return nil, apierrors.NewTooManyRequests("as many lists wait for the rows as may", 1)
-		}
-	}
-	return s.rows.follower.wait(ctx, types...)
 }
 
 // may says whether the caller may get the row of evidenceType, "" for every type. An error of the authorizer without
