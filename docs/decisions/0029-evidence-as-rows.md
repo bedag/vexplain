@@ -2,6 +2,8 @@
 
 - **Status:** Accepted on 2026-12-17, from the owner's design session on the fleet view. It builds on
   [0011](0011-aggregated-api-servers.md) and [0019](0019-vexplain-writes-every-record.md).
+  [0048](0048-find-by-a-part-and-count.md), proposed on 2026-12-25, adds to it: people also choose by a part of a value,
+  and a list can count who holds each value.
 - **Design:** [fleet view](../design/fleet-view.md), sections 3 to 5.
 
 ## Context

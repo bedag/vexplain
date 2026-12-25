@@ -2,22 +2,25 @@
 
 - **Status:** approved by the owner on 2026-12-17, from the owner's design session of that day. Statements marked
   **[call]** were the designer's proposals. The owner approved them with the design, so they stand, and they are the
-  first candidates to revisit.
+  first candidates to revisit. **Proposed on 2026-12-25, and not approved yet:** the search by a part of a value and the
+  rows of values, in section 3.7 and in what sections 1, 2, 3.1, 3.3 to 3.5, 6.2, 6.3 and 8 to 12 say of them.
 - **Part of:** the [architecture](architecture.md); it builds on the [data plane](data-plane.md) and on the
   [collector API](collector-api.md).
 - **Covers:** how people and dashboards look up the fleet's evidence on the hub, who may see which of it, the cache
   behind it, and how they find the results about one finding, such as a vulnerability. The dashboards and the metrics
   are designs of their own.
 - **Decisions:** [0029](../decisions/0029-evidence-as-rows.md),
-  [0030](../decisions/0030-rows-in-a-file-of-their-own.md) and
-  [0031](../decisions/0031-labels-that-find-results.md).
+  [0030](../decisions/0030-rows-in-a-file-of-their-own.md),
+  [0031](../decisions/0031-labels-that-find-results.md) and, proposed,
+  [0048](../decisions/0048-find-by-a-part-and-count.md).
 
 ## 1. In one paragraph
 
 The hub shows its evidence as tables. One read-only kind, `EvidenceRow`, gives a row for each record, or for each entry
 of a list in it, such as each package of an SBOM. It knows no evidence type: the columns come from the JSON Schema that
 a type's collector ships anyway, so a type that somebody adds later has its table at once. People choose rows with
-Kubernetes' field selectors, in kubectl and in Grafana alike, and RBAC says who may see which type. The rows live in a
+Kubernetes' field selectors, in kubectl and in Grafana alike, and RBAC says who may see which type. A list can also
+count: a row for each different value, such as each package's name, with how many subjects hold it. The rows live in a
 cache, a file that the hub fills from its own evidence and that can be deleted at any time. A row says what a collector
 found. What was decided about it is in the `Result`s, which get a label for each field of their finding, so that one
 lookup finds everything about a vulnerability.
@@ -28,6 +31,7 @@ lookup finds everything about a vulnerability.
 
 - One request answers "which images hold this package?", "what runs in this namespace?" and "which images have no
   SBOM?", for the whole fleet.
+- Whoever knows only a part of a package's name finds the package, and sees how many images hold it.
 - Any evidence type has rows, without code for it in the hub and without extra work for its author.
 - kubectl and Grafana give the same answer for the same rights.
 - Every answer says what it can't speak for.
@@ -35,7 +39,8 @@ lookup finds everything about a vulnerability.
 
 **Non-goals**
 
-- A query language. There is no "or", no pattern and no function; whoever needs more takes the rows as JSON.
+- A query language. A selector chooses by a value or by a part of one, and a list can count who holds each value
+  (section 3.7). There is no "or", no pattern, no sum and no join; whoever needs more takes the rows as JSON.
 - Watching rows, and rows on the spokes.
 - Rights by namespace. A view for namespace users is a design of its own.
 - Rows made from results or reports. Results are listed themselves (section 7).
@@ -92,6 +97,8 @@ So the kind has the verbs get and list, as metrics-server's `PodMetrics`, OLM's 
 `ComponentStatus` have, and nobody can write a row. Clusterpedia's `CollectionResource` also lists what one can ask
 for. The short name is `er` **[call]**.
 
+**With `by`, a list counts:** its rows are values, not records or entries (section 3.7).
+
 ### 3.2 What a row holds
 
 ```yaml
@@ -133,13 +140,23 @@ data:
 | `subject.name` | subjects by their key, such as an image's digest, or by their name where they are Kubernetes objects |
 | `resource.cluster`, `resource.namespace`, `resource.kind`, `resource.name` | what concerns these resources (section 3.4) |
 | `data.<path>` | a value, by where it is in the row's `data`, such as `data.packages.name` |
+| `contains.<path>` | a part of that value, such as `contains.packages.name=log4j` |
+| `by` | the fields whose different values become the rows, such as `packages.name` (section 3.7) |
 
-- **They are field selectors,** which Kubernetes' own parser reads: `=` everywhere, `!=` for `state` and `data`, and a
-  comma for "and". A path is written as in `spec.nodeName`. The word `each` is the one that a playbook's findings line
-  has.
-- **Values are exact.** An empty value finds what has none, as `spec.nodeName=` finds the pods without a node. A field
-  that holds several values, such as a package's platforms, matches when one of them is the value. `!=` returns what `=`
-  doesn't, except a record whose data can't be read: no search finds it, `!=` and the empty value included **[call]**.
+- **They are field selectors,** which Kubernetes' own parser reads: `=` everywhere, `!=` for `state`, `data` and
+  `contains`, and for `resource.cluster` without a value (section 3.4), and a comma for "and". A path is written as in
+  `spec.nodeName`. The word `each` is the one that a playbook's findings line has.
+- **Values are exact in `data.<path>`.** An empty value finds what has none, as `spec.nodeName=` finds the pods without
+  a node. A field that holds several values, such as a package's platforms, matches when one of them is the value. `!=`
+  returns what `=` doesn't, except a record whose data can't be read: no search finds it, `!=` and the empty value
+  included **[call]**.
+- **`contains.<path>` finds a part of a value** **[call]**. It takes the fields that `data.<path>` takes, a map's key
+  included, asks for the same right to a withheld one, and matches a field of several values when one of them has the
+  part. The letters a to z match in either case. Every other character means itself, so `*` and `%` are no patterns.
+  Several parts narrow together, and `!=` returns what `=` doesn't. No index leads to the records that match, so the
+  pages of such a list are often short or empty (section 3.6).
+- **An empty part narrows nothing** **[call]**, with `=` and with `!=`, as if it weren't there, so that a dashboard
+  whose box is empty shows everything.
 - **A comma, an equals sign or a backslash in a value takes a backslash before it,** as in every field selector, such as
   in a package's purl: `data.packages.purl=pkg:deb/debian/openssl@3.0.13?arch\=amd64`. Without it, Kubernetes' parser
   only says that it can't read the value. So the hub reads the selector first, and its error says how to write it
@@ -176,6 +193,10 @@ So `resource.namespace=team-a` asks "what runs in team-a?" and "which SBOMs matt
 - **Several `resource.*` choose by one and the same resource.** `resource.cluster=cluster-a,resource.namespace=team-a`
   doesn't find an image that runs in another namespace of cluster-a and in team-a of another cluster. A row then shows
   and counts only the resources that they choose.
+- **`resource.cluster!=`, without a value, chooses what runs somewhere** **[call]**, as `spec.nodeName!=` chooses the
+  pods that have a node. A subject that has no resource is left out, of the rows and of the summary. An
+  image that no longer runs keeps its SBOM for a day (section 3.5), and a count of the images shouldn't hold it. It can
+  stand beside any other `resource.*`, and is the only `!=` among them.
 - **A record that names resources never answers for others:** one cluster's record about an image says nothing about
   another cluster.
 
@@ -204,7 +225,8 @@ So `resource.namespace=team-a` asks "what runs in team-a?" and "which SBOMs matt
 
 **There are two searches, never mixed:**
 
-- **What matches:** a list with `each` or `data.<path>` returns the rows that match, and nothing else.
+- **What matches:** a list with `each`, `by`, `data.<path>` or `contains.<path>` returns the rows that match, and
+  nothing else.
 - **What nobody looked at:** `state=Missing` lists the subjects without a record. They need another kind of look. A
   plain list of a type's records shows them too, since there the state is what one looks for.
 
@@ -233,6 +255,69 @@ well.
 - **The order is fixed** **[call]**: by the record's name, then by the entry's number, and last the missing subjects.
 - **A record that changes between two pages is read again from its first entry** **[call]**. So an entry can come twice,
   and one that was there all along never goes missing. The continue token names the record, so it outlives a restart.
+
+### 3.7 Counting values
+
+**With `by`, a row is a value, and says how many subjects hold it.** `by` names a field, and stands once for each field
+whose values belong together. The numbers here are invented, and the column NAME is left out:
+
+```console
+$ kubectl get evidencerows --field-selector \
+    type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,by=packages.name,by=packages.type,contains.packages.name=log4j,resource.cluster!=
+Warning: this search can't speak for all 1000 Images: 20 have no such record (state=Missing lists them), 11 are covered only in part (state=Partial)
+SUBJECTS   PACKAGE          TYPE           VALUES
+41         log4j-api        java-archive   packages.modularityLabel=0,packages.purl=4,packages.version=4
+38         log4j-core       java-archive   packages.modularityLabel=0,packages.purl=4,packages.version=4
+2          liblog4j2-java   deb            packages.modularityLabel=0,packages.purl=1,packages.version=1
+```
+
+```yaml
+metadata: {name: 5436ded946043dbb}                      # made from the values
+type: ch.bedag.vexplain.sbom.v1alpha1
+each: packages
+subjectCount: 38                                        # the images that hold it, each once
+valueCounts:                                            # how many different values the list's other fields have
+  packages.modularityLabel: 0
+  packages.purl: 4
+  packages.version: 4
+data:
+  packages: {name: log4j-core, type: java-archive}
+```
+
+One request answers each of these, with `type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,resource.cluster!=` before
+it:
+
+| Asked | Selector |
+|---|---|
+| Which packages have `log4j` in their name, in how many running images and versions? | `by=packages.name,by=packages.type,contains.packages.name=log4j` |
+| Which names can a dropdown offer? | `by=packages.name,contains.packages.name=log4j` |
+| How many different packages are there? | `by=packages.type`: `valueCounts` holds how many names each type has. Their sum is the number in all, since a package is a name and a type |
+
+- **`by` takes a field that holds one value,** of the list that `each` names or of one around it, or, without `each`, of
+  the record itself. Any other field is an error, and a withheld one is forbidden without the right to it. The entries
+  without a value there share a row, whose `data` leaves the field out. An empty text is no value, as for `data.<path>=`
+  **[call]**.
+- **`subjectCount` counts subjects, not entries:** an image with two versions of a package counts once.
+- **`valueCounts` covers the list's other fields that hold one value,** but for those that the schema moves to `-o wide`
+  and those withheld from the caller **[call]**. It names each of them, with 0 where no entry has a value. Nobody has to
+  ask for them; they take about as long again as counting the subjects alone.
+- **Every selector keeps its meaning,** and chooses the entries that count. Two choices are errors:
+  - `state=Missing`, since a subject without a record holds no value;
+  - a value for a `resource.*` on a list whose entries, or those around them, name objects of their own, such as
+    presence's workloads and their pods (section 3.4) **[call]**: the hub counts by records, so it would count a
+    workload for the namespace of another one with the same image.
+- **What the counts can't speak for** comes with them, as with any list: the `summary`, and kubectl's warning.
+- **The values that most subjects hold come first** **[call]**, and equal ones by their values. So `limit=1000` gives
+  the 1,000 most common, not the first 1,000 of the alphabet.
+- **Each page is counted anew,** since the hub keeps no answer between two requests. `continue` holds how many rows came
+  before, and a digest of their values, whatever their order and counts **[call]**. If the rows before a page hold other
+  values by then, the hub answers 410 and the list has to start again, so that no value goes missing without a word.
+  kubectl asks for 500 rows at a time, and each page costs a count, so a long list is better read in large pages, as
+  that 410 says: with `--chunk-size=10000`, kubectl read the 16,500 packages of 10,000 images on kind in 6 seconds.
+- **Without a limit, an answer is whole or a 410,** as in section 3.6. A row takes about 270 bytes, so the bound that it
+  meets is 10,000 rows.
+- **Two spellings of one text in JSON are one value** **[call]**, such as `&` and `\u0026`, whichever a collector
+  writes.
 
 ## 4. From a schema to a table
 
@@ -462,6 +547,12 @@ once, so that the engine's own reads always find room. kube-apiserver refuses li
 for the same reason. The server counts as ready while the rows are still being made, since evidence and results don't
 wait for them.
 
+**A list that counts, or that chooses by a part of a value, keeps its place in that half until it has its answer**
+**[call]**, since on a large fleet it reads for seconds (section 6.3). On kind, with 10,000 images, 20 counts at once
+took all 16 reads, and small reads such as the engine's got 429; beside eight counts, none did. A list that needn't wait
+takes no place, so other lookups go on beside the counts. A count ends as soon as its caller has gone, as when somebody
+types on in a dropdown.
+
 ### 6.3 What it costs
 
 Measured on a laptop with invented data:
@@ -496,6 +587,30 @@ takes, in two runs:
 | the hub's store, 64 records at a time | 3.0 to 3.7 s | 243 to 542 ms | 0.9 to 1.1 s |
 | the hub's store, one record at a time | 14 to 16 s | 22 ms | 0.4 to 0.5 s |
 | nowhere: no rows are filled | | 2.4 ms | 8 to 83 ms |
+
+**A search by a part, and a count, read every entry** that the rest of the choice leaves, since no index serves a part
+of a value. Measured on kind on 2026-12-25, with a throwaway build of section 3.7 and invented packages, one request at
+a time:
+
+| Asked | 1,000 images, 226,000 packages | 10,000 images, 2,204,000 packages |
+|---|---|---|
+| The packages by type | 0.3 s | 3.3 s |
+| The packages with a part in their name that about 1,100 have | 0.1 s | 1.2 s |
+| The 1,000 most common with a part that about 3,000 have | 0.2 s | 2.0 s |
+| The 1,000 most common of all, about 16,000 | 0.3 s | 2.9 s |
+| For comparison: the images that hold one exact name | 0.01 s | 0.1 s |
+
+- **The counts are right:** seven searches over the 10,000 images, pages included, gave what a plain walk over the
+  invented packages counts.
+- **Eight of the dearest at once** took 1.2 s each with 1,000 images and about 14 s with 10,000, and the server's own
+  memory from 70 to 272 MiB. Beside them a write to the hub took 5 ms at the median instead of 4, and the search
+  for one exact name 0.3 s instead of 0.1.
+- **A list of the entries themselves,** without `by`, whose name holds a rare part took 2.2 s with 10,000 images.
+- **The file stays as it is:** no new table and no new index.
+- **A rare name can become faster later** **[call]**: the hub would look for the part among a field's different values,
+  by the index that each field has, and read only the entries that hold them. With 10,000 images, that took 0.3 s
+  instead of 1.0 for a name that few images have, and saved nothing for a common part. It changes no answer, so it can
+  wait until a fleet needs it.
 
 ### 6.4 Its limits
 
@@ -558,7 +673,7 @@ cluster-a   Deployment/registry/calendar-sync   pass      container-cves-triage 
 
 | Approach | Trade-off | |
 |---|---|---|
-| One kind for all evidence | kubectl, RBAC, audit and discovery work as for any kind, and a new type needs nothing. A list returns rows of three shapes | **chosen** |
+| One kind for all evidence | kubectl, RBAC, audit and discovery work as for any kind, and a new type needs nothing. A list returns rows of several shapes | **chosen** |
 | A kind for each evidence type | RBAC tells types apart by itself, and `kubectl explain` knows the fields. A pile of kinds, which come and go with collectors | dropped by the owner |
 | An address without a kind | Free in its form. No kubectl, and rights of its own | dropped |
 | Read access to the database | Any question in SQL. The schema becomes a contract, and rights end at the database's | dropped by the owner |
@@ -585,6 +700,18 @@ cluster-a   Deployment/registry/calendar-sync   pass      container-cves-triage 
 |---|---|---|
 | A label for each field of the finding | What Assessments do, and the store finds a label's value at once. Results take more room | **chosen** |
 | Rows made from results | One way to ask for everything. Every result is kept twice, and the hub's controllers would rest on a view that can be behind | dropped |
+
+**How a package is found by a part of its name, and packages are counted** (proposed on 2026-12-25).
+
+| Approach | Trade-off | |
+|---|---|---|
+| A part of a value in a selector, and rows of values | Any type, with the kind, the rights and the gaps that are there. The hub counts at each request, and a list returns one more shape of row | **proposed** |
+| The part alone, and Grafana counts | The least to build. A whole answer ends near 3,200 packages, so a common part such as `lib` is refused, nothing says how many there are, and no list offers names | not proposed |
+| A kind of its own for values | Lists of one shape. Another right in every role, and the same selectors twice | not proposed |
+| A kind for packages | The SOC's own words. The hub would have to know an evidence type | not proposed |
+| A copy of the names beside Grafana | Nothing to build in the hub. Everybody reads with the rights of one token, as late as its last run | not proposed |
+| Patterns in `data.<path>` | No new word. A value with a `*` in it could no longer be asked for exactly | not proposed |
+| An index of the texts, or a table of the names | Faster for a rare name. More to keep right, and not needed at these costs (section 6.3) | later, if needed |
 
 ## 9. What changes in vexplain
 
@@ -615,8 +742,13 @@ cluster-a   Deployment/registry/calendar-sync   pass      container-cves-triage 
 7. **The documents:** this design's changes in the [data plane](data-plane.md), the [architecture](architecture.md) and
    the [collector API](collector-api.md); in [`docs/collectors.md`](../collectors.md), how a schema becomes a table and
    what an author can add; a guide for admins with the two ways of section 5.3.
+8. **The search by a part and the rows of values, proposed on 2026-12-25:** `contains.<path>`, `by` and
+   `resource.cluster!=`, the fields `subjectCount` and `valueCounts` of `EvidenceRow` with their columns, the place that
+   such a list keeps (section 6.2), the guide [`docs/fleet-view.md`](../fleet-view.md), and the two dashboards that use
+   them ([the SOC's dashboards](dashboards.md), sections 3.3 and 3.7). No role changes: whoever may read a type may
+   search and count it. Decisions 0029 and 0038 take it in once it is approved.
 
-The dashboards, the tools in vexplain-mcp, and the bound on lists of results are others' work.
+The other dashboards, the tools in vexplain-mcp, and the bound on lists of results are others' work.
 
 ## 10. Testing
 
@@ -631,6 +763,12 @@ The dashboards, the tools in vexplain-mcp, and the bound on lists of results are
   its own resource.
 - **The two searches:** a search never returns a missing subject; the summary's numbers, with a subject of several
   records in different states; an image that no longer runs; the warnings.
+- **A part of a value, and rows of values:** each answer equals what a plain walk counts, for every built-in type; both
+  cases of a letter, the characters that other tools read as patterns, and an empty part; a subject with one value twice
+  and with two; an entry without the value, and one with an empty text; one text spelt in two ways; an image that no
+  longer runs; a withheld field in `contains`, `by` and `valueCounts`; the two refusals, also for a list inside another
+  one; pages, a change between two of them that moves a value over the edge, and one that only changes counts; one count
+  more at once than may, beside which a plain list still answers; a count whose caller has gone.
 - **The cache:** a change, a deletion and a change while the rows are being made; a restart with and without the file; a
   broken file, a full one, one that can't be opened, and one of another version; results that are read while lists wait;
   a list in the middle of a fill, which never answers wrongly; a record that changes, or goes, between two pages; a
@@ -641,7 +779,8 @@ The dashboards, the tools in vexplain-mcp, and the bound on lists of results are
   results without the new labels whose cluster is out of reach, where a pass still turns into warn and every result gets
   its labels; one that only gains labels, which keeps its time; on SQLite and on PostgreSQL, as every test of the store.
 - **On kind:** a collector from outside the repository, of which the hub knows nothing, gets its table; the hub's memory
-  with the largest record that it takes, and with 16 whole answers at once while results are written.
+  with the largest record that it takes, and with 16 whole answers at once while results are written; the three requests
+  of section 3.7, as the dashboards send them.
 
 ## 11. Left to the builder
 
@@ -651,6 +790,7 @@ The dashboards, the tools in vexplain-mcp, and the bound on lists of results are
 - Two fields whose paths read the same, and a field that two versions of a schema read differently.
 - The titles of the built-in types' fields.
 - How a key that isn't a digest is shortened in the SUBJECT column.
+- The SQL of the counts, and how much of `valueCounts` kubectl prints.
 
 ## 12. Sources
 
@@ -660,6 +800,10 @@ The dashboards, the tools in vexplain-mcp, and the bound on lists of results are
 - **Columns:** [`title`](https://json-schema.org/draft/2020-12/json-schema-validation#section-9.1) in JSON Schema, and
   [`priority` and selectable fields](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/)
   of a CRD.
+- **A part of a value, and what runs somewhere:** Rancher's Steve filters a list by a part of a value with an operator
+  of its own, [`~`](https://github.com/rancher/steve#filter), beside `=` for the whole one; Kubernetes' [field
+  selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/field-selectors/) take `!=` with an empty
+  value.
 - **Rights:** [`resourceNames`](https://kubernetes.io/docs/reference/access-authn-authz/rbac/) in Kubernetes' RBAC. That
   a role may read a table without some of its fields is usual:
   [PostgreSQL](https://www.postgresql.org/docs/current/sql-grant.html) grants columns, and

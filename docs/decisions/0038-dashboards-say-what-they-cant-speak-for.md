@@ -5,7 +5,9 @@
   [0035](0035-counts-and-times-from-each-part.md), [0041](0041-one-label-for-what-needs-action.md),
   [0043](0043-an-answer-holds-one-page.md) and [0045](0045-results-carry-their-namespace.md). On 2026-12-23 the owner
   asked for a column that names whom to inform, and on 2026-12-25 for a page of what is in the images, and for the
-  images' page to narrow to one image; they are in it.
+  images' page to narrow to one image; they are in it. [0048](0048-find-by-a-part-and-count.md), proposed on 2026-12-25,
+  adds the search for a package by a part of its name, which shows the 1,000 in the most images and beside them how many
+  there are.
 - **Design:** [the SOC's dashboards](../design/dashboards.md), sections 3, 4, 6 and 8.
 
 ## Context
