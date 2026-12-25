@@ -1,8 +1,8 @@
 # The SOC's dashboards
 
-vexplain ships five Grafana dashboards for the SOC: what needs action now, where a vulnerability is, where a package is,
-which images run where, and vexplain's own health. This guide is for the admin who connects a Grafana to them. The
-design, with the reasons, is in [the SOC's dashboards](design/dashboards.md).
+vexplain ships six Grafana dashboards for the SOC: what needs action now, where a vulnerability is, where a package is,
+which images run where, what is in the images, and vexplain's own health. This guide is for the admin who connects a
+Grafana to them. The design, with the reasons, is in [the SOC's dashboards](design/dashboards.md).
 
 The dashboards read the hub's API at the kube-apiserver of the hub's cluster, as kubectl does. Grafana sends each
 request with the token of the person who looks, so everybody sees what their groups may read, and the audit log names
@@ -367,11 +367,11 @@ later stays off the dashboards until you [add it](fleet-view.md#a-type-that-come
 
 ## The dashboards
 
-A release carries the five files beside `install.yaml`. From a checkout, copy `config/grafana/` to `vexplain` instead:
+A release carries the six files beside `install.yaml`. From a checkout, copy `config/grafana/` to `vexplain` instead:
 
 ```sh
 mkdir vexplain
-for name in needs-action vulnerability package images health; do
+for name in needs-action vulnerability package images sbom health; do
   curl -fsSL -o "vexplain/$name.json" "https://github.com/bedag/vexplain/releases/download/<version>/$name.json"
 done
 ```
@@ -390,8 +390,8 @@ for f in vexplain/*.json; do
 done
 ```
 
-It changes `needs-action.json`, `vulnerability.json` and `images.json`; the other two name no owner. Run it again on the
-files of each new release.
+It changes `needs-action.json`, `vulnerability.json` and `images.json`; the other three name no owner. Run it again on
+the files of each new release.
 
 vexplain copies only the keys that a cluster's OperatorConfig allows in `spec.ownerAttribution`: `workloadLabels`,
 `namespaceLabels` and `namespaceAnnotations`. The key has to be in at least one of them, in every cluster. The
@@ -727,7 +727,7 @@ Mount the Secret as a directory, not with `subPath`, or a renewed token never re
      url: https://prometheus.example
    ```
 
-   And in `provisioning/dashboards/`, with the same five files:
+   And in `provisioning/dashboards/`, with the same six files:
 
    ```yaml
    apiVersion: 1

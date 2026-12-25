@@ -19,16 +19,16 @@
 ## 1. In one paragraph
 
 The SOC looks things up in Grafana: what needs action now, where a vulnerability is, where a package is, which images
-run where, and whether vexplain's picture can be trusted. A lookup goes to the hub's API, through the kube-apiserver of
-the hub's cluster, with Grafana's Infinity data source, which passes on the token that the person signed in with. The
-kube-apiserver trusts the identity provider for these tokens and puts a prefix of their own before every name and group,
-so RBAC decides what each person sees, and the audit log names them. Any OIDC provider whose access token is a JWT for
-Grafana's client fits; where the hub's kube-apiserver can't take Grafana's tokens, the same dashboards read with one
-ServiceAccount's token, for admins alone. Health and counts come from Prometheus. vexplain ships five dashboards as
-plain JSON. A page narrows to one cluster or one namespace on the hub, before the hub's bound on an answer counts.
-Grafana shows no warnings, so each search shows beside it what it can't speak for, a number that Prometheus doesn't have
-reads "not known", a finding says what decided its urgency and whom to inform, and the start page names the playbooks
-and clusters whose findings are off its list.
+run where, what is in them, and whether vexplain's picture can be trusted. A lookup goes to the hub's API, through the
+kube-apiserver of the hub's cluster, with Grafana's Infinity data source, which passes on the token that the person
+signed in with. The kube-apiserver trusts the identity provider for these tokens and puts a prefix of their own before
+every name and group, so RBAC decides what each person sees, and the audit log names them. Any OIDC provider whose
+access token is a JWT for Grafana's client fits; where the hub's kube-apiserver can't take Grafana's tokens, the same
+dashboards read with one ServiceAccount's token, for admins alone. Health and counts come from Prometheus. vexplain
+ships six dashboards as plain JSON. A page narrows to one cluster, one namespace or one image on the hub, before the
+hub's bound on an answer counts. Grafana shows no warnings, so each search shows beside it what it can't speak for, a
+number that Prometheus doesn't have reads "not known", a finding says what decided its urgency and whom to inform, and
+the start page names the playbooks and clusters whose findings are off its list.
 
 ## 2. Goals, non-goals, anti-goals
 
@@ -66,13 +66,14 @@ and clusters whose findings are off its list.
 | **Needs action now**, the start page | What can't wait, and what the list can't speak for | Cluster, Namespace, Playbook | 5 lists, and the namespaces |
 | **Where a vulnerability is** | Every result about one vulnerability, what the evidence says of it, the images it can't be ruled out for | Cluster, Namespace, Playbook | 6 lists, and the namespaces |
 | **Where a package is** | Each image whose SBOM lists a package, by version | Namespace | 2 lists, and the namespaces |
-| **Which images run where** | What the hub knows of each type, each image with its SBOM or the lack of one, where an image runs | Namespace | 3 lists, and the namespaces |
+| **Which images run where** | Each image that runs, with its SBOM or the lack of one, the workloads that run it, what the hub knows of it | Image, Namespace | 3 lists, the namespaces and the images |
+| **What is in our images** | The images by their SBOM's state and by distribution, the packages in one image, the images without an SBOM | Image, Package type, Namespace | 5 lists, the namespaces and the images |
 | **Health** | What is Ready, when each part was last up to date, the counts, what fires | – | none: Prometheus alone |
 
 They link to each other: a vulnerability on the start page opens its dashboard, a package there opens the package's, and
-an image opens where it runs. A link keeps the data sources, and what the dropdowns that both pages have say. **[call]**
-Five dashboards and not one with collapsed rows, since a dashboard runs the queries of every row that is open, and each
-question gets an address that can be shared.
+an image opens where it runs, or what is in it. A link keeps the data sources, and what the dropdowns that both pages
+have say. **[call]** Six dashboards and not one with collapsed rows, since a dashboard runs the queries of every row
+that is open, and each question gets an address that can be shared.
 
 **The dropdowns** narrow a page on the hub, as the owner decided:
 
@@ -87,6 +88,13 @@ question gets an address that can be shared.
   `resource.cluster=<name>`, as Namespace does. Its values are the Spokes that Prometheus knows of over the page's time
   range, `label_values(vexplain_ready{kind="Spoke"}, cluster)`, so a Spoke that is gone stays among them for that long,
   and narrows the page to none.
+- **Image** narrows the page of where the images run, all three of its tables, by `subject.name=<digest>`, since the
+  owner asked why every image was listed beside the one that they had chosen. It lists the images of the presence
+  records by name, and finds one by any part of it; the start of the digest stands beside the name, since two images can
+  have the same **[call]**. A digest that no presence record has, as from a link to an image that stopped running, stays
+  as it came, and the page shows what the hub still knows. On the page of what is in the images, it chooses the image
+  whose packages are listed, and the table above them stays whole, to choose from.
+- **Package type** narrows the packages of the chosen image, by `data.packages.type=<type>` (section 3.7).
 - **On the hub, not in Grafana:** the hub narrows a list before its bound counts, so a namespace's page answers where
   the fleet's list would be refused, as the dashboards of kubernetes-mixin put `namespace="$namespace"` into each
   query. A filter in Grafana would still ask the hub for the fleet's list, and a filter of a table's column would leave
@@ -190,10 +198,12 @@ presence rows; a click on the image opens where it runs, with each workload's ow
 
 ### 3.4 Which images run where
 
-The overview of every type that the person may read, as `kubectl get evidencerows` prints it; each image with its
-SBOM's state, coverage and number of packages, the images without one among them; and, for the image that was
-clicked, the workloads that run it, with their owners, from each cluster's presence records. The namespace chosen
-narrows all three.
+Each image that runs, with its SBOM's state, coverage and number of packages, the images without one among them; the
+workloads that run them, with their owners, from each cluster's presence records; and the overview of every type that
+the person may read, as `kubectl get evidencerows` prints it. The image and the namespace chosen narrow all three: with
+an image, the overview says which types know it and which miss it, and leaves out the types that have nothing about it,
+such as exposure, which is about workloads. The SBOM of an image that stopped running stays for a while, so the images
+that nothing runs are left out **[call]**, unless one of them is the image chosen.
 
 ### 3.5 Health
 
@@ -221,13 +231,26 @@ reads them.
   image, holds the record's own fields and counts of its lists, and the owner fields lie in its list of workloads. So
   the panels ask for the same type's rows with `each=workloads`, one for each workload and image, which carry the
   image's name and, for a reader of the withheld fields, the workload's owner fields, in the same answer: on kind they
-  came so for the dashboard role (section 11). The Namespace dropdown narrows them, as every other list.
+  came so for the dashboard role (section 11). The dropdowns narrow them, as every other list.
 - **Which tables:** Immediate and each workload out of cycle on the start page, a vulnerability's results and the
   images it can't be ruled out for, and where an image runs. The list of what is out of cycle asks for the presence rows
   too, for its table of each workload: one more request on the start page. The package's page names no owner
   (section 3.3).
 - **What a reader without the right sees:** a role without `get` on `evidencerows/withheld` for the presence type gets
   the rows without the owner fields, and Owner reads –, as for a workload without the key.
+
+### 3.7 What is in our images
+
+The images that run, counted by their SBOM's state and by the Linux distribution that their files name; a table of them
+to choose from; the packages of the chosen image, by name, version and type; and the images without an SBOM, each with
+a workload that runs it, since nothing on the page speaks for those.
+
+- **An image can hold more packages than one answer** **[call]**: from about 2,500, depending on how much the scanner
+  says of each. Its table then shows the red mark, and says to choose a **Package type**, which narrows the list on the
+  hub. The types are a fixed list, as the scanner names them; another can be typed.
+- **No search by a part of a package's name:** the hub filters by exact values ([fleet view](fleet-view.md), section 2),
+  and a copy of the packages beside the hub would answer everybody with the rights of one token (section 4.1). Whoever
+  knows the name finds the package on its own page (section 3.3).
 
 ## 4. How a dashboard asks the hub
 
@@ -251,18 +274,21 @@ door beside the hub. Kueue documents the same way for its visibility API.
 
 - **Rows come as the hub gives them, and Grafana shapes them** **[call]**: grouping, counting and joining are Grafana's
   transformations, so that whoever reads the JSON sees one way of doing it. An expression of Infinity's, in JSONata,
-  makes in the request only what no transformation can **[call]**: a dropdown's requirement, since no
-  transformation reaches a request; the key of a workload and its image, since Grafana's join takes one field and the
-  key is five, cluster, namespace, kind, name and digest; and the owner, since no transformation reads a list of keys
-  and values. On kind, the key and the owner added a few hundredths of a second to a list.
+  makes in the request only what no transformation can **[call]**: a dropdown's requirement, since no transformation
+  reaches a request; the key of a workload and its image, since Grafana's join takes one field and the key is five,
+  cluster, namespace, kind, name and digest; the owner, since no transformation reads a list of keys and values; the
+  count of the images in each state of their SBOM, since a transformation counts only the states that occur, and a state
+  without an image would be missing instead of 0; and which images are listed, those that run or the one chosen, since
+  no transformation knows whether a dropdown is on All. On kind, the key and the owner added a few hundredths of a
+  second to a list.
 - **An empty list is an empty answer:** an expression that finds nothing is an error to Infinity, so one over `items`
   starts from an empty list, `$exists($.items) ? $append([], …)`, and the red mark stays with the requests that failed
   and the answers that aren't a list.
 - **One request feeds several panels** **[call]**: a panel that shows the same answer in another form, such as the
   number above a table, reads that table's answer through Grafana's `-- Dashboard --` data source. A dashboard sends 2
-  to 6 lists to the hub, and one for the namespaces (section 3). Counting reads the table's final answer: with two
-  queries in a panel, Grafana names each field after its query, as `Outcome A`, and a count that looked for `Outcome`
-  found nothing and read 0.
+  to 6 lists to the hub, and one for each dropdown of namespaces or images (section 3). Counting reads the table's final
+  answer: with two queries in a panel, Grafana names each field after its query, as `Outcome A`, and a count that looked
+  for `Outcome` found nothing and read 0.
 - **An image's name and a workload's owner come from its presence rows** **[call]**: a result names the image by its
   digest, so a panel that shows results asks for the presence rows of each workload too, and joins the name and the
   owner in by the key of the workload and its image (section 3.6). One more request, narrowed as the page is, of one row
@@ -663,7 +689,7 @@ The dashboards follow one method for charts **[call]**:
 
 ## 10. What changes in vexplain
 
-- **`config/grafana/`:** the five dashboards, as JSON, with the Owner column and the constant `owner`, which
+- **`config/grafana/`:** the six dashboards, as JSON, with the Owner column and the constant `owner`, which
   `make build-installer` puts in `dist/grafana/`, beside `install.yaml` and `monitoring.yaml`.
 - **The tests:** `hack/dashboards_test.go` holds the files to this design, and the e2e spec
   `test/e2e/dashboards_test.go` sends their requests to a hub.
