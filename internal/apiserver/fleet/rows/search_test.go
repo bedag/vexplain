@@ -424,7 +424,6 @@ func TestWhatSomebodyTypesIsFoundOrRefused(t *testing.T) {
 	require.Contains(t, idsOf(t, st, "contains.items.id=c++,resource.cluster!="), libstdcpp)
 }
 
-// A dashboard whose box is empty shows everything, and a misspelt field still says so.
 // What isn't a plain value holds no part, and leaves its entry to !=.
 func TestAPartIsOfAPlainValue(t *testing.T) {
 	const needle = "needle"
@@ -444,6 +443,7 @@ func TestAPartIsOfAPlainValue(t *testing.T) {
 	}
 }
 
+// A dashboard whose box is empty shows everything, and a misspelt field still says so.
 func TestAnEmptyPartNarrowsNothing(t *testing.T) {
 	records, beats := fixture(t, time.Now())
 	_, st := served(t, records, beats, nil)
