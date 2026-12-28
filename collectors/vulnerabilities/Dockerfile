@@ -1,3 +1,5 @@
+ARG GRYPE_IMAGE=ghcr.io/anchore/grype:v0.121.0@sha256:621d56d1d68106b787022c81546f7e0a36202a25d1239f0c20195fab8c16f7ea
+
 # Build the vulnerabilities collector. The build runs from the root of the repository, the context that `make docker-build`
 # gives it: the collector's module replaces the SDK with the repository's directory sdk.
 FROM golang:1.26 AS builder
@@ -32,54 +34,35 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 # /opt/grype-db.
 RUN mkdir -p /out/db
 
-# Download the pinned Grype release for the target architecture, and check it against the SHA-256 that
-# the release's checksums file (grype_<version>_checksums.txt) gives for it.
-#
-# With --build-arg WITH_DB=true the stage also downloads the vulnerability database, into /opt/grype-db,
+# Grype's own image holds the binary of its release, for each architecture.
+FROM ${GRYPE_IMAGE} AS grype
+
+FROM --platform=$BUILDPLATFORM ${GRYPE_IMAGE} AS grype-of-the-build
+
+# With --build-arg WITH_DB=true the stage downloads the vulnerability database, into /opt/grype-db,
 # for a cluster whose pods have no internet, such as kind. It is not /db, because the volume that the
 # Deployment mounts there would hide it: the vulnerabilities collector copies it to /db at start, when the Collector's setting
 # seedDatabase names it. Docker caches the layer, so a rebuild of the same inputs keeps the database of the first
 # build. Use --no-cache for a newer one.
 #
 # The database is the same for every architecture, so this stage runs on the build platform, and a
-# cross-build needs no emulation: it runs the release for the build architecture, and only unpacks the
-# one for the target architecture.
-FROM --platform=$BUILDPLATFORM golang:1.26 AS grype
-ARG BUILDARCH
-ARG TARGETARCH
+# cross-build needs no emulation.
+FROM --platform=$BUILDPLATFORM golang:1.26 AS grype-db
 ARG WITH_DB=false
-ARG GRYPE_VERSION=0.121.0
-ARG GRYPE_SHA256_AMD64=64e07133d3486115de647a66581461dccf5c732748a0a3119077395565f15519
-ARG GRYPE_SHA256_ARM64=86f570f75ca947ea3dd6486309232bcff6d78e44ba081ae75ab14eab72be3dae
-RUN set -eu; \
-    fetch() { \
-      case "$1" in \
-        amd64) sha256="${GRYPE_SHA256_AMD64}" ;; \
-        arm64) sha256="${GRYPE_SHA256_ARM64}" ;; \
-        *) echo "no SHA-256 of Grype for the architecture '$1'" >&2; exit 1 ;; \
-      esac; \
-      curl -fsSL -o "/tmp/grype-$1.tar.gz" \
-        "https://github.com/anchore/grype/releases/download/v${GRYPE_VERSION}/grype_${GRYPE_VERSION}_linux_$1.tar.gz"; \
-      echo "${sha256}  /tmp/grype-$1.tar.gz" | sha256sum -c -; \
-      mkdir -p "/grype/$1"; \
-      tar -xzf "/tmp/grype-$1.tar.gz" -C "/grype/$1" --no-same-owner grype; \
-    }; \
+RUN --mount=from=grype-of-the-build,source=/grype,target=/grype \
     mkdir -p /opt/grype-db; \
-    fetch "${TARGETARCH}"; \
     if [ "${WITH_DB}" = true ]; then \
-      [ "${BUILDARCH}" = "${TARGETARCH}" ] || fetch "${BUILDARCH}"; \
-      GRYPE_CHECK_FOR_APP_UPDATE=false GRYPE_DB_CACHE_DIR=/opt/grype-db "/grype/${BUILDARCH}/grype" db update; \
+      GRYPE_CHECK_FOR_APP_UPDATE=false GRYPE_DB_CACHE_DIR=/opt/grype-db /grype db update; \
     fi
 
 # Use distroless as the minimal base image to package the collector and Grype
 # Refer to https://github.com/GoogleContainerTools/distroless for more details
 FROM gcr.io/distroless/static:nonroot
-ARG TARGETARCH
 WORKDIR /
 COPY --from=builder /workspace/vulnerabilities /vulnerabilities
-COPY --from=grype /grype/${TARGETARCH}/grype /usr/local/bin/grype
+COPY --from=grype /grype /usr/local/bin/grype
 COPY --from=builder --chown=65532:65532 /out/db /db
-COPY --from=grype --chown=65532:65532 /opt/grype-db /opt/grype-db
+COPY --from=grype-db --chown=65532:65532 /opt/grype-db /opt/grype-db
 # vexplain runs the collector's container as non-root, with a read-only root filesystem and no capabilities.
 USER 65532:65532
 # The collector API, with mutual TLS, and /healthz, /readyz and /metrics.

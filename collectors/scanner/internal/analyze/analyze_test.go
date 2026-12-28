@@ -1017,8 +1017,8 @@ func TestTheFailedCatalogersOfAnotherSyftVersionNameNoPackageTypes(t *testing.T)
 func TestTheCatalogersWereCheckedAgainstTheSyftThatTheImagePins(t *testing.T) {
 	dockerfile, err := os.ReadFile(filepath.Join("..", "..", "Dockerfile"))
 	require.NoError(t, err)
-	pinned := regexp.MustCompile(`(?m)^ARG SYFT_VERSION=(\S+)$`).FindSubmatch(dockerfile)
-	require.NotNil(t, pinned, "the Dockerfile pins Syft with ARG SYFT_VERSION")
+	pinned := regexp.MustCompile(`(?m)^FROM ghcr\.io/anchore/syft:v([^@\s]+)@sha256:`).FindSubmatch(dockerfile)
+	require.NotNil(t, pinned, "the Dockerfile pins Syft's image by its version and digest")
 
 	require.Equal(t, string(pinned[1]), checkedSyftVersion, "the image pins another version of Syft: re-check "+
 		"catalogerTypes and nothingFound against it, then set checkedSyftVersion to it")
