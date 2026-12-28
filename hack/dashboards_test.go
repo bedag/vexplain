@@ -36,7 +36,7 @@ import (
 // dashboardUIDs are the six dashboards, by the file that holds each.
 var dashboardUIDs = map[string]string{
 	"needs-action.json": "vexplain-needs-action", "vulnerability.json": "vexplain-vulnerability",
-	"package.json": "vexplain-package", "images.json": "vexplain-images", "sbom.json": "vexplain-sbom",
+	packagePage: "vexplain-package", "images.json": "vexplain-images", sbomPage: "vexplain-sbom",
 	"health.json": "vexplain-health",
 }
 
@@ -82,6 +82,13 @@ const otherName = "A product's package can have another name: OpenSSL's library 
 
 const packagesOf = "type=ch.bedag.vexplain.sbom.v1alpha1,each=packages"
 
+// The two pages of packages, by file, and the title of their tile and table of images.
+const (
+	packagePage = "package.json"
+	sbomPage    = "sbom.json"
+	imagesTitle = "Images"
+)
+
 // The two roots that take a list's answer as it is: its rows, or its summary.
 const (
 	itemsRoot   = "items"
@@ -95,20 +102,20 @@ const offered = `($typed := $decodeUrlComponent("${__searchFilter:percentencode}
 	`? [{"__text": $contains($typed, "__search" & "Filter") ? "Type a part of a name" ` +
 	`: "\"" & $typed & "\": no name holds it", "__value": "*"}] ` +
 	`: $exists($.metadata.continue) ` +
-	`? $append($append([$names[0]], [{"__text": "\"" & $typed & "\": more names hold it, type more of it", ` +
+	`? $append($append([$names[0]], [{"__text": $typed & " … more names hold it, type more of it", ` +
 	`"__value": "?="}]), $filter($names, function($v, $i) { $i > 0 })) ` +
 	`: $names)`
 
 // packageRequests are the requests of the two pages of packages, by file and by the panel or the variable that sends
 // each: its selector, its limit and its root.
-var packageRequests = map[string]map[string][3]string{"package.json": {
+var packageRequests = map[string]map[string][3]string{packagePage: {
 	packageDropdown: {packagesOf + ",by=packages.name,contains.packages.name=${__searchFilter},resource.cluster!=",
 		"1000", offered},
 	"The SBOMs searched": {packagesOf + ",data.packages.name${packageIs},resource.cluster!=${namespaceField}",
 		"1", summaryRoot},
 	"Images that hold it": {packagesOf + ",data.packages.name${packageIs},resource.cluster!=${namespaceField}",
 		"", itemsRoot},
-}, "sbom.json": {
+}, sbomPage: {
 	"Images that run, by their SBOM": {
 		"type=ch.bedag.vexplain.sbom.v1alpha1,resource.cluster!=${namespaceField}", "1", summaryRoot},
 	"Packages by type": {packagesOf +
@@ -356,23 +363,26 @@ func TestAnExpressionsNamesArentThePagesVariables(t *testing.T) {
 }
 
 func TestAPackageIsFoundByAPartOfItsName(t *testing.T) {
-	d := readDashboards(t)["package.json"]
+	d := readDashboards(t)[packagePage]
 	chosen := variables(d)[packageDropdown]
 	require.Equal(t, "query", chosen["type"], "nobody has to know a package's name in full")
 	require.Equal(t, false, chosen["includeAll"])
 	require.Equal(t, float64(0), chosen["sort"], "the names in the most images come first")
 	require.Equal(t, float64(1), chosen["refresh"])
 	require.Contains(t, chosen["description"], otherName)
+	// Grafana sorts the entries by how well they match: one that begins with a quote was out of sight.
+	require.Contains(t, chosen["query"].(map[string]any)["infinityQuery"].(map[string]any)["root_selector"],
+		`[{"__text": $typed & " … more names hold it`)
 	said := map[any]any{}
 	for _, p := range panels(d) {
 		said[p["title"]] = p["fieldConfig"].(map[string]any)["defaults"].(map[string]any)["noValue"]
 	}
 	require.Contains(t, said["Images that hold it"], otherName)
-	for _, tile := range []string{"Images", "Versions", "Workloads"} {
+	for _, tile := range []string{imagesTitle, "Versions", "Workloads"} {
 		require.Equal(t, "–", said[tile], "%s: no package may be chosen yet", tile)
 	}
 
-	d = readDashboards(t)["sbom.json"]
+	d = readDashboards(t)[sbomPage]
 	part := variables(d)["part"]
 	require.NotNil(t, part)
 	require.Equal(t, "textbox", part["type"], "a part of a name is typed, not chosen")
@@ -404,7 +414,7 @@ func TestAPackageIsFoundByAPartOfItsName(t *testing.T) {
 	// Infinity sorts the columns by name, so the table puts them back.
 	transformations := orNone(find["transformations"])
 	require.Len(t, transformations, 1)
-	require.Equal(t, map[string]any{"Package": 0.0, "Type": 1.0, "Images": 2.0, "Versions": 3.0},
+	require.Equal(t, map[string]any{"Package": 0.0, "Type": 1.0, imagesTitle: 2.0, "Versions": 3.0},
 		transformations[0].(map[string]any)["options"].(map[string]any)["indexByName"])
 }
 
@@ -448,6 +458,37 @@ func TestEveryPanelThatAsksTheHubSaysWhatItsErrorsMean(t *testing.T) {
 			require.Contains(t, description, busy, "%s, %s", file, p["title"])
 		}
 	}
+}
+
+// Grafana shows a refused request as an empty answer, so a text must take back what it says before it says it.
+func TestAnEmptyTableNamesTheRedMarkFirst(t *testing.T) {
+	tables := map[string][]string{packagePage: {"Images that hold it"}, sbomPage: {
+		"Find a package: the 1,000 in the most images", imagesTitle, "What is in the chosen image"}}
+	dashboards := readDashboards(t)
+	for file, titles := range tables {
+		said := map[any]any{}
+		for _, p := range panels(dashboards[file]) {
+			said[p["title"]] = p["fieldConfig"].(map[string]any)["defaults"].(map[string]any)["noValue"]
+		}
+		for _, title := range titles {
+			require.Regexp(t, `^No \w+( with an SBOM)? is listed\. With a red mark in the corner, that says nothing`,
+				said[title], "%s, %s", file, title)
+		}
+	}
+}
+
+// Grafana leaves a single bar's name out unless it is told to show it.
+func TestEveryBarIsNamed(t *testing.T) {
+	bars := 0
+	for file := range packageRequests {
+		for _, p := range panels(readDashboards(t)[file]) {
+			if p["type"] == "bargauge" {
+				bars++
+				require.Equal(t, "value_and_name", p["options"].(map[string]any)["textMode"], "%s, %s", file, p["title"])
+			}
+		}
+	}
+	require.NotZero(t, bars, "no bar gauge was found, and the test would pass for nothing")
 }
 
 // columns returns the selector and the text of each column that p's first request reads.

@@ -134,7 +134,7 @@
     ]
    },
    "gridPos": {
-    "h": 11,
+    "h": 9,
     "w": 12,
     "x": 0,
     "y": 0
@@ -269,7 +269,7 @@
     }
    ],
    "gridPos": {
-    "h": 11,
+    "h": 9,
     "w": 12,
     "x": 12,
     "y": 0
@@ -285,14 +285,15 @@
      "calcs": [],
      "fields": "",
      "values": true,
-     "limit": 20
+     "limit": 50
     },
     "showUnfilled": false,
     "sizing": "manual",
     "valueMode": "text",
     "legend": {
      "showLegend": false
-    }
+    },
+    "textMode": "value_and_name"
    },
    "fieldConfig": {
     "defaults": {
@@ -358,10 +359,10 @@
     }
    ],
    "gridPos": {
-    "h": 8,
+    "h": 10,
     "w": 12,
     "x": 0,
-    "y": 11
+    "y": 9
    },
    "options": {
     "colorMode": "none",
@@ -433,10 +434,10 @@
     }
    ],
    "gridPos": {
-    "h": 8,
+    "h": 10,
     "w": 12,
     "x": 12,
-    "y": 11
+    "y": 9
    },
    "options": {
     "displayMode": "basic",
@@ -449,14 +450,15 @@
      "calcs": [],
      "fields": "",
      "values": true,
-     "limit": 20
+     "limit": 50
     },
     "showUnfilled": false,
     "sizing": "manual",
     "valueMode": "text",
     "legend": {
      "showLegend": false
-    }
+    },
+    "textMode": "value_and_name"
    },
    "fieldConfig": {
     "defaults": {
@@ -594,7 +596,7 @@
       "align": "auto",
       "filterable": true
      },
-     "noValue": "No package is listed: no SBOM listed holds a package of the chosen type with such a name, as far as the images counted above can tell. With Package type on All, every type is searched. A product's package can have another name: OpenSSL's library is libssl3 on Alpine. A red mark in the corner means that the hub didn't answer."
+     "noValue": "No package is listed. With a red mark in the corner, that says nothing: the hub didn't answer. Without one, no image counted above holds a package of the chosen type with such a name, as far as its SBOM can tell. With Package type on All, every type is searched. A product's package can have another name: OpenSSL's library is libssl3 on Alpine."
     },
     "overrides": [
      {
@@ -635,6 +637,10 @@
        {
         "id": "custom.width",
         "value": 120
+       },
+       {
+        "id": "noValue",
+        "value": "none"
        }
       ]
      },
@@ -785,7 +791,7 @@
       "align": "auto",
       "filterable": true
      },
-     "noValue": "No image with an SBOM is listed. A red mark in the corner means that the hub didn't answer."
+     "noValue": "No image with an SBOM is listed. With a red mark in the corner, that says nothing: the hub didn't answer, or there are more images than it gives at once: choose a Namespace."
     },
     "overrides": [
      {
@@ -845,7 +851,7 @@
        },
        {
         "id": "custom.width",
-        "value": 90
+        "value": 85
        }
       ]
      },
@@ -869,8 +875,8 @@
         ]
        },
        {
-        "id": "custom.width",
-        "value": 520
+        "id": "custom.minWidth",
+        "value": 230
        }
       ]
      },
@@ -882,7 +888,7 @@
       "properties": [
        {
         "id": "custom.width",
-        "value": 125
+        "value": 120
        }
       ]
      },
@@ -894,7 +900,7 @@
       "properties": [
        {
         "id": "custom.width",
-        "value": 105
+        "value": 95
        }
       ]
      },
@@ -906,7 +912,7 @@
       "properties": [
        {
         "id": "custom.width",
-        "value": 120
+        "value": 115
        }
       ]
      },
@@ -918,7 +924,7 @@
       "properties": [
        {
         "id": "custom.width",
-        "value": 115
+        "value": 110
        }
       ]
      },
@@ -930,7 +936,7 @@
       "properties": [
        {
         "id": "custom.width",
-        "value": 120
+        "value": 115
        }
       ]
      },
@@ -946,7 +952,7 @@
        },
        {
         "id": "custom.width",
-        "value": 120
+        "value": 125
        }
       ]
      },
@@ -1070,7 +1076,7 @@
       "align": "auto",
       "filterable": true
      },
-     "noValue": "No package is listed: choose an image above. If you did, it has no SBOM, no workload in the chosen namespace, or no package of that type or with that part of a name. A product's package can have another name: OpenSSL's library is libssl3 on Alpine. A red mark in the corner means that the hub didn't answer, or that the image has too many packages for one answer: choose a Package type or type a part of a name."
+     "noValue": "No package is listed. With a red mark in the corner, that says nothing: the hub didn't answer, or the image has too many packages for one answer: choose a Package type or type a part of a name. Without one, choose an image above. If you did, it has no SBOM, no workload in the chosen namespace, or no package of that type or with that part of a name. A product's package can have another name: OpenSSL's library is libssl3 on Alpine."
     },
     "overrides": [
      {

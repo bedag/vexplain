@@ -124,7 +124,7 @@
    },
    "gridPos": {
     "h": 5,
-    "w": 12,
+    "w": 9,
     "x": 0,
     "y": 0
    },
@@ -238,8 +238,8 @@
    },
    "gridPos": {
     "h": 5,
-    "w": 4,
-    "x": 12,
+    "w": 5,
+    "x": 9,
     "y": 0
    },
    "id": 3,
@@ -316,8 +316,8 @@
    },
    "gridPos": {
     "h": 5,
-    "w": 4,
-    "x": 16,
+    "w": 5,
+    "x": 14,
     "y": 0
    },
    "id": 4,
@@ -394,8 +394,8 @@
    },
    "gridPos": {
     "h": 5,
-    "w": 4,
-    "x": 20,
+    "w": 5,
+    "x": 19,
     "y": 0
    },
    "id": 5,
@@ -482,7 +482,7 @@
       "properties": [
        {
         "id": "custom.width",
-        "value": 80
+        "value": 105
        }
       ]
      },
@@ -494,7 +494,7 @@
       "properties": [
        {
         "id": "custom.width",
-        "value": 95
+        "value": 120
        }
       ]
      }
@@ -607,7 +607,7 @@
       "align": "auto",
       "filterable": true
      },
-     "noValue": "No image is listed: choose a package above. If you did, no SBOM listed holds it, as far as the records counted above can tell. A product's package can have another name: OpenSSL's library is libssl3 on Alpine. A red mark in the corner means that the hub didn't answer, or that you chose the entry that asks for more of the name."
+     "noValue": "No image is listed. With a red mark in the corner, that says nothing about the package: the hub didn't answer, or you chose the entry that asks for more of the name. Without one, choose a package above. If you did, no image counted above holds it by that name, as far as its SBOM can tell. A product's package can have another name: OpenSSL's library is libssl3 on Alpine."
     },
     "overrides": [
      {
@@ -685,6 +685,10 @@
           "url": "/d/vexplain-images?var-image=${__data.fields[\"Image digest\"]}&${hub:queryparam}&${prometheus:queryparam}&${namespace:queryparam}"
          }
         ]
+       },
+       {
+        "id": "custom.minWidth",
+        "value": 300
        }
       ]
      },
@@ -696,7 +700,7 @@
       "properties": [
        {
         "id": "custom.width",
-        "value": 130
+        "value": 115
        }
       ]
      },
@@ -720,7 +724,7 @@
       "properties": [
        {
         "id": "custom.width",
-        "value": 95
+        "value": 120
        }
       ]
      },
@@ -910,7 +914,7 @@
       "format": "table",
       "parser": "backend",
       "refId": "variable",
-      "root_selector": "($typed := $decodeUrlComponent(\"${__searchFilter:percentencode}\"); $names := $append([], $.items.{\"__text\": data.packages.name, \"__value\": data.packages.name}); $count($names) = 0 ? [{\"__text\": $contains($typed, \"__search\" & \"Filter\") ? \"Type a part of a name\" : \"\\\"\" & $typed & \"\\\": no name holds it\", \"__value\": \"*\"}] : $exists($.metadata.continue) ? $append($append([$names[0]], [{\"__text\": \"\\\"\" & $typed & \"\\\": more names hold it, type more of it\", \"__value\": \"?=\"}]), $filter($names, function($v, $i) { $i > 0 })) : $names)",
+      "root_selector": "($typed := $decodeUrlComponent(\"${__searchFilter:percentencode}\"); $names := $append([], $.items.{\"__text\": data.packages.name, \"__value\": data.packages.name}); $count($names) = 0 ? [{\"__text\": $contains($typed, \"__search\" & \"Filter\") ? \"Type a part of a name\" : \"\\\"\" & $typed & \"\\\": no name holds it\", \"__value\": \"*\"}] : $exists($.metadata.continue) ? $append($append([$names[0]], [{\"__text\": $typed & \" … more names hold it, type more of it\", \"__value\": \"?=\"}]), $filter($names, function($v, $i) { $i > 0 })) : $names)",
       "source": "url",
       "type": "json",
       "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows",
