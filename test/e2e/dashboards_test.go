@@ -23,8 +23,10 @@ import (
 	"encoding/json"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -157,6 +159,74 @@ subjects:
 		}).WithTimeout(collectTimeout).Should(Succeed())
 		Expect(owners(Default, "--as=grafana:someone", "--as-group="+rowsAloneGroup)).To(BeEmpty())
 	})
+
+	It("finds a package by a part of its name, and tells no such name from more names and from no choice", func() {
+		// ask lists the packages' entries with selector and limit, 0 for none, as Grafana's group. It reads stdout
+		// alone, since kubectl warns on stderr of the images without an SBOM.
+		ask := func(selector string, limit int) (list fleetv1alpha1.EvidenceRowList, err error) {
+			query := url.Values{"limit": {strconv.Itoa(limit)},
+				"fieldSelector": {"type=" + evidence.TypeSBOM + ",each=packages," + selector}}
+			out, err := utils.RunStdout(exec.Command("kubectl", "get", "--raw",
+				"/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows?"+query.Encode(),
+				"--as=grafana:someone", "--as-group="+dashboardsGroup))
+			if err != nil {
+				return list, err
+			}
+			err = json.Unmarshal([]byte(out), &list)
+			return list, err
+		}
+
+		By("waiting for the search, and the numbers above it, to count the packages of the suite's image")
+		Eventually(func(g Gomega) {
+			found, err := ask("by=packages.name,by=packages.type,contains.packages.name=LIBXML,resource.cluster!=",
+				1000)
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(found.Items).To(ContainElement(And(
+				HaveField("Data.Raw", MatchJSON(`{"packages": {"name": "libxml2", "type": "apk"}}`)),
+				HaveField("SubjectCount", HaveValue(BeNumerically(">=", 1))),
+				HaveField("ValueCounts", HaveKeyWithValue("packages.version", BeNumerically(">=", 1))))))
+			g.Expect(found.Items).To(HaveEach(HaveField("Data.Raw", ContainSubstring("libxml"))))
+			types, err := ask("by=packages.type,contains.packages.name=,resource.cluster!=", 0)
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(types.Items).To(ContainElement(And(
+				HaveField("Data.Raw", MatchJSON(`{"packages": {"type": "apk"}}`)),
+				HaveField("ValueCounts", HaveKeyWithValue("packages.name", BeNumerically(">", 1))))))
+		}).WithTimeout(collectTimeout).Should(Succeed())
+
+		names := func(typed string) string {
+			return "by=packages.name,contains.packages.name=" + typed + ",resource.cluster!="
+		}
+		By("offering the names that hold what was typed")
+		offered, err := ask(names("libxml"), 1000)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(offered.Items).To(ContainElement(HaveField("Data.Raw", MatchJSON(`{"packages": {"name": "libxml2"}}`))))
+
+		By("offering no name before anybody types, when Grafana sends its placeholder, nor for a name that there isn't")
+		for _, typed := range []string{"${__searchFilter}", "zzz-no-such-name"} {
+			none, err := ask(names(typed), 1000)
+			Expect(err).NotTo(HaveOccurred(), typed)
+			Expect(none.Items).To(BeEmpty(), typed)
+			Expect(none.Continue).To(BeEmpty(), typed)
+		}
+
+		By("saying that more names hold what was typed than one answer gives")
+		more, err := ask(names(""), 1)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(more.Items).To(HaveLen(1))
+		Expect(more.Continue).NotTo(BeEmpty())
+
+		By("listing no image for the entries that are no names, but what the search can speak for")
+		nothing, err := ask("data.packages.name=*,resource.cluster!=", 0)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(nothing.Items).To(BeEmpty())
+		Expect(nothing.Summary).NotTo(BeNil())
+
+		By("refusing an empty choice, which the entry for more names makes too, and a hidden variable without a value")
+		for _, packageIs := range []string{"=?=", ""} {
+			_, err := ask("data.packages.name"+packageIs+",resource.cluster!=", 0)
+			Expect(err).To(MatchError(ContainSubstring("BadRequest")), packageIs)
+		}
+	})
 })
 
 // getRaw gets the address request of the hub's cluster, as the subject that as names.
@@ -169,7 +239,8 @@ func getRaw(request string, as ...string) (string, error) {
 func dashboardsOnAll() map[string]string {
 	return map[string]string{"clusterLabel": "", "namespaceLabel": "", "clusterField": "", "namespaceField": "",
 		"imageField": "", "typeField": "", "playbookLabel": ",fleet.vexplain.bedag.ch/playbook=" + collectedCVEs,
-		"vulnerability": "CVE-2099-0001", "package": "libxml2", "image": linkedDigest}
+		"vulnerability": "CVE-2099-0001", "image": linkedDigest,
+		"__searchFilter": "libxml", "packageIs": "=libxml2", "partIs": "=libxml"}
 }
 
 // dashboardsOnTeamD are the same values with the page narrowed to the hub's cluster, teamD, one image and one type of

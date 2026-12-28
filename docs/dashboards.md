@@ -367,6 +367,9 @@ later stays off the dashboards until you [add it](fleet-view.md#a-type-that-come
 
 ## The dashboards
 
+**Upgrade the hub before the dashboards.** A release's dashboards ask for what its hub answers. An older hub refuses
+what it doesn't know, and those panels show a red mark with 400.
+
 A release carries the six files beside `install.yaml`. From a checkout, copy `config/grafana/` to `vexplain` instead:
 
 ```sh
@@ -559,11 +562,11 @@ A panel whose request failed looks empty but for the red mark in its corner. Wha
 
 | The mark says | It means |
 |---|---|
-| 400 | The page has no playbook to ask for: **Playbook** is empty while Prometheus doesn't answer or knows of none. Or the hub doesn't know a type of evidence yet, as right after the install: the mark names it |
+| 400 | A dropdown has no choice: **Playbook** while Prometheus doesn't answer or knows of none, **Package** while the hub gives no names. Or **Package** is on the entry that says that more names hold what you typed: type more of it. Or the hub is older than the dashboards. Or it doesn't know a type of evidence yet, as right after the install: the mark names it |
 | 401 | The kube-apiserver refused the token: [check it there](#checking-the-token-at-the-kube-apiserver) |
 | 403 | The person's groups may not read this, or they signed in with an account of Grafana's own, which has no token |
-| 410 | The answer is larger than the hub gives at once: choose a cluster or a namespace |
-| 429 | The hub was busy: refresh |
+| 410 | The answer is larger than the hub gives at once: choose a cluster or a namespace. For the packages of one image, choose a **Package type**, or type a part of a name into **Package contains** |
+| 429 | The hub was busy, or a search or a count of packages found no place among those that [run at once](fleet-view.md#how-it-stays-right): refresh, or type on in **Package** |
 | `requested URL not allowed` | The address isn't one of `allowedHosts` |
 
 Grafana's admins get 403 too, unless [the binding](#the-binding) names their group: Grafana's roles give no right at the
