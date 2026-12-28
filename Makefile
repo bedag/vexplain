@@ -183,7 +183,8 @@ test-postgres: ## Run the SQL store's suite and the API server's tests against a
 # and the built-in collectors, the vulnerabilities collector's with its database, since nothing in the clusters reaches
 # the internet, and loads them into kind, but the scanner's, which it pushes to the registry with the images that its
 # specs run. It installs the default install from test/e2e/config on the hub's cluster; the specs of remote spokes
-# install config/spoke from test/e2e/config-b on the remote cluster, and join it to the hub with a Spoke. It runs the scenarios of the current phase.
+# install config/spoke from test/e2e/config-b on the remote cluster, and join it to the hub with a Spoke. It runs the
+# scenarios of the current phase.
 # kubectl kuberc is disabled by default for test isolation; enable with:
 # - KUBECTL_KUBERC=true
 KIND_CLUSTER ?= vexplain-test-e2e
@@ -342,9 +343,6 @@ docker-build: $(addprefix docker-build-,$(IMAGES)) ## Build docker images with t
 
 .PHONY: $(addprefix docker-build-,$(IMAGES))
 $(addprefix docker-build-,$(IMAGES)): check-version
-# The manager's image goes first, since it compiles most of what the others need, and they find it in BuildKit's cache.
-# The vulnerabilities collector's, which downloads its database meanwhile, doesn't wait.
-$(addprefix docker-build-,$(filter-out manager vulnerabilities,$(IMAGES))): docker-build-manager
 docker-build-manager:
 	$(CONTAINER_TOOL) build --target manager -t ${IMG} .
 docker-build-apiserver:
