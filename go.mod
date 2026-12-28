@@ -33,7 +33,8 @@ require (
 	k8s.io/utils v0.0.0-20260626114624-be93311217bd
 	modernc.org/sqlite v1.63.0
 	sigs.k8s.io/cli-utils v0.37.2
-	sigs.k8s.io/controller-runtime v0.24.1
+	// The 0.24 branch, for its fix of a manager that never stops; take v0.24.2 once it's out.
+	sigs.k8s.io/controller-runtime v0.24.2-0.20260925035230-4d452bc0517c
 	sigs.k8s.io/json v0.0.0-20250730193827-2d320260d730
 	sigs.k8s.io/yaml v1.6.0
 )
