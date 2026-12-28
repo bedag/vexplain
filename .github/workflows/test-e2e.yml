@@ -32,22 +32,40 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+          # A pull request is checked out as its merge into main, whose first parent is main.
+          fetch-depth: 2
+
+      # A job always starts, so that a check that is required reports.
+      - name: Leave out the suite when a pull request changes only documentation
+        id: pick
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] &&
+            files=$(git diff --name-only --no-renames HEAD^1 HEAD) &&
+            ! grep -qvE '^(docs/|[^/]+\.md$)' <<<"$files"; then
+            echo "Only documentation changes."
+          else
+            echo "run=true" | tee -a "$GITHUB_OUTPUT"
+          fi
 
       - name: Setup Go
+        if: steps.pick.outputs.run
         uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
         with:
           go-version-file: go.mod
 
       - name: Install the latest version of kind
+        if: steps.pick.outputs.run
         run: |
           curl -Lo ./kind https://kind.sigs.k8s.io/dl/latest/kind-linux-$(go env GOARCH)
           chmod +x ./kind
           sudo mv ./kind /usr/local/bin/kind
 
       - name: Verify kind installation
+        if: steps.pick.outputs.run
         run: kind version
 
       - name: Running Test e2e
+        if: steps.pick.outputs.run
         run: |
           go mod tidy
           make test-e2e E2E_LABELS='${{ matrix.labels }}'

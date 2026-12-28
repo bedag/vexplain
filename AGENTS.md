@@ -59,6 +59,8 @@ Older material describes vexplain before V1. It is history, not the contract: th
 
 Run `make manifests generate && make proto-check && make lint && make test && make test-postgres` before every commit.
 
+On a pull request, CI leaves out the tests of the SDK, the collectors and the advisories server when only `api/`, `cmd/`, `hack/`, `internal/`, `test/` or documentation changes, and runs the unit tests alone when only documentation does. On `main` it runs everything. A test in one of those modules that starts to read a file of a directory named here needs that directory taken off the list in `.github/workflows/test.yml`.
+
 `make install`, `make deploy` and `make run` act on the cluster of the current kubeconfig: run them only when the owner asks.
 
 ## Code conventions
