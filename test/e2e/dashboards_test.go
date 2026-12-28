@@ -33,6 +33,7 @@ import (
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
 
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/sdk/evidence"
@@ -219,7 +220,9 @@ subjects:
 		nothing, err := ask("data.packages.name=*,resource.cluster!=", 0)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(nothing.Items).To(BeEmpty())
-		Expect(nothing.Summary).NotTo(BeNil())
+		// The suite's image counts in one of the two: its SBOM may cover it only in part.
+		Expect(ptr.Deref(nothing.Summary.Current, 0)+ptr.Deref(nothing.Summary.Partial, 0)).To(
+			BeNumerically(">=", 1), "%+v", nothing.Summary)
 
 		By("refusing an empty choice, which the entry for more names makes too, and a hidden variable without a value")
 		for _, packageIs := range []string{"=?=", ""} {
@@ -244,7 +247,7 @@ func dashboardsOnAll() map[string]string {
 }
 
 // dashboardsOnTeamD are the same values with the page narrowed to the hub's cluster, teamD, one image and one type of
-// package.
+// package, and with an empty box for the part of a package's name, as the page opens.
 func dashboardsOnTeamD() map[string]string {
 	values := dashboardsOnAll()
 	values["clusterLabel"] = ",fleet.vexplain.bedag.ch/cluster=" + hubCluster
@@ -253,6 +256,7 @@ func dashboardsOnTeamD() map[string]string {
 	values["namespaceField"] = ",resource.namespace=" + teamD
 	values["imageField"] = ",subject.name=" + linkedDigest
 	values["typeField"] = ",data.packages.type=deb"
+	values["partIs"] = "="
 	return values
 }
 
