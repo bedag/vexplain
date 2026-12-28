@@ -2,7 +2,13 @@ name: E2E Tests
 
 on:
   push:
+    branches: [main]
   pull_request:
+
+# A new push to a pull request cancels the run of the one before; runs on main never cancel each other.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
 
 permissions: {}
 
@@ -10,8 +16,17 @@ jobs:
   test-e2e:
     permissions:
       contents: read
-    name: Run on Ubuntu
+    name: ${{ matrix.part }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Each part runs the specs of its Ginkgo label, and the last those without one, so that no spec is left out.
+        include:
+          - {part: triage, labels: triage}
+          - {part: remote, labels: remote}
+          - {part: storage, labels: storage}
+          - {part: rest, labels: '!triage && !remote && !storage'}
     steps:
       - name: Clone the code
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -35,4 +50,4 @@ jobs:
       - name: Running Test e2e
         run: |
           go mod tidy
-          make test-e2e
+          make test-e2e E2E_LABELS='${{ matrix.labels }}'

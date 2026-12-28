@@ -87,7 +87,7 @@ metadata:
 // The report builder runs beside the engine from the install: it keeps one report per resource, rebuilt from the hub's
 // results, in the spoke API server of the resource's cluster, here the hub's own. Its specs run in the order written,
 // on what the ones before them left: the hub and the spoke stop and come back, and records go.
-var _ = Describe("Phase 5: reports", Ordered, func() {
+var _ = Describe("Phase 5: reports", Label("storage"), Ordered, func() {
 	var (
 		// The records that a spec changes or deletes.
 		packagesOfDD44, presenceOfCC33 *clusterv1alpha1.SpokeEvidence

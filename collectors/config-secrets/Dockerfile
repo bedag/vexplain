@@ -15,14 +15,16 @@ WORKDIR /workspace
 # that a change to the source doesn't download them again.
 COPY sdk/go.mod sdk/go.sum sdk/
 COPY collectors/config-secrets/go.mod collectors/config-secrets/go.sum collectors/config-secrets/
-RUN cd collectors/config-secrets && go mod download
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    cd collectors/config-secrets && go mod download
 
 # Copy the Go source (relies on .dockerignore to filter)
 COPY sdk/ sdk/
 COPY collectors/config-secrets/ collectors/config-secrets/
 
 # The GOARCH has no default value, so that the binary is built for the platform of the build.
-RUN cd collectors/config-secrets && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} \
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    cd collectors/config-secrets && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} \
     go build -ldflags "-X main.version=${VERSION}" -o /workspace/config-secrets ./cmd
 
 # Use distroless as the minimal base image to package the collector. The static image holds no shell and no package

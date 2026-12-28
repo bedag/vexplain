@@ -66,7 +66,7 @@ const (
 // client-go can't do with them: decode a watch event above 16 MiB. So a client of bulky evidence watches metadata
 // only, and reads a body with a get. Its specs run in the order written: the second raises the server's limit to
 // 64 MiB, which the two after it need.
-var _ = Describe("The aggregation layer", Ordered, func() {
+var _ = Describe("The aggregation layer", Label("storage"), Ordered, func() {
 	BeforeAll(func() {
 		By("building and loading the image of the suite's aggregated API server")
 		_, err := utils.Run(exec.Command("docker", "build", "--target", "aggregation-apiserver",

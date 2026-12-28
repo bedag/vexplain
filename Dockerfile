@@ -1,6 +1,8 @@
 # The stage builder holds the modules and the source, and builds nothing. Each binary has a build stage of its own,
 # and a final stage that holds it alone: make docker-build builds the targets manager, apiserver, mcp and agent, and
-# the end-to-end suite the target aggregation-apiserver too. BuildKit builds only the stages that a target needs.
+# the end-to-end suite the target aggregation-apiserver too. BuildKit builds only the stages that a target needs. The
+# builds share the caches of BuildKit for modules and for compiled packages, with those of the other Dockerfiles too, so
+# that each package compiles once.
 FROM golang:1.26 AS builder
 
 WORKDIR /workspace
@@ -19,7 +21,8 @@ COPY collectors/triage/go.mod collectors/triage/go.sum collectors/triage/
 COPY collectors/workloads/go.mod collectors/workloads/go.sum collectors/workloads/
 COPY mcpservers/advisories/go.mod mcpservers/advisories/go.sum mcpservers/advisories/
 COPY templates/collector/go.mod templates/collector/go.sum templates/collector/
-RUN go mod download
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    go mod download
 
 # Copy the Go source (relies on .dockerignore to filter)
 COPY . .
@@ -32,12 +35,14 @@ COPY . .
 FROM builder AS manager-build
 ARG TARGETOS
 ARG TARGETARCH
-RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -o manager cmd/main.go
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -o manager cmd/main.go
 
 FROM builder AS aggregation-apiserver-build
 ARG TARGETOS
 ARG TARGETARCH
-RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -o aggregation-apiserver \
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -o aggregation-apiserver \
     ./test/aggregation/apiserver
 
 # The end-to-end suite's aggregated API server, which proves that the aggregation layer passes large objects.
@@ -51,7 +56,8 @@ ENTRYPOINT ["/aggregation-apiserver"]
 FROM builder AS apiserver-build
 ARG TARGETOS
 ARG TARGETARCH
-RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -o apiserver ./cmd/apiserver
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -o apiserver ./cmd/apiserver
 
 # vexplain's API servers, one image in two modes: --mode=spoke and --mode=hub.
 FROM gcr.io/distroless/static:nonroot AS apiserver
@@ -64,7 +70,8 @@ ENTRYPOINT ["/apiserver"]
 FROM builder AS mcp-build
 ARG TARGETOS
 ARG TARGETARCH
-RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -o mcp ./cmd/mcp
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -o mcp ./cmd/mcp
 
 # vexplain-mcp, the MCP server of the triage plane.
 FROM gcr.io/distroless/static:nonroot AS mcp
@@ -77,7 +84,8 @@ ENTRYPOINT ["/mcp"]
 FROM builder AS agent-build
 ARG TARGETOS
 ARG TARGETARCH
-RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -o agent ./cmd/agent
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -o agent ./cmd/agent
 
 # vexplain-agent, vexplain's runner of the triage plane.
 FROM gcr.io/distroless/static:nonroot AS agent

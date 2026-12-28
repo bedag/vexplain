@@ -15,14 +15,16 @@ WORKDIR /workspace
 # that a change to the source doesn't download them again.
 COPY sdk/go.mod sdk/go.sum sdk/
 COPY collectors/vulnerabilities/go.mod collectors/vulnerabilities/go.sum collectors/vulnerabilities/
-RUN cd collectors/vulnerabilities && go mod download
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    cd collectors/vulnerabilities && go mod download
 
 # Copy the Go source (relies on .dockerignore to filter)
 COPY sdk/ sdk/
 COPY collectors/vulnerabilities/ collectors/vulnerabilities/
 
 # The GOARCH has no default value, so that the binary is built for the platform of the build.
-RUN cd collectors/vulnerabilities && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} \
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    cd collectors/vulnerabilities && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} \
     go build -ldflags "-X main.version=${VERSION}" -o /workspace/vulnerabilities ./cmd
 
 # The Collector's runtime config mounts a volume at /db, which is where the vulnerabilities collector keeps its database. The image has

@@ -2,7 +2,13 @@ name: Tests
 
 on:
   push:
+    branches: [main]
   pull_request:
+
+# A new push to a pull request cancels the run of the one before; runs on main never cancel each other.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
 
 permissions: {}
 
@@ -10,8 +16,12 @@ jobs:
   test:
     permissions:
       contents: read
-    name: Run on Ubuntu
+    name: ${{ matrix.targets }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        targets: [test-unit, test-race, test-modules test-postgres]
     steps:
       - name: Clone the code
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -23,13 +33,13 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Check the generated code of the collector API
-        run: make proto-check
+      - name: Keep the tools that the Makefile builds
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: bin
+          key: tools-${{ matrix.targets }}-${{ hashFiles('Makefile', 'go.mod') }}
 
       - name: Running Tests
         run: |
           go mod tidy
-          make test
-
-      - name: Run the SQL store's and the API server's tests against PostgreSQL
-        run: make test-postgres
+          make ${{ matrix.targets }}

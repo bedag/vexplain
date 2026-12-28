@@ -97,7 +97,7 @@ var remoteShop = func() fleetv1alpha1.ObjectRef {
 // docs/remote-spokes.md has it: the remote cluster runs config/spoke, and the hub reaches its kube-apiserver at its
 // node's name on kind's Docker network. Its specs run in the order written, on what the ones before them left: the
 // Deployment that the second starts runs until the end, and the last deletes the Spoke.
-var _ = Describe("Phase 6: remote spokes", Ordered, func() {
+var _ = Describe("Phase 6: remote spokes", Label("remote"), Ordered, func() {
 	var (
 		// clusterB talks to the remote cluster, which localcluster.ConnectTo has checked; nil until it has.
 		clusterB client.WithWatch
