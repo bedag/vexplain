@@ -43,8 +43,8 @@ kind. No new dependency, kind, role, table or index.
 ## Where the plan is more exact than the design
 
 - **The number of places follows `--max-requests-inflight`** **[call]**: a quarter of it, beside the half that may wait
-  for the rows, each at least 1. There is no flag of its own. Task 8 measures 2, 4 and 6 places at the install's 16
-  reads, and changes the quarter if 4 is wrong.
+  for the rows, each at least 1. There is no flag of its own. Task 8 measures 1, 2, 4 and 6 places at the install's
+  16 reads, and changes the quarter if 4 is wrong.
 
   | `--max-requests-inflight` | Lists that wait for the rows | Lists that count or search | Reads that neither can take |
   |---|---|---|---|
@@ -576,15 +576,17 @@ func TestTheTableOfValues(t *testing.T) {
   branch, which has #77, at the install's limits, and with invented SBOMs of about 220 packages an image, first 1,000
   images and then 10,000. The load program is the throwaway one of the design's measurement, on the local branch
   `spike/package-search`, which is never merged or pushed. First the five requests of the table in the design's section
-  6.3, one at a time. Then, for 2, 4 and 6 places, each a throwaway build, all of these at once:
+  6.3, one at a time. Then, for 1, 2, 4 and 6 places, each a throwaway build, all of these at once:
   - 20 counts of the dearest kind, `by=packages.name,by=packages.type,resource.cluster!=` with `limit=1000`, one every
     0.1 s;
   - 12 plain lists of rows while the load program writes, so that lists wait for the rows;
   - two readers of `hubevidences?limit=1`, as the engine reads, every 0.2 s.
-- [ ] **Step 2: choose** the largest number with which no small read gets a 429 and the server's own memory stays under
+- [ ] **Step 2: choose** among the numbers with which no small read gets a 429 and the server's own memory stays under
   half of its limit, counted as in the design's section 6.3, without the file cache, which can fill the rest of the
-  limit by itself. If that isn't 4, `places`, its test and the flag's help change, and so do the numbers in the guide,
-  in the design's section 6.2 and in this plan's table.
+  limit by itself. Of those, take the one with which the most of the 20 counts are answered, and of several that answer
+  as many, the one with the shortest median. The largest one could serve people worse: searches side by side slow each
+  other down, since SQLite's driver takes one lock for each allocation of memory. If that isn't 4, `places`, its test
+  and the flag's help change, and so do the numbers in the guide, in the design's section 6.2 and in this plan's table.
 - [ ] **Step 3: write it down** in the design: the number, how many counts got 429, the slowest answer and the longest
   wait of a small read in section 6.2; the final build's times beside those of the prototype in section 6.3.
 - [ ] **Step 4: the guide** gets a section "Counting values" after "Searching by value": the three requests of the

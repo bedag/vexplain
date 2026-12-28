@@ -306,6 +306,9 @@ it:
   - a value for a `resource.*` on a list whose entries, or those around them, name objects of their own, such as
     presence's workloads and their pods (section 3.4) **[call]**: the hub counts by records, so it would count a
     workload for the namespace of another one with the same image.
+- **`resource.cluster!=` is answered there too, and chooses whole records** **[call]**: every entry of a subject that
+  runs somewhere counts, also one that names a resource without a cluster, which a plain list leaves out. No built-in
+  type has such an entry.
 - **What the counts can't speak for** comes with them, as with any list: the `summary`, and kubectl's warning.
 - **The values that most subjects hold come first** **[call]**, and equal ones by their values. So `limit=1000` gives
   the 1,000 most common, not the first 1,000 of the alphabet.
