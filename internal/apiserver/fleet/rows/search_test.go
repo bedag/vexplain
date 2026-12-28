@@ -53,6 +53,8 @@ const (
 	equated      = "a=b"
 	backslashed  = `a\b`
 	underscored  = "a_b"
+	libstdcpp    = "libstdc++6"
+	spaced       = "sp ace"
 	yes          = "true"
 	attrsField   = "attrs"
 	labelsField  = "labels"
@@ -358,8 +360,8 @@ func TestValuesArentReadAsAnythingElse(t *testing.T) {
 
 // A part is taken as it is written: no character in it is a pattern or ends a term.
 func TestAPartIsFoundAsItIsWritten(t *testing.T) {
-	ids := []any{"100%", underscored, "a*b", backslashed, quoted, commaed, equated, apostrophe, "libstdc++6", mixedCase,
-		"ÄRGER", "sp ace"}
+	ids := []any{"100%", underscored, "a*b", backslashed, quoted, commaed, equated, apostrophe, libstdcpp, mixedCase,
+		"ÄRGER", spaced}
 	items := make([]any, 0, len(ids))
 	for _, v := range ids {
 		items = append(items, map[string]any{"id": v, tagsField: []any{v}, attrsField: map[string]any{"k": v},
@@ -370,7 +372,7 @@ func TestAPartIsFoundAsItIsWritten(t *testing.T) {
 	for part, found := range map[string][]any{
 		"%": {"100%"}, "_": {underscored}, "*": {"a*b"}, `\`: {backslashed}, `"`: {quoted}, ",": {commaed},
 		"=": {equated}, "'": {apostrophe},
-		"C++": {"libstdc++6"}, " ": {"sp ace"}, "LOG4J": {mixedCase}, "log4j-c": {mixedCase},
+		"C++": {libstdcpp}, " ": {spaced}, "LOG4J": {mixedCase}, "log4j-c": {mixedCase},
 		"Ärger": {"ÄRGER"}, "ärger": {}, // the letters a to z alone match in either case
 	} {
 		for _, path := range []string{"id", tagsField, attrPath, labelPath} {
@@ -390,6 +392,36 @@ func TestAPartIsFoundAsItIsWritten(t *testing.T) {
 	for part, id := range map[string]string{"94": "n", ".8": "r", "RU": "b"} {
 		require.Equal(t, []any{id}, idsOf(t, st, "contains.items.count="+part), part)
 	}
+}
+
+// Grafana puts what somebody types into the dropdown's selector as it is. Whatever part of a name that is, the hub
+// finds the name or refuses the selector, so that the dropdown never says that no name holds it.
+func TestWhatSomebodyTypesIsFoundOrRefused(t *testing.T) {
+	names := []string{libstdcpp, "com,ma", "equ=al", "a!=b", `back\slash`, `quote"d`, spaced, "per%cent",
+		"@scope/pkg", "ünicode"}
+	items := make([]any, 0, len(names))
+	for _, n := range names {
+		items = append(items, map[string]any{"id": n})
+	}
+	records, beats := fixture(t, time.Now())
+	more, beat := titled(t, time.Now(), map[string][]any{aa11: items})
+	_, st := served(t, append(records, more...), append(beats, beat...), nil)
+	refused := 0
+	for _, name := range names {
+		typed := []rune(name)
+		for i := range typed {
+			for j := i + 1; j <= len(typed); j++ {
+				terms := "contains.items.id=" + string(typed[i:j]) + ",resource.cluster!="
+				if _, err := fields.ParseSelector(terms); err != nil {
+					refused++ // the server answers it 400 before it reaches the rows
+					continue
+				}
+				require.Contains(t, idsOf(t, st, terms), name, "typed %q", string(typed[i:j]))
+			}
+		}
+	}
+	require.NotZero(t, refused)
+	require.Contains(t, idsOf(t, st, "contains.items.id=c++,resource.cluster!="), libstdcpp)
 }
 
 // A dashboard whose box is empty shows everything, and a misspelt field still says so.

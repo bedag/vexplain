@@ -477,7 +477,7 @@ func (s standing) entries(p *asking) error {
 	return p.tr.entries(p.ctx, s.id, from, func(e elem) (bool, error) {
 		refs, count := c.shown(p.tr.runs(e, base))
 		if (c.resource.cluster != nil || c.resource.namespace != nil || c.resource.kind != nil ||
-			c.resource.name != nil) && count == 0 {
+			c.resource.name != nil || c.resource.somewhere) && count == 0 {
 			return false, nil
 		}
 		if p.full() {
@@ -572,12 +572,12 @@ const baseSQL = `SELECT w.cluster, w.api_group, w.kind, w.namespace, w.name FROM
 // record that names none, those that other records name for the subject.
 const runsSQL = `SELECT w.cluster, w.api_group, w.kind, w.namespace, w.name, count(*) OVER () FROM objects w
 	WHERE ` + resourceChosen + ` AND ` + runningAt + `
-	ORDER BY w.cluster, w.api_group, w.kind, w.namespace, w.name LIMIT ?7`
+	ORDER BY w.cluster, w.api_group, w.kind, w.namespace, w.name LIMIT ?8`
 
 func runsOf(ctx context.Context, stmt *sql.Stmt, c choice, record, subject int64) ([]fleetv1alpha1.ObjectRef, int32,
 	error) {
 	rows, err := stmt.QueryContext(ctx, record, subject, opt(c.resource.cluster), opt(c.resource.namespace),
-		opt(c.resource.kind), opt(c.resource.name), maxResources)
+		opt(c.resource.kind), opt(c.resource.name), c.resource.somewhere, maxResources)
 	if err != nil {
 		return nil, 0, err
 	}

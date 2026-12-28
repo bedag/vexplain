@@ -363,11 +363,11 @@ func TestTheRowsOfAListAreWhatAPlainWalkFinds(t *testing.T) {
 	seen := 0
 	for _, evidenceType := range slices.Sorted(maps.Keys(tables)) {
 		for _, l := range tables[evidenceType].Lists[1:] {
-			for _, cluster := range []string{"", clusterA} {
+			for _, cluster := range []string{"", "resource.cluster=" + clusterA, "resource.cluster!="} {
 				for _, namespace := range []string{"", teamA, teamB} {
 					for _, kind := range []string{"", kindDeployment} {
 						for _, name := range []string{"", shop} {
-							selector := join("type="+evidenceType, "each="+l.Path, term("resource.cluster", cluster),
+							selector := join("type="+evidenceType, "each="+l.Path, cluster,
 								term("resource.namespace", namespace), term("resource.kind", kind), term("resource.name", name))
 							got, _, err := listed(t, st, selector, 0, "")
 							require.NoError(t, err, selector)
@@ -382,6 +382,21 @@ func TestTheRowsOfAListAreWhatAPlainWalkFinds(t *testing.T) {
 		}
 	}
 	require.Greater(t, seen, 500)
+}
+
+func TestAnImageThatNoLongerRunsIsLeftOut(t *testing.T) {
+	records, beats := fixture(t, time.Now()) // dd44 has an SBOM, and nothing runs it
+	_, st := served(t, records, beats, nil)
+	sboms := "type=" + sdkevidence.TypeSBOM
+	require.Equal(t, summary(2, 1, 0, ptr.To[int32](2)), rowsOf(t, st, sboms).Summary)
+	for _, more := range []string{"", ",each=packages"} {
+		selector := sboms + more + ",resource.cluster!="
+		list := rowsOf(t, st, selector)
+		require.Equal(t, summary(1, 1, 0, ptr.To[int32](2)), list.Summary, selector)
+		require.False(t, slices.ContainsFunc(list.Items, func(r fleetv1alpha1.EvidenceRow) bool {
+			return r.Subject.Name == dd44
+		}), selector)
+	}
 }
 
 func TestTheEntriesOfWorkloadsInANamespace(t *testing.T) {

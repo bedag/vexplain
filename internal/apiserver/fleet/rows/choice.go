@@ -46,12 +46,15 @@ type choice struct {
 	each         string     // the path of the list whose entries are the rows; "": a row for each record
 	list         int        // the number of that list in the type's table; 0: the record itself
 	subjectName  *string
-	resource     struct{ cluster, namespace, kind, name *string }
-	state        func(fleetv1alpha1.EvidenceState) bool // nil: every state, the missing ones too
-	missing      bool                                   // state=Missing: no record is listed
-	data         []wanted                               // what data.<path> and contains.<path> ask for, all of it
-	hits         map[int64]bool                         // nil: every record; else those, by number, that data may find
-	page         struct {
+	resource     struct {
+		cluster, namespace, kind, name *string
+		somewhere                      bool // resource.cluster!=: the one resource that the others choose has a cluster
+	}
+	state   func(fleetv1alpha1.EvidenceState) bool // nil: every state, the missing ones too
+	missing bool                                   // state=Missing: no record is listed
+	data    []wanted                               // what data.<path> and contains.<path> ask for, all of it
+	hits    map[int64]bool                         // nil: every record; else those, by number, that data may find
+	page    struct {
 		after       string // a record's name: the records up to it were listed before; with each, it is listed again
 		none        bool   // every record was listed before
 		afterGap    string // a gap's key: the gaps up to it were listed before
@@ -181,9 +184,14 @@ func (c *choice) add(r fields.Requirement, given map[string]bool) error {
 	f := r.Field
 	isData := searches(f)
 	isResource := strings.HasPrefix(f, "resource.")
+	// It stands beside resource.cluster=, so it isn't the same field given twice.
+	if f == fieldCluster && r.Operator == selection.NotEquals && r.Value == "" {
+		c.resource.somewhere = true
+		return nil
+	}
 	if r.Operator == selection.NotEquals && f != fieldState && !isData {
 		return apierrors.NewBadRequest(fmt.Sprintf("%s takes = alone: != is for state, data.<path> and "+
-			"contains.<path>", f))
+			"contains.<path>, and resource.cluster!= takes no value", f))
 	}
 	if c.evidenceType == "" && f != fieldSubjectName && !isResource {
 		if f == fieldState || f == fieldEach || isData {
@@ -369,11 +377,11 @@ var worse = map[fleetv1alpha1.EvidenceState]int{
 }
 
 // The SQL of the choice's resources: w is one object that ?3 to ?6 all choose, which are NULL where the choice names
-// none.
+// none, and that has a cluster where ?7 is true.
 const (
-	noResourceChosen = `(?3 IS NULL AND ?4 IS NULL AND ?5 IS NULL AND ?6 IS NULL)`
+	noResourceChosen = `(?3 IS NULL AND ?4 IS NULL AND ?5 IS NULL AND ?6 IS NULL AND NOT ?7)`
 	resourceChosen   = `(?3 IS NULL OR w.cluster = ?3) AND (?4 IS NULL OR w.namespace = ?4) AND
-		(?5 IS NULL OR w.kind = ?5) AND (?6 IS NULL OR w.name = ?6)`
+		(?5 IS NULL OR w.kind = ?5) AND (?6 IS NULL OR w.name = ?6) AND (NOT ?7 OR w.cluster <> '')`
 )
 
 // opt is a choice's value as an SQL value, NULL where there is none.
@@ -388,7 +396,7 @@ func opt(p *string) any {
 //
 // A record has the resources that it names and its subject where that is a cluster's object, and a record that names
 // none has those that other records name for its subject; a record is reached when one of them is all that
-// choice.resource names.
+// choice.resource asks for.
 func reached(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now time.Time) (reach, error) {
 	declared, _ := d.of(c.evidenceType)
 	has := map[int64]fleetv1alpha1.EvidenceState{} // by subject
@@ -403,7 +411,7 @@ func reached(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now tim
 				OR NOT EXISTS (SELECT 1 FROM resources WHERE record = r.id) AND w.id IN (
 					SELECT x.object FROM resources x JOIN records q ON q.id = x.record WHERE q.subject = r.subject))))
 		ORDER BY r.name`, c.evidenceType, opt(c.subjectName), opt(c.resource.cluster), opt(c.resource.namespace),
-		opt(c.resource.kind), opt(c.resource.name))
+		opt(c.resource.kind), opt(c.resource.name), c.resource.somewhere)
 	if err != nil {
 		return reach{}, err
 	}
@@ -489,7 +497,8 @@ func missing(ctx context.Context, tx *sql.Tx, t declared, d *declarations, c cho
 			SELECT 1 FROM objects w WHERE `+resourceChosen+` AND (w.id = o.id AND w.cluster <> '' OR w.id IN (
 				SELECT x.object FROM resources x JOIN records q ON q.id = x.record WHERE q.subject = o.id))))
 		ORDER BY o.cluster, o.api_group, o.kind, o.namespace, o.name`, string(types), opt(c.subjectName),
-		opt(c.resource.cluster), opt(c.resource.namespace), opt(c.resource.kind), opt(c.resource.name))
+		opt(c.resource.cluster), opt(c.resource.namespace), opt(c.resource.kind), opt(c.resource.name),
+		c.resource.somewhere)
 	if err != nil {
 		return nil, 0, err
 	}

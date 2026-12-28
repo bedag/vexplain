@@ -51,9 +51,11 @@ func walkedOf(r fleetv1alpha1.ObjectRef) walkedObject {
 }
 
 // walkAsk is a selector as the walk reads it: the fields by their names, the states that it asks for or leaves out,
-// the values that data.<path> asks for, and the parts that contains.<path> asks for.
+// the values that data.<path> asks for, the parts that contains.<path> asks for, and whether resource.cluster!= asks
+// for what runs somewhere.
 type walkAsk struct {
 	want              map[string]string
+	somewhere         bool
 	states, notStates []string
 	data, parts       []fields.Requirement
 }
@@ -84,6 +86,8 @@ func readWalkAsk(selector string) (walkAsk, error) {
 			} else {
 				a.states = append(a.states, r.Value)
 			}
+		case not && r.Field == "resource.cluster" && r.Value == "":
+			a.somewhere = true
 		case not:
 			return a, fmt.Errorf("%s takes = alone", r.Field)
 		default:
@@ -181,15 +185,23 @@ func (w walker) reaches(where []walkedObject, subject fleetv1alpha1.ObjectRef) b
 	if v, ok := w.want["subject.name"]; ok && v != subject.Name {
 		return false
 	}
-	chosen := false
+	return !w.choosesResources() || slices.ContainsFunc(where, w.chosen)
+}
+
+// choosesResources says whether the choice has any term on resource.*.
+func (w walker) choosesResources() bool {
+	chosen := w.somewhere
 	for name := range w.want {
 		chosen = chosen || strings.HasPrefix(name, "resource.")
 	}
-	return !chosen || slices.ContainsFunc(where, w.chosen)
+	return chosen
 }
 
 // chosen says whether the choice's resources, all of them, choose o.
 func (w walker) chosen(o walkedObject) bool {
+	if w.somewhere && o.cluster == "" {
+		return false
+	}
 	for name, got := range map[string]string{"resource.cluster": o.cluster, "resource.namespace": o.namespace,
 		"resource.kind": o.kind, "resource.name": o.name} {
 		if v, ok := w.want[name]; ok && v != got {
@@ -612,11 +624,7 @@ func (w walker) entriesOf(e fleetv1alpha1.HubEvidence, row fleetv1alpha1.Evidenc
 		var count *int32
 		count, r.Resources = w.shown(w.entryRuns(e, table, we))
 		r.ResourceCount = count
-		chosen := false
-		for name := range w.want {
-			chosen = chosen || strings.HasPrefix(name, "resource.")
-		}
-		if chosen && *count == 0 || !w.matches(table, we) {
+		if w.choosesResources() && *count == 0 || !w.matches(table, we) {
 			continue
 		}
 		r.Data, r.Counts = walkedData(table, we)
