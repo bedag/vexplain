@@ -581,8 +581,8 @@ The owner decided on 1 second, and on a setting for it, on 2026-12-28.
 a large fleet it reads for seconds (section 6.3). On kind, with 10,000 images, 20 counts at once took all 16 reads, and
 small reads such as the engine's got 429; beside eight counts, none did.
 
-- **The places follow `--max-requests-inflight`:** a quarter of it, but at least one, so 4 on the hub, beside the half
-  for the lists that wait for the rows. There is no setting of their own.
+- **The places follow `--max-requests-inflight`:** three eighths of it, but at least one, so 6 on the hub, beside the
+  half for the lists that wait for the rows. There is no setting of their own.
 - **Together, the two kinds of places are fewer than the reads that the server lets in,** from 3 reads on, so the
   engine's reads still find room. That can take a second, by default, since a list that waits for the rows needs its
   place only after so long. With 1 or 2 reads, such lists can take them all for a while.
@@ -591,6 +591,30 @@ small reads such as the engine's got 429; beside eight counts, none did.
   and the one for its read are one: together they take no longer.
 - **A selector that can't be parsed takes no place,** so it gets its 400 also while every place is taken.
 - **A count ends as soon as its caller has gone.**
+
+**The number was measured** on kind on 2026-12-28, with invented SBOMs and the install's 16 reads and memory limit of
+1280 MiB. Each run asked at once: 20 counts of the dearest kind; 12 clients that list the images with one exact name,
+again and again; two that read one record of the hub as the engine does, the small reads; and a writer of some 20 to 40
+SBOMs a second. Medians of three runs, but for the slowest and the highest:
+
+| Images | Places | Counts answered of 20 | A count's median | The slowest count | The slowest small read | The most own memory |
+|---|---|---|---|---|---|---|
+| 1,000 | 1 | 8 | 4.1 s | 6.1 s | 0.03 s | 209 MiB |
+| 1,000 | 2 | 12 | 3.7 s | 6.3 s | 0.02 s | 219 MiB |
+| 1,000 | 4 | 20 | 3.4 s | 6.1 s | 0.5 s | 247 MiB |
+| 1,000 | 6 | 20 | 2.8 s | 4.6 s | 0.5 s | 267 MiB |
+| 10,000 | 1 | 1 | 13 s | 14 s | 0.02 s | 259 MiB |
+| 10,000 | 2 | 2 | 12 s | 13 s | 0.03 s | 300 MiB |
+| 10,000 | 4 | 4 | 16 s | 16 s | 1.3 s | 384 MiB |
+| 10,000 | 6 | 6 | 19 s | 20 s | 1.6 s | 390 MiB |
+
+- **No small read got a 429,** and the server's own memory, without the file cache, stayed below half of its limit. The
+  counts that were not answered got 429.
+- **Of the numbers that pass both, 6 answered the most counts.**
+- **With 10,000 images, 6 costs more than 4:** a count takes 19 s instead of 16, the median small read 0.16 s instead of
+  0.005, and the temporary files of counts at once 1.5 GiB instead of 1.0 (section 6.4). With the 8 lists that may wait
+  for the rows, 14 of the 16 reads can be held.
+- **Nothing above 6 was measured.** With 10,000 images, as many counts were answered as there were places.
 
 ### 6.3 What it costs
 
@@ -628,23 +652,27 @@ takes, in two runs:
 | nowhere: no rows are filled | | 2.4 ms | 8 to 83 ms |
 
 **A search by a part, and a count, read every entry** that the rest of the choice leaves, since no index serves a part
-of a value. Measured on kind on 2026-12-25, with a throwaway build of section 3.7 and invented packages, one request at
-a time:
+of a value. Measured on kind with invented packages, one request at a time: a throwaway build of section 3.7 on
+2026-12-25, with 226,000 packages in 1,000 images and 2,204,000 in 10,000, and what was then built on 2026-12-28, with
+221,000 and 2,163,000, the medians of five:
 
-| Asked | 1,000 images, 226,000 packages | 10,000 images, 2,204,000 packages |
-|---|---|---|
-| The packages by type | 0.3 s | 3.3 s |
-| The packages with a part in their name that about 1,100 have | 0.1 s | 1.2 s |
-| The 1,000 most common with a part that about 3,000 have | 0.2 s | 2.0 s |
-| The 1,000 most common of all, about 16,000 | 0.3 s | 2.9 s |
-| For comparison: the images that hold one exact name | 0.01 s | 0.1 s |
+| Asked | 1,000 images: throwaway | built | 10,000 images: throwaway | built |
+|---|---|---|---|---|
+| The packages by type | 0.3 s | 0.3 s | 3.3 s | 3.2 s |
+| The packages with a part in their name that about 1,100 have | 0.1 s | 0.1 s | 1.2 s | 1.3 s |
+| The 1,000 most common with a part that about 3,000 have | 0.2 s | 0.2 s | 2.0 s | 2.0 s |
+| The 1,000 most common of all, about 16,000 | 0.3 s | 0.3 s | 2.9 s | 3.0 s |
+| For comparison: the images that hold one exact name | 0.01 s | 0.01 s | 0.1 s | 0.1 s |
 
 - **The counts are right:** seven searches over the 10,000 images, pages included, gave what a plain walk over the
-  invented packages counts.
-- **Eight of the dearest at once** took 1.2 s each with 1,000 images and about 14 s with 10,000, and the server's own
-  memory from 70 to 272 MiB. Beside them a write to the hub took 5 ms at the median instead of 4, and the search
-  for one exact name 0.3 s instead of 0.1.
-- **A list of the entries themselves,** without `by`, whose name holds a rare part took 2.2 s with 10,000 images.
+  invented packages counts, in both builds.
+- **Plain lists that keep coming slow a count:** beside 12 clients that list one exact name, one count over 10,000
+  images took 19 to 20 s instead of 3. The cause was not looked at.
+- **Eight of the dearest at once,** with the throwaway build, took 1.2 s each with 1,000 images and about 14 s with
+  10,000, and the server's own memory from 70 to 272 MiB. Beside them a write to the hub took 5 ms at the median instead
+  of 4, and the search for one exact name 0.3 s instead of 0.1.
+- **A list of the entries themselves,** without `by`, whose name holds a rare part took 2.2 s with 10,000 images,
+  with that build too.
 - **The file stays as it is:** no new table and no new index.
 - **A rare name can become faster later** **[call]**: the hub would look for the part among a field's different values,
   by the index that each field has, and read only the entries that hold them. With 10,000 images, that took 0.3 s
@@ -656,6 +684,9 @@ a time:
 - **2 GiB, unless an admin sets another size,** so that the file never fills the volume that evidence and results need.
   Past it, no more rows are made, and every list whose rows are behind fails with an error that names the setting.
   Evidence and results go on.
+- **Counts take more of the volume while they run:** SQLite's temporary files lie beside the rows' file. With 10,000
+  images, one count took about 252 MiB of them, and six at once 1.5 GiB. `--rows-max-bytes` doesn't bound them, so the
+  volume needs room for them.
 - **A broken file is deleted and filled again,** and so is one that another build of vexplain made: the file is made
   anew whenever the program's digest changes. One that can't be opened stops nothing else: the hub goes on trying, and
   every list says why.
@@ -831,7 +862,6 @@ The other dashboards, the tools in vexplain-mcp, and the bound on lists of resul
 - The titles of the built-in types' fields.
 - How a key that isn't a digest is shortened in the SUBJECT column.
 - The SQL of the counts, and how much of `valueCounts` kubectl prints.
-- How many places the lists that count or search have, by a measurement with 1,000 and with 10,000 images.
 
 ## 12. Sources
 
