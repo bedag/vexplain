@@ -912,13 +912,17 @@ func TestTheColumnsOfValues(t *testing.T) {
 	}
 	require.Nil(t, tbl.Rows[0].Cells[len(tbl.ColumnDefinitions)-1])
 
-	// Without a selector that says what was counted, the table is made all the same.
+	// Without a selector that says what was counted, the table is the one of a request that nothing is known of.
+	tbl, err = st.(rest.Lister).ConvertToTable(t.Context(), list, nil)
+	require.NoError(t, err)
+	unasked := make([]string, 0, len(tbl.ColumnDefinitions))
+	for _, c := range tbl.ColumnDefinitions {
+		unasked = append(unasked, c.Name)
+	}
 	for _, selector := range []string{"", "by"} {
 		heads, _ = columnsAndCells(t, st, selector, list)
-		require.Equal(t, nameColumn, heads[0])
+		require.Equal(t, unasked, heads, selector)
 	}
-	_, err = st.(rest.Lister).ConvertToTable(t.Context(), list, nil)
-	require.NoError(t, err)
 
 	// A list of records keeps its columns, its wide ones too.
 	entries := rowsOf(t, st, "type="+titledType+",each=items")
