@@ -1227,7 +1227,7 @@
       "align": "auto",
       "filterable": true
      },
-     "noValue": "No image without an SBOM is listed. A red mark in the corner means that the hub didn't answer."
+     "noValue": "No image without an SBOM is listed. With a red mark in the corner, that says nothing: the hub didn't answer."
     },
     "overrides": [
      {

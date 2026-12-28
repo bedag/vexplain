@@ -463,7 +463,8 @@ func TestEveryPanelThatAsksTheHubSaysWhatItsErrorsMean(t *testing.T) {
 // Grafana shows a refused request as an empty answer, so a text must take back what it says before it says it.
 func TestAnEmptyTableNamesTheRedMarkFirst(t *testing.T) {
 	tables := map[string][]string{packagePage: {"Images that hold it"}, sbomPage: {
-		"Find a package: the 1,000 in the most images", imagesTitle, "What is in the chosen image"}}
+		"Find a package: the 1,000 in the most images", imagesTitle, "What is in the chosen image",
+		"Images without an SBOM"}}
 	dashboards := readDashboards(t)
 	for file, titles := range tables {
 		said := map[any]any{}
@@ -471,7 +472,7 @@ func TestAnEmptyTableNamesTheRedMarkFirst(t *testing.T) {
 			said[p["title"]] = p["fieldConfig"].(map[string]any)["defaults"].(map[string]any)["noValue"]
 		}
 		for _, title := range titles {
-			require.Regexp(t, `^No \w+( with an SBOM)? is listed\. With a red mark in the corner, that says nothing`,
+			require.Regexp(t, `^No \w+( with(out)? an SBOM)? is listed\. With a red mark in the corner, that says nothing`,
 				said[title], "%s, %s", file, title)
 		}
 	}

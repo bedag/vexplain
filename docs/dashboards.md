@@ -568,10 +568,11 @@ A panel whose request failed looks empty but for the red mark in its corner. Wha
 | 410 | The answer is larger than the hub gives at once: choose a cluster or a namespace. For the packages of one image, choose a **Package type**, or type a part of a name into **Package contains** |
 | 429 | The hub was busy, or a search or a count of packages found no place among those that [run at once](fleet-view.md#how-it-stays-right): refresh, or type on in **Package** |
 | `requested URL not allowed` | The address isn't one of `allowedHosts` |
-| `at least one field expected for variable` | A dropdown's own mark: the hub refused its list, and the panels' marks say why |
+| `at least one field expected for variable` | A dropdown's own mark: the hub refused its list. A panel's mark says why; if no panel has one, the list is larger than the hub gives at once |
 
-While you type in **Package** there is no mark: a circle beside it that keeps turning means that the search was refused.
-Type on. Grafana's refresh doesn't ask for a dropdown's list again: type, or load the page again in the browser.
+A search refused while you type in **Package** gets no mark: the circle beside it keeps turning, and the list may still
+show the earlier names. Type on. Grafana's refresh doesn't ask for a dropdown's list again: load the page again in the
+browser.
 
 Grafana's admins get 403 too, unless [the binding](#the-binding) names their group: Grafana's roles give no right at the
 hub.

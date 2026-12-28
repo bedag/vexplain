@@ -85,8 +85,9 @@ that is open, and each question gets an address that can be shared.
   images and owners among them. Its values are the namespaces
   of the workloads in the presence rows, one request when the page opens, which took a quarter of a second for the
   mock fleet on kind. A whole answer of rows ends at the bound, about 4,000 workloads; a fleet with more gets no values,
-  and its pages stay on All. The dropdown Image of the images' page and of the SBOMs' is empty then too, since its one
-  answer passes the bound.
+  and its pages stay on All. The dropdown Image of the images' page and of the SBOMs' has a bound of its own, by images
+  and not by workloads: it is empty too on a fleet whose images pass the bound, as with the 10,000 of the trial of
+  2026-12-28 (section 11).
 - **Cluster** narrows the results by `fleet.vexplain.bedag.ch/cluster=<name>`, and the rows by
   `resource.cluster=<name>`, as Namespace does. Its values are the Spokes that Prometheus knows of over the page's time
   range, `label_values(vexplain_ready{kind="Spoke"}, cluster)`, so a Spoke that is gone stays among them for that long,
@@ -874,11 +875,12 @@ against a hub without the bound's wait:
   stand-in for the hub.
 - **The two pages of packages, tried on 2026-12-28** in Grafana 13.3.3 with Infinity 4.1.9 against a hub on kind with
   10,000 invented images: names with a comma, an equals sign, a backslash, a quote, a blank, a plus or a percent sign
-  show their image, whether typed, clicked or handed on by a link (`com,ma` only typed), and "Package contains" finds
-  each. An empty choice and "more names" show red marks, and no refused request showed a number or a 0. Two people who
-  typed at once each got their names; typed slowly, some searches in between got 429, and the last ones were answered.
-  Grafana sorts a dropdown's entries, leaves out the name of a single bar, and shows a refused search as one that never
-  ends; the pages were changed for the first two, and only what each change does was tried again.
+  show their image, whether typed, clicked or handed on by a link (the dropdown doesn't offer `com,ma`, so it is typed
+  or clicked), and "Package contains" finds each. An empty choice and "more names" show red marks, and no refused
+  request showed a number or a 0. Two people who typed at once each got their names; typed slowly, some searches in
+  between got 429, and the last ones were answered. Grafana sorts a dropdown's entries, leaves out the name of a single
+  bar, and shows a refused search as one that never ends; the pages were changed for the first two, and for cut columns,
+  the bars' limit and empty tables that stated a finding, and only what each change does was tried again.
 - **Loading the mock fleet through the API** took 11 minutes, with four writers, which is the hub's limit of writes in
   flight.
 
