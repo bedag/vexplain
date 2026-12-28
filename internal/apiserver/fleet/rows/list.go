@@ -192,11 +192,11 @@ func (tr *tableReader) warnKeys(ctx context.Context, tx *sql.Tx, c choice) error
 	return nil
 }
 
-// hits returns the records that may hold the value of the first One field that data asks for with = and a value, nil
-// where it asks for none: an index finds them, and only their entries are searched.
+// hits returns the records that may hold the value of the first One field that data asks for with = and a whole value,
+// nil where it asks for none: an index finds them, and only their entries are searched.
 func (tr *tableReader) hits(ctx context.Context, tx *sql.Tx, data []wanted) (map[int64]bool, error) {
 	for _, w := range data {
-		if w.not || w.value == "" || tr.v.t.Lists[w.list].Fields[w.field].Form != evidenceschema.One {
+		if w.part || w.not || w.value == "" || tr.v.t.Lists[w.list].Fields[w.field].Form != evidenceschema.One {
 			continue
 		}
 		_, vals := plainOf(w.value)
@@ -278,6 +278,13 @@ func valueIs(typ, val, v string, a *sqlArgs) string {
 	return fmt.Sprintf("%s IN (%s) AND %s IN (%s)", val, strings.Join(marks, ", "), typ, strings.Join(types, ", "))
 }
 
+// partIs is the SQL that says a plain value, of the JSON type typ and the SQL value val, holds part. A boolean is read
+// as its word, since SQLite holds it as 1 or 0, and lower folds the letters a to z alone.
+func partIs(typ, val, part string, a *sqlArgs) string {
+	return fmt.Sprintf("%[1]s IN (%[3]s) AND instr(lower(CASE WHEN %[1]s IN ('true', 'false') THEN %[1]s ELSE %[2]s END), "+
+		"lower(%[4]s)) > 0", typ, val, plainTypes, a.bind(part))
+}
+
 // elementsOf is what a field of form holds in the column col, as the rows e of json_each: where they come from, the
 // condition that picks those of key, "" for a list of values, and the JSON type and the SQL value of each. An entry of
 // a list of pairs that isn't an object is no pair, and isn't read as one.
@@ -295,18 +302,22 @@ func elementsOf(col string, form evidenceschema.Form, key string, a *sqlArgs) (f
 }
 
 // sql is the SQL that says the field of form in the column col holds what w asks for: one of its plain values is w's
-// value, and an empty value also where it has no plain value at all; != is the opposite. It is never NULL, so that NOT
-// is its opposite. Every value is bound.
+// value, or holds it where it is a part, and an empty value also where it has no plain value at all; != is the
+// opposite. It is never NULL, so that NOT is its opposite. Every value is bound.
 func (w wanted) sql(col string, form evidenceschema.Form, a *sqlArgs) string {
 	var holds string
+	is := valueIs
+	if w.part {
+		is = partIs
+	}
 	switch {
 	case form == evidenceschema.One && w.value == "":
 		holds = col + " IS NULL OR " + valueIs("json_type("+col+")", "json_extract("+col+", '$')", "", a)
 	case form == evidenceschema.One:
-		holds = col + " IS NOT NULL AND " + valueIs("json_type("+col+")", "json_extract("+col+", '$')", w.value, a)
+		holds = col + " IS NOT NULL AND " + is("json_type("+col+")", "json_extract("+col+", '$')", w.value, a)
 	default:
 		from, pick, typ, val := elementsOf(col, form, w.key, a)
-		holds = fmt.Sprintf("EXISTS (SELECT 1 FROM %s WHERE %s)", from, and(pick, valueIs(typ, val, w.value, a)))
+		holds = fmt.Sprintf("EXISTS (SELECT 1 FROM %s WHERE %s)", from, and(pick, is(typ, val, w.value, a)))
 		if w.value == "" {
 			from, pick, typ, _ := elementsOf(col, form, w.key, a)
 			holds = fmt.Sprintf("NOT EXISTS (SELECT 1 FROM %s WHERE %s) OR %s", from,

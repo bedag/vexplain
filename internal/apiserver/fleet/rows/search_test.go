@@ -24,10 +24,12 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/fields"
+	"k8s.io/apiserver/pkg/registry/rest"
 	"k8s.io/utils/ptr"
 
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
@@ -43,6 +45,14 @@ const (
 	exploited    = "CVE-2021-44228"
 	notExploited = "CVE-2021-45046"
 	quoted       = `a"b`
+	apostrophe   = `a'b`
+	mixedCase    = "Log4j-Core"
+	attrPath     = "attrs.k"
+	labelPath    = "labels.k"
+	commaed      = "a,b"
+	equated      = "a=b"
+	backslashed  = `a\b`
+	underscored  = "a_b"
 	yes          = "true"
 	attrsField   = "attrs"
 	labelsField  = "labels"
@@ -64,6 +74,18 @@ func searched(t *testing.T, now time.Time) ([]fleetv1alpha1.HubEvidence, []fleet
 			{Platform: arm64, CoveragePercent: 100}}})
 	e.CoveragePercent = ptr.To[int32](100)
 	return append(records, e), beats
+}
+
+// idsOf returns the ids of the items of the titled type that a list with terms returns.
+func idsOf(t *testing.T, st rest.Storage, terms string) []any {
+	t.Helper()
+	list, _, err := listed(t, st, "type="+titledType+",each=items,"+terms, 0, "")
+	require.NoError(t, err, terms)
+	out := make([]any, 0, len(list.Items))
+	for _, row := range list.Items {
+		out = append(out, at(dataOf(t, row), itemsList, "id"))
+	}
+	return out
 }
 
 // meaning is list with each row's data written anew from what it means, so that two lists compare by their values and
@@ -176,6 +198,17 @@ func inside(table evidenceschema.Table, j, within int) bool {
 	return false
 }
 
+// partOf is the middle half of value, with its letters in the other case.
+func partOf(value string) string {
+	r := []rune(value)
+	return strings.Map(func(c rune) rune {
+		if unicode.IsUpper(c) {
+			return unicode.ToLower(c)
+		}
+		return unicode.ToUpper(c)
+	}, string(r[len(r)/4:len(r)-len(r)/4]))
+}
+
 func TestASearchFindsWhatAPlainWalkFinds(t *testing.T) {
 	now := time.Now()
 	records, beats := searched(t, now)
@@ -204,24 +237,30 @@ func TestASearchFindsWhatAPlainWalkFinds(t *testing.T) {
 					continue
 				}
 				for _, value := range slices.Sorted(maps.Keys(s.values)) {
-					for _, op := range []string{"=", "!="} {
-						for _, namespace := range []string{"", teamA} {
-							if selectors++; selectors%stride != 0 {
-								continue
+					for _, asks := range []string{"data." + path, "contains." + path} {
+						want := value
+						if strings.HasPrefix(asks, "contains.") {
+							want = partOf(value)
+						}
+						for _, op := range []string{"=", "!="} {
+							for _, namespace := range []string{"", teamA} {
+								if selectors++; selectors%stride != 0 {
+									continue
+								}
+								eachTerm := ""
+								if each > 0 {
+									eachTerm = "each=" + table.Lists[each].Path
+								}
+								selector := join("type="+evidenceType, eachTerm, asks+op+fields.EscapeValue(want),
+									term("resource.namespace", namespace))
+								got, _, err := listed(t, st, selector, 0, "")
+								require.NoError(t, err, selector)
+								expected, err := walk(records, beats, selector, now)
+								require.NoError(t, err, selector)
+								requireSameRows(t, expected, got, selector)
+								seen += len(got.Items)
+								asked++
 							}
-							eachTerm := ""
-							if each > 0 {
-								eachTerm = "each=" + table.Lists[each].Path
-							}
-							selector := join("type="+evidenceType, eachTerm, "data."+path+op+fields.EscapeValue(value),
-								term("resource.namespace", namespace))
-							got, _, err := listed(t, st, selector, 0, "")
-							require.NoError(t, err, selector)
-							want, err := walk(records, beats, selector, now)
-							require.NoError(t, err, selector)
-							requireSameRows(t, want, got, selector)
-							seen += len(got.Items)
-							asked++
 						}
 					}
 				}
@@ -232,7 +271,7 @@ func TestASearchFindsWhatAPlainWalkFinds(t *testing.T) {
 	require.Greater(t, seen*stride, 1000)
 
 	vulnerabilities := "type=" + sdkevidence.TypeVulnerablePackages + ",each=vulnerabilities,data.vulnerabilities."
-	idsOf := func(selector string) []any {
+	cvesOf := func(selector string) []any {
 		list := rowsOf(t, st, selector)
 		out := make([]any, 0, len(list.Items))
 		for _, row := range list.Items {
@@ -241,10 +280,10 @@ func TestASearchFindsWhatAPlainWalkFinds(t *testing.T) {
 		return out
 	}
 	// true and 944 find a boolean and a number, and an empty value what has none.
-	require.Equal(t, []any{exploited}, idsOf(vulnerabilities+"knownExploited=true"))
-	require.Equal(t, []any{exploited}, idsOf(vulnerabilities+"epssPermille=944"))
-	require.Equal(t, []any{notExploited}, idsOf(vulnerabilities+"epssPermille="))
-	require.Equal(t, []any{notExploited}, idsOf(vulnerabilities+"epssPermille!=944"))
+	require.Equal(t, []any{exploited}, cvesOf(vulnerabilities+"knownExploited=true"))
+	require.Equal(t, []any{exploited}, cvesOf(vulnerabilities+"epssPermille=944"))
+	require.Equal(t, []any{notExploited}, cvesOf(vulnerabilities+"epssPermille="))
+	require.Equal(t, []any{notExploited}, cvesOf(vulnerabilities+"epssPermille!=944"))
 
 	packagesOf := func(selector string) []any {
 		list := rowsOf(t, st, "type="+sdkevidence.TypeSBOM+",each=packages,"+selector)
@@ -271,7 +310,7 @@ func TestASearchFindsWhatAPlainWalkFinds(t *testing.T) {
 }
 
 func TestValuesArentReadAsAnythingElse(t *testing.T) {
-	values := []string{`a'b`, quoted, `a%b`, `a_b`, `a\b`, `a,b`, `a=b`, "a\nb", "ab", "aXb", `a\\b`, `a''b`,
+	values := []string{apostrophe, quoted, `a%b`, underscored, backslashed, commaed, equated, "a\nb", "ab", "aXb", `a\\b`, `a''b`,
 		`a<b`, `a>b`, `a&b`}
 	items := make([]any, 0, len(values))
 	for _, v := range values {
@@ -280,26 +319,17 @@ func TestValuesArentReadAsAnythingElse(t *testing.T) {
 	}
 	records, beats := titled(t, time.Now(), map[string][]any{aa11: items})
 	_, st := served(t, records, beats, nil)
-	idsOf := func(selector string) []any {
-		list, _, err := listed(t, st, "type="+titledType+",each=items,"+selector, 0, "")
-		require.NoError(t, err, selector)
-		out := make([]any, 0, len(list.Items))
-		for _, row := range list.Items {
-			out = append(out, at(dataOf(t, row), itemsList, "id"))
-		}
-		return out
-	}
 	for _, v := range values {
 		escaped := fields.EscapeValue(v)
-		for _, path := range []string{"id", tagsField, "attrs.k", "labels.k"} {
-			require.Equal(t, []any{v}, idsOf("data.items."+path+"="+escaped), "%s=%q", path, v)
-			require.Len(t, idsOf("data.items."+path+"!="+escaped), len(values)-1, "%s!=%q", path, v)
+		for _, path := range []string{"id", tagsField, attrPath, labelPath} {
+			require.Equal(t, []any{v}, idsOf(t, st, "data.items."+path+"="+escaped), "%s=%q", path, v)
+			require.Len(t, idsOf(t, st, "data.items."+path+"!="+escaped), len(values)-1, "%s!=%q", path, v)
 		}
 	}
 	// A key holds them too, where a selector can write it: a comma or an equals sign can't be in its key.
-	for _, v := range []string{`a'b`, quoted, `a%b`, `a_b`, "a\nb", "ab", "aXb"} {
+	for _, v := range []string{apostrophe, quoted, `a%b`, underscored, "a\nb", "ab", "aXb"} {
 		for _, path := range []string{"attrs.", "labels."} {
-			require.Equal(t, []any{v}, idsOf("data.items."+path+v+"=x"), "%s%q", path, v)
+			require.Equal(t, []any{v}, idsOf(t, st, "data.items."+path+v+"=x"), "%s%q", path, v)
 		}
 	}
 
@@ -315,8 +345,8 @@ func TestValuesArentReadAsAnythingElse(t *testing.T) {
 	_, st = served(t, records, beats, nil)
 	for value, ids := range map[string][]any{"1": {"n1", "s1"}, "1.0": {"n1"}, "1e0": {"n1"}, "0": {"n0"},
 		yes: {"b-true", "s-true"}, "false": {"b-false"}, "": {}} {
-		for _, path := range []string{countField, tagsField, "attrs.k", "labels.k"} {
-			got := idsOf("data.items." + path + "=" + value)
+		for _, path := range []string{countField, tagsField, attrPath, labelPath} {
+			got := idsOf(t, st, "data.items."+path+"="+value)
 			if len(ids) == 0 {
 				require.Empty(t, got, "%s=%s", path, value)
 				continue
@@ -324,6 +354,51 @@ func TestValuesArentReadAsAnythingElse(t *testing.T) {
 			require.ElementsMatch(t, ids, got, "%s=%s", path, value)
 		}
 	}
+}
+
+// A part is taken as it is written: no character in it is a pattern or ends a term.
+func TestAPartIsFoundAsItIsWritten(t *testing.T) {
+	ids := []any{"100%", underscored, "a*b", backslashed, quoted, commaed, equated, apostrophe, "libstdc++6", mixedCase, "ÄRGER", "sp ace"}
+	items := make([]any, 0, len(ids))
+	for _, v := range ids {
+		items = append(items, map[string]any{"id": v, tagsField: []any{v}, attrsField: map[string]any{"k": v},
+			labelsField: []any{map[string]any{keyField: "k", valueField: v}}})
+	}
+	records, beats := titled(t, time.Now(), map[string][]any{aa11: items})
+	_, st := served(t, records, beats, nil)
+	for part, found := range map[string][]any{
+		"%": {"100%"}, "_": {underscored}, "*": {"a*b"}, `\`: {backslashed}, `"`: {quoted}, ",": {commaed}, "=": {equated}, "'": {apostrophe},
+		"C++": {"libstdc++6"}, " ": {"sp ace"}, "LOG4J": {mixedCase}, "log4j-c": {mixedCase},
+		"Ärger": {"ÄRGER"}, "ärger": {}, // the letters a to z alone match in either case
+	} {
+		for _, path := range []string{"id", tagsField, attrPath, labelPath} {
+			term := "contains.items." + path
+			require.ElementsMatch(t, found, idsOf(t, st, term+"="+fields.EscapeValue(part)), "%s=%q", path, part)
+			require.Len(t, idsOf(t, st, term+"!="+fields.EscapeValue(part)), len(ids)-len(found), "%s!=%q", path, part)
+		}
+	}
+	records, beats = titled(t, time.Now(), map[string][]any{aa11: {map[string]any{"id": "n", countField: 944},
+		map[string]any{"id": "r", countField: 9.8}, map[string]any{"id": "b", countField: true}}})
+	_, st = served(t, records, beats, nil)
+	for part, id := range map[string]string{"94": "n", ".8": "r", "RU": "b"} {
+		require.Equal(t, []any{id}, idsOf(t, st, "contains.items.count="+part), part)
+	}
+}
+
+// A dashboard whose box is empty shows everything, and a misspelt field still says so.
+func TestAnEmptyPartNarrowsNothing(t *testing.T) {
+	records, beats := fixture(t, time.Now())
+	_, st := served(t, records, beats, nil)
+	packages := "type=" + sdkevidence.TypeSBOM + ",each=packages"
+	missing := "type=" + sdkevidence.TypeExposure + ",state=Missing"
+	for _, op := range []string{"=", "!="} {
+		require.Equal(t, rowsOf(t, st, packages), rowsOf(t, st, packages+",contains.packages.name"+op))
+		require.Equal(t, rowsOf(t, st, missing), rowsOf(t, st, missing+",contains.internalReach"+op))
+		_, _, err := listed(t, st, packages+",contains.packages.nam"+op, 0, "")
+		require.True(t, apierrors.IsBadRequest(err), "a misspelt field: %v", err)
+	}
+	require.NotEmpty(t, rowsOf(t, st, missing).Items)
+	require.Len(t, rowsOf(t, st, "type="+sdkevidence.TypeExposure+",contains.internalReach=names").Items, 1)
 }
 
 func TestASearchReturnsHitsAlone(t *testing.T) {
@@ -335,7 +410,7 @@ func TestASearchReturnsHitsAlone(t *testing.T) {
 		return *row.State == fleetv1alpha1.EvidenceMissing
 	}))
 	for _, search := range []string{"each=widenedBy", "each=widenedBy,data.widenedBy.kind=NetworkPolicy",
-		"data.internalReach!=Nowhere", "data.internalReach="} {
+		"data.internalReach!=Nowhere", "data.internalReach=", "contains.internalReach=names"} {
 		for _, state := range []string{"", "state=Current", "state!=Current", "state!=Missing", "state=Stale"} {
 			selector := join(exposure, search, state)
 			list := rowsOf(t, st, selector)
@@ -348,7 +423,11 @@ func TestASearchReturnsHitsAlone(t *testing.T) {
 		_, _, err := listed(t, st, join(exposure, search, "state=Missing"), 0, "")
 		require.True(t, apierrors.IsBadRequest(err), "%v", err)
 		require.ErrorContains(t, err, "state=Missing")
-		require.ErrorContains(t, err, "without each and data.<path>")
+		term := "data.<path>"
+		if strings.HasPrefix(search, "contains.") {
+			term = "contains.<path>"
+		}
+		require.ErrorContains(t, err, "without each and "+term)
 	}
 	// Pages of a search add up to the whole, also where records that don't match end a page early: ee55's presence
 	// alone has no repositories.
@@ -380,6 +459,18 @@ func TestAFieldThatDoesntExist(t *testing.T) {
 	require.ErrorContains(t, err, "each=packages")
 	_, _, err = listed(t, st, "type="+pullsType+",data.pulls=3", 0, "")
 	require.True(t, apierrors.IsBadRequest(err), "%v", err)
+
+	_, _, err = listed(t, st, sbom+",each=packages,contains.packages.nam=x", 0, "")
+	require.True(t, apierrors.IsBadRequest(err), "%v", err)
+	require.ErrorContains(t, err, "packages.name")
+	_, _, err = listed(t, st, sbom+",contains.packages.name=x", 0, "")
+	require.ErrorContains(t, err, "each=packages")
+	_, _, err = listed(t, st, "type="+triageType+",each=cases,contains.cases.findingKey=x", 0, "")
+	require.ErrorContains(t, err, "contains.cases.findingKey.<key>")
+	missed, warned, err := listed(t, st, "type="+triageType+",each=cases,contains.cases.findingKey.nokey=x", 0, "")
+	require.NoError(t, err)
+	require.Empty(t, missed.Items)
+	require.Contains(t, strings.Join(warned, "\n"), `"nokey"`)
 
 	cases := "type=" + triageType + ",each=cases,data.cases."
 	_, _, err = listed(t, st, cases+"findingKey=x", 0, "")
@@ -416,9 +507,13 @@ func TestAWithheldFieldCantBeSearched(t *testing.T) {
 	require.True(t, apierrors.IsBadRequest(err), "%v", err)
 	require.ErrorContains(t, err, "workloads.name")
 	require.NotContains(t, err.Error(), "labels")
+	part := strings.Replace(selector, "data.", "contains.", 1)
+	_, _, err = listed(t, st, part, 0, "")
+	require.True(t, apierrors.IsForbidden(err), "%v", err)
 
 	_, st = served(t, records, beats, allowingRights(presence, presence+"/withheld"))
 	require.Len(t, rowsOf(t, st, selector).Items, 1)
+	require.Len(t, rowsOf(t, st, part).Items, 1)
 }
 
 // A search finds what records hold, so it says for how many subjects it can't speak: those without a record, and those
@@ -438,6 +533,10 @@ func TestASearchSaysWhatItCantSpeakFor(t *testing.T) {
 	_, w, err = listed(t, st, search, 1, list.Continue)
 	require.NoError(t, err)
 	require.Empty(t, w, "a later page says nothing more")
+
+	_, w, err = listed(t, st, "type="+sdkevidence.TypeSBOM+",each=packages,contains.packages.name=LOG4J", 0, "")
+	require.NoError(t, err)
+	require.Len(t, w, 1, "a search by a part says it too")
 
 	// Without each or data the list is of records, which say what they are.
 	_, w, err = listed(t, st, "type="+sdkevidence.TypeSBOM, 0, "")

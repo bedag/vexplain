@@ -96,6 +96,17 @@ $ kubectl get evidencerows --field-selector \
 Warning: this search can't speak for all 1000 Images: 20 have no such record (state=Missing lists them), 11 are covered only in part (state=Partial)
 ```
 
+`contains.<path>` finds the entries whose value holds a part, such as every package with `log4j` in its name:
+
+```console
+$ kubectl get evidencerows --field-selector \
+    type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,contains.packages.name=log4j
+```
+
+It takes the fields that `data.<path>` takes, with `=` and `!=`, and several parts narrow together. Case doesn't matter
+for the letters a to z. Every other character means itself, so `*` and `%` are no patterns. An empty part narrows
+nothing. No index helps such a search, so its pages are often short or empty.
+
 A search can only find what a record holds. The warning above the answer, on its first page, says for how many subjects
 it can't speak: those with no record of the type, which `state=Missing` lists, those whose records are only partly
 there (`Partial`), and those whose records are stale. A record whose data can't be read as the type's table says counts
