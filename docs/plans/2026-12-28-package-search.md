@@ -36,8 +36,9 @@ kind. No new dependency, kind, role, table or index.
   With it, a list needs one of those 8 only once it has waited for a second, by default, as the owner decided on
   2026-12-28. While the hub makes the rows from nothing, it needs one at once. So waiting lists can hold every read for
   that second. The engine's reads then wait as long, and aren't refused.
-- **[bedag/vexplain#78](https://github.com/bedag/vexplain/pull/78)** purges tests, `server_test.go` among them. The
-  tests named here are those of `main` on 2026-12-28; whoever builds takes the names that `main` then has.
+- **[bedag/vexplain#78](https://github.com/bedag/vexplain/pull/78),** still a draft, purges tests, those of
+  `server_test.go` among them, and changes the Makefile, the CI and `servertest.go`. The tests and the make targets
+  named here are those of `main` on 2026-12-28; whoever builds takes those that `main` then has.
 
 ## Where the plan is more exact than the design
 
@@ -130,7 +131,7 @@ What people will do that the design doesn't spell out, most likely first, and th
 | `config/grafana/package.json`, `sbom.json` | The two pages | 9, 10 |
 | `hack/dashboards_test.go`, `test/e2e/dashboards_test.go` | What holds the pages to the design, and their requests to the hub | 9, 10, 11 |
 | `docs/fleet-view.md`, `docs/dashboards.md`, `docs/collectors.md` | The guides | 1, 2, 3, 5, 8, 11 |
-| `docs/design/fleet-view.md`, `docs/design/dashboards.md` | How the places follow the reads, and what the measurement and the trial showed | 3, 8, 11 |
+| `docs/design/fleet-view.md`, `docs/design/dashboards.md` | How the places follow the reads, the quotes of the dropdown's entries, and what the measurement and the trial showed | 3, 8, 9, 11 |
 | `GLOSSARY.md` | "Evidence row" is a value too | 5 |
 
 ---
@@ -480,9 +481,9 @@ func TestASubjectCountsOnceForEachValueThatItHolds(t *testing.T) {
     right both answer.
   - `TestAnAnswerOfValuesIsWholeOrAnError`: three values are a 410 without a limit, with `bounds{rows: 2}` and with
     `bounds{bytes: 10}`. With a limit, each is a page with `continue`, which holds at least one row.
-  - `TestACountEndsWithItsCaller`: of a record with 100,000 items, fewer under the race detector, a count whose context
-    ends after a tenth of the time that a whole one took fails, and sooner than the whole one. The next list is
-    answered: the interrupted query isn't taken for a broken file.
+  - `TestACountEndsWithItsCaller`: of a record with 100,000 items, 20,000 under the race detector, a count whose context
+    ends after a tenth of the time that a whole one took fails, and sooner than the slower of the whole ones before and
+    after it. The one after it is answered: the interrupted query isn't taken for a broken file.
   - `TestASearchSaysWhatItCantSpeakFor` gets a list with `by`, which has the summary and the warning, and
     `TestAFieldThatDoesntExist` one that also asks for a map's key that no row has, which warns.
 - [ ] **Step 3: run them.** `go test ./internal/apiserver/fleet/rows/ -run 'Count|Value|Spelling'` fails with
@@ -495,7 +496,11 @@ func TestASubjectCountsOnceForEachValueThatItHolds(t *testing.T) {
 - [ ] **Step 5: say it where the kind is described:** the comments of `EvidenceRow`'s `each` and `data` and of
   `EvidenceRowField`, and the glossary's "Evidence row", which can now be a value and how many subjects hold it. The
   collectors' guide: a type without a table can't be chosen by `by` and `contains.<path>` either.
-- [ ] **Step 6: run them again:** all pass. **Commit** `feat: count how many subjects hold a value`
+- [ ] **Step 6: run them again:** all pass. `TestACountEndsWithItsCaller` compares times, so repeat it beside other
+  work, such as while `make test` runs:
+  `go test -race -count=20 -run EndsWithItsCaller ./internal/apiserver/fleet/rows/`. In 85 runs of the trial, eight at
+  once, the count that ended early took at most a quarter of a whole one's time.
+- [ ] **Step 7: commit** `feat: count how many subjects hold a value`
 
 ### Task 6: pages of values
 
@@ -577,9 +582,10 @@ func TestTheTableOfValues(t *testing.T) {
     0.1 s;
   - 12 plain lists of rows while the load program writes, so that lists wait for the rows;
   - two readers of `hubevidences?limit=1`, as the engine reads, every 0.2 s.
-- [ ] **Step 2: choose** the largest number with which no small read gets a 429 and the server's memory stays under half
-  of its limit. If that isn't 4, `places`, its test and the flag's help change, and so do the numbers in the guide, in
-  the design's section 6.2 and in this plan's table.
+- [ ] **Step 2: choose** the largest number with which no small read gets a 429 and the server's own memory stays under
+  half of its limit, counted as in the design's section 6.3, without the file cache, which can fill the rest of the
+  limit by itself. If that isn't 4, `places`, its test and the flag's help change, and so do the numbers in the guide,
+  in the design's section 6.2 and in this plan's table.
 - [ ] **Step 3: write it down** in the design: the number, how many counts got 429, the slowest answer and the longest
   wait of a small read in section 6.2; the final build's times beside those of the prototype in section 6.3.
 - [ ] **Step 4: the guide** gets a section "Counting values" after "Searching by value": the three requests of the
@@ -592,7 +598,8 @@ func TestTheTableOfValues(t *testing.T) {
 
 ### Task 9: where a package is
 
-**Files:** modify `config/grafana/package.json`; test `hack/dashboards_test.go`.
+**Files:** modify `config/grafana/package.json`, `docs/design/dashboards.md` (section 3.3); test
+`hack/dashboards_test.go`.
 
 **Interfaces:** produces the variables `package` (a dropdown that the hub fills) and `packageIs` (hidden), and in the
 tests `packageRequests`, `ownExpressions` and `otherName`, which task 10 extends.
@@ -658,7 +665,9 @@ $count($names) = 0
     didn't answer, or that you chose the entry that asks for more of the name.";
   - its description says "Each image that runs and whose SBOM lists the package", and no longer that the name must
     match.
-- [ ] **Step 4: run them again:** all pass. **Commit** `feat: offer packages by a part of their name in Grafana`
+- [ ] **Step 4: run them again:** all pass. In the design's section 3.3 the two entries get their quotes, in the table
+  and where it says that they begin with what was typed.
+- [ ] **Step 5: commit** `feat: offer packages by a part of their name in Grafana`
 
 ### Task 10: what is in our images
 
