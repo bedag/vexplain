@@ -55,3 +55,4 @@ One short file per decision, numbered in order.
 | [0045](0045-results-carry-their-namespace.md) | Every result carries its namespace as a label |
 | [0046](0046-models-read-what-rules-write.md) | A model reads what rules write, and a rule may not write what its type withholds |
 | [0047](0047-a-persons-agent-reads-as-the-person.md) | A person's own agent reads what the person may read |
+| [0048](0048-find-by-a-part-and-count.md) | The hub finds a value by a part of it, and counts who holds it |

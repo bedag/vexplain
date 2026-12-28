@@ -5,7 +5,8 @@
   [0035](0035-counts-and-times-from-each-part.md), [0041](0041-one-label-for-what-needs-action.md),
   [0043](0043-an-answer-holds-one-page.md) and [0045](0045-results-carry-their-namespace.md). On 2026-12-23 the owner
   asked for a column that names whom to inform, and on 2026-12-25 for a page of what is in the images, and for the
-  images' page to narrow to one image; they are in it.
+  images' page to narrow to one image. On 2026-12-28 the owner approved the search for a package by a part of its name
+  ([0048](0048-find-by-a-part-and-count.md)). All of them are in it.
 - **Design:** [the SOC's dashboards](../design/dashboards.md), sections 3, 4, 6 and 8.
 
 ## Context
@@ -14,7 +15,7 @@ Grafana shows no warning above an answer. Its Infinity data source can't page a 
 last page, where `continue` is missing, and it sends each request once: a 429 of the hub is an error in the panel. A
 dashboard that shows 0 images with a package, while 20 have no SBOM, looks clean and is wrong. The hub's API server
 answers a list without a limit whole up to its bound and with 410 above it, lets a read wait for room among its 16
-reads in flight, and lets 8 lists wait for the rows.
+reads in flight, and lets 8 lists wait for the rows for longer than a second.
 
 ## Decision
 
@@ -23,14 +24,16 @@ reads in flight, and lets 8 lists wait for the rows.
   two variables. They are kept by hand, and checked by tests.
 - **Lookups from the hub, health and counts from Prometheus.** The hub's rows and results come as the hub gives them,
   and Grafana groups, counts and joins them; an expression in a request makes only what no transformation can: a
-  dropdown's requirement, the key that joins a result to its workload's presence row, the owner, the count of the
-  images in each state of their SBOM, 0 included, and the images that run, or the one that was chosen. One request feeds
-  every panel that shows its answer, so a dashboard sends 2 to 6 lists to the hub, and one for each dropdown of
-  namespaces or images.
+  dropdown's requirement and its entries that are no values, the key that joins a result to its workload's presence row,
+  the owner, the count of the images in each state of their SBOM, 0 included, and the images that run, or the one that
+  was chosen. One request feeds every panel that shows its answer, so a dashboard sends 2 to 7 lists to the hub, and one
+  for each dropdown of namespaces, images or packages.
 - **Each list is one request, without a limit:** the hub answers it whole or refuses it with 410, never with a part.
-  Results are asked only by a label that picks few.
+  Results are asked only by a label that picks few. Two lists are a part on purpose, the 1,000 in the most images, and
+  the page says so: the packages that a search finds, with the number of all above them, and the names that a dropdown
+  offers.
 - **A page narrows on the hub,** to one cluster, one namespace or one image, by dropdowns, so that the bound counts what
-  is left. An image is chosen by its name, since nobody knows a digest by heart.
+  is left. An image is chosen by its name, since nobody knows a digest by heart, and a package by a part of its name.
   All narrows nothing, and the panels from Prometheus, which can't narrow, say "whole fleet" in their titles.
 - **Every search shows its summary beside it,** from a second request of one row: current, partial, stale and missing.
 - **A number that Prometheus doesn't have reads "not known".** No query turns a missing series into 0.
@@ -52,7 +55,7 @@ reads in flight, and lets 8 lists wait for the rows.
   once for each table of workloads that it shows.
 - A list above the hub's bound is an error in its panel, never a part that looks whole; the list of what is out of cycle
   is the first that can reach it, and a cluster or a namespace narrows it below the bound. An image with a few thousand
-  packages has more than one answer holds, and its page asks for a type of package.
+  packages has more than one answer holds, and its page asks for a type of package or a part of a name.
 - When the hub is busy, a panel shows an error until somebody refreshes. Grafana shows a failed request as a panel
   without rows, with a red mark in its corner alone, so a panel without rows says no more than that nothing is listed,
   and points at the mark.
