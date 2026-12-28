@@ -211,9 +211,27 @@ func partOf(value string) string {
 	}, string(r[len(r)/4:len(r)-len(r)/4]))
 }
 
+// writings are the texts that JSON writes in different ways, and the values that aren't texts, as items of the titled
+// type: a search by a part reads some of them where they lie and others by what they mean.
+func writings() []any {
+	return []any{
+		map[string]any{"id": "newline", labelField: "c\nd"}, map[string]any{"id": "backslash", labelField: `a\nb`},
+		map[string]any{"id": "quote", labelField: quoted}, map[string]any{"id": "letters", labelField: "anb"},
+		map[string]any{"id": "signs", labelField: "a%b_c"}, map[string]any{"id": "separator", labelField: "a\u2028b"},
+		map[string]any{"id": "zero", labelField: "a\x00b"}, map[string]any{"id": "none"},
+		map[string]any{"id": "empty", labelField: ""}, map[string]any{"id": "markup", labelField: "x<y"},
+		map[string]any{"id": "umlaut", labelField: "Äh"}, map[string]any{"id": "kelvin", labelField: "5\u212a"},
+		map[string]any{"id": "replaced", labelField: "o\ufffd"}, map[string]any{"id": "last", labelField: "o\uffff"},
+		map[string]any{"id": "space", labelField: "o\u00a0"},
+		map[string]any{"id": yes, labelField: true}, map[string]any{"id": "number", labelField: 120},
+	}
+}
+
 func TestASearchFindsWhatAPlainWalkFinds(t *testing.T) {
 	now := time.Now()
 	records, beats := searched(t, now)
+	written, beat := titled(t, now, map[string][]any{aa11: writings()})
+	records, beats = append(records, written...), append(beats, beat...)
 	// The hub judges freshness when it answers and the walk at now: a grace of ten minutes, not one, keeps the fresh
 	// collectors fresh while the sweep runs on a slow runner under the race detector, and cluster-c's silent.
 	for i := range beats {
@@ -621,4 +639,34 @@ func TestASearchSaysWhatItCantSpeakFor(t *testing.T) {
 	_, w, err = listed(t, st, search, 0, "")
 	require.NoError(t, err)
 	require.Empty(t, w)
+}
+
+// A text is searched as it is and not as JSON writes it, and what isn't a text by its value. A part may be longer than
+// SQLite's own limit for LIKE, 50,000 bytes, hold a zero byte, where LIKE stops reading, or bytes that aren't UTF-8,
+// which LIKE takes for others.
+func TestAPartIsFoundHoweverTheTextIsWritten(t *testing.T) {
+	long := strings.Repeat("x", 60_000)
+	edge := long[:longestPattern-len(`"%%"`)] // its pattern is as long as LIKE is asked for
+	require.Contains(t, oneHasPart("c", edge, &sqlArgs{}), "LIKE")
+	require.NotContains(t, oneHasPart("c", edge+"x", &sqlArgs{}), "LIKE")
+	items := append(writings(), map[string]any{"id": "power", labelField: json.RawMessage(`1e3`)},
+		map[string]any{"id": "long", labelField: long})
+	records, beats := titled(t, time.Now(), map[string][]any{aa11: items})
+	_, st := served(t, records, beats, nil)
+	// Each part by the ids of the items that hold it, "" for none.
+	for ids, parts := range map[string][]string{
+		"backslash letters": {"NB"}, "backslash": {`\`}, "quote": {`"`, `a"`, `"b`}, "signs": {"%", "_", "%b", "B_C"},
+		"newline": {"\n"}, "separator": {"\u2028"}, "markup": {"<Y"}, yes: {"TRU"}, "number": {"12"}, "power": {"1000"},
+		"umlaut": {"ÄH", "\xc3"}, "kelvin": {"\u212a"}, "zero": {"\x00", "a\x00"}, "replaced": {"\ufffd"},
+		"last": {"\uffff"}, "space": {"\u00a0"}, "long": {edge, edge + "x", long[:50_001], long},
+		"": {`b"`, "a_b", "u2028", "u0000", "u003c", "1e3", "äh", "k", "\"\x00", "b\x00", "\ufffe", "\xff", "o\xff",
+			"\xa0", long + "x"},
+	} {
+		want := strings.Fields(ids)
+		for _, part := range parts {
+			term := "contains.items.label"
+			require.ElementsMatch(t, want, idsOf(t, st, term+"="+fields.EscapeValue(part)), "%.20q", part)
+			require.Len(t, idsOf(t, st, term+"!="+fields.EscapeValue(part)), len(items)-len(want), "%.20q", part)
+		}
+	}
 }

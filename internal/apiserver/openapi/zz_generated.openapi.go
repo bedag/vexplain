@@ -1447,7 +1447,7 @@ func schema_vexplain_api_fleet_v1alpha1_EvidenceRow(ref common.ReferenceCallback
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "EvidenceRow is one line of the fleet's evidence, as the hub reads it from its own records. Nobody writes it: the hub builds each row from the evidence it holds and serves it read-only, so there is no create, update or delete. A list without a field selector on type gives one row for each type of evidence, with a summary of its subjects. The fields to select by are added with the pull requests that fill them; kubectl get evidencerows -o wide shows the columns that the types' schemas ask for.",
+				Description: "EvidenceRow is one line of the fleet's evidence, as the hub reads it from its own records. Nobody writes it: the hub builds each row from the evidence it holds and serves it read-only, so there is no create, update or delete. A list without a field selector on type gives one row for each type of evidence, with a summary of its subjects. A field selector chooses rows by type, each, state, subject.name, resource.cluster, resource.namespace, resource.kind, resource.name, data.<path> and contains.<path>, and by makes a row of each value of a field. kubectl get evidencerows -o wide shows the columns that the types' schemas ask for.",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"kind": {

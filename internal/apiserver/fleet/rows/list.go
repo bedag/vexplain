@@ -27,6 +27,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -310,6 +311,28 @@ func partIs(typ, val, part string, a *sqlArgs) string {
 		typ, val, plainTypes, a.bind(part))
 }
 
+// longestPattern is the longest pattern that LIKE is asked for, in bytes. LIKE looks for a part letter by letter, so a
+// long one of repeated letters costs it far more than instr in a long text that repeats them too.
+const longestPattern = 1_000
+
+// likeEscaper writes a text so that LIKE, with ESCAPE '\', takes none of it for a pattern.
+var likeEscaper = strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`)
+
+// oneHasPart is the SQL that says the One in the column col, which isn't NULL, holds part, as partIs does. A text
+// without a backslash is stored as it is between its quotes, so LIKE compares it where it lies, and folds the letters a
+// to z alone too. partIs asks for memory for each row, all under one lock of SQLite's driver, so that searches at once
+// hold each other up. partIs still reads every other value, and looks for a part that is long, or that LIKE misreads:
+// LIKE stops at a zero byte, and takes bytes that aren't UTF-8 for other characters.
+func oneHasPart(col, part string, a *sqlArgs) string {
+	read := partIs("json_type("+col+")", "json_extract("+col+", '$')", part, a)
+	pattern := `"%` + likeEscaper.Replace(part) + `%"`
+	if len(pattern) > longestPattern || strings.Contains(part, "\x00") || !utf8.ValidString(part) {
+		return read
+	}
+	return fmt.Sprintf(`CASE WHEN %[1]s LIKE '"%%' AND instr(%[1]s, '\') = 0
+		THEN %[1]s LIKE %[2]s ESCAPE '\' ELSE %[3]s END`, col, a.bind(pattern), read)
+}
+
 // elementsOf is what a field of form holds in the column col, as the rows e of json_each: where they come from, the
 // condition that picks those of key, "" for a list of values, and the JSON type and the SQL value of each. An entry of
 // a list of pairs that isn't an object is no pair, and isn't read as one.
@@ -338,6 +361,8 @@ func (w wanted) sql(col string, form evidenceschema.Form, a *sqlArgs) string {
 	switch {
 	case form == evidenceschema.One && w.value == "":
 		holds = col + " IS NULL OR " + valueIs("json_type("+col+")", "json_extract("+col+", '$')", "", a)
+	case form == evidenceschema.One && w.part:
+		holds = col + " IS NOT NULL AND " + oneHasPart(col, w.value, a)
 	case form == evidenceschema.One:
 		holds = col + " IS NOT NULL AND " + is("json_type("+col+")", "json_extract("+col+", '$')", w.value, a)
 	default:
