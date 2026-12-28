@@ -585,10 +585,11 @@ func (e *env) answerCalls(t *testing.T, from, to int) {
 	}
 }
 
-// waitDeadline waits until the runtime waits for when it next keeps an answer current, while no ask waits to be asked
-// again: the clock's one waiter.
+// waitDeadline waits until no ask runs, and the runtime waits for when it next keeps an answer current: the clock's one
+// waiter.
 func (e *env) waitDeadline(t *testing.T) {
 	t.Helper()
+	e.waitAnswered(t)
 	require.Eventually(t, func() bool { return e.clock.Waiters() == 1 }, wait, poll,
 		"the runtime waits for no deadline")
 }

@@ -163,6 +163,7 @@ func TestCompleteTimeoutCoversTheResponseBody(t *testing.T) {
 		_, _ = io.WriteString(w, `{"choices":[`)
 		w.(http.Flusher).Flush()
 		<-r.Context().Done() // the rest of the answer never comes
+		panic(http.ErrAbortHandler)
 	})
 	cfg := configFor(server)
 	cfg.Timeout = 200 * time.Millisecond

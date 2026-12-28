@@ -240,6 +240,7 @@ func TestTheTokenBudgetAndTheTimeoutAreLimitsToo(t *testing.T) {
 				return call(submitNoVerdict, gaveUp)
 			case n == 2:
 				clock.Step(4*time.Minute + 40*time.Second)
+				return answer{delay: 5 * time.Second, text: "too late"}
 			}
 			return call(queryEvidence, presence)
 		})

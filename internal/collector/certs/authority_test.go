@@ -340,8 +340,12 @@ func requireNoKey(t *testing.T, text string, keyPEM []byte) {
 		base64.StdEncoding.EncodeToString(scalar),
 		new(big.Int).SetBytes(scalar).String(),
 	}
+	public, err := key.PublicKey.Bytes()
+	require.NoError(t, err)
 	for line := range strings.Lines(string(keyPEM)) {
-		if line = strings.TrimSpace(line); len(line) >= 16 && !strings.HasPrefix(line, "-----") {
+		// The PEM ends with the public key, which every certificate of the authority holds too.
+		raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(line))
+		if line = strings.TrimSpace(line); err == nil && len(line) >= 16 && !bytes.Contains(public, raw) {
 			forms = append(forms, line)
 		}
 	}

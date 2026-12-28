@@ -43,10 +43,11 @@ func peakOfComparison(t testing.TB, workloads int) (peak uint64, results int) {
 		interceptor.Funcs{Create: func(context.Context, client.WithWatch, client.Object, ...client.CreateOption) error {
 			return nil
 		}})
-	b := New(Options{Results: &apitest.FleetReader{Fleet: fleet}, Cluster: clusterA, Client: spoke})
+	live := apitest.NewLive()
+	b := New(Options{Results: &apitest.FleetReader{Fleet: fleet, Live: live}, Cluster: clusterA, Client: spoke})
 	defer b.queue.ShutDown()
-	peak = apitest.LivePeak(func() { require.NoError(t, b.compare(t.Context())) })
-	return peak, fleet.Results()
+	require.NoError(t, b.compare(t.Context()))
+	return live.Peak(), fleet.Results()
 }
 
 // A comparison keeps of each result its report's row, made as the result's page comes, and never the result, whose

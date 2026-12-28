@@ -112,3 +112,14 @@ func (q *queues) has(name string) bool {
 	defer q.mu.Unlock()
 	return q.built[name] != nil
 }
+
+// A look at a case that is repeated, because the write of its status failed, counts the hand-out that failed once.
+func TestAFailedHandOutCountsOnceWhenItsWriteIsRepeated(t *testing.T) {
+	r := &assessments{}
+	read := &triagev1alpha1.Assessment{ObjectMeta: metav1.ObjectMeta{Name: "a"},
+		Status: triagev1alpha1.AssessmentStatus{Attempt: ptr.To(int32(1))}}
+	for range 2 {
+		require.EqualValues(t, 1, r.failed(read.DeepCopy(), failedRunner))
+	}
+	require.Equal(t, "1 hand-out failed: 1 runner error", r.howTheyEnded("a", 1))
+}

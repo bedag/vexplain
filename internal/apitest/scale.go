@@ -116,6 +116,8 @@ func (f Fleet) Result(c, i int) fleetv1alpha1.Result {
 type FleetReader struct {
 	client.WithWatch
 	Fleet Fleet
+	// Live takes a sample before each page; nil: none does.
+	Live *Live
 }
 
 // List lists a page of the fleet's results.
@@ -123,6 +125,9 @@ func (r *FleetReader) List(_ context.Context, list client.ObjectList, opts ...cl
 	results, ok := list.(*fleetv1alpha1.ResultList)
 	if !ok {
 		return fmt.Errorf("FleetReader lists only Results, not %T", list)
+	}
+	if r.Live != nil {
+		r.Live.Sample()
 	}
 	o := (&client.ListOptions{}).ApplyOptions(opts)
 	clusters := []int{}
@@ -158,35 +163,27 @@ func (r *FleetReader) List(_ context.Context, list client.ObjectList, opts ...cl
 	return json.Unmarshal(b, results)
 }
 
-// LivePeak runs f while another goroutine collects the garbage back to back, and returns the most live heap that a
-// collection found above what was live before f: what f held at once, up to one cycle's garbage.
-func LivePeak(f func()) uint64 {
-	live := func() uint64 {
-		s := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
-		metrics.Read(s)
-		return s[0].Value.Uint64()
+// Live measures the live heap that a test's work holds above what was live before it.
+type Live struct{ base, peak uint64 }
+
+// NewLive returns a Live that counts from now on.
+func NewLive() *Live { return &Live{base: collected()} }
+
+// Sample collects the garbage and notes what is live. The work that is measured stands still meanwhile, so that no
+// garbage that it makes during a collection, more of it the busier the machine is, counts as held.
+func (l *Live) Sample() {
+	if live := collected(); live > l.base {
+		l.peak = max(l.peak, live-l.base)
 	}
+}
+
+// Peak returns the most that a sample found.
+func (l *Live) Peak() uint64 { return l.peak }
+
+// collected returns the live heap after a collection.
+func collected() uint64 {
 	runtime.GC()
-	base := live()
-	done, sampled := make(chan struct{}), make(chan uint64)
-	go func() {
-		peak := uint64(0)
-		for {
-			select {
-			case <-done:
-				sampled <- peak
-				return
-			default:
-			}
-			runtime.GC()
-			peak = max(peak, live())
-		}
-	}()
-	f()
-	close(done)
-	peak := <-sampled
-	if peak < base {
-		return 0
-	}
-	return peak - base
+	s := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
+	metrics.Read(s)
+	return s[0].Value.Uint64()
 }

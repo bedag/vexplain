@@ -301,7 +301,8 @@ type env struct {
 	unread atomic.Bool
 
 	mu     sync.Mutex
-	queued []engine.Key // what the runtime queued, in order
+	queued []engine.Key      // what the runtime queued, in order
+	asks   []context.Context // each ask's own, which ends with the ask
 }
 
 // reading is the run that Readers gives for every type and subject in an env, unless the env says that none reads.
@@ -329,7 +330,12 @@ func envOf(t *testing.T, cs ...hubCollector) *env {
 	e.runtime = operations.New(operations.Options{
 		Pool: e.invoker, Catalog: e.catalog, Bodies: hub.NewBodies(api), Store: e.store,
 		Collectors: collectorsOf(t, cs...),
-		Context:    func(context.Context) (*collectorv1alpha2.Context, error) { return clusterContext, nil },
+		Context: func(ctx context.Context) (*collectorv1alpha2.Context, error) {
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			e.asks = append(e.asks, ctx)
+			return clusterContext, nil
+		},
 		Readers: func(string, playbook.Ref) []engine.Key {
 			if e.unread.Load() {
 				return nil
@@ -483,6 +489,17 @@ func (e *env) requireCalls(t *testing.T, n int) {
 	t.Helper()
 	require.Eventually(t, func() bool { return e.invoker.count() >= n }, wait, poll, "the runtime asks fewer than %d times", n)
 	require.Never(t, func() bool { return e.invoker.count() > n }, quiet, poll, "the runtime asks more than %d times", n)
+}
+
+// waitAnswered waits until no ask runs any more. The runtime reads the clock once more after it wrote an answer, to
+// see whether the answer came stale, so a test that moves the clock past an answer's age waits for this first.
+func (e *env) waitAnswered(t *testing.T) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		return !slices.ContainsFunc(e.asks, func(ask context.Context) bool { return ask.Err() == nil })
+	}, wait, poll, "an ask still runs")
 }
 
 // waitRetry waits until an ask waits to be asked again: the clock's one waiter.
@@ -853,6 +870,7 @@ func TestAnAnswerCutShortStoresNothing(t *testing.T) {
 	e.invoker.call(t, 0).answer(t, sbomOf(image, "openssl"))
 	name := e.nameOf(scanner, sbom, image)
 	earlier := e.stored(t, name)
+	e.waitAnswered(t)
 	e.clock.Step(2 * time.Hour) // past the answer's maximum age, which the engine asks again for
 
 	e.runtime.Ask(sbom, image)
@@ -905,6 +923,7 @@ func TestAnAnswerThatBreaksOffWhileWrittenIsMissingNotMixed(t *testing.T) {
 			}
 			e.store.failPuts(licenses, nil)
 			e.store.failDeletes(nil)
+			e.waitRetry(t)
 			e.clock.Step(time.Minute)
 			e.invoker.call(t, 1).answer(t, sbomOf(image, "openssl", "zlib"), licensesOf(image, "Apache-2.0"))
 			require.Eventually(t, func() bool {
@@ -1127,6 +1146,7 @@ func TestAnAnswerThatLeavesOutATypeIsNeverMixedWithTheEarlierOne(t *testing.T) {
 			e.stored(t, licensesName)
 			busy := errors.New("the hub API server is busy")
 			tc.arm(e.store, busy)
+			e.waitAnswered(t)
 			e.clock.Step(2 * time.Hour) // past the answer's maximum age, which the engine asks again for
 
 			e.runtime.Ask(sbom, image)
