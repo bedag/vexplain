@@ -373,6 +373,9 @@ func resourcesCell(row *fleetv1alpha1.EvidenceRow) any {
 
 func (s *storage) ConvertToTable(ctx context.Context, object, options runtime.Object) (*metav1.Table, error) {
 	if l, ok := object.(*fleetv1alpha1.EvidenceRowList); ok && l.Summary != nil {
+		if columns := s.valueColumns(ctx); columns != nil {
+			return registry.NewTableConvertor(columns).ConvertToTable(ctx, object, options)
+		}
 		extra, err := s.fieldColumns(ctx, l)
 		if err != nil {
 			return nil, err
@@ -387,6 +390,62 @@ func (s *storage) ConvertToTable(ctx context.Context, object, options runtime.Ob
 		return tbl, err
 	}
 	return table.ConvertToTable(ctx, object, options)
+}
+
+// valueColumns returns the columns of a list of counted values: the subjects, the fields counted by, in the order of
+// their paths, as the choice keeps them, and the counts of the others; nil for any other list. They are read from the
+// request's selector, so that every page has the same, also one without a row.
+func (s *storage) valueColumns(ctx context.Context) []registry.Column {
+	info, ok := genericapirequest.RequestInfoFrom(ctx)
+	if !ok {
+		return nil
+	}
+	selector, err := fields.ParseSelector(info.FieldSelector)
+	if err != nil {
+		return nil
+	}
+	var evidenceType string
+	var by []string
+	for _, r := range selector.Requirements() {
+		switch r.Field {
+		case fieldType:
+			evidenceType = r.Value
+		case fieldBy:
+			by = append(by, r.Value)
+		}
+	}
+	if len(by) == 0 {
+		return nil
+	}
+	slices.Sort(by)
+	d, _ := s.rows.decl.of(evidenceType)
+	var shown []evidenceschema.Field
+	for _, path := range by {
+		if w, ok := fieldAt(d.table, path); ok {
+			shown = append(shown, d.table.Lists[w.list].Fields[w.field])
+		}
+	}
+	subjects := registry.Column{Definition: count("Subjects", "The subjects that hold the value."),
+		Cell: func(obj runtime.Object, _ time.Time) any {
+			return ptr.Deref(obj.(*fleetv1alpha1.EvidenceRow).SubjectCount, 0)
+		}}
+	values := registry.Column{Definition: registry.StringColumn("Values", "How many different values the list's other "+
+		"fields have."), Cell: func(obj runtime.Object, _ time.Time) any {
+		counts := obj.(*fleetv1alpha1.EvidenceRow).ValueCounts
+		parts := make([]string, 0, len(counts))
+		for _, path := range slices.Sorted(maps.Keys(counts)) {
+			parts = append(parts, fmt.Sprintf("%s=%d", path, counts[path]))
+		}
+		if len(parts) == 0 {
+			return nil
+		}
+		return strings.Join(parts, ",")
+	}}
+	counted := columnsOf(shown, "Name", subjects.Definition.Name, values.Definition.Name)
+	for i := range counted {
+		counted[i].Definition.Priority = 0 // what was asked for shows without -o wide
+	}
+	return append(append([]registry.Column{subjects}, counted...), values)
 }
 
 // count describes a column of numbers.
@@ -426,10 +485,16 @@ func (s *storage) fieldColumns(ctx context.Context, l *fleetv1alpha1.EvidenceRow
 		}
 		shown = append(own, shown...)
 	}
+	return columnsOf(shown, "Name", "Subject", "Resources", "State", "Coverage", "Age"), nil
+}
+
+// columnsOf returns a column for each of shown, which holds what a row's data has there. fixed are the names of the
+// table's other columns.
+func columnsOf(shown []evidenceschema.Field, fixed ...string) []registry.Column {
 	// Two columns with one title show their paths, and so does one that clashes with a fixed column; kubectl writes the
 	// headers in capitals, so the case doesn't tell titles apart.
 	titles := map[string]int{}
-	for _, name := range []string{"Name", "Subject", "Resources", "State", "Coverage", "Age"} {
+	for _, name := range fixed {
 		titles[strings.ToUpper(name)]++
 	}
 	for _, f := range shown {
@@ -473,7 +538,7 @@ func (s *storage) fieldColumns(ctx context.Context, l *fleetv1alpha1.EvidenceRow
 			return cellOf(f.Form, v)
 		}})
 	}
-	return columns, nil
+	return columns
 }
 
 // cellOf writes a field's value for a table: a single value as it is, the values of a list with commas between, a map

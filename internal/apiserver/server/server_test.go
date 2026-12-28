@@ -1379,3 +1379,35 @@ func TestASelectorThatDoesntParse(t *testing.T) {
 	status, body = get(`subject.name=pkg:deb/debian/openssl@3.0.13?arch\=amd64`)
 	require.Equal(t, http.StatusOK, status, body)
 }
+
+// A list of counted values that is asked for as a table, as kubectl asks, has the columns of what it counts by: the
+// request's selector is there when the table is made.
+func TestTheTableOfValuesOverHTTP(t *testing.T) {
+	c, config := start(t, server.ModeHub, store.NewMemory(opts))
+	beat := heartbeat()
+	beat.Declaration.Produces[0].Schema = ptr.To(
+		`{"type":"object","properties":{"zone":{"title":"Zone","type":"string"}}}`)
+	require.NoError(t, c.Create(t.Context(), beat))
+	require.NoError(t, c.Create(t.Context(), fleetEvidence(shop, []byte(`{"zone":"eu"}`))))
+
+	httpClient, err := rest.HTTPClientFor(config)
+	require.NoError(t, err)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, config.Host+"/apis/"+
+		fleetv1alpha1.SchemeGroupVersion.String()+"/"+evidenceRows+"?fieldSelector="+
+		url.QueryEscape("type="+exampleType+",by=zone"), nil)
+	require.NoError(t, err)
+	req.Header.Set("Accept", "application/json;as=Table;v=v1;g=meta.k8s.io")
+	resp, err := httpClient.Do(req)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var table metav1.Table
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&table))
+	heads := make([]string, 0, len(table.ColumnDefinitions))
+	for _, col := range table.ColumnDefinitions {
+		heads = append(heads, col.Name)
+	}
+	require.Equal(t, []string{"Name", "Subjects", "Zone", "Values"}, heads)
+	require.Len(t, table.Rows, 1)
+	require.Equal(t, []any{float64(1), "eu", nil}, table.Rows[0].Cells[1:])
+}
