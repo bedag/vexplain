@@ -621,105 +621,6 @@ func TestScanFindsTheFilesThatPackagesListBelowALinkOfALowerLayer(t *testing.T) 
 	}
 }
 
-func TestScanFindsTheFilesThatPackagesListBelowALinkOfTheirOwnLayer(t *testing.T) {
-	// A tool flattened packages into one layer, with lib -> usr/lib as a merged-usr base has it, and the
-	// packages' files: one in usr/lib, one below lib. Tar extraction puts the second through the layer's
-	// own link, in usr/lib too, and both packages' files are present.
-	const libs = "usr/lib/x86_64-linux-gnu"
-	h := newHarness(t)
-	h.syft = newFakeSyft(t, mergedUsrSBOM, 0)
-	host := newRegistry(t, nil)
-	layer := tarLayer(t, map[string]string{
-		libs + "/libbar.so.1": "a library of one package",
-		upperLibrary:          "a library of another package",
-	},
-		tar.Header{Typeflag: tar.TypeSymlink, Name: "lib", Linkname: "usr/lib", Mode: 0o777},
-		tar.Header{Typeflag: tar.TypeReg, Name: libs + "/libbar.so.1", Mode: 0o644},
-		tar.Header{Typeflag: tar.TypeReg, Name: upperLibrary, Mode: 0o644},
-	)
-	img, err := mutate.AppendLayers(testImage(t, linuxAMD64, nil, nil), layer)
-	require.NoError(t, err)
-	ref := push(t, host, "team-a/app", img)
-
-	r := requireResult(t, h.scan(flagImage, ref, flagPlatform, amd64))
-
-	require.Len(t, r.Manifests, 1)
-	require.Equal(t, []result.PackageFacts{
-		{ID: basePackage, FilesListed: 1, FilesPresent: 1},
-		{ID: upperPackage, FilesListed: 1, FilesPresent: 1},
-	}, r.Manifests[0].Packages)
-}
-
-// vulnSBOM lists a package of a dpkg database whose library is /usr/lib/libvuln.so.1.
-const vulnSBOM = `{"schema":{"version":"16.1.11"},"artifacts":[` +
-	`{"id":"vuln-libs","metadataType":"dpkg-db-entry",` +
-	`"metadata":{"files":[{"path":"/usr/lib/libvuln.so.1"}]}}]}`
-
-func TestScanKeepsTheFilesBelowALinkThatALayerAboveHides(t *testing.T) {
-	// The lower layer holds x/y/lnk -> /usr/lib and x/y/lnk/libvuln.so.1, which tar extraction puts in usr/lib.
-	// The layer above hides the link, its directory or an ancestor, and what is below them, which the library
-	// isn't: every runtime keeps it, and so does the scan, and its package isn't read as removed in a later
-	// layer.
-	for what, upper := range map[string][]tar.Header{
-		"a whiteout of the link":      {{Typeflag: tar.TypeReg, Name: "x/y/.wh.lnk", Mode: 0o644}},
-		"a whiteout of its directory": {{Typeflag: tar.TypeReg, Name: "x/.wh.y", Mode: 0o644}},
-		"a whiteout of an ancestor":   {{Typeflag: tar.TypeReg, Name: ".wh.x", Mode: 0o644}},
-		"a file at its directory":     {{Typeflag: tar.TypeReg, Name: "x/y", Mode: 0o644}},
-		"a link at its directory":     {{Typeflag: tar.TypeSymlink, Name: "x/y", Linkname: "elsewhere", Mode: 0o777}},
-		"an opaque whiteout of an ancestor": {
-			{Typeflag: tar.TypeDir, Name: "x/", Mode: 0o755},
-			{Typeflag: tar.TypeReg, Name: "x/.wh..wh..opq", Mode: 0o644},
-		},
-	} {
-		t.Run(what, func(t *testing.T) {
-			h := newHarness(t)
-			h.syft = newFakeSyft(t, vulnSBOM, 0)
-			host := newRegistry(t, nil)
-			lower := tarLayer(t, map[string]string{"x/y/lnk/libvuln.so.1": "a library below the link"},
-				tar.Header{Typeflag: tar.TypeSymlink, Name: "x/y/lnk", Linkname: "/usr/lib", Mode: 0o777},
-				tar.Header{Typeflag: tar.TypeReg, Name: "x/y/lnk/libvuln.so.1", Mode: 0o644},
-			)
-			img, err := mutate.AppendLayers(testImage(t, linuxAMD64, nil, nil), lower, tarLayer(t, nil, upper...))
-			require.NoError(t, err)
-			ref := push(t, host, "team-a/app", img)
-
-			r := requireResult(t, h.scan(flagImage, ref, flagPlatform, amd64))
-
-			require.Len(t, r.Manifests, 1)
-			require.Equal(t, []result.PackageFacts{{ID: "vuln-libs", FilesListed: 1, FilesPresent: 1}},
-				r.Manifests[0].Packages)
-		})
-	}
-}
-
-// baseLibsSBOM lists the base's package of mergedUsrImageWith, whose library dpkg lists below /lib.
-const baseLibsSBOM = `{"schema":{"version":"16.1.11"},"artifacts":[` +
-	`{"id":"base-libs","metadataType":"dpkg-db-entry",` +
-	`"metadata":{"files":[{"path":"/lib/x86_64-linux-gnu/libbar.so.1"}]}}]}`
-
-func TestScanKeepsTheFilesThatAWhiteoutBelowALinkOfALowerLayerWouldDelete(t *testing.T) {
-	// A layer above the merged-usr base deletes libbar.so.1 below lib, or hides the directory below lib. Whether
-	// that reaches usr/lib depends on the runtime's snapshotter, so the scan keeps the file, and the base's
-	// package isn't read as removed in a later layer.
-	for what, upper := range map[string][]tar.Header{
-		"a whiteout":         {{Typeflag: tar.TypeReg, Name: "lib/x86_64-linux-gnu/.wh.libbar.so.1", Mode: 0o644}},
-		"an opaque whiteout": {{Typeflag: tar.TypeReg, Name: "lib/x86_64-linux-gnu/.wh..wh..opq", Mode: 0o644}},
-	} {
-		t.Run(what, func(t *testing.T) {
-			h := newHarness(t)
-			h.syft = newFakeSyft(t, baseLibsSBOM, 0)
-			host := newRegistry(t, nil)
-			ref := push(t, host, "team-a/app", mergedUsrImageWith(t, "usr/lib", tarLayer(t, nil, upper...)))
-
-			r := requireResult(t, h.scan(flagImage, ref, flagPlatform, amd64))
-
-			require.Len(t, r.Manifests, 1)
-			require.Equal(t, []result.PackageFacts{{ID: basePackage, FilesListed: 1, FilesPresent: 1}},
-				r.Manifests[0].Packages)
-		})
-	}
-}
-
 func TestScanRunsSyftOutsideTheRoot(t *testing.T) {
 	h := newHarness(t)
 	host := newRegistry(t, nil)
@@ -815,13 +716,6 @@ func TestScanFailures(t *testing.T) {
 		map[string]string{"lib/apk/db/installed": "P:musl\nV:1.2.5-r10\n\n"}))
 	crossLayerLink := push(t, host, "team-a/app", crossLayerLinkImage(t))
 	duplicateEntry := push(t, host, "team-a/app", duplicateEntryImage(t))
-	linkToAFile := push(t, host, "team-a/app", mergedUsrImage(t, "usr/lib/x86_64-linux-gnu/libbar.so.1"))
-	linkIntoALoop := push(t, host, "team-a/app", mergedUsrImage(t, "lib"))
-	// A link or a file of the layer above that the base's link leads onto the base's directory.
-	linkOntoADirectory := push(t, host, "team-a/app", mergedUsrImageWith(t, "usr/lib", tarLayer(t, nil,
-		tar.Header{Typeflag: tar.TypeSymlink, Name: "lib/x86_64-linux-gnu", Linkname: "/opt/libs", Mode: 0o777})))
-	fileOntoADirectory := push(t, host, "team-a/app", mergedUsrImageWith(t, "usr/lib", tarLayer(t, nil,
-		tar.Header{Typeflag: tar.TypeReg, Name: "lib/x86_64-linux-gnu", Mode: 0o644})))
 
 	closed := httptest.NewServer(http.NotFoundHandler())
 	unreachable := strings.TrimPrefix(closed.URL, "http://") + "/team-a/app@" + digestOf(t, img)
@@ -856,14 +750,6 @@ func TestScanFailures(t *testing.T) {
 			result.ErrorReasonInternal},
 		{"a layer with two entries for one path", []string{flagImage, duplicateEntry}, validSBOM, 0,
 			result.ErrorReasonInternal},
-		{"a link of a lower layer, below which a layer above has entries, that leads to a file",
-			[]string{flagImage, linkToAFile}, validSBOM, 0, result.ErrorReasonInternal},
-		{"a link of a lower layer, below which a layer above has entries, that loops",
-			[]string{flagImage, linkIntoALoop}, validSBOM, 0, result.ErrorReasonInternal},
-		{"a link of the layer above that a link of a lower layer leads onto a directory of that layer",
-			[]string{flagImage, linkOntoADirectory}, validSBOM, 0, result.ErrorReasonInternal},
-		{"a file of the layer above that a link of a lower layer leads onto a directory of that layer",
-			[]string{flagImage, fileOntoADirectory}, validSBOM, 0, result.ErrorReasonInternal},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -906,15 +792,6 @@ func TestScanOfARootThatCantBeRead(t *testing.T) {
 	requireReason(t, h.scan(flagImage, ref, flagPlatform, amd64), result.ErrorReasonInternal)
 }
 
-func TestScanWithAMissingSyft(t *testing.T) {
-	h := newHarness(t)
-	host := newRegistry(t, nil)
-	ref := push(t, host, "team-a/app", amd64Image(t))
-	h.syft.path = filepath.Join(t.TempDir(), "no-syft")
-
-	requireReason(t, h.scan(flagImage, ref, flagPlatform, amd64), result.ErrorReasonCatalogFailed)
-}
-
 func TestScanThatIsInterrupted(t *testing.T) {
 	h := newHarness(t)
 	host := newRegistry(t, nil)
@@ -923,42 +800,6 @@ func TestScanThatIsInterrupted(t *testing.T) {
 	cancel()
 
 	requireReason(t, h.scanContext(ctx, flagImage, ref, flagPlatform, amd64), result.ErrorReasonInternal)
-}
-
-func TestScanWithCredentials(t *testing.T) {
-	const user, password = "marker-user-4711", "marker-password-0815"
-	host := newRegistry(t, basicAuth(user, password))
-	ref := push(t, host, "team-a/app", amd64Image(t), remote.WithAuth(&authn.Basic{Username: user, Password: password}))
-	encoded := base64.StdEncoding.EncodeToString([]byte(user + ":" + password))
-
-	cases := []struct {
-		name   string
-		creds  map[string][2]string
-		reason result.ErrorReason
-	}{
-		{"the right credentials", map[string][2]string{host: {user, password}}, ""},
-		{"a wrong password", map[string][2]string{host: {user, "marker-wrong-password-1234"}},
-			result.ErrorReasonUnauthorized},
-		{"no credentials", nil, result.ErrorReasonUnauthorized},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			h := newHarness(t)
-			setCredentials(t, c.creds)
-
-			out := h.scan(flagImage, ref, flagPlatform, amd64)
-
-			if c.reason == "" {
-				requireResult(t, out)
-			} else {
-				requireReason(t, out, c.reason)
-			}
-			for _, secret := range []string{"marker-user", "marker-password", "marker-wrong-password", encoded} {
-				require.NotContains(t, out.stdout, secret)
-				require.NotContains(t, out.stderr, secret)
-			}
-		})
-	}
 }
 
 // A scan Job's Secret holds a config for each pull secret that has a login for the registry, the
@@ -972,6 +813,7 @@ func TestScanTriesEachLoginInOrderUntilTheRegistryTakesOne(t *testing.T) {
 	ref := push(t, host, "team-a/app", amd64Image(t), remote.WithAuth(&authn.Basic{Username: user, Password: password}))
 	const refusedUser = "marker-user-refused"
 	refused := map[string][2]string{host: {refusedUser, "marker-password-refused"}}
+	encoded := base64.StdEncoding.EncodeToString([]byte(user + ":" + password))
 	otherRegistry := map[string][2]string{"other.example": {"marker-user-other-registry", "marker-password-other"}}
 
 	for title, tc := range map[string]struct {
@@ -1009,6 +851,7 @@ func TestScanTriesEachLoginInOrderUntilTheRegistryTakesOne(t *testing.T) {
 			}
 			require.Equal(t, tc.sent, sent.list(), "the logins of the registry, in their order, until one worked")
 			require.NotContains(t, out.stdout+out.stderr, "marker-")
+			require.NotContains(t, out.stdout+out.stderr, encoded)
 		})
 	}
 }

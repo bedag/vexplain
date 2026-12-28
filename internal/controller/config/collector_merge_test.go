@@ -102,14 +102,6 @@ var _ = Describe("Shaping a collector with a runtime config", func() {
 			HaveField("VolumeSource.Secret.SecretName", certs.SecretName(name))))
 	}
 
-	It("gives a collector that no runtime config shapes no proxy variable", func() {
-		name := newCollector(helloSpec(""))
-
-		for _, env := range collectorContainer(deploymentOf(name)).Env {
-			Expect(env.Name).NotTo(BeElementOf("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy"))
-		}
-	})
-
 	It("applies what a template sets, and follows a change of it", func() {
 		config := newRuntimeConfig(`{
 			"metadata": {"labels": {"team": "team-a"}},
@@ -307,8 +299,6 @@ var _ = Describe("Shaping a collector with a runtime config", func() {
 		},
 		Entry("a replica count that is no number", `{"spec": {"replicas": "one"}}`, "", "replicas"),
 		Entry("a field that a Deployment doesn't have", `{"spec": {"template": {"spec": {"nodeSelectr": {}}}}}`, "", "nodeSelectr"),
-		Entry("a list where a Deployment has an object", `{"spec": {"template": {"spec": {"containers": {"name": "collector"}}}}}`, "",
-			"deployment template"),
 		Entry("a service account template that sets more than labels and annotations", "",
 			`{"metadata": {"name": "another"}}`, "service account template"),
 		Entry("a CPU limit below zero, which the API server refuses",

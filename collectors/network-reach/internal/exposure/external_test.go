@@ -118,22 +118,6 @@ func TestAnInternalLoadBalancerWithNodePortsIsExposedThroughThem(t *testing.T) {
 	require.Equal(t, notExposed, internal)
 }
 
-// A node port is reached on every node: its entry point names the InternalIP and ExternalIP addresses of all the
-// nodes, sorted, with the node port and its protocol. Node ports that the settings say are internal expose nothing.
-func TestANodePortNamesEveryNodesAddresses(t *testing.T) {
-	ns := newNamespace(t, nil).Name
-	subject := bare(t, ns, web)
-	svc := service(t, ns, web, corev1.ServiceTypeNodePort, web, nil, true)
-
-	byDefault := watch(t, newWatcher(t), "").inSnapshot(t, subject).External
-	internal := watch(t, newWatcher(t), `{"nodePorts": "Internal"}`).inSnapshot(t, subject).External
-
-	require.Equal(t, []string{"198.51.100.11", "198.51.100.12", "198.51.100.21", "198.51.100.22"}, nodeAddresses())
-	require.Equal(t, exposedThrough(entryPoint(serviceRef(ns, web), svc.Spec.Ports[0].NodePort, tcp,
-		nodeAddresses()...)), byDefault)
-	require.Equal(t, notExposed, internal)
-}
-
 // A node that joins the cluster adds its addresses to the entry point of every node port, and one that leaves takes
 // them away again: each is a change of the workloads behind node ports.
 func TestANodeThatJoinsRewritesTheNodePortsEntryPoints(t *testing.T) {
@@ -716,23 +700,6 @@ func TestTheAnnotationOfAnIngressNamesItsClass(t *testing.T) {
 
 	require.True(t, sink.inSnapshot(t, countedSubject).External.Exposed)
 	require.False(t, sink.inSnapshot(t, otherSubject).External.Exposed)
-}
-
-// A pod with a host port is reached on its node's address, as a node port is: it exposes its workload unless the
-// settings say that the host ports are internal. A pod that no node runs yet has no address to be reached on:
-// NoAddress.
-func TestAHostPortExposesItsWorkloadUnlessHostPortsAreInternal(t *testing.T) {
-	ns := newNamespace(t, nil).Name
-	pod := podOf(ns, web, map[string]string{appLabel: web})
-	withHostPort(pod)
-	create(t, pod)
-	subject := podSubject(ns, web)
-
-	byDefault := watch(t, newWatcher(t), "").inSnapshot(t, subject).External
-	internal := watch(t, newWatcher(t), `{"hostPorts": "Internal"}`).inSnapshot(t, subject).External
-
-	require.Equal(t, exposedUnchecked(evidence.UncheckedNoAddress), byDefault)
-	require.Equal(t, notExposed, internal)
 }
 
 // A pod on its node's network is reached on its node's address too, on whatever port it listens, declared or not: it

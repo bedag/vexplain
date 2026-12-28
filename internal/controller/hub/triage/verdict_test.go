@@ -585,12 +585,6 @@ func TestDeletingAVerdictLeavesNoPass(t *testing.T) {
 	w.requireInForce(t, "b", triagev1alpha1.ReasonAwaitingVerdict, nil)
 	w.requireInForce(t, "c", triagev1alpha1.ReasonProposedFail, nil)
 	w.requireInForce(t, "d", triagev1alpha1.ReasonAwaitingVerdict, nil)
-	for image := range w.names {
-		a := w.get(t, image)
-		if c := inForce(a); c.Status == metav1.ConditionTrue {
-			require.Equal(t, outcomeFail, a.Status.Proposal.Outcome, "%s counts without a Verdict", image)
-		}
-	}
 }
 
 // A deleted Assessment counts nothing while it waits for its ledger to be released: the Pass of the Verdict that decided

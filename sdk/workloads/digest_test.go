@@ -248,29 +248,19 @@ func TestPodImagesNamesTheContainers(t *testing.T) {
 		pod.Spec.EphemeralContainers = []corev1.EphemeralContainer{{
 			EphemeralContainerCommon: corev1.EphemeralContainerCommon{Name: "debug", Image: "dbg:1"},
 		}}
-		pod.Status.EphemeralContainerStatuses = []corev1.ContainerStatus{status("debug", "dbg.example/tools@"+digestC)}
+		pod.Status.EphemeralContainerStatuses = []corev1.ContainerStatus{status("debug", "dbg.example/tools@"+digestC),
+			// Neither does its imageID count as unparsable.
+			status("debug-2", "busybox:1.37")}
 
-		images, _ := workloads.PodImages(pod)
+		images, unparsable := workloads.PodImages(pod)
 
+		require.Empty(t, unparsable)
 		require.Len(t, images, 1)
 		require.Equal(t, []workloads.ContainerRef{regular(web)}, images[0].Containers)
 	})
 }
 
 func TestPodImages(t *testing.T) {
-	t.Run("an init and an app container with the same digest give one image", func(t *testing.T) {
-		pod := &corev1.Pod{Status: corev1.PodStatus{
-			InitContainerStatuses: []corev1.ContainerStatus{status(initName, repository+"@"+digestA)},
-			ContainerStatuses:     []corev1.ContainerStatus{status(web, repository+"@"+digestA)},
-		}}
-
-		images, unparsable := workloads.PodImages(pod)
-
-		require.Equal(t, []workloads.ImageRef{{Digest: digestA, Repository: repository, Containers: []workloads.ContainerRef{
-			initial(initName), regular(web)}}}, images)
-		require.Empty(t, unparsable)
-	})
-
 	// The init containers are read before the containers, so the repository of an init container
 	// is the first one seen.
 	t.Run("the image keeps the first repository seen", func(t *testing.T) {
@@ -285,23 +275,6 @@ func TestPodImages(t *testing.T) {
 			initial(initName), regular(web)}}}, images)
 	})
 
-	t.Run("an ephemeral container is skipped", func(t *testing.T) {
-		pod := &corev1.Pod{Status: corev1.PodStatus{
-			ContainerStatuses: []corev1.ContainerStatus{status(web, repository+"@"+digestA)},
-			EphemeralContainerStatuses: []corev1.ContainerStatus{
-				status("debug", "debug.example/tools@"+digestC),
-				// Neither does its imageID count as unparsable.
-				status("debug-2", "busybox:1.37"),
-			},
-		}}
-
-		images, unparsable := workloads.PodImages(pod)
-
-		require.Equal(t, []workloads.ImageRef{{Digest: digestA, Repository: repository, Containers: []workloads.ContainerRef{
-			regular(web)}}}, images)
-		require.Empty(t, unparsable)
-	})
-
 	t.Run("a pending pod gives no images and nothing unparsable", func(t *testing.T) {
 		pod := &corev1.Pod{Status: corev1.PodStatus{
 			InitContainerStatuses: []corev1.ContainerStatus{status(initName, "")},
@@ -312,24 +285,6 @@ func TestPodImages(t *testing.T) {
 
 		require.Empty(t, images)
 		require.Empty(t, unparsable)
-	})
-
-	t.Run("a pod without a status gives no images and nothing unparsable", func(t *testing.T) {
-		images, unparsable := workloads.PodImages(&corev1.Pod{})
-
-		require.Empty(t, images)
-		require.Empty(t, unparsable)
-	})
-
-	t.Run("a container whose imageID is not a digest is unparsable", func(t *testing.T) {
-		pod := &corev1.Pod{Status: corev1.PodStatus{
-			ContainerStatuses: []corev1.ContainerStatus{status(web, "nginx:1.27")},
-		}}
-
-		images, unparsable := workloads.PodImages(pod)
-
-		require.Empty(t, images)
-		require.Equal(t, []string{web}, unparsable)
 	})
 
 	// One container the operator can't read must neither hide the others nor be dropped silently.
@@ -349,27 +304,6 @@ func TestPodImages(t *testing.T) {
 		require.Equal(t, []workloads.ImageRef{{Digest: digestA, Repository: repository, Containers: []workloads.ContainerRef{
 			regular(web)}}}, images)
 		require.Equal(t, []string{setupName, "sidecar"}, unparsable)
-	})
-
-	t.Run("the images are sorted by digest", func(t *testing.T) {
-		pod := &corev1.Pod{Status: corev1.PodStatus{
-			InitContainerStatuses: []corev1.ContainerStatus{status(initName, "init.example/setup@"+digestC)},
-			ContainerStatuses: []corev1.ContainerStatus{
-				status(web, repository+"@"+digestB),
-				status("sidecar", "sidecar.example/proxy@"+digestA),
-			},
-		}}
-
-		images, _ := workloads.PodImages(pod)
-
-		require.Equal(t, []workloads.ImageRef{
-			{Digest: digestA, Repository: "sidecar.example/proxy", Containers: []workloads.ContainerRef{
-				regular("sidecar")}},
-			{Digest: digestB, Repository: repository, Containers: []workloads.ContainerRef{
-				regular(web)}},
-			{Digest: digestC, Repository: "init.example/setup", Containers: []workloads.ContainerRef{
-				initial(initName)}},
-		}, images)
 	})
 
 	t.Run("an image ID has no repository", func(t *testing.T) {

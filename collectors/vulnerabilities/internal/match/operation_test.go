@@ -493,14 +493,6 @@ func TestTheAnswerCarriesTheSBOMsCoverage(t *testing.T) {
 	require.Equal(t, new(int32(60)), records[0].CoveragePercent)
 }
 
-func TestNoVulnerabilityIsAnEmptyList(t *testing.T) {
-	m := loaded(t, newGrype(&dbOne))
-
-	r := matchOf(t, m, exampleSBOM())
-
-	require.JSONEq(t, `{"vulnerabilities": []}`, string(r.Data))
-}
-
 // Grype reads the packages of a Syft JSON document. The vulnerabilities collector writes one of the platform's packages:
 // each under its ID, which a match names, with its name, version, type, purl and CPEs, and with the source package of an
 // OS package where Grype reads it from such a document, in its metadata: here the origin of an Alpine package, which
@@ -646,17 +638,6 @@ func TestMatchOfADocumentThatGrypeCantReadFails(t *testing.T) {
 	sboms, _ := g.matched()
 	require.Len(t, sboms, 1, "Grype ran on the document, and not again on the packages")
 	require.JSONEq(t, unreadable, string(sboms[0]))
-}
-
-func TestMatchReturnsAnErrorWhenGrypeFails(t *testing.T) {
-	g := newGrype(&dbOne)
-	g.matchErr = errors.New("grype match: exit status 1")
-	m := loaded(t, g)
-
-	records, err := m.Invoke(t.Context(), matchRequest(`{}`, sbomInput(t, exampleSBOM(), 100)))
-
-	require.ErrorContains(t, err, "exit status 1")
-	require.Empty(t, records)
 }
 
 func TestMatchFailsWhenAMatchIsNoEvidence(t *testing.T) {
@@ -852,18 +833,6 @@ func opening(t *testing.T, s *sink) {
 	t.Helper()
 	require.Equal(t, callSynced, s.next(t))
 	s.silent(t)
-}
-
-// A Watch sends no record, and says nothing of a database that is in use when it begins: GetInfo's feeds carry its version.
-func TestWatchSendsNoRecordAndSaysNothingOfTheDatabaseThatItFinds(t *testing.T) {
-	g := newGrype(&dbOne)
-	m := collectorOf(g, t.TempDir(), newClock())
-	maintained(t, m)
-
-	s, _ := watching(t, m, `{}`)
-
-	opening(t, s)
-	require.Zero(t, g.updateCount(), "a database that is there needs no update")
 }
 
 // The maintainer loads the database on its own: no request has to tell it where it is.

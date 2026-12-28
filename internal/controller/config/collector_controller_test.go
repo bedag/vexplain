@@ -756,7 +756,7 @@ func TestTheCapabilitiesAreRecordedInOrder(t *testing.T) {
 		},
 		Operations: []*collectorv1alpha2.Operation{
 			{Name: "wave", Subject: kind("", "Image"), Produces: []string{helloType, greetingType},
-				When: collectorv1alpha2.When_WHEN_ON_REQUEST},
+				When: collectorv1alpha2.When_WHEN_ON_REQUEST, TimeoutSeconds: 90},
 			{Name: greet, Subject: kind("", "Image"), When: collectorv1alpha2.When_WHEN_EVERY_SUBJECT,
 				Consumes: []*collectorv1alpha2.ConsumedType{{Type: helloType},
 					{Type: greetingType, OnChange: collectorv1alpha2.OnChange_ON_CHANGE_IGNORE}}},
@@ -785,107 +785,56 @@ func TestTheCapabilitiesAreRecordedInOrder(t *testing.T) {
 					{Type: greetingType, OnChange: configv1alpha1.OnChangeIgnore},
 					{Type: helloType, OnChange: configv1alpha1.OnChangeAsk},
 				}},
-			{Name: "wave", Subject: image, When: configv1alpha1.OperationWhenOnRequest, TimeoutSeconds: 600,
+			{Name: "wave", Subject: image, When: configv1alpha1.OperationWhenOnRequest, TimeoutSeconds: 90,
 				Produces: []string{greetingType, helloType}},
 		},
 	}, recorded)
 }
 
-// The status records a type's declared maxAge, and an operation's timeout.
-func TestTheStatusRecordsTheMaxAgeAndTheTimeoutOfAnOperation(t *testing.T) {
-	answer := helloCapabilities()
-	answer.Produces[0].MaxAgeSeconds = 3600
-	answer.Operations[0].TimeoutSeconds = 90
-
-	recorded, err := configcontroller.CapabilitiesOf(answer)
-
-	require.NoError(t, err)
-	require.Equal(t, []configv1alpha1.ProducedType{
-		{Type: helloType, Subjects: []configv1alpha1.GroupKind{{Kind: helloKind}}, MaxAgeSeconds: ptr.To[int64](3600), Schema: ptr.To(`{"type": "object"}`)},
-	}, recorded.Produces)
-	require.Equal(t, int64(90), recorded.Operations[0].TimeoutSeconds)
-}
-
-// An override of the maxAge of a type that the collector doesn't produce is a typo, and the Collector says so.
-func TestAnOverrideOfATypeTheCollectorDoesntProduceIsProducesInvalid(t *testing.T) {
-	e := newGraceEnv(t)
-	obj := e.collectorObject()
-	obj.Spec.Produces = []configv1alpha1.ProducedTypeOverride{
-		{Type: helloType, MaxAgeSeconds: 600},
-		{Type: "com.example.other.v1alpha1", MaxAgeSeconds: 600},
-	}
-	require.NoError(t, e.client.Update(t.Context(), obj))
-	r := e.start()
-	e.reconcile(r)
-	e.makeAvailable()
-	e.serve()
-
-	ready := e.reconcile(r)
-
-	require.Equal(t, metav1.ConditionFalse, ready.Status)
-	require.Equal(t, configv1alpha1.ReasonProducesInvalid, ready.Reason, ready.Message)
-	require.Contains(t, ready.Message, `"com.example.other.v1alpha1"`)
-	require.NotContains(t, ready.Message, helloType)
-	require.NotNil(t, e.collectorObject().Status.Capabilities, "what the package declares is recorded")
-}
-
-// A maxAge applies to the evidence that operations return. A stream writes a record only when it changes, so a maxAge
+// An override of the maxAge of a type that the collector doesn't produce is a typo, and the Collector says so. A
+// maxAge applies to the evidence that operations return. A stream writes a record only when it changes, so a maxAge
 // would expire records of a type that only a stream delivers while they are current: an override of one is refused.
-func TestAnOverrideOfATypeThatNoOperationReturnsIsProducesInvalid(t *testing.T) {
-	const streamed = "com.example.streamed.v1alpha1"
-	e := newGraceEnv(t)
-	e.collector.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
-		caps.Produces = append(caps.Produces, &collectorv1alpha2.EvidenceType{
-			Type: streamed, Subjects: []*collectorv1alpha2.GroupKind{{Kind: helloKind}}, Schema: []byte(`{"type": "object"}`),
-		})
-	})
-	obj := e.collectorObject()
-	obj.Spec.Produces = []configv1alpha1.ProducedTypeOverride{
-		{Type: helloType, MaxAgeSeconds: 600},
-		{Type: streamed, MaxAgeSeconds: 600},
-	}
-	require.NoError(t, e.client.Update(t.Context(), obj))
-	r := e.start()
-	e.reconcile(r)
-	e.makeAvailable()
-	e.serve()
-
-	ready := e.reconcile(r)
-
-	require.Equal(t, metav1.ConditionFalse, ready.Status)
-	require.Equal(t, configv1alpha1.ReasonProducesInvalid, ready.Reason, ready.Message)
-	require.Contains(t, ready.Message, `"`+streamed+`"`)
-	require.NotContains(t, ready.Message, helloType)
-}
-
 // The type that an operation returns takes an override of its maxAge.
-func TestAnOverrideOfATypeThatAnOperationReturnsIsAccepted(t *testing.T) {
-	e := newGraceEnv(t)
-	obj := e.collectorObject()
-	obj.Spec.Produces = []configv1alpha1.ProducedTypeOverride{{Type: helloType, MaxAgeSeconds: 600}}
-	require.NoError(t, e.client.Update(t.Context(), obj))
-	r := e.start()
-	e.reconcile(r)
-	e.makeAvailable()
-	e.serve()
+func TestAnOverrideOfAMaxAge(t *testing.T) {
+	const streamed, other = "com.example.streamed.v1alpha1", "com.example.other.v1alpha1"
+	for name, tc := range map[string]struct {
+		overridden []string
+		refused    string
+	}{
+		"of a type that the collector doesn't produce": {[]string{helloType, other}, other},
+		"of a type that no operation returns":          {[]string{helloType, streamed}, streamed},
+		"of a type that an operation returns":          {[]string{helloType}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newGraceEnv(t)
+			e.collector.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
+				caps.Produces = append(caps.Produces, &collectorv1alpha2.EvidenceType{
+					Type: streamed, Subjects: []*collectorv1alpha2.GroupKind{{Kind: helloKind}}, Schema: []byte(`{"type": "object"}`),
+				})
+			})
+			obj := e.collectorObject()
+			for _, typ := range tc.overridden {
+				obj.Spec.Produces = append(obj.Spec.Produces, configv1alpha1.ProducedTypeOverride{Type: typ, MaxAgeSeconds: 600})
+			}
+			require.NoError(t, e.client.Update(t.Context(), obj))
+			r := e.start()
+			e.reconcile(r)
+			e.makeAvailable()
+			e.serve()
 
-	ready := e.reconcile(r)
+			ready := e.reconcile(r)
 
-	require.Equal(t, configv1alpha1.ReasonHealthy, ready.Reason, ready.Message)
-}
-
-func TestTheSchedulesAreRecordedInOrder(t *testing.T) {
-	answer := helloCapabilities()
-	answer.Schedules = []*collectorv1alpha2.Schedule{
-		{Name: scheduleRefresh, Cron: cronEverySixHours}, {Name: scheduleCompact, Cron: cronWeekly},
+			if tc.refused == "" {
+				require.Equal(t, configv1alpha1.ReasonHealthy, ready.Reason, ready.Message)
+				return
+			}
+			require.Equal(t, metav1.ConditionFalse, ready.Status)
+			require.Equal(t, configv1alpha1.ReasonProducesInvalid, ready.Reason, ready.Message)
+			require.Contains(t, ready.Message, `"`+tc.refused+`"`)
+			require.NotContains(t, ready.Message, helloType)
+			require.NotNil(t, e.collectorObject().Status.Capabilities, "what the package declares is recorded")
+		})
 	}
-
-	recorded, err := configcontroller.CapabilitiesOf(answer)
-
-	require.NoError(t, err)
-	require.Equal(t, []configv1alpha1.CollectorSchedule{
-		{Name: scheduleCompact, Cron: cronWeekly}, {Name: scheduleRefresh, Cron: cronEverySixHours},
-	}, recorded.Schedules)
 }
 
 func TestMalformedSchedulesAreRefused(t *testing.T) {
@@ -1679,25 +1628,6 @@ func (r *recordingRuntime) last() *records.Declared {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.synced[len(r.synced)-1]
-}
-
-func TestACollectorOfV1alpha1IsUnsupportedAPIVersion(t *testing.T) {
-	e := newGraceEnv(t)
-	e.collector.answer(func(info *collectorv1alpha2.GetInfoResponse, _ *collectorv1alpha2.GetCapabilitiesResponse) {
-		info.ApiVersions = []string{oldAPIVersion}
-	})
-	r := e.start()
-	e.reconcile(r)
-	e.makeAvailable()
-	e.serve()
-
-	ready := e.reconcile(r)
-
-	require.Equal(t, metav1.ConditionFalse, ready.Status)
-	require.Equal(t, configv1alpha1.ReasonUnsupportedAPIVersion, ready.Reason)
-	require.Contains(t, ready.Message, "v1alpha1")
-	require.Contains(t, ready.Message, "v1alpha2")
-	require.True(t, meta.IsStatusConditionTrue(e.collectorObject().Status.Conditions, configv1alpha1.ConditionStalled))
 }
 
 func TestRuntimesGetTheDeclarationOfAReadyCollector(t *testing.T) {

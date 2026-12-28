@@ -146,28 +146,6 @@ func TestTheSeamTakesValuesThatEndWithALineBreak(t *testing.T) {
 	require.Equal(t, spokeID(t), id)
 }
 
-// The hub renews into a Secret of its own, so that a pipeline that applies the admin's Secret again, with the bootstrap
-// token that has expired since, takes nothing from the hub: it connects with its own token while that is valid.
-func TestTheHubKeepsItsOwnTokenWhenTheAdminsSecretIsAppliedAgain(t *testing.T) {
-	obj := newSpoke(t, spokeCredentials(t))
-	cfg, err := remote.Config(ctx, hub.client, namespace, obj)
-	require.NoError(t, err)
-	_, err = dueRenewer().Renew(ctx, obj, cfg)
-	require.NoError(t, err)
-	own := string(ownSecret(t, obj).Data[remote.TokenKey])
-
-	admin := adminSecret(t, obj)
-	admin.Data[remote.TokenKey] = []byte(expiredToken())
-	require.NoError(t, hub.client.Update(ctx, admin))
-
-	cfg, err = remote.Config(ctx, hub.client, namespace, obj)
-	require.NoError(t, err)
-	require.Equal(t, own, cfg.BearerToken)
-	id, err := clusterID(cfg)
-	require.NoError(t, err)
-	require.Equal(t, spokeID(t), id)
-}
-
 // The hub's own token renews itself, so it goes to no server but the one that issued it. Once the admin's Secret names
 // another server, whether by a mistake or by a pipeline that may write it, the hub sends the admin's token there, and
 // an API server that moved needs a new bootstrap token.
@@ -192,7 +170,9 @@ func TestTheHubsOwnTokenGoesOnlyToTheServerItWasIssuedFor(t *testing.T) {
 	require.Equal(t, string(admin.Data[remote.TokenKey]), cfg.BearerToken)
 }
 
-// A pipeline that renders the admin's Secret again can write the same server and CA bundle in another text: the bundle
+// The hub renews into a Secret of its own, so that a pipeline that applies the admin's Secret again, with the bootstrap
+// token that has expired since, takes nothing from the hub: it connects with its own token while that is valid. A
+// pipeline that renders the admin's Secret again can write the same server and CA bundle in another text: the bundle
 // with other line endings, and the server with a slash at its end. The hub's own token goes on, since the pin compares
 // the certificates and the URL, and not their bytes.
 func TestTheHubKeepsItsOwnTokenWhenTheSecretIsRenderedAgain(t *testing.T) {

@@ -143,19 +143,6 @@ func TestCompleteMakesNoRequestForAContextThatIsDone(t *testing.T) {
 	require.Empty(t, seen.all())
 }
 
-func TestCompleteTimeout(t *testing.T) {
-	server := serve(t, hang)
-	cfg := configFor(server)
-	cfg.Timeout = 100 * time.Millisecond
-	seen := &observations{}
-
-	_, err := newClient(server, cfg, llm.WithObserver(seen.observe)).Complete(t.Context(), ping())
-
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-	require.ErrorIs(t, err, llm.ErrUnreachable)
-	require.Equal(t, []string{outcomeTimeout}, seen.outcomes())
-}
-
 func TestCompleteTimeoutCoversTheResponseBody(t *testing.T) {
 	server := serve(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)

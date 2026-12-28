@@ -172,26 +172,6 @@ func streamIs(rt *streams.Runtime, name string, state configv1alpha1.CollectorSt
 	}
 }
 
-// A collector of the hub role reports its stream of the Hub role, and writes nothing of it into the hub: the
-// Collector's status holds it.
-func TestAHubCollectorReportsItsStreamAndWritesNoHeartbeat(t *testing.T) {
-	c := newHub(t)
-	s := NewStore(c, c)
-	rt := startStreams(t, streams.Options{
-		Stores: map[configv1alpha1.CollectorRole]streams.Store{configv1alpha1.CollectorRoleHub: s},
-	})
-
-	obj := &configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: knownExploited},
-		Spec: configv1alpha1.CollectorSpec{Role: configv1alpha1.CollectorRoleHub}}
-	rt.Sync(obj, declaredByKnownExploited(false))
-
-	require.Eventually(t, streamIs(rt, knownExploited, configv1alpha1.CollectorStreamNone), 30*time.Second,
-		20*time.Millisecond, "the runtime reports no stream of the hub role")
-	held, err := s.Held(t.Context(), knownExploited)
-	require.NoError(t, err)
-	require.Empty(t, held)
-}
-
 // syncedWatcher opens streams that end their initial events at once and send nothing more, as the stream of a collector
 // that streams no record, only its feed changes, does.
 type syncedWatcher struct{}

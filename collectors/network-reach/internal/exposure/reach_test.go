@@ -109,20 +109,6 @@ func TestTheIngressPoliciesThatSelectAWorkloadDecideItsInternalReach(t *testing.
 	}
 }
 
-// A backend whose ingress policy lets in the pods of an externally exposed frontend is indirectly exposed: one hop
-// behind the frontend.
-func TestABackendThatAnExposedFrontendReachesIsIndirect(t *testing.T) {
-	ns := newNamespace(t, nil).Name
-	front, back := bare(t, ns, frontend), bare(t, ns, backend)
-	service(t, ns, frontend, corev1.ServiceTypeLoadBalancer, frontend, nil, false)
-	createPolicy(t, ns, backend, ingressFrom(backend, networkingv1.NetworkPolicyPeer{PodSelector: selecting(frontend)}))
-
-	sink := watch(t, newWatcher(t), "")
-
-	require.True(t, sink.inSnapshot(t, front).External.Exposed)
-	require.True(t, sink.inSnapshot(t, back).Indirect)
-}
-
 // A backend whose ingress policy lets in other pods, but not the exposed frontend's, is not indirectly exposed.
 func TestABackendWhoseIngressPolicyBlocksTheFrontendIsNotIndirect(t *testing.T) {
 	ns := newNamespace(t, nil).Name

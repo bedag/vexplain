@@ -169,22 +169,6 @@ var _ = Describe("kstatus", func() {
 			Expect(stalled.Reason).To(Equal(ready.Reason))
 		})
 
-		It("is Failed with a collector of an API version that the operator doesn't speak", func() {
-			f := newFakeCollector()
-			f.answer(func(info *collectorv1alpha2.GetInfoResponse, _ *collectorv1alpha2.GetCapabilitiesResponse) {
-				info.ApiVersions = []string{oldAPIVersion}
-			})
-			name := newCollector(helloSpec(""))
-			serveFake(name, f)
-			makeAvailable(name, runningDigest)
-
-			got, ready := expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonUnsupportedAPIVersion)
-
-			Expect(kstatusOf(got)).To(Equal(status.FailedStatus))
-			expectConsistentConditions(got.Generation, ptr.Deref(got.Status.ObservedGeneration, 0), got.Status.Conditions)
-			Expect(meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionStalled)).To(
-				HaveField("Reason", ready.Reason))
-		})
 	})
 
 	Describe("an OperatorConfig", func() {

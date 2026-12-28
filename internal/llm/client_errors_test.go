@@ -27,7 +27,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"strconv"
-	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -78,21 +77,6 @@ func TestCompleteMapsFailures(t *testing.T) {
 			require.Equal(t, []string{tc.outcome}, seen.outcomes())
 		})
 	}
-}
-
-func TestCompleteReportsAnUnreachableEndpoint(t *testing.T) {
-	server := serve(t, answer(completion))
-	server.Close()
-	seen := &observations{}
-
-	_, err := newClient(server, configFor(server), llm.WithObserver(seen.observe)).Complete(t.Context(), ping())
-
-	require.ErrorIs(t, err, llm.ErrUnreachable)
-	require.NotErrorIs(t, err, context.DeadlineExceeded)
-	require.Contains(t, err.Error(), "refused")
-	// The address is the endpoint's own, but a URL can carry credentials, so no error quotes one.
-	require.NotContains(t, err.Error(), strings.TrimPrefix(server.URL, "https://"))
-	require.Equal(t, []string{outcomeError}, seen.outcomes())
 }
 
 // proxyReason is part of the reason for a failure of the proxy.

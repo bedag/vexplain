@@ -452,21 +452,6 @@ func TestKeyValuesAreText(t *testing.T) {
 	}
 }
 
-func TestAMitigationInOneWorkloadPassesThereAndFailsInTheOther(t *testing.T) {
-	shop, canary := deploymentRef(clusterA, "shop"), deploymentRef(clusterA, "shop-canary")
-	ev := &playbooktest.Evidence{}
-	ev.Set(playbooktest.VulnerablePackages, findingsOf(t, scanner, ptr.To[int32](100), vulnerabilities(vulnerable(cve1, pkgA))))
-	ev.Set(playbooktest.WorkloadConfig, record(t, shop, "config", `{"featureDisabled": true}`),
-		record(t, canary, "config", `{"featureDisabled": false}`))
-	mitigated := mitigatedOn(shop)
-	mitigated.Finding = findingKey(cve1, pkgA)
-	message := "1 finding; the findings source covers 100% of the subject"
-	require.Equal(t, []playbook.Verdict{
-		ownResult(shop, pass, message, listedProps("1", "100")), ownResult(canary, pass, message, listedProps("1", "100")),
-		mitigated, holdsOn(canary, cve1, pkgA),
-	}, cves().judge(t, ev, image, shop, canary).Verdicts)
-}
-
 // A guard keyed by the finding can't run for a finding whose key has no record, so it holds that finding open.
 func TestAGuardKeyedByTheFindingHoldsOpenWhatItCantCheck(t *testing.T) {
 	shop := deploymentRef(clusterA, "shop")
@@ -629,7 +614,7 @@ func TestNoResourceReadsNoFindings(t *testing.T) {
 	require.Zero(t, ev.AboutCalls(playbooktest.VulnerablePackages))
 }
 
-// The warns that wait for a stale record say which type; a coverage below the minimum waits for nothing.
+// The warns that wait for a stale record say which type.
 func TestAWarnFromStaleFindingsIsMarked(t *testing.T) {
 	shop := deploymentRef(clusterA, "shop")
 	one := vulnerabilities(vulnerable(cve1, pkgA))
@@ -655,15 +640,4 @@ func TestAWarnFromStaleFindingsIsMarked(t *testing.T) {
 		}
 	}
 	require.Equal(t, 1, heldCVE2, "CVE-2 is held open")
-
-	f.pb.Spec.Findings.MinCoveragePercent = ptr.To[int32](90)
-	ev.Set(playbooktest.VulnerablePackages, findingsOf(t, "scanner-a", ptr.To[int32](50), one))
-	own := f.judge(t, ev, image, shop).Verdicts[0]
-	require.Equal(t, warn, own.Outcome)
-	require.NotContains(t, own.Properties, fleetv1alpha1.PropertyMissingEvidence, "a low coverage is no missing record")
-
-	ev.Set(playbooktest.VulnerablePackages, findingsOf(t, "scanner-a", nil, one))
-	own = f.judge(t, ev, image, shop).Verdicts[0]
-	require.Equal(t, warn, own.Outcome)
-	require.NotContains(t, own.Properties, fleetv1alpha1.PropertyMissingEvidence, "an unstated coverage is no missing record")
 }

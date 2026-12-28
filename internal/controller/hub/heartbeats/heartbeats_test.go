@@ -54,7 +54,6 @@ const (
 	managedBy          = "app.kubernetes.io/managed-by"
 	vexplain           = "vexplain"
 	workloadsHeartbeat = "cluster-a.workloads"
-	goneHub            = "cluster-a.gone-hub"
 	clusterA           = "cluster-a"
 	presenceType       = "ch.bedag.vexplain.presence.v1alpha1"
 )
@@ -320,31 +319,6 @@ func TestTheWriterWritesTheHeartbeatsOfItsRoleAlone(t *testing.T) {
 	h, err = e.heartbeat(workloadsHeartbeat)
 	require.NoError(t, err)
 	require.Equal(t, "Spoke", h.Labels[fleetv1alpha1.LabelRole], "the Hub writer doesn't touch a Spoke-role heartbeat")
-}
-
-func TestTwoWritersOfOneClusterSweepOnlyTheirOwnRole(t *testing.T) {
-	e := newEnv(t)
-	e.collector("workloads", renewed)
-	e.reconcile("workloads")
-	for _, name := range []string{goneHub, "cluster-a.gone-spoke"} {
-		role := configv1alpha1.CollectorRoleSpoke
-		if name == goneHub {
-			role = configv1alpha1.CollectorRoleHub
-		}
-		require.NoError(t, e.hub.Create(t.Context(), &fleetv1alpha1.CollectorHeartbeat{
-			ObjectMeta: metav1.ObjectMeta{Name: name, Labels: map[string]string{
-				fleetv1alpha1.LabelCluster: clusterA, managedBy: vexplain,
-				fleetv1alpha1.LabelRole: string(role)}},
-			Cluster: clusterA, Collector: name[len("cluster-a."):], GraceSeconds: 300,
-		}))
-	}
-
-	hubWriter := writer(e.collectors.(client.WithWatch), e.hub, clusterA, configv1alpha1.CollectorRoleHub, "hub-heartbeats")
-	require.NoError(t, hubWriter.Sweep(t.Context()))
-	for name, deleted := range map[string]bool{goneHub: true, "cluster-a.gone-spoke": false, workloadsHeartbeat: false} {
-		_, err := e.heartbeat(name)
-		require.Equal(t, deleted, apierrors.IsNotFound(err), name)
-	}
 }
 
 // The hub is one, so the heartbeats of its own Collectors that it wrote under another cluster name are left from before

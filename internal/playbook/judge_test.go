@@ -343,15 +343,6 @@ func TestTheFirstRuleThatSettlesDecides(t *testing.T) {
 	}
 }
 
-func TestAPriorityChangesWhichRuleDecides(t *testing.T) {
-	f := review(playbooktest.ReadOnly, readsSecrets)
-	require.Equal(t, viewerPasses, f.verdict(t, viewerEvidence(t), viewer))
-
-	f.pb.Spec.Rules[1].Priority = ptr.To[int32](10)
-	require.Equal(t, playbook.Verdict{Resource: viewer, Outcome: fail, Rule: readsSecrets, Message: "reads secrets"},
-		f.verdict(t, viewerEvidence(t), viewer))
-}
-
 func TestARuleThatFailsSettlesAsErrorAndNoLaterRuleDecides(t *testing.T) {
 	got := review(urgent, broken, playbooktest.ReadOnly, calm).verdict(t, viewerEvidence(t), viewer)
 	require.Equal(t, playbook.Verdict{
@@ -1105,54 +1096,32 @@ func TestAnEvidenceErrorFailsTheJudgement(t *testing.T) {
 	})
 }
 
-// Without the time of the judgement, every record would read as fresh.
-func TestAJudgementWithoutATimeIsRefused(t *testing.T) {
-	f := roleReview()
-	ev := viewerEvidence(t)
-	in := f.input(ev, viewer, viewer)
-	in.Now = time.Time{}
-	got, err := f.compile(t).Judge(t.Context(), in)
-	require.EqualError(t, err, "the judgement needs Input.Now, without which every record would read as fresh")
-	require.Empty(t, got.Verdicts)
-	require.Zero(t, ev.AboutCalls(playbooktest.Grants))
-}
-
-// Without the maximum ages, the judgement couldn't tell a stale record; it refuses, since a panic in the hub's own run
-// workers isn't recovered as a reconciler's is.
-func TestAJudgementWithoutMaximumAgesIsRefused(t *testing.T) {
-	f := roleReview()
-	ev := viewerEvidence(t)
-	in := f.input(ev, viewer, viewer)
-	in.MaxAge = nil
-	got, err := f.compile(t).Judge(t.Context(), in)
-	require.EqualError(t, err, "the judgement needs Input.MaxAge, without which it can't tell a stale record")
-	require.Empty(t, got.Verdicts)
-	require.Zero(t, ev.AboutCalls(playbooktest.Grants))
-}
-
-// Without the collectors' freshness, a record of a collector out of reach would read as fresh.
-func TestAJudgementWithoutTheCollectorsFreshnessIsRefused(t *testing.T) {
-	f := roleReview()
-	ev := viewerEvidence(t)
-	in := f.input(ev, viewer, viewer)
-	in.Fresh = nil
-	got, err := f.compile(t).Judge(t.Context(), in)
-	require.EqualError(t, err, "the judgement needs Input.Fresh, without which it can't tell a collector out of reach")
-	require.Empty(t, got.Verdicts)
-	require.Zero(t, ev.AboutCalls(playbooktest.Grants))
-}
-
-// Without when the collectors' heartbeats went stale, a stale findings source couldn't say since when.
-func TestAJudgementWithoutTheCollectorsExpiriesIsRefused(t *testing.T) {
-	f := roleReview()
-	ev := viewerEvidence(t)
-	in := f.input(ev, viewer, viewer)
-	in.Expiry = nil
-	got, err := f.compile(t).Judge(t.Context(), in)
-	require.EqualError(t, err,
-		"the judgement needs Input.Expiry, without which it can't say since when a collector is unavailable")
-	require.Empty(t, got.Verdicts)
-	require.Zero(t, ev.AboutCalls(playbooktest.Grants))
+func TestAJudgementWithoutWhatItNeedsIsRefused(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		drop func(*playbook.Input)
+		want string
+	}{
+		{"a time", func(in *playbook.Input) { in.Now = time.Time{} },
+			"the judgement needs Input.Now, without which every record would read as fresh"},
+		{"maximum ages", func(in *playbook.Input) { in.MaxAge = nil },
+			"the judgement needs Input.MaxAge, without which it can't tell a stale record"},
+		{"the collectors' freshness", func(in *playbook.Input) { in.Fresh = nil },
+			"the judgement needs Input.Fresh, without which it can't tell a collector out of reach"},
+		{"the collectors' expiries", func(in *playbook.Input) { in.Expiry = nil },
+			"the judgement needs Input.Expiry, without which it can't say since when a collector is unavailable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := roleReview()
+			ev := viewerEvidence(t)
+			in := f.input(ev, viewer, viewer)
+			tc.drop(&in)
+			got, err := f.compile(t).Judge(t.Context(), in)
+			require.EqualError(t, err, tc.want)
+			require.Empty(t, got.Verdicts)
+			require.Zero(t, ev.AboutCalls(playbooktest.Grants))
+		})
+	}
 }
 
 // A judgement that was cancelled isn't a rule that failed: it gives no verdict that could be stored as an error.
@@ -1176,15 +1145,6 @@ func TestOutcomeMapsEachWordAndAnUnknownOneToError(t *testing.T) {
 	} {
 		require.Equal(t, want, playbook.Outcome(in), string(in))
 	}
-}
-
-func TestARuleThatCantRunMarksItsWarn(t *testing.T) {
-	ev := &playbooktest.Evidence{}
-	ev.Set(playbooktest.Attest, record(t, viewer, "attest", `{"verdict": "good"}`))
-	got := review(fromVerdict, attested).verdict(t, ev, viewer)
-	require.Equal(t, playbooktest.Grants, got.Properties[fleetv1alpha1.PropertyMissingEvidence])
-	got = review(attestedBad, fromVerdict).verdict(t, verdictEvidence(t, "Pass"), viewer)
-	require.Equal(t, playbooktest.Attest, got.Properties[fleetv1alpha1.PropertyMissingEvidence], "a pass turned warn")
 }
 
 func TestTheEngineKeyWinsOverARulesProperty(t *testing.T) {

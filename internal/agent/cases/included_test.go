@@ -121,19 +121,20 @@ func TestWhatCantBeReadForTheCaseIsARefusalAndAnIncompleteCase(t *testing.T) {
 		reader evidence.Reader
 		typ    configv1alpha1.TriageEvidenceType
 		want   string
+		reason cases.RefusalReason
 		log    bool
 		cause  bool
 	}{
 		"a type that nothing serves": {&evidence.Fake{}, configv1alpha1.TriageEvidenceType{Type: sbom},
-			"nothing serves the type", false, false},
+			"nothing serves the type", cases.RefusedNotServed, false, false},
 		"a type about two kinds": {two, configv1alpha1.TriageEvidenceType{Type: advisory, Key: keyOf("case.finding.vulnerabilityID")},
-			"is about 2 kinds", false, false},
+			"is about 2 kinds", cases.RefusedKey, false, false},
 		"a key that doesn't compile": {served(), configv1alpha1.TriageEvidenceType{Type: advisory, Key: keyOf("case.finding.")},
-			"gives no name for the case", true, true},
+			"gives no name for the case", cases.RefusedKey, true, true},
 		"a key that errs": {served(), configv1alpha1.TriageEvidenceType{Type: advisory, Key: keyOf("case.finding.missing")},
-			"gives no name for the case", true, false},
+			"gives no name for the case", cases.RefusedKey, true, false},
 		"a key that gives no name": {served(), configv1alpha1.TriageEvidenceType{Type: advisory, Key: keyOf(`""`)},
-			"names another subject", false, false},
+			"names another subject", cases.RefusedKey, false, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := cases.Records(t.Context(), tc.reader, caseOfImage(), tc.typ, "")
@@ -142,6 +143,7 @@ func TestWhatCantBeReadForTheCaseIsARefusalAndAnIncompleteCase(t *testing.T) {
 			require.ErrorIs(t, err, cases.ErrIncomplete)
 			require.ErrorContains(t, err, tc.want)
 			require.Equal(t, tc.typ.Type, refusal.Type)
+			require.Equal(t, tc.reason, refusal.Reason)
 			require.Equal(t, tc.log, refusal.Log != "")
 			require.Equal(t, tc.cause, refusal.Cause != nil)
 		})

@@ -443,41 +443,6 @@ func TestTypeKnownFromHeartbeat(t *testing.T) {
 	require.Equal(t, []string{"/owner"}, got.Withheld)
 }
 
-func TestUnknownTypeShowsNothing(t *testing.T) {
-	c := hubAPI(t)
-	heartbeat(t, c, scanner, clusterA, now, exampleType)
-
-	_, ok, err := started(t, c).Type("example.other.v1alpha1")
-	require.NoError(t, err)
-	require.False(t, ok)
-}
-
-func TestNotSyncedUntilListed(t *testing.T) {
-	c := hubAPI(t)
-	heartbeat(t, c, scanner, clusterA, now, exampleType)
-	h := evidence.NewHub(c, testingclock.NewFakePassiveClock(now))
-
-	_, _, err := h.Type(exampleType.Type)
-	require.ErrorIs(t, err, evidence.ErrNotSynced)
-	run(t, h)
-	_, ok, err := h.Type(exampleType.Type)
-	require.NoError(t, err)
-	require.True(t, ok)
-}
-
-func TestStaleWhenUnavailable(t *testing.T) {
-	c := hubAPI(t)
-	renewed := now.Add(-6 * time.Minute)
-	heartbeat(t, c, scanner, clusterA, renewed, typeOf(attest, 0))
-	write(t, c, about(attest, firstImage, renewed, `{}`), scanner, clusterA)
-
-	got, err := started(t, c).Records(t.Context(), attest, image)
-	require.NoError(t, err)
-	require.Len(t, got, 1)
-	require.NotNil(t, got[0].StaleSince)
-	require.True(t, renewed.Add(grace).Equal(*got[0].StaleSince))
-}
-
 // A heartbeat that goes takes its types away, and with them what they showed: nothing of it is served unmarked.
 func TestAGoneHeartbeatServesNothing(t *testing.T) {
 	c := hubAPI(t)

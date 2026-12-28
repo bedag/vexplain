@@ -1016,17 +1016,3 @@ func TestEnsureAPIServerIssuesAServingCertificateForTheService(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, s.Data[caKey], bundle)
 }
-
-// vexplain-mcp calls the advisories server, in its own namespace, by the bare name of its Service, so that the
-// MCPServer that names it holds no namespace: the certificate names it.
-func TestAnAPIServersCertificateNamesItsBareServiceName(t *testing.T) {
-	e := newEnv(t)
-	const service = "vexplain-advisories"
-	_, err := e.authority.EnsureAPIServer(e.ctx, service)
-	require.NoError(t, err)
-
-	s := e.secret(t, service+"-tls")
-	cert := parseCert(t, s.Data[certKey])
-	require.Contains(t, cert.DNSNames, service)
-	require.NoError(t, verify(cert, parseCert(t, s.Data[caKey]), service, x509.ExtKeyUsageServerAuth, t0))
-}

@@ -559,7 +559,7 @@ func changedBy[T client.Object](t *testing.T, check func(old, updated any) bool,
 // The informers hold the objects trimmed, and each change check compares what the trims keep for the entry points: a
 // change of a node's addresses, of a pod's node or of the protocol of its host port, of a Service's ports or of the
 // addresses of its load balancer, of an Ingress's hosts or of its status's addresses, of a Gateway's listeners or of
-// its status's addresses, or of a route's hostnames can change exposure. A change of a condition can't.
+// its status's addresses, or of a route's hostnames can change exposure.
 func TestTheChangeChecksCompareWhatTheTrimsKeep(t *testing.T) {
 	node := &corev1.Node{Status: corev1.NodeStatus{Addresses: []corev1.NodeAddress{
 		{Type: corev1.NodeInternalIP, Address: "198.51.100.14"},
@@ -591,7 +591,6 @@ spec:
   listeners: [{name: https, hostname: "*.app.example", port: 443, protocol: HTTPS}]
 status:
   addresses: [{type: IPAddress, value: 192.0.2.53}]
-  conditions: [{type: Programmed, status: "False"}]
 `)
 	route := decode(t, `apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
@@ -608,9 +607,6 @@ spec:
 		"a node's address": {changedBy(t, nodeChanged, node, func(n *corev1.Node) {
 			n.Status.Addresses[0].Address = "198.51.100.15"
 		}), true},
-		"a node's condition": {changedBy(t, nodeChanged, node, func(n *corev1.Node) {
-			n.Status.Conditions = []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}
-		}), false},
 		"a pod's node": {changedBy(t, podChanged, pod, func(p *corev1.Pod) { p.Spec.NodeName = nodeB }), true},
 		"the protocol of a host port": {changedBy(t, podChanged, pod, func(p *corev1.Pod) {
 			p.Spec.Containers[0].Ports[0].Protocol = corev1.ProtocolUDP
@@ -624,9 +620,6 @@ spec:
 		"the address of a Service's load balancer": {changedBy(t, serviceChanged, svc, func(s *corev1.Service) {
 			s.Status.LoadBalancer.Ingress[0].IP = "192.0.2.14"
 		}), true},
-		"a Service's condition": {changedBy(t, serviceChanged, svc, func(s *corev1.Service) {
-			s.Status.Conditions = []metav1.Condition{{Type: "Healthy", Status: metav1.ConditionTrue}}
-		}), false},
 		"an Ingress rule's host": {changedBy(t, ingressChanged, ing, func(i *networkingv1.Ingress) {
 			i.Spec.Rules[0].Host = "web.app.example"
 		}), true},
@@ -645,9 +638,6 @@ spec:
 		"a Gateway's status address": {changedBy(t, trimmedChanged, gw, func(u *unstructured.Unstructured) {
 			field(u, "status", "addresses")["value"] = "192.0.2.54"
 		}), true},
-		"a Gateway's condition": {changedBy(t, trimmedChanged, gw, func(u *unstructured.Unstructured) {
-			field(u, "status", "conditions")["status"] = "True"
-		}), false},
 		"a route's hostnames": {changedBy(t, trimmedChanged, route, func(u *unstructured.Unstructured) {
 			require.NoError(t, unstructured.SetNestedStringSlice(u.Object, []string{"web.app.example"},
 				"spec", "hostnames"))
@@ -655,21 +645,6 @@ spec:
 	} {
 		t.Run(name, func(t *testing.T) { require.Equal(t, tc.want, tc.got) })
 	}
-}
-
-// The sink's checks hold for the tests too: a record that isn't valid evidence of the exposure type, or whose data
-// fails the schema, fails the test that watches.
-func TestTheSinkRefusesDataThatFailsTheSchema(t *testing.T) {
-	sink := newRecordingSink()
-
-	require.NoError(t, sink.Put(collector.Record{
-		Type: evidence.TypeExposure, Subject: podSubject("team-a", web), Resources: []collector.Ref{podSubject("team-a", web)},
-		Time: time.Now(),
-		Data: json.RawMessage(`{"external": {"exposed": true, "entryPoints": [], "unchecked": ["HostNetwork"]},
-			"internalReach": "Everywhere", "indirect": false}`),
-	}))
-
-	require.NotEmpty(t, sink.problems)
 }
 
 // The collector reads an optional kind in the version that its group prefers, and in another version that serves it

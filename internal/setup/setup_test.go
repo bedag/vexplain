@@ -34,25 +34,13 @@ func TestRegisterRefusesAnEmptyOperatorNamespace(t *testing.T) {
 	require.ErrorContains(t, err, "operator namespace")
 }
 
-func TestTheSchemeKnowsNoGroupOfTheOldPlanes(t *testing.T) {
+// The manager's client knows the config group, the triage group, whose records the triage controller reads and writes,
+// the fleet group of the hub's evidence and results, and the cluster group of the records that the collectors' streams
+// write into the spoke API server.
+func TestTheSchemeKnowsTheManagersGroups(t *testing.T) {
 	scheme := runtime.NewScheme()
 	require.NoError(t, setup.AddToScheme(scheme))
-	require.True(t, scheme.IsGroupRegistered("config.vexplain.bedag.ch"))
-	require.False(t, scheme.IsGroupRegistered("inventory.vexplain.bedag.ch"))
-}
-
-// The triage plane's records are the triage group's, which the triage controller reads and writes.
-func TestTheSchemeKnowsTheTriageGroup(t *testing.T) {
-	scheme := runtime.NewScheme()
-	require.NoError(t, setup.AddToScheme(scheme))
-	require.True(t, scheme.IsGroupRegistered("triage.vexplain.bedag.ch"))
-}
-
-// The engine reads the hub's evidence and writes its results, of the fleet group, and the collectors' streams write their
-// records into the spoke API server, of the cluster group: the manager's client knows both.
-func TestTheSchemeKnowsBothGroups(t *testing.T) {
-	scheme := runtime.NewScheme()
-	require.NoError(t, setup.AddToScheme(scheme))
-	require.True(t, scheme.IsGroupRegistered("fleet.vexplain.bedag.ch"))
-	require.True(t, scheme.IsGroupRegistered("cluster.vexplain.bedag.ch"))
+	for _, group := range []string{"config", "triage", "fleet", "cluster"} {
+		require.True(t, scheme.IsGroupRegistered(group+".vexplain.bedag.ch"), group)
+	}
 }

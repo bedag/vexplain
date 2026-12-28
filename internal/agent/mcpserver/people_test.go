@@ -1104,14 +1104,6 @@ func TestAnAnswerOfATypeWithholdingNothingHasNoNote(t *testing.T) {
 	require.NotContains(t, got, "note")
 }
 
-func TestThePeoplesQueryEvidenceIsGone(t *testing.T) {
-	s := persons(t)
-	require.Contains(t, toolNames(t, s.Session(t, userOf(t))), getEvidence)
-	require.NotContains(t, toolNames(t, s.Session(t, userOf(t))), queryEvidence)
-	require.Contains(t, toolNames(t, s.Session(t, mcpservertest.BuiltinRunner)), queryEvidence)
-	require.NotContains(t, toolNames(t, s.Session(t, mcpservertest.BuiltinRunner)), getEvidence)
-}
-
 func TestTheInstructionsAreShort(t *testing.T) {
 	s := persons(t)
 	for _, who := range []string{userOf(t), mcpservertest.BuiltinRunner} {

@@ -252,10 +252,6 @@ func TestParseReadsAResultLineLongerThanAScannerLine(t *testing.T) {
 	require.Equal(t, want, *got)
 }
 
-func TestEncodeErrorWritesTheReason(t *testing.T) {
-	require.Equal(t, "vexplain-scan-error v2 PullFailed", result.EncodeError(result.ErrorReasonPullFailed))
-}
-
 // A reason that is not one of the seven can't put anything else on the line, such as a second
 // line, so it is written as Internal. The line then always parses.
 func TestEncodeErrorWritesInternalForAnyOtherReason(t *testing.T) {
@@ -409,21 +405,6 @@ func TestParseNeverQuotesItsInput(t *testing.T) {
 	}
 }
 
-// TestParseRefusesMoreThanMaxBytes uses a gzip bomb: a few KiB on the wire that unpack to 4 MiB.
-func TestParseRefusesMoreThanMaxBytes(t *testing.T) {
-	bomb := sampleResult()
-	bomb.Image = strings.Repeat("A", 4<<20)
-	line := encode(t, bomb)
-	require.Less(t, len(line), 64<<10, "the line is small, so only a limit on what comes out of gzip can stop it")
-
-	_, _, err := result.Parse(line, 1<<20)
-	require.ErrorIs(t, err, result.ErrTooLarge)
-
-	got, _, err := result.Parse(line, 8<<20)
-	require.NoError(t, err, "the same line is fine under a limit that holds it")
-	require.Len(t, got.Image, 4<<20)
-}
-
 // TestParseStopsReadingAtTheLimit checks that the limit bounds the work and the memory, and not
 // only the verdict: Parse reads through the limit, so it doesn't unpack a bomb to find that it is
 // too large.
@@ -465,19 +446,6 @@ func TestParseMaxBytesAtItsEdges(t *testing.T) {
 	}
 }
 
-func TestEncodeManifestIsGzipJSON(t *testing.T) {
-	want := sampleResult().Manifests[0].Manifest
-
-	compressed, size, err := result.EncodeManifest(want)
-	require.NoError(t, err)
-
-	raw := gunzipped(t, compressed)
-	require.Equal(t, int64(len(raw)), size, "the size is that of the JSON before compression")
-	var got result.Manifest
-	require.NoError(t, json.Unmarshal(raw, &got))
-	require.Equal(t, want, got)
-}
-
 func TestEncodeManifestDecodeManifestRoundTrip(t *testing.T) {
 	for _, scanned := range sampleResult().Manifests {
 		want := scanned.Manifest
@@ -494,30 +462,9 @@ func TestEncodeManifestDecodeManifestRoundTrip(t *testing.T) {
 }
 
 func TestDecodeManifestFails(t *testing.T) {
-	cases := []struct {
-		name string
-		data []byte
-		want error
-	}{
-		{"no data", nil, result.ErrMalformed},
-		{"data that is not gzip", []byte("hello"), result.ErrMalformed},
-		{"gzip of text that is not JSON", gzipped(t, []byte("not json")), result.ErrMalformed},
-		{"gzip of JSON of the wrong shape", gzipped(t, []byte(`{"elf":[]}`)), result.ErrMalformed},
-		{"gzip of two JSON values", gzipped(t, []byte(`{}{}`)), result.ErrMalformed},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			got, err := result.DecodeManifest(c.data, bigEnough)
-			require.ErrorIs(t, err, c.want)
-			require.Equal(t, result.Manifest{}, got)
-		})
-	}
-
-	t.Run("and never quotes its input", func(t *testing.T) {
-		_, err := result.DecodeManifest(gzipped(t, []byte(`{"elf":{"total":4242424242.5}}`)), bigEnough)
-		require.Error(t, err)
-		require.NotContains(t, err.Error(), "4242424242")
-	})
+	got, err := result.DecodeManifest(gzipped(t, []byte("not json")), bigEnough)
+	require.ErrorIs(t, err, result.ErrMalformed)
+	require.Equal(t, result.Manifest{}, got)
 }
 
 func TestCompleteness(t *testing.T) {

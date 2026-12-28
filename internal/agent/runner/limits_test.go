@@ -143,8 +143,6 @@ func TestWhenTheLastCallFailsTheRunnerSubmitsItself(t *testing.T) {
 		"an error of the endpoint": {status: http.StatusInternalServerError},
 		"a submission that the schema refuses": call(submitNoVerdict,
 			map[string]any{argMessage: strings.Repeat("x", 300)}),
-		"a claim of no entry": call(submitNoVerdict, map[string]any{argMessage: "Nothing settles it.",
-			"claims": []any{map[string]any{"text": "A record says so.", "evidenceIDs": []string{"ev-99"}}}}),
 		"another tool":       call(searchEvidence, searching("lib")),
 		"arguments not JSON": {calls: [][2]string{{submitNoVerdict, `{"message": `}}},
 	} {

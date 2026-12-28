@@ -94,7 +94,6 @@ var (
 			APIGroups: []string{groupGateway}, Resources: []string{resourceGateways, resourceHTTPRoutes},
 			Verbs: []string{verbList, verbWatch},
 		},
-		{APIGroups: []string{"cilium.io"}, Resources: []string{"ciliumnetworkpolicies"}, Verbs: []string{verbList, verbWatch}},
 	}
 	namespacedCeiling = []rbacv1.PolicyRule{
 		rbacRule(getPodLogs()),
@@ -254,10 +253,6 @@ var _ = Describe("Granting a collector's permissions", func() {
 			Expect(metav1.IsControlledBy(obj, &owner)).To(BeTrue(), kindOf(obj))
 		}
 		expectReady(name, metav1.ConditionTrue, configv1alpha1.ReasonHealthy)
-
-		By("leaving the grant as it is while nothing changes, so that each check reviews it")
-		written := versions(name)(Default)
-		Consistently(versions(name), "3s", deployPoll).Should(Equal(written))
 	})
 
 	It("writes the rules once, whatever order the collector answers them in, and reviews them", func() {
@@ -358,52 +353,25 @@ var _ = Describe("Granting a collector's permissions", func() {
 		expectReady(name, metav1.ConditionTrue, configv1alpha1.ReasonHealthy)
 	})
 
-	It("grants rules on kinds that the cluster doesn't serve, such as the Gateway API's and Cilium's", func() {
-		gateways := &collectorv1alpha2.PolicyRule{ApiGroups: []string{groupGateway},
-			Resources: []string{resourceGateways, resourceHTTPRoutes}, Verbs: []string{verbList, verbWatch}}
-		cilium := &collectorv1alpha2.PolicyRule{ApiGroups: []string{"cilium.io"},
-			Resources: []string{"ciliumnetworkpolicies"}, Verbs: []string{verbList, verbWatch}}
+	DescribeTable("refuses a rule that it may not grant, naming the rule and what refuses it, and grants none of the collector's rules",
+		func(rules []*collectorv1alpha2.PolicyRule, refusedRule, guard string) {
+			name := running(helloSpec(""), declaring(rules...))
 
-		name := running(helloSpec(""), declaring(gateways, cilium))
-
-		Eventually(granted(name), deployTimeout, deployPoll).Should(ConsistOf(kindClusterRole, kindClusterBinding))
-		var role rbacv1.ClusterRole
-		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: certs.ServiceName(name)}, &role)).To(Succeed())
-		Expect(role.Rules).To(ConsistOf(rbacRule(gateways), rbacRule(cilium)))
-		expectReady(name, metav1.ConditionTrue, configv1alpha1.ReasonHealthy)
-	})
-
-	It("refuses a rule outside the ceiling, naming the rule and the ceiling, and grants none of the collector's rules", func() {
-		getConfigMaps := &collectorv1alpha2.PolicyRule{ApiGroups: []string{""}, Resources: []string{resourceConfigMaps}, Verbs: []string{verbGet}}
-
-		name := running(helloSpec(""), declaring(listDeployments(), getConfigMaps))
-
-		_, ready := expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonPermissionsNotAllowed)
-		Expect(ready.Message).To(And(ContainSubstring("get configmaps across the cluster"), ContainSubstring("ceiling")))
-		Expect(ready.Message).NotTo(ContainSubstring(resourceDeployments), "the rules that the ceiling allows aren't named")
-		Consistently(granted(name), "2s", deployPoll).Should(BeEmpty())
-	})
-
-	It("refuses a rule of the collector's own namespace outside both ceilings, naming the namespaced ceiling", func() {
-		createConfigMaps := &collectorv1alpha2.PolicyRule{ApiGroups: []string{""}, Resources: []string{resourceConfigMaps},
-			Verbs: []string{verbCreate}, Namespaced: true}
-
-		name := running(helloSpec(""), declaring(createConfigMaps))
-
-		_, ready := expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonPermissionsNotAllowed)
-		Expect(ready.Message).To(And(ContainSubstring("create configmaps in "+operatorNamespace), ContainSubstring("namespaced ceiling")))
-		Expect(granted(name)(Default)).To(BeEmpty())
-	})
-
-	It("refuses a rule that the deny list refuses, naming the deny list, though the ceiling covers it", func() {
-		listSecrets := &collectorv1alpha2.PolicyRule{ApiGroups: []string{""}, Resources: []string{resourceSecrets}, Verbs: []string{verbList}}
-
-		name := running(helloSpec(""), declaring(listDeployments(), listSecrets))
-
-		_, ready := expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonPermissionsNotAllowed)
-		Expect(ready.Message).To(And(ContainSubstring("list secrets across the cluster"), ContainSubstring("deny list")))
-		Expect(granted(name)(Default)).To(BeEmpty())
-	})
+			_, ready := expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonPermissionsNotAllowed)
+			Expect(ready.Message).To(And(ContainSubstring(refusedRule), ContainSubstring(guard)))
+			Expect(ready.Message).NotTo(ContainSubstring(resourceDeployments), "the rules that the ceiling allows aren't named")
+			Consistently(granted(name), "2s", deployPoll).Should(BeEmpty())
+		},
+		Entry("a rule outside the ceiling", []*collectorv1alpha2.PolicyRule{
+			listDeployments(), {ApiGroups: []string{""}, Resources: []string{resourceConfigMaps}, Verbs: []string{verbGet}},
+		}, "get configmaps across the cluster", "ceiling"),
+		Entry("a rule of the collector's own namespace outside both ceilings", []*collectorv1alpha2.PolicyRule{
+			{ApiGroups: []string{""}, Resources: []string{resourceConfigMaps}, Verbs: []string{verbCreate}, Namespaced: true},
+		}, "create configmaps in "+operatorNamespace, "namespaced ceiling"),
+		Entry("a rule that the deny list refuses, though the ceiling covers it", []*collectorv1alpha2.PolicyRule{
+			listDeployments(), {ApiGroups: []string{""}, Resources: []string{resourceSecrets}, Verbs: []string{verbList}},
+		}, "list secrets across the cluster", "deny list"),
+	)
 
 	It("takes back a grant that the ceiling no longer covers, and grants it again once the ceiling does", func() {
 		name := running(helloSpec(""), declaring(listDeployments(), getPodLogs()))

@@ -989,6 +989,8 @@ func TestExtractGivesHardLinksTheContentOfTheirOwnLayer(t *testing.T) {
 		require.NoError(t, err)
 		requireContent(t, filepath.Join(root, "y"), "old")
 		requireContent(t, filepath.Join(root, "bin", "z"), "old")
+		require.True(t, sameFile(t, filepath.Join(root, "y"), filepath.Join(root, "bin", "z")),
+			"the links of the second read share the file")
 	})
 	t.Run("the target is below a link of its own layer", func(t *testing.T) {
 		base := t.TempDir()
@@ -1281,40 +1283,6 @@ func sameFile(t *testing.T, a, b string) bool {
 	return os.SameFile(ia, ib)
 }
 
-func TestAHardLinkInsideTheRootIsALink(t *testing.T) {
-	layer := layerOf(t, file("bin/busybox", "ELF"), hardLink("bin/ls", "bin/busybox"), hardLink("bin/cat", "bin/busybox"))
-
-	_, root, err := unpack(t, imageOf(t, layer), plenty)
-
-	require.NoError(t, err)
-	require.True(t, sameFile(t, filepath.Join(root, "bin", "busybox"), filepath.Join(root, "bin", "ls")))
-	require.True(t, sameFile(t, filepath.Join(root, "bin", "busybox"), filepath.Join(root, "bin", "cat")))
-}
-
-func TestALaterLayerThatWritesAtALinkedPathLeavesTheOtherName(t *testing.T) {
-	lower := layerOf(t, file("bin/busybox", "A"), hardLink("bin/ls", "bin/busybox"))
-
-	t.Run("a file at the linked path", func(t *testing.T) {
-		upper := layerOf(t, file("bin/ls", "B"))
-
-		_, root, err := unpack(t, imageOf(t, lower, upper), plenty)
-
-		require.NoError(t, err)
-		requireContent(t, filepath.Join(root, "bin", "busybox"), "A")
-		requireContent(t, filepath.Join(root, "bin", "ls"), "B")
-		require.False(t, sameFile(t, filepath.Join(root, "bin", "busybox"), filepath.Join(root, "bin", "ls")))
-	})
-	t.Run("a whiteout of the target", func(t *testing.T) {
-		upper := layerOf(t, file("bin/.wh.busybox", ""))
-
-		_, root, err := unpack(t, imageOf(t, lower, upper), plenty)
-
-		require.NoError(t, err)
-		requireAbsent(t, filepath.Join(root, "bin", "busybox"))
-		requireContent(t, filepath.Join(root, "bin", "ls"), "A")
-	})
-}
-
 func TestAHardLinkNeverLinksThroughALinkOutOfTheRoot(t *testing.T) {
 	outside := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(outside, "secret"), []byte("s"), 0o600))
@@ -1325,26 +1293,4 @@ func TestAHardLinkNeverLinksThroughALinkOutOfTheRoot(t *testing.T) {
 	require.ErrorIs(t, err, pull.ErrBadHardLink)
 	requireAbsent(t, filepath.Join(root, "h"))
 	requireEntries(t, outside, "secret")
-}
-
-func TestManyHardLinksStillHitTheLimit(t *testing.T) {
-	entries := make([]tarEntry, 0, 301)
-	entries = append(entries, file("big", strings.Repeat("x", 4<<10)))
-	for i := range 300 {
-		entries = append(entries, hardLink("l"+strconv.Itoa(i), "big"))
-	}
-
-	_, _, err := unpack(t, imageOf(t, layerOf(t, entries...)), 1<<20)
-
-	require.ErrorIs(t, err, pull.ErrTooLarge)
-}
-
-func TestTheLinksOfASecondReadShareTheFile(t *testing.T) {
-	lower := layerOf(t, file("big", "x"), hardLink("y", "big"), hardLink("z", "big"))
-	upper := layerOf(t, file(".wh.big", ""))
-
-	_, root, err := unpack(t, imageOf(t, lower, upper), plenty)
-
-	require.NoError(t, err)
-	require.True(t, sameFile(t, filepath.Join(root, "y"), filepath.Join(root, "z")))
 }

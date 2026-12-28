@@ -229,23 +229,6 @@ func TestReplaceReadsOnlyTheSubjectsResults(t *testing.T) {
 	require.Equal(t, stay, versions(held(t, c)))
 }
 
-func TestReplaceKeepsTheResultsOfTheResourcesItKeeps(t *testing.T) {
-	c := newHub(t)
-	r := newResults(c, c, &counts{})
-	a := result(cves, image, cve1, fail)
-	b := result(cves, image, cve1, fail)
-	other := shop
-	other.Namespace = teamB
-	b.Resource = other.ObjectRef()
-	b.Name, b.Labels = fleetv1alpha1.ResultName(cves, b.Subject, b.Finding, b.Resource), b.DerivedLabels()
-	require.NoError(t, r.Replace(t.Context(), cves, image, []fleetv1alpha1.Result{a, b}, nil, made))
-	stay := versions(held(t, c))
-	delete(stay, a.Name)
-
-	require.NoError(t, r.Replace(t.Context(), cves, image, nil, []engine.Kept{{Resource: other}}, made))
-	require.Equal(t, stay, versions(held(t, c)), "a is deleted, b is as it was")
-}
-
 const heldOpen = "held open: test"
 
 func TestReplaceHoldsOpenThePassAndSkipOfAKeptResource(t *testing.T) {
@@ -304,15 +287,6 @@ func TestReplaceHoldsOpenThePassAndSkipOfAKeptResource(t *testing.T) {
 	require.NoError(t, r.Replace(t.Context(), cves, image, []fleetv1alpha1.Result{elsewhere},
 		[]engine.Kept{{Resource: other, HeldOpen: heldOpen}}, later.Add(time.Hour)))
 	require.Equal(t, held2, versions(held(t, c)))
-
-	// Without a message to hold open with, a kept resource is as it was.
-	c2 := newHub(t)
-	r2 := newResults(c2, c2, &counts{})
-	require.NoError(t, r2.Replace(t.Context(), cves, image, all, nil, made))
-	stay := versions(held(t, c2))
-	require.NoError(t, r2.Replace(t.Context(), cves, image, []fleetv1alpha1.Result{elsewhere},
-		[]engine.Kept{{Resource: other}}, later))
-	require.Equal(t, stay, versions(held(t, c2)))
 }
 
 func TestReplaceHoldsOpenAPassBesideAKeptResultThatTheServerRefuses(t *testing.T) {

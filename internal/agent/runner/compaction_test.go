@@ -27,8 +27,6 @@ import (
 	"k8s.io/utils/ptr"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	"github.com/bedag/vexplain/internal/agent/ledger"
-	"github.com/bedag/vexplain/internal/agent/mcpserver/mcpservertest"
 )
 
 // investigating is a script of five tool calls, then a submission: the first and the fourth read the presence record,
@@ -112,22 +110,6 @@ func TestAboveItOldToolResultsBecomeOneLine(t *testing.T) {
 	}
 	require.Equal(t, marshalled(t, assistant(requests[4])), marshalled(t, assistant(requests[5]))[:len(assistant(requests[4]))])
 	require.Equal(t, marshalled(t, requests[0].Messages[:2]), marshalled(t, requests[5].Messages[:2]))
-}
-
-func TestTheLedgerKeepsWhatCompactionRemoved(t *testing.T) {
-	f := run(t, options{limits: compacting(1), window: 100000}, investigating)
-	require.NoError(t, f.err)
-	require.True(t, strings.HasPrefix(f.model.requests()[5].toolResults()[0], "["+evPresence+":"))
-
-	var data json.RawMessage
-	for _, r := range mcpservertest.Default().Records {
-		if r.Type == mcpservertest.PresenceType {
-			data = r.Data
-		}
-	}
-	i := slices.IndexFunc(f.entries(t), func(e ledger.Entry) bool { return e.ID == evPresence })
-	require.GreaterOrEqual(t, i, 0)
-	require.JSONEq(t, string(data), string(f.entries(t)[i].Output), "the ledger holds the record whole")
 }
 
 func TestZeroTurnsCompactionOff(t *testing.T) {

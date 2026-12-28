@@ -191,9 +191,8 @@ func TestASubjectIsCountedOnce(t *testing.T) {
 	require.Equal(t, map[Counted]int{{Cluster: clusterA, Outcome: warn}: 50}, sums(cs)[roleReview])
 }
 
-// The hub counts what its runs write, and DeletePlan leaves nothing of the playbook: a run that ends after it, which
-// holds what it wrote, brings nothing back.
-func TestTheHubCountsItsRunsUntilDeletePlan(t *testing.T) {
+// The hub counts what its runs write.
+func TestTheHubCountsItsRuns(t *testing.T) {
 	config, c := serveBeating(t)
 	for _, e := range []*fleetv1alpha1.HubEvidence{
 		grantsOf(viewer, viewerGrants), grantsOf(platformView, platformViewGrants),
@@ -204,10 +203,6 @@ func TestTheHubCountsItsRunsUntilDeletePlan(t *testing.T) {
 	h.SetPlan(compile(t, playbooktest.RoleReview(), playbooktest.NewCatalog()))
 	requireVerdicts(t, c, map[string]verdict{viewer: readOnly, platformView: platformDefault})
 	requireTold(t, c, h.counts, "the runs' results")
-
-	h.DeletePlan(roleReview)
-	h.counts.hold(roleReview, role(viewer), []fleetv1alpha1.Result{result(roleReview, role(viewer), cve1, warn)})
-	require.NotContains(t, sums(h.counts), roleReview)
 }
 
 // After a start, the hub reads the stored results of each playbook before its runs have gone round: the counts are

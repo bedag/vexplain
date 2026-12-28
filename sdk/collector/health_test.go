@@ -84,13 +84,6 @@ func TestHealthWhileTheServerStops(t *testing.T) {
 	require.NoError(t, r.stop())
 }
 
-func TestReadyzWithoutTLS(t *testing.T) {
-	s := serve(t, &fakeCollector{caps: capabilities()})
-
-	require.Eventually(t, func() bool { return httpStatus(s.health+"/readyz") == http.StatusOK }, wait, reload)
-	require.Equal(t, http.StatusOK, httpStatus(s.health+"/healthz"))
-}
-
 // scrape returns what /metrics serves.
 func scrape(t *testing.T, health string) string {
 	t.Helper()

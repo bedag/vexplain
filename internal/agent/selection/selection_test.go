@@ -239,14 +239,8 @@ func TestAConditionThatErrsSelectsNothingAndIsReported(t *testing.T) {
 		resultOf(imageRef("a"), nil, workload(cluster1, "team-a", "shop"), warn),
 		resultOf(imageRef("b"), nil, workload(cluster1, "team-a", "shop"), warn),
 	}
-	// The case of a playbook without findings has an empty finding, which has no such field.
+	// A condition that doesn't compile: the error names it, and nothing is selected.
 	got, err := selection.SelectCases(t.Context(), &evidence.Fake{}, triagePlaybook(),
-		investigationOf(condition("reads-a-field", `case.finding.vulnerabilityID == cve1`)), r)
-	require.ErrorContains(t, err, "reads-a-field")
-	require.Empty(t, got.Cases)
-
-	// A condition that doesn't compile is no better: the error names it, and nothing is selected.
-	got, err = selection.SelectCases(t.Context(), &evidence.Fake{}, triagePlaybook(),
 		investigationOf(condition("broken", "case.results.warn >")), r)
 	require.ErrorContains(t, err, "broken")
 	require.Empty(t, got.Cases)

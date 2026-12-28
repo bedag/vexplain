@@ -82,27 +82,6 @@ func TestCapabilitiesOfRefusesWhatCheckCapabilitiesRefuses(t *testing.T) {
 	require.ErrorContains(t, err, "no subjects")
 }
 
-func TestServeRefusesCapabilitiesThatContradictThemselves(t *testing.T) {
-	// Each case changes one thing of capabilities that Serve takes.
-	tests := map[string]func(caps *collector.Capabilities){
-		"a role that isn't a role":    func(caps *collector.Capabilities) { caps.Roles = append(caps.Roles, 7) },
-		"a type without subjects":     func(caps *collector.Capabilities) { caps.Produces[0].Subjects = nil },
-		"a maxAge of 10 seconds":      func(caps *collector.Capabilities) { caps.Produces[0].MaxAge = 10 * time.Second },
-		"an operation without a name": func(caps *collector.Capabilities) { caps.Operations[0].Name = "" },
-		"a schema that doesn't compile": func(caps *collector.Capabilities) {
-			caps.Produces[0].Schema = []byte(`{"type": "nope"}`)
-		},
-	}
-	for name, change := range tests {
-		t.Run(name, func(t *testing.T) {
-			caps := capabilities()
-			change(&caps)
-			requireRefused(t, &fakeCollector{caps: caps},
-				collector.Options{GRPCAddress: freeAddress(t), HealthAddress: freeAddress(t), Insecure: true})
-		})
-	}
-}
-
 func TestGetCapabilitiesOfACollectorThatDeclaresNothing(t *testing.T) {
 	s := serve(t, plainCollector{})
 

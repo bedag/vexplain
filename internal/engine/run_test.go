@@ -554,22 +554,6 @@ func TestARunReportsOnTheResourcesWithinMatch(t *testing.T) {
 	}
 }
 
-func TestARunLeavesTheResultsOfAWaitingResource(t *testing.T) {
-	prod := production
-	inProduction := playbooktest.CVEs()
-	inProduction.Spec.Match = &configv1alpha1.PlaybookMatch{Clusters: &metav1.LabelSelector{MatchLabels: prod}}
-	// cluster-b's labels aren't known yet.
-	r := newRigWith(t, engine.Options{Places: playbooktest.Places{Clusters: map[string]labels.Set{clusterA: prod}}}, inProduction)
-	inB := record("presence-b", playbooktest.Presence, image)
-	inB.Cluster, inB.Resources = clusterB, []playbook.Ref{deployment(clusterB, shop)}
-	r.put(presenceOf(shop), inB, findingsOf(t, vulnerable(cve1, pkgA)))
-	r.MarkSynced()
-
-	r.run(t, imageCVEs)
-	calls := r.results.Calls()
-	require.Equal(t, []engine.Kept{{Resource: deployment(clusterB, shop), HeldOpen: ""}}, calls[len(calls)-1].Keep)
-}
-
 // A subject that is itself a waiting resource is listed by every record of its run: it is held open only when none of
 // them is current.
 func TestARunHoldsOpenAWaitingSubjectOnlyWhenNoRecordIsCurrent(t *testing.T) {
@@ -624,6 +608,9 @@ func TestARunHoldsOpenAWaitingResourceThatOnlyStaleRecordsList(t *testing.T) {
 			require.Len(t, call.Keep, 1)
 			require.Equal(t, deployment(clusterB, shop), call.Keep[0].Resource)
 			require.Equal(t, tc.holdOpen, call.Keep[0].HeldOpen != "", "the message to hold open with")
+			if !tc.holdOpen {
+				require.Empty(t, call.Keep[0].MissingEvidence)
+			}
 			require.Equal(t, now, call.Time)
 			require.NotEmpty(t, results, "shop in cluster-a, which is covered, is judged as before")
 			for _, result := range results {

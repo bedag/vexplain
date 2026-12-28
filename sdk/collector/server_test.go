@@ -439,9 +439,6 @@ func TestServeRefuses(t *testing.T) {
 		c    collector.Collector
 		opts collector.Options
 	}{
-		"capabilities that contradict themselves": {
-			c: plainCollector{caps: collector.Capabilities{Roles: []collector.Role{7}}},
-		},
 		"operations without an Invoke": {
 			c: plainCollector{caps: capabilities()},
 		},

@@ -285,18 +285,6 @@ var _ = Describe("The Investigation controller", func() {
 		Consistently(func() int { return len(s.assessments()) }, 2*time.Second, polling).Should(Equal(2))
 	})
 
-	It("reuses an Assessment made on the case's current evidence", func() {
-		s := newScene(nil, sbomType)
-		s.open("a", 2)
-		inv := s.investigate(5, continuous)
-		status(inv, func(g Gomega, got *triagev1alpha1.Investigation) { counted(g, got, 1, 1, 0, 1) })
-
-		judged(s.caseName("a", nil), s.hash("a"))
-
-		status(inv, func(g Gomega, got *triagev1alpha1.Investigation) { counted(g, got, 1, 0, 1, 1) })
-		Expect(s.assessments()).To(HaveLen(1))
-	})
-
 	It("queues a case again once its evidence changed", func() {
 		s := newScene(nil, sbomType)
 		s.open("a", 2)

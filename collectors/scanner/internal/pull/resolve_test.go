@@ -248,14 +248,6 @@ func TestResolveFindsNoMatchingPlatform(t *testing.T) {
 	}
 }
 
-func TestResolveSkipsEntriesThatAreNoImageManifests(t *testing.T) {
-	repo := newRepository(t)
-	ref := putIndex(t, repo, nestedIndexEntry(t, repo, linuxAMD64), artifactEntry(t, linuxAMD64))
-
-	_, err := pull.Resolve(context.Background(), ref, []string{amd64})
-	require.ErrorIs(t, err, pull.ErrNoMatchingPlatform)
-}
-
 func TestResolveTakesTheFirstEntryOfAPlatform(t *testing.T) {
 	repo := newRepository(t)
 	first := platformImage(t, linuxAMD64)

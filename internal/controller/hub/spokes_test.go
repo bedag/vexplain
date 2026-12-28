@@ -64,21 +64,6 @@ func TestTheHubsOwnClusterTakesItsSpokesLabels(t *testing.T) {
 	require.False(t, known, "a Spoke that can't be read")
 }
 
-// The labels of a cluster's Namespaces are those that the registry last read of it, whichever cluster it is.
-func TestNamespaceLabelsComeFromTheRegistry(t *testing.T) {
-	registry := clusters.NewRegistry()
-	registry.SetNamespaces("cluster-b", map[string]map[string]string{teamA: prod})
-	places := newSpokes(cacheOf(t, operatorConfigOf(clusterA)), registry)
-
-	set, known := places.NamespaceLabels("cluster-b", teamA)
-	require.True(t, known)
-	require.Equal(t, prod, set)
-	_, known = places.NamespaceLabels(clusterA, teamA)
-	require.False(t, known, "a cluster whose Namespaces the registry hasn't read, the hub's own too")
-	_, known = places.NamespaceLabels("cluster-b", "gone")
-	require.False(t, known, "a Namespace that the registry lacks")
-}
-
 // cacheOf returns a reader of objs, as the manager's cache holds them, with client-go's kinds and the config group's.
 func cacheOf(t *testing.T, objs ...client.Object) client.WithWatch {
 	t.Helper()

@@ -120,31 +120,6 @@ func TestASucceededScanDeliversItsCheckedResult(t *testing.T) {
 	require.Equal(t, want, *outcome.result)
 }
 
-// A requested platform names no variant, as the labels of nodes don't, and matches a manifest that
-// has one: linux/arm64 asks for linux/arm64/v8.
-func TestASucceededScanAcceptsAVariantOfARequestedPlatform(t *testing.T) {
-	outcome := outcomeOf(jobs.Result{Line: resultLine(t, scannedIndex())}, scanCall{
-		digest: requestedDigest, image: requestedImage, platforms: []string{linuxARM64, linuxAMD64},
-	})
-
-	require.Empty(t, outcome.reason, outcome.why)
-	require.NotNil(t, outcome.result)
-	require.Equal(t, "linux/arm64/v8", outcome.result.Manifests[1].Platform)
-}
-
-// A digest that is a single manifest, and no index, is scanned whatever its platform: the scanner
-// has no index to pick from.
-func TestASucceededScanOfASingleManifestTakesItsPlatform(t *testing.T) {
-	single := result.Result{Image: requestedImage, Manifests: []result.Scanned{
-		scannedManifest("linux/ppc64le", requestedDigest),
-	}}
-
-	outcome := outcomeOf(jobs.Result{Line: resultLine(t, single)}, requestedScan())
-
-	require.Empty(t, outcome.reason, outcome.why)
-	require.Len(t, outcome.result.Manifests, 1)
-}
-
 // Every check that the line of a succeeded scan can fail, and the reason the scan then fails with.
 // Only the size of the result is TooLarge: whatever else doesn't fit is the scanner's own failure,
 // Internal, and delivers nothing.

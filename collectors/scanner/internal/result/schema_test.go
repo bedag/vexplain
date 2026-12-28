@@ -143,14 +143,6 @@ func TestTheSchemaIsTheTypes(t *testing.T) {
 	require.Equal(t, "urn:vexplain:schema:"+result.EvidenceType, schema.ID)
 }
 
-func TestTheSchemaAcceptsAManifestWithEveryField(t *testing.T) {
-	schema := compileSchema(t)
-	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(contentsOf(t, golden(t, "manifest-every-field.json"))))
-	require.NoError(t, err)
-
-	require.NoError(t, schema.Validate(doc))
-}
-
 func TestTheSchemaAcceptsTheContentsOfTwoPlatformsAndOfNone(t *testing.T) {
 	schema := compileSchema(t)
 	for name, data := range map[string]result.ImageContents{

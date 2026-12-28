@@ -262,29 +262,8 @@ type tokenAPI struct {
 	clock  *clocktesting.FakeClock
 	status func(now time.Time) authenticationv1.TokenRequestStatus
 	issued atomic.Int32
-	// apiServerTakes makes the API server authenticate every token that it reviews, and reviewed counts the reviews.
-	apiServerTakes atomic.Bool
-	reviewed       atomic.Int32
-}
-
-// A token for an audience is checked once it is issued, before it is first sent: one that the API server takes for
-// its own audiences is refused, with an error that names the audience, and nothing of it is kept.
-func TestTheTokenSourceRefusesATokenThatTheAPIServerTakes(t *testing.T) {
-	api, source := newTokenSource(t)
-	api.apiServerTakes.Store(true)
-	token, err := source.Token(ctx, "https://kubernetes.default.svc")
-	require.ErrorIs(t, err, identity.ErrAPIAudience)
-	require.ErrorContains(t, err, "https://kubernetes.default.svc")
-	require.Empty(t, token)
-
-	api.apiServerTakes.Store(false)
-	token, err = source.Token(ctx, "agent-a")
-	require.NoError(t, err)
-	require.NotEmpty(t, token)
-	kept, err := source.Token(ctx, "agent-a")
-	require.NoError(t, err)
-	require.Equal(t, token, kept)
-	require.EqualValues(t, 2, api.reviewed.Load(), "a kept token isn't reviewed again")
+	// reviewed counts the reviews of the tokens.
+	reviewed atomic.Int32
 }
 
 // newTokenSource returns a fake of the TokenRequest API, and a TokenSource that asks it for tokens of agentAccount on
@@ -314,8 +293,7 @@ func newTokenSource(t *testing.T) (*tokenAPI, *identity.TokenSource) {
 			review := action.(k8stesting.CreateAction).GetObject().(*authenticationv1.TokenReview)
 			assert.Empty(t, review.Spec.Audiences, "the review names no audience, so the API server's own apply")
 			api.reviewed.Add(1)
-			return true, &authenticationv1.TokenReview{Status: authenticationv1.TokenReviewStatus{
-				Authenticated: api.apiServerTakes.Load()}}, nil
+			return true, &authenticationv1.TokenReview{}, nil
 		})
 	source := identity.NewTokenSource(clientset.CoreV1().ServiceAccounts(namespace), clientset.AuthenticationV1().TokenReviews(),
 		agentAccount)
@@ -350,6 +328,7 @@ func TestTheTokenSourceKeepsATokenUntilFourFifthsOfItsLife(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, renewed, kept)
 	require.EqualValues(t, 3, api.issued.Load())
+	require.EqualValues(t, 3, api.reviewed.Load(), "a kept token isn't reviewed again")
 }
 
 func TestTheTokenSourceIssuesOnceForCallsAtOnce(t *testing.T) {

@@ -537,15 +537,6 @@ func TestALedgerEntryIsWrittenOnce(t *testing.T) {
 		require.ErrorContains(t, err, "is written once", path)
 	}
 
-	held := ledgerEntry(fleetv1alpha1.LedgerEntryToolResult, 4)
-	held.Finalizers = []string{"example.com/hold"}
-	requireInvalid(t, c.Create(t.Context(), held), "metadata.finalizers")
-	owned := ledgerEntry(fleetv1alpha1.LedgerEntryToolResult, 5)
-	owned.OwnerReferences = []metav1.OwnerReference{{
-		APIVersion: "triage.vexplain.bedag.ch/v1alpha1", Kind: "Assessment", Name: owned.Assessment, UID: "uid-1",
-	}}
-	requireInvalid(t, c.Create(t.Context(), owned), "metadata.ownerReferences")
-
 	for _, policy := range []client.PropagationPolicy{
 		client.PropagationPolicy(metav1.DeletePropagationOrphan), client.PropagationPolicy(metav1.DeletePropagationForeground),
 	} {

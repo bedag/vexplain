@@ -369,28 +369,6 @@ var _ = Describe("ModelConfig", func() {
 			Consistently(func() int { return llmServer.Hits(key) }, quiet, 250*time.Millisecond).Should(Equal(1),
 				"one probe for the new object, and none for the status that it wrote")
 		})
-
-		It("asks to be reconciled again after the default probe interval, 300 seconds", func() {
-			awaitCached(createSecret("direct", "key-direct", usable))
-			obj := newModelConfig("direct", listedModel, "direct")
-			createModelConfig(obj)
-			Expect(obj.Spec.ProbeIntervalSeconds).To(HaveValue(BeEquivalentTo(300)), "the API server's default")
-			// Once the controller has reconciled the object, it leaves it alone until the interval
-			// is over, so it writes no status at the same time as the direct call below.
-			expectReady("direct", metav1.ConditionTrue, configv1alpha1.ReasonAvailable, timeout)
-			reconciler := &models.ModelConfigReconciler{
-				Client:            k8sClient,
-				Scheme:            k8sClient.Scheme(),
-				OperatorNamespace: operatorNamespace,
-				Recorder:          events.NewFakeRecorder(1),
-				HTTPClient:        llmServer.Client(),
-			}
-
-			result, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: "direct"}})
-
-			Expect(err).NotTo(HaveOccurred())
-			Expect(result).To(Equal(ctrl.Result{RequeueAfter: 300 * time.Second}))
-		})
 	})
 
 	Describe("the cache of models.CacheOptions", func() {

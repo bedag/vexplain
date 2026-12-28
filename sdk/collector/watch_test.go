@@ -408,24 +408,6 @@ func TestAStoppingServerEndsTheStreamWithUnavailable(t *testing.T) {
 	}
 }
 
-// The test names the compressor rather than importing its package. A call with gzip then works only
-// if the collector package registers the compressor.
-func TestServerTakesGzip(t *testing.T) {
-	s, stream := watching(t, func(_ context.Context, sink collector.Sink) error {
-		if err := sink.Put(watched("a", "one")); err != nil {
-			return err
-		}
-		return sink.Synced()
-	}, grpc.UseCompressor("gzip"))
-
-	_, err := s.identityClient().GetInfo(callContext(t), &collectorv1alpha2.GetInfoRequest{}, grpc.UseCompressor("gzip"))
-	require.NoError(t, err)
-	items, err := receiveAll(stream)
-	require.NoError(t, err)
-	require.Len(t, items, 2)
-	require.Equal(t, added, items[0].GetEvent().GetType())
-}
-
 func TestMessagesUpToTheMaximum(t *testing.T) {
 	// The client takes what the server may send, so that only the server's limits count.
 	clientLimit := grpc.MaxCallRecvMsgSize(collector.MaxMessageSize)

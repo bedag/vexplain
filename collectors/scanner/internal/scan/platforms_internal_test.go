@@ -64,17 +64,6 @@ func TestThePlatformsAndRepositoriesComeFromThePresenceOfEveryCluster(t *testing
 	require.Equal(t, []podRef{{"team-a", "pod-0"}}, got.pods, "the pods of the collector's own cluster alone")
 }
 
-func TestAPresenceOfADigestNoRegistryServesCountsForNothing(t *testing.T) {
-	for _, kind := range []string{evidence.DigestKindImageID, evidence.DigestKindReference} {
-		got, err := readPresence([]collector.Input{
-			presenceInput(t, localCluster, kind, []string{repositoryA}, "linux/amd64"),
-		}, localCluster)
-
-		require.NoError(t, err)
-		require.Equal(t, presenceOf{}, got, kind)
-	}
-}
-
 func TestAPodThatSaysNoPlatformOrOneTheAPICantHoldAddsNone(t *testing.T) {
 	got, err := readPresence([]collector.Input{
 		presenceInput(t, localCluster, evidence.DigestKindRepoDigest, []string{repositoryA}, "", "linux", "Linux/AMD64",

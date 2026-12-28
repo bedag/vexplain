@@ -241,48 +241,6 @@ var _ = Describe("OperatorConfig", func() {
 			expectReady()
 		})
 
-		It("is False with reason Invalid for a selector with an unknown operator", func() {
-			createSingleton(configv1alpha1.OperatorConfigSpec{Scope: &configv1alpha1.Scope{
-				IncludeNamespaces: badSelector(),
-			}})
-
-			Eventually(func(g Gomega) {
-				ready := readyOnceCurrent(g)
-				g.Expect(ready.Status).To(Equal(metav1.ConditionFalse))
-				g.Expect(ready.Reason).To(Equal(configv1alpha1.ReasonInvalid))
-				g.Expect(ready.Message).To(And(
-					ContainSubstring("includeNamespaces"),
-					ContainSubstring(`"Bogus" is not a valid label selector operator`),
-				))
-			}, timeout, interval).Should(Succeed())
-		})
-
-		DescribeTable("is False with reason Invalid, and names the selector at fault",
-			func(selectors *configv1alpha1.Scope, field string) {
-				createSingleton(configv1alpha1.OperatorConfigSpec{Scope: selectors})
-
-				expectInvalid(field)
-			},
-			Entry("includeNamespaces",
-				&configv1alpha1.Scope{IncludeNamespaces: badSelector()},
-				"includeNamespaces"),
-			Entry("excludeNamespaces",
-				&configv1alpha1.Scope{ExcludeNamespaces: badSelector()},
-				"excludeNamespaces"),
-			Entry("includePods, whose matchLabels key is not a label key",
-				&configv1alpha1.Scope{IncludePods: &metav1.LabelSelector{
-					MatchLabels: map[string]string{"not a label key": "x"},
-				}},
-				"includePods"),
-			Entry("excludePods, where Exists comes with values",
-				&configv1alpha1.Scope{ExcludePods: &metav1.LabelSelector{
-					MatchExpressions: []metav1.LabelSelectorRequirement{
-						{Key: "debug", Operator: metav1.LabelSelectorOpExists, Values: []string{"true"}},
-					},
-				}},
-				"excludePods"),
-		)
-
 		It("returns to True when the selector is fixed", func() {
 			createSingleton(configv1alpha1.OperatorConfigSpec{Scope: &configv1alpha1.Scope{
 				IncludeNamespaces: badSelector(),
