@@ -642,9 +642,13 @@ func TestASearchSaysWhatItCantSpeakFor(t *testing.T) {
 }
 
 // A text is searched as it is and not as JSON writes it, and what isn't a text by its value. A part may be longer than
-// LIKE takes, hold a zero byte, where LIKE stops reading, or bytes that aren't UTF-8, which LIKE takes for others.
+// SQLite's own limit for LIKE, 50,000 bytes, hold a zero byte, where LIKE stops reading, or bytes that aren't UTF-8,
+// which LIKE takes for others.
 func TestAPartIsFoundHoweverTheTextIsWritten(t *testing.T) {
-	long := strings.Repeat("x", longestPattern)
+	long := strings.Repeat("x", 60_000)
+	edge := long[:longestPattern-len(`"%%"`)] // its pattern is as long as LIKE is asked for
+	require.Contains(t, oneHasPart("c", edge, &sqlArgs{}), "LIKE")
+	require.NotContains(t, oneHasPart("c", edge+"x", &sqlArgs{}), "LIKE")
 	items := append(writings(), map[string]any{"id": "power", labelField: json.RawMessage(`1e3`)},
 		map[string]any{"id": "long", labelField: long})
 	records, beats := titled(t, time.Now(), map[string][]any{aa11: items})
@@ -654,7 +658,7 @@ func TestAPartIsFoundHoweverTheTextIsWritten(t *testing.T) {
 		"backslash letters": {"NB"}, "backslash": {`\`}, "quote": {`"`, `a"`, `"b`}, "signs": {"%", "_", "%b", "B_C"},
 		"newline": {"\n"}, "separator": {"\u2028"}, "markup": {"<Y"}, yes: {"TRU"}, "number": {"12"}, "power": {"1000"},
 		"umlaut": {"ÄH", "\xc3"}, "kelvin": {"\u212a"}, "zero": {"\x00", "a\x00"}, "replaced": {"\ufffd"},
-		"last": {"\uffff"}, "space": {"\u00a0"}, "long": {long[4:], long},
+		"last": {"\uffff"}, "space": {"\u00a0"}, "long": {edge, edge + "x", long[:50_001], long},
 		"": {`b"`, "a_b", "u2028", "u0000", "u003c", "1e3", "äh", "k", "\"\x00", "b\x00", "\ufffe", "\xff", "o\xff",
 			"\xa0", long + "x"},
 	} {

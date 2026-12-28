@@ -311,8 +311,9 @@ func partIs(typ, val, part string, a *sqlArgs) string {
 		typ, val, plainTypes, a.bind(part))
 }
 
-// longestPattern is the longest pattern that SQLite's LIKE takes, in bytes.
-const longestPattern = 50_000
+// longestPattern is the longest pattern that LIKE is asked for, in bytes. LIKE looks for a part letter by letter, so a
+// long one of repeated letters costs it far more than instr in a long text that repeats them too.
+const longestPattern = 1_000
 
 // likeEscaper writes a text so that LIKE, with ESCAPE '\', takes none of it for a pattern.
 var likeEscaper = strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`)
@@ -320,8 +321,8 @@ var likeEscaper = strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`)
 // oneHasPart is the SQL that says the One in the column col, which isn't NULL, holds part, as partIs does. A text
 // without a backslash is stored as it is between its quotes, so LIKE compares it where it lies, and folds the letters a
 // to z alone too. partIs asks for memory for each row, all under one lock of SQLite's driver, so that searches at once
-// hold each other up. It still reads every other value, and looks for a part that LIKE misreads: LIKE stops at a zero
-// byte, and takes bytes that aren't UTF-8 for other characters.
+// hold each other up. partIs still reads every other value, and looks for a part that is long, or that LIKE misreads:
+// LIKE stops at a zero byte, and takes bytes that aren't UTF-8 for other characters.
 func oneHasPart(col, part string, a *sqlArgs) string {
 	read := partIs("json_type("+col+")", "json_extract("+col+", '$')", part, a)
 	pattern := `"%` + likeEscaper.Replace(part) + `%"`
