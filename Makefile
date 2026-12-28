@@ -227,6 +227,12 @@ fi
 done
 endef
 
+.PHONY: e2e-hub-cluster e2e-remote-cluster
+e2e-hub-cluster:
+	$(call e2e-cluster,$(KIND_CLUSTER),$(E2E_KUBECONFIG))
+e2e-remote-cluster:
+	$(call e2e-cluster,$(KIND_REMOTE_CLUSTER),$(E2E_REMOTE_KUBECONFIG))
+
 # setup-test-e2e starts the local registry, and creates the kind clusters KIND_CLUSTER and KIND_REMOTE_CLUSTER with
 # their kubeconfigs, E2E_KUBECONFIG and E2E_REMOTE_KUBECONFIG.
 .PHONY: setup-test-e2e
@@ -242,8 +248,7 @@ setup-test-e2e: ## Set up the Kind clusters and the local registry for e2e tests
 	elif [ "$$($(CONTAINER_TOOL) container inspect -f '{{.State.Running}}' $(E2E_REGISTRY))" != true ]; then \
 		$(CONTAINER_TOOL) start $(E2E_REGISTRY) >/dev/null; \
 	fi
-	$(call e2e-cluster,$(KIND_CLUSTER),$(E2E_KUBECONFIG))
-	$(call e2e-cluster,$(KIND_REMOTE_CLUSTER),$(E2E_REMOTE_KUBECONFIG))
+	@$(MAKE) -j2 e2e-hub-cluster e2e-remote-cluster
 	@if [ "$$($(CONTAINER_TOOL) container inspect -f '{{json .NetworkSettings.Networks.kind}}' $(E2E_REGISTRY))" = null ]; then \
 		$(CONTAINER_TOOL) network connect kind $(E2E_REGISTRY); \
 	fi
@@ -337,6 +342,9 @@ docker-build: $(addprefix docker-build-,$(IMAGES)) ## Build docker images with t
 
 .PHONY: $(addprefix docker-build-,$(IMAGES))
 $(addprefix docker-build-,$(IMAGES)): check-version
+# The manager's image goes first, since it compiles most of what the others need, and they find it in BuildKit's cache.
+# The vulnerabilities collector's, which downloads its database meanwhile, doesn't wait.
+$(addprefix docker-build-,$(filter-out manager vulnerabilities,$(IMAGES))): docker-build-manager
 docker-build-manager:
 	$(CONTAINER_TOOL) build --target manager -t ${IMG} .
 docker-build-apiserver:
