@@ -30,6 +30,7 @@ import (
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/selection"
+	genericapirequest "k8s.io/apiserver/pkg/endpoints/request"
 	"k8s.io/utils/ptr"
 
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
@@ -86,6 +87,7 @@ const (
 	fieldName        = "resource.name"
 	fieldData        = "data."
 	fieldPart        = "contains."
+	fieldBy          = "by"
 )
 
 const fieldsHelp = "type, each, state, subject.name, resource.cluster, resource.namespace, resource.kind, " +
@@ -94,6 +96,19 @@ const fieldsHelp = "type, each, state, subject.name, resource.cluster, resource.
 // searches says whether field searches the data of the rows.
 func searches(field string) bool {
 	return strings.HasPrefix(field, fieldData) || strings.HasPrefix(field, fieldPart)
+}
+
+// Counts reports whether a request is a list of rows that counts, or that searches by a part of a value. Such a list
+// reads every entry that the rest of its choice leaves, for seconds on a large fleet, so the server serves only a few
+// of them at once. One whose selector can't be parsed reads nothing, and is refused.
+func Counts(info *genericapirequest.RequestInfo) bool {
+	if info.Verb != "list" || info.APIGroup != resource.Group || info.Resource != resource.Resource {
+		return false
+	}
+	s, err := fields.ParseSelector(info.FieldSelector)
+	return err == nil && slices.ContainsFunc(s.Requirements(), func(r fields.Requirement) bool {
+		return r.Field == fieldBy || strings.HasPrefix(r.Field, fieldPart) && r.Value != ""
+	})
 }
 
 // choose reads a selector. A type that may refuses is Forbidden, whether there is one of that name or not. Any other

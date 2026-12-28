@@ -165,6 +165,11 @@ Any number of lists may wait for 1 second, and at most 8 for longer: one more is
 second. While the rows are being made, as after a start or a change of a type's fields, at most 8 wait at all.
 kubectl retries a 429 by itself; another client, such as a Grafana data source, must do so itself.
 
+At most 4 lists that search by a part of a value, with `contains.<path>`, run at once, since each may read for seconds
+on a large fleet: a quarter of the hub API server's `--max-requests-inflight`, which is 16. The next one waits for its
+place for up to 5 seconds (`--inflight-wait`), and holds none of the server's reads meanwhile. Then it is refused with
+429 and Retry-After of 1 second too.
+
 The hub API server's `--rows-wait` sets another time than the 1 second, above 0 and at most 3 seconds. With a longer
 one, fewer lists are refused, but those that wait can hold all 16 reads of the server for longer, and the engine's reads
 wait meanwhile. Set it in your overlay:

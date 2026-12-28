@@ -26,6 +26,7 @@ import (
 	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/fields"
+	genericapirequest "k8s.io/apiserver/pkg/endpoints/request"
 	"k8s.io/utils/ptr"
 
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
@@ -305,4 +306,29 @@ func TestAPageHoldsAPageOfGapsAndCountsTheRest(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, r.missing)
 	require.Equal(t, all.gaps, r.gaps)
+}
+
+// Only a list of rows that counts, or that searches by a part that isn't empty, takes a place of its own. A selector
+// that can't be parsed takes none, so that it gets its 400 while every place is taken.
+func TestTheListsThatTakeAPlaceOfTheirOwn(t *testing.T) {
+	const counts = "type=a,each=b,by=b.c"
+	of := func(verb, group, name, selector string) *genericapirequest.RequestInfo {
+		return &genericapirequest.RequestInfo{IsResourceRequest: true, Verb: verb, APIGroup: group, Resource: name,
+			FieldSelector: selector}
+	}
+	for selector, takes := range map[string]bool{
+		counts: true, "type=a,contains.c=x": true, "type=a,contains.c!=x": true,
+		"type=a,contains.c=": false, "type=a,contains.c!=": false, "type=a,data.c=x": false, "": false,
+		"type=a,contains.c": false, `type=a,contains.c=x\`: false, "type=a,contains.c=x=y": false, // can't be parsed
+	} {
+		require.Equal(t, takes, Counts(of("list", resource.Group, resource.Resource, selector)), selector)
+	}
+	for _, info := range []*genericapirequest.RequestInfo{
+		of("get", resource.Group, resource.Resource, counts),
+		of("watch", resource.Group, resource.Resource, counts),
+		of("list", resource.Group, "hubevidences", counts),
+		of("list", "cluster.vexplain.bedag.ch", resource.Resource, counts),
+	} {
+		require.False(t, Counts(info), "%s %s.%s", info.Verb, info.Resource, info.APIGroup)
+	}
 }
