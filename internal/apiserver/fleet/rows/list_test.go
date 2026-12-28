@@ -399,6 +399,52 @@ func TestAnImageThatNoLongerRunsIsLeftOut(t *testing.T) {
 	}
 }
 
+// Every resource of the fixture has a cluster, so these records name some without one.
+func TestWhatRunsSomewhereHasACluster(t *testing.T) {
+	now := time.Now()
+	records, beats := fixture(t, now)
+	adrift := fleetv1alpha1.ObjectRef{Group: ptr.To(deploymentGK.Group), Kind: deploymentGK.Kind,
+		Namespace: ptr.To(teamA), Name: shop}
+	running := deploymentRef(clusterA, teamB, shop)
+	const mixed, nowhere = "sha256:1111", "sha256:2222"
+	for digest, resources := range map[string][]fleetv1alpha1.ObjectRef{mixed: {adrift, running}, nowhere: {adrift}} {
+		e := sbomOf(t, digest, 100)
+		e.Resources = resources
+		e.Identify()
+		records = append(records, e)
+	}
+	_, st := served(t, records, beats, nil)
+	sboms := "type=" + sdkevidence.TypeSBOM
+	require.Equal(t, summary(4, 1, 0, ptr.To[int32](2)), rowsOf(t, st, sboms).Summary)
+	for _, each := range []string{"", "each=packages"} {
+		of := func(more string) map[string][]fleetv1alpha1.ObjectRef {
+			selector := join(sboms, each, more)
+			list := rowsOf(t, st, selector)
+			want, err := walk(records, beats, selector, now)
+			require.NoError(t, err, selector)
+			requireSameRows(t, want, list, selector)
+			out := map[string][]fleetv1alpha1.ObjectRef{}
+			for _, r := range list.Items {
+				out[r.Subject.Name] = r.Resources
+			}
+			return out
+		}
+		all := of("")
+		require.Len(t, all[mixed], 2, each)
+		require.Contains(t, all, nowhere, each)
+
+		somewhere := of("resource.cluster!=")
+		require.Equal(t, []fleetv1alpha1.ObjectRef{running}, somewhere[mixed], each)
+		require.NotContains(t, somewhere, nowhere, each)
+		require.Equal(t, summary(2, 1, 0, ptr.To[int32](2)),
+			rowsOf(t, st, join(sboms, each, "resource.cluster!=")).Summary)
+
+		// One resource has to be in team-a and have a cluster: no single one of the mixed subject's does.
+		require.Contains(t, of("resource.namespace="+teamA), mixed, each)
+		require.NotContains(t, of("resource.cluster!=,resource.namespace="+teamA), mixed, each)
+	}
+}
+
 func TestTheEntriesOfWorkloadsInANamespace(t *testing.T) {
 	records, beats := fixture(t, time.Now())
 	_, st := served(t, records, beats, nil)

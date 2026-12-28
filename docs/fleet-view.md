@@ -37,12 +37,11 @@ deliver shows in `kubectl get spokes`.
 
 ## Choosing records, and finding the gaps
 
-With `type`, the list is a row for each record, and one for each subject that has none. Select with
-`--field-selector`: `type`, `each`, `state`, `subject.name`, `resource.cluster`, `resource.namespace`,
-`resource.kind` and `resource.name`. `state` also takes `!=`, and so does `resource.cluster`, without a value. The
-table shows a row's subject, as what people call it where a type names it (an image's first reference) and the first 12
-digits of its digest, such as `artifacts.example/shop:1.0@sha256:0123456789ab`; `subject.name` still takes the whole
-digest. It also shows the row's
+With `type`, the list is a row for each record, and one for each subject that has none. Select with `--field-selector`:
+`type`, `each`, `state`, `subject.name`, `resource.cluster`, `resource.namespace`, `resource.kind` and `resource.name`.
+`state` also takes `!=`, and so does `resource.cluster`, without a value. The table shows a row's subject, as what
+people call it where a type names it (an image's first reference) and the first 12 digits of its digest, such as
+`artifacts.example/shop:1.0@sha256:0123456789ab`; `subject.name` still takes the whole digest. It also shows the row's
 first resource, with `+N` for all the others. `-o yaml` shows the first 10 resources and `resourceCount`.
 
 `resource.cluster!=` chooses what runs somewhere: a subject without any resource is left out, of the rows and of the
