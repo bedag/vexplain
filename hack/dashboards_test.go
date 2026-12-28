@@ -422,6 +422,10 @@ func TestAChoiceThatIsNoneIsAQueryTheHubRefuses(t *testing.T) {
 	requirements := 0
 	for file, d := range readDashboards(t) {
 		for name, v := range variables(d) {
+			if v["type"] == "query" && v["hide"] == float64(2) {
+				require.Equal(t, true, v["skipUrlSync"], "%s, %s: a page's address would set it apart from the choice "+
+					"that the page shows", file, name)
+			}
 			q, _ := v["query"].(map[string]any)
 			query, _ := q["infinityQuery"].(map[string]any)
 			if own, ok := ownExpressions[name]; ok {
