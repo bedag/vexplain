@@ -17,7 +17,8 @@ patches:
 # default of 2 GiB, which leaves the volume room for the evidence and the results. On kind, 1,000 invented images of
 # the scanner's shape, 222 MB as the store keeps them, made a file of 129 MiB, whose fill from nothing took its WAL to
 # 15 MiB and SQLite's temporary files to 2 MiB; the rows of a record of 230,000 packages took them to 210 and 58 MiB.
-# Counts take temporary files too, which --rows-max-bytes doesn't bound: with 10,000 images, six at once took 1.5 GiB.
+# Counts take temporary files too, which --rows-max-bytes doesn't bound: with 10,000 images, six at once took 1.5 GiB,
+# and about 1.9 GiB with the rows' WAL while a writer ran.
 # The hub's limits follow its memory (see the base): requests of up to 68 MiB, so that the largest record that the hub
 # takes, 50 MiB after compression, fits once its gzipped data is base64 in JSON, a third larger. Four writes and sixteen
 # reads in flight, where the generic server takes 200 and 400, bound how many requests hold memory at once. The bytes of

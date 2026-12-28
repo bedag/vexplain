@@ -163,7 +163,7 @@ fd63a57d7f8db4eb   41         log4j-api        java-archive   packages.modularit
   images have 4 versions of `log4j-core`. Fields that the schema shows only with `-o wide`, such as a package's ID, and
   fields that you may not read are left out.
 - `NAME` is made from the values. The values that most subjects hold come first.
-- Entries without a value of a field that you count by share one row, whose cell is empty.
+- Entries without a value of a field that you count by are counted together, in a row whose cell is empty.
 - `resource.cluster!=` counts only what runs somewhere. Leave it out to count every image with an SBOM.
 
 To get each name once, whatever its type, count by the name alone:

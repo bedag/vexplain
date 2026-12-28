@@ -608,9 +608,11 @@ SBOMs a second. Medians of three runs, but for the slowest and the highest:
 | 10,000 | 4 | 4 | 16 s | 16 s | 1.3 s | 384 MiB |
 | 10,000 | 6 | 6 | 19 s | 20 s | 1.6 s | 390 MiB |
 
-- **No small read got a 429,** and the server's own memory, without the file cache, stayed below half of its limit. The
-  counts that were not answered got 429.
-- **Of the numbers that pass both, 6 answered the most counts.**
+- **All four passed:** no small read got a 429, and the server's own memory, without the file cache, stayed below half
+  of its limit. Of them, 6 answered the most counts.
+- **The counts that were not answered got 429,** not all for want of a place. With 10,000 images, the rows fell behind
+  the writer: some counts were refused for that before they came to a place, and so were plain lists, as they were
+  without any count.
 - **With 10,000 images, 6 costs more than 4:** a count takes 19 s instead of 16, the median small read 0.16 s instead of
   0.005, and the temporary files of counts at once 1.5 GiB instead of 1.0 (section 6.4). With the 8 lists that may wait
   for the rows, 14 of the 16 reads can be held.
@@ -685,8 +687,9 @@ of a value. Measured on kind with invented packages, one request at a time: a th
   Past it, no more rows are made, and every list whose rows are behind fails with an error that names the setting.
   Evidence and results go on.
 - **Counts take more of the volume while they run:** SQLite's temporary files lie beside the rows' file. With 10,000
-  images, one count took about 252 MiB of them, and six at once 1.5 GiB. `--rows-max-bytes` doesn't bound them, so the
-  volume needs room for them.
+  images, one count took about 252 MiB of them, and six at once 1.5 GiB. The rows' WAL grew too, from at most 89 MiB at
+  rest to 345 MiB beside six counts and a writer and 626 MiB beside one, so six at once took about 1.9 GiB beyond the
+  rows' file. `--rows-max-bytes` doesn't bound the temporary files, so the volume needs room for them.
 - **A broken file is deleted and filled again,** and so is one that another build of vexplain made: the file is made
   anew whenever the program's digest changes. One that can't be opened stops nothing else: the hub goes on trying, and
   every list says why.
