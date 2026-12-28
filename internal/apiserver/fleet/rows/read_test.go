@@ -202,7 +202,8 @@ func TestWhatTheSchemaDoesntNameIsLeftOut(t *testing.T) {
 func TestOneTextHasOneSpelling(t *testing.T) {
 	tb := tableOf(t, `{"type":"object","properties":{"a":{"type":"string"},"n":{"type":"number"}}}`)
 	for want, spellings := range map[string][]string{`"a&b"`: {`"a&b"`, `"a\u0026b"`}, `"a/b"`: {`"a/b"`, `"a\/b"`},
-		`"é"`: {`"é"`, `"\u00e9"`}, `"a\"b"`: {`"a\"b"`, `"a\u0022b"`}, `"\u2028"`: {"\"\u2028\"", `"\u2028"`}} {
+		`"é"`: {`"é"`, `"\u00e9"`}, `"a\"b"`: {`"a\"b"`, `"a\u0022b"`}, `"\u2028"`: {"\"\u2028\"", `"\u2028"`},
+		`"\u2029"`: {"\"\u2029\"", `"\u2029"`}, "\"a\ufffd\"": {"\"a\xff\"", "\"a\ufffd\"", `"a\ufffd"`}} {
 		for _, s := range spellings {
 			require.Equal(t, want, cell(t, tb, read(t, strings.NewReader(`{"a":`+s+`}`), tb)[0], "a"), s)
 		}

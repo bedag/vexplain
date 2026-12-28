@@ -464,6 +464,26 @@ func TestWhatRunsSomewhereHasACluster(t *testing.T) {
 	}
 }
 
+// An entry with a resource of its own that has no cluster runs nowhere, though its record runs somewhere.
+func TestAnEntryWithoutAClusterIsLeftOut(t *testing.T) {
+	now := time.Now()
+	records, beats := fixture(t, now)
+	adrift := deploymentRef(clusterA, teamA, "adrift")
+	running := deploymentRef(clusterA, teamB, shop)
+	e := presenceOf(t, clusterA, "sha256:3333", adrift, running)
+	e.Resources[0].Cluster = nil
+	e.Identify()
+	records = append(records, e)
+	_, st := served(t, records, beats, nil)
+	selector := "type=" + sdkevidence.TypePresence + ",each=workloads,subject.name=sha256:3333,resource.cluster!="
+	list := rowsOf(t, st, selector)
+	want, err := walk(records, beats, selector, now)
+	require.NoError(t, err)
+	requireSameRows(t, want, list, selector)
+	require.Len(t, list.Items, 1)
+	require.Equal(t, []fleetv1alpha1.ObjectRef{running}, list.Items[0].Resources)
+}
+
 func TestTheEntriesOfWorkloadsInANamespace(t *testing.T) {
 	records, beats := fixture(t, time.Now())
 	_, st := served(t, records, beats, nil)

@@ -425,6 +425,25 @@ func TestWhatSomebodyTypesIsFoundOrRefused(t *testing.T) {
 }
 
 // A dashboard whose box is empty shows everything, and a misspelt field still says so.
+// What isn't a plain value holds no part, and leaves its entry to !=.
+func TestAPartIsOfAPlainValue(t *testing.T) {
+	const needle = "needle"
+	nested := map[string]any{"x": needle}
+	records, beats := titled(t, time.Now(), map[string][]any{aa11: {
+		map[string]any{"id": "nested", tagsField: []any{"a", nested}, attrsField: map[string]any{"k": nested},
+			labelsField: []any{map[string]any{keyField: "k", valueField: nested}}},
+		map[string]any{"id": "nil", tagsField: []any{nil}, attrsField: map[string]any{"k": nil},
+			labelsField: []any{map[string]any{keyField: "k", valueField: nil}}},
+		map[string]any{"id": "plain", tagsField: []any{needle}, attrsField: map[string]any{"k": needle},
+			labelsField: []any{map[string]any{keyField: "k", valueField: needle}}},
+	}})
+	_, st := served(t, records, beats, nil)
+	for _, path := range []string{tagsField, attrPath, labelPath} {
+		require.Equal(t, []any{"plain"}, idsOf(t, st, "contains.items."+path+"="+needle), path)
+		require.ElementsMatch(t, []any{"nested", "nil"}, idsOf(t, st, "contains.items."+path+"!="+needle), path)
+	}
+}
+
 func TestAnEmptyPartNarrowsNothing(t *testing.T) {
 	records, beats := fixture(t, time.Now())
 	_, st := served(t, records, beats, nil)

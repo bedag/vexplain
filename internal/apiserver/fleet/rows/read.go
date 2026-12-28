@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/bedag/vexplain/internal/evidenceschema"
 )
@@ -231,8 +232,9 @@ func (rd *rowReader) cell(f evidenceschema.Field) (string, error) {
 		return "", unreadable(fmt.Errorf("%s doesn't hold what its schema says", f.Path))
 	}
 	var b bytes.Buffer
-	// Equal texts must be equal bytes, for SQL to group them. Only a text with one of these may be spelt otherwise.
-	if raw[0] == '"' && (bytes.IndexByte(raw, '\\') >= 0 || bytes.ContainsAny(raw, "\u2028\u2029")) {
+	// Equal texts must be equal bytes, for SQL to group them. Only a text with a backslash, with U+2028 or U+2029, or
+	// with bytes that aren't UTF-8 may be spelt otherwise.
+	if raw[0] == '"' && (bytes.IndexByte(raw, '\\') >= 0 || bytes.ContainsAny(raw, "\u2028\u2029") || !utf8.Valid(raw)) {
 		var s string
 		if err := json.Unmarshal(raw, &s); err != nil {
 			return "", unreadable(err)

@@ -100,7 +100,8 @@ func (s *storage) Get(ctx context.Context, name string, _ *metav1.GetOptions) (r
 }
 
 // List returns the overview, the row of each type that the caller may get, or, of one type, a row for each record that
-// the field selector chooses and for each subject that has none. Both are chosen by where the subjects run.
+// the field selector chooses and for each subject that has none, or, with by, a row for each value that they hold. All
+// are chosen by where the subjects run.
 func (s *storage) List(ctx context.Context, options *metainternalversion.ListOptions) (runtime.Object, error) {
 	if options == nil {
 		options = &metainternalversion.ListOptions{}

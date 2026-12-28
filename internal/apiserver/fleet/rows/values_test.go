@@ -434,9 +434,10 @@ func TestACountEndsWithItsCaller(t *testing.T) {
 	short, cancel := context.WithTimeout(ctx, before/10)
 	defer cancel()
 	took, err := count(short)
-	require.Error(t, err)
+	// The caller's own error: the interrupted query isn't taken for a broken file.
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 
-	after, err := count(ctx) // answered: the interrupted query isn't taken for a broken file
+	after, err := count(ctx)
 	require.NoError(t, err)
 	require.Less(t, took, max(before, after), fmt.Sprintf("whole ones took %s and %s", before, after))
 }
