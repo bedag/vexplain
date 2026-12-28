@@ -98,13 +98,24 @@ func objectRef(r playbook.Ref) fleetv1alpha1.ObjectRef {
 	return o
 }
 
-// answer lists a type's records that c chooses, and then its missing subjects, in one snapshot: a page of at most limit
-// rows after the continue token, whole where there is no limit. A list that doesn't fit b without a limit is an error.
+// passed is the error of an answer without a limit that doesn't fit b.
+func (b bounds) passed() error {
+	return apierrors.NewResourceExpired(fmt.Sprintf("the answer is more than %d rows or %d bytes of text: "+
+		"choose less, such as with resource.namespace or contains.<path>, or ask for pages with limit", b.rows,
+		b.bytes))
+}
+
+// answer lists a type's records that c chooses, and then its missing subjects, or the values that it counts, in one
+// snapshot: a page of at most limit rows after the continue token, whole where there is no limit. A list that doesn't
+// fit b without a limit is an error.
 func answer(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now time.Time, limit int64, token string,
 	b bounds) (*fleetv1alpha1.EvidenceRowList, error) {
 	pos, err := readPosition(token)
 	if err != nil {
 		return nil, err
+	}
+	if len(c.by) > 0 {
+		return counted(ctx, tx, c, d, now, limit, pos, b)
 	}
 	size := b.rows
 	if limit > 0 {
@@ -156,8 +167,7 @@ func answer(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now time
 		return nil, err
 	}
 	if p.more && limit <= 0 {
-		return nil, apierrors.NewResourceExpired(fmt.Sprintf("the answer is more than %d rows or %d bytes of text: "+
-			"choose less, such as with resource.namespace, or ask for pages with limit", b.rows, b.bytes))
+		return nil, b.passed()
 	}
 	if p.more {
 		p.list.Continue = p.last.String()

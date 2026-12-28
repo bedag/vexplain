@@ -152,7 +152,7 @@ func (s *storage) List(ctx context.Context, options *metainternalversion.ListOpt
 		if options.Continue == "" && len(list.Items) == 0 && knowsNothing(*list.Summary) {
 			warnKnowsNothing(ctx, selector)
 		}
-		if options.Continue == "" && (c.each != "" || len(c.data) > 0) {
+		if options.Continue == "" && (c.each != "" || len(c.data)+len(c.by) > 0) {
 			warnCantSpeakFor(ctx, c.typ, *list.Summary)
 		}
 		return list, nil

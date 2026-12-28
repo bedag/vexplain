@@ -1597,7 +1597,7 @@ func schema_vexplain_api_fleet_v1alpha1_EvidenceRow(ref common.ReferenceCallback
 					},
 					"each": {
 						SchemaProps: spec.SchemaProps{
-							Description: "each is the path of the list whose entry the row is, on the row of an entry alone.",
+							Description: "each is the path of the list whose entry the row is, or whose entries the row of values counts; absent on any other row.",
 							MaxLength:   ptr.To[int64](65536),
 							Type:        []string{"string"},
 							Format:      "",
@@ -1619,6 +1619,30 @@ func schema_vexplain_api_fleet_v1alpha1_EvidenceRow(ref common.ReferenceCallback
 							},
 						},
 					},
+					"subjectCount": {
+						SchemaProps: spec.SchemaProps{
+							Description: "subjectCount is how many subjects hold the values in data, each once, on the row of values alone.",
+							Minimum:     ptr.To[float64](0),
+							Type:        []string{"integer"},
+							Format:      "int32",
+						},
+					},
+					"valueCounts": {
+						SchemaProps: spec.SchemaProps{
+							Description:   "valueCounts is how many different values each other field of the list that holds one value has, by its path, in the entries that the row counts.",
+							MaxProperties: ptr.To[int64](1000),
+							Type:          []string{"object"},
+							AdditionalProperties: &spec.SchemaOrBool{
+								Allows: true,
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Type:   []string{"integer"},
+										Format: "int32",
+									},
+								},
+							},
+						},
+					},
 					"data": {
 						VendorExtensible: spec.VendorExtensible{
 							Extensions: spec.Extensions{
@@ -1626,7 +1650,7 @@ func schema_vexplain_api_fleet_v1alpha1_EvidenceRow(ref common.ReferenceCallback
 							},
 						},
 						SchemaProps: spec.SchemaProps{
-							Description: "data is the record's own shape with the values that the row holds: the record's own fields, or, for an entry, the fields of the entry and of every row around it.",
+							Description: "data is the record's own shape with the values that the row holds: the record's own fields, or, for an entry, the fields of the entry and of every row around it, or, for a row of values, the fields that by names, without those that have no value.",
 							Ref:         ref(runtime.RawExtension{}.OpenAPIModelName()),
 						},
 					},
@@ -1643,7 +1667,7 @@ func schema_vexplain_api_fleet_v1alpha1_EvidenceRowField(ref common.ReferenceCal
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "EvidenceRowField is one field that a selector can name, by data.<path> or contains.<path>.",
+				Description: "EvidenceRowField is one field that a selector can name, with data.<path> or contains.<path>, or, where it holds one value, with by.",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"path": {

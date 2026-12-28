@@ -462,7 +462,7 @@ func TestASearchReturnsHitsAlone(t *testing.T) {
 		_, _, err := listed(t, st, join(exposure, search, "state=Missing"), 0, "")
 		require.True(t, apierrors.IsBadRequest(err), "%v", err)
 		require.ErrorContains(t, err, "state=Missing")
-		require.ErrorContains(t, err, "without each, data.<path> and contains.<path>")
+		require.ErrorContains(t, err, "without by, each, data.<path> and contains.<path>")
 	}
 	// Pages of a search add up to the whole, also where records that don't match end a page early: ee55's presence
 	// alone has no repositories.
@@ -509,6 +509,11 @@ func TestAFieldThatDoesntExist(t *testing.T) {
 	_, _, err = listed(t, st, "type="+triageType+",each=cases,contains.cases.findingKey=x", 0, "")
 	require.ErrorContains(t, err, "contains.cases.findingKey.<key>")
 	missed, warned, err := listed(t, st, "type="+triageType+",each=cases,contains.cases.findingKey.nokey=x", 0, "")
+	require.NoError(t, err)
+	require.Empty(t, missed.Items)
+	require.Contains(t, strings.Join(warned, "\n"), `"nokey"`)
+	missed, warned, err = listed(t, st, "type="+triageType+
+		",each=cases,by=cases.state,data.cases.findingKey.nokey=x", 0, "")
 	require.NoError(t, err)
 	require.Empty(t, missed.Items)
 	require.Contains(t, strings.Join(warned, "\n"), `"nokey"`)
@@ -581,6 +586,11 @@ func TestASearchSaysWhatItCantSpeakFor(t *testing.T) {
 	_, w, err = listed(t, st, "type="+sdkevidence.TypeSBOM+",each=packages,contains.packages.name=LOG4J", 0, "")
 	require.NoError(t, err)
 	require.Len(t, w, 1, "a search by a part says it too")
+
+	list, counted, err := listed(t, st, byPackage+",data.packages.name="+log4jCore, 0, "")
+	require.NoError(t, err)
+	require.Equal(t, w, counted, "and so does a count")
+	require.Equal(t, summary(2, 2, 0, ptr.To[int32](2)), list.Summary)
 
 	// Without each or data the list is of records, which say what they are.
 	_, w, err = listed(t, st, "type="+sdkevidence.TypeSBOM, 0, "")

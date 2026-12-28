@@ -70,8 +70,8 @@ server and a `HubEvidence` in the hub API server for the fleet's.
 _Avoid_: Scan output, raw data
 
 **Evidence row**:
-A **Record**, or one entry of a list in it, as the hub shows it in a table: an `EvidenceRow`. The hub makes it from the
-record, and nobody writes it.
+A **Record**, or one entry of a list in it, as the hub shows it in a table: an `EvidenceRow`. It can also be a value,
+such as a package's name, and how many subjects hold it. The hub makes it from the records, and nobody writes it.
 _Avoid_: Fleet row, entry, view
 
 **Rule**:

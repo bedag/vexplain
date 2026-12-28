@@ -186,6 +186,18 @@ func (in *EvidenceRow) DeepCopyInto(out *EvidenceRow) {
 			(*out)[key] = val
 		}
 	}
+	if in.SubjectCount != nil {
+		in, out := &in.SubjectCount, &out.SubjectCount
+		*out = new(int32)
+		**out = **in
+	}
+	if in.ValueCounts != nil {
+		in, out := &in.ValueCounts, &out.ValueCounts
+		*out = make(map[string]int32, len(*in))
+		for key, val := range *in {
+			(*out)[key] = val
+		}
+	}
 	if in.Data != nil {
 		in, out := &in.Data, &out.Data
 		*out = new(runtime.RawExtension)

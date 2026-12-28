@@ -104,7 +104,8 @@ type EvidenceRow struct {
 	// +listType=atomic
 	// +k8s:validation:maxItems=1000
 	Lists []EvidenceRowFields `json:"lists,omitempty"`
-	// each is the path of the list whose entry the row is, on the row of an entry alone.
+	// each is the path of the list whose entry the row is, or whose entries the row of values counts; absent on any
+	// other row.
 	// +optional
 	// +k8s:validation:maxLength=65536
 	Each *string `json:"each,omitempty"`
@@ -113,8 +114,19 @@ type EvidenceRow struct {
 	// +k8s:validation:maxProperties=1000
 	//nolint:kubeapilinter // numbers by name, as a ResourceQuota's
 	Counts map[string]int32 `json:"counts,omitempty"`
+	// subjectCount is how many subjects hold the values in data, each once, on the row of values alone.
+	// +optional
+	// +k8s:validation:minimum=0
+	SubjectCount *int32 `json:"subjectCount,omitempty"`
+	// valueCounts is how many different values each other field of the list that holds one value has, by its path, in
+	// the entries that the row counts.
+	// +optional
+	// +k8s:validation:maxProperties=1000
+	//nolint:kubeapilinter // numbers by name, as a ResourceQuota's
+	ValueCounts map[string]int32 `json:"valueCounts,omitempty"`
 	// data is the record's own shape with the values that the row holds: the record's own fields, or, for an entry,
-	// the fields of the entry and of every row around it.
+	// the fields of the entry and of every row around it, or, for a row of values, the fields that by names, without
+	// those that have no value.
 	// +optional
 	// +mapType=atomic
 	Data *runtime.RawExtension `json:"data,omitempty"`
@@ -133,7 +145,8 @@ type EvidenceRowFields struct {
 	Fields []EvidenceRowField `json:"fields,omitempty"`
 }
 
-// EvidenceRowField is one field that a selector can name, by data.<path> or contains.<path>.
+// EvidenceRowField is one field that a selector can name, with data.<path> or contains.<path>, or, where it holds one
+// value, with by.
 type EvidenceRowField struct {
 	// path is where the field lies in a row's data, from its root, with a dot between the names.
 	// +required
