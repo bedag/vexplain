@@ -1,7 +1,8 @@
 # 0048 The hub finds a value by a part of it, and counts who holds it
 
-- **Status:** Proposed on 2026-12-25; the owner hasn't approved it yet. It builds on [0029](0029-evidence-as-rows.md),
-  [0030](0030-rows-in-a-file-of-their-own.md) and [0043](0043-an-answer-holds-one-page.md), and refines 0029 and
+- **Status:** Accepted on 2026-12-28, from the owner's review of the design. It builds on
+  [0029](0029-evidence-as-rows.md), [0030](0030-rows-in-a-file-of-their-own.md) and
+  [0043](0043-an-answer-holds-one-page.md), and refines 0029 and
   [0038](0038-dashboards-say-what-they-cant-speak-for.md).
 - **Design:** [fleet view](../design/fleet-view.md), sections 3.3, 3.4, 3.7, 6.2 and 6.3, and
   [the SOC's dashboards](../design/dashboards.md), sections 3.3, 3.7 and 4.
@@ -26,10 +27,11 @@ page. A copy of the names beside Grafana would answer everybody with the rights 
 - **All three are field selectors of `EvidenceRow`,** for any evidence type: no new kind, no new right, no new table and
   no new index. The hub counts when somebody asks.
 - **A count says what it can't speak for,** by the summary and the warning that every list has.
-- **Such a list keeps one of the places of the lists that may wait for the rows** until it has its answer, so that the
-  engine's reads always find room.
+- **Such lists have a few places of their own,** beside those of the lists that wait for the rows, so that the engine's
+  reads always find room. One that finds none waits as long as a read does, and then gets 429.
 - **Two dashboards use them.** What is in our images finds packages by a part of their name, and says how many there
-  are. Where a package is offers the names while one types.
+  are. Where a package is offers the names while one types, and says when none holds what was typed, or more than it
+  lists. Both say that they look at the packages' own names.
 
 ## Consequences
 
@@ -39,7 +41,10 @@ page. A copy of the names beside Grafana would answer everybody with the rights 
 - With a limit, a count is the most common values and not all of them, so a dashboard shows the number of all beside it.
 - If the rows before a page hold other values by the time that somebody asks for it, the list has to be read again from
   the start.
-- At most 8 such lists run at once. Another gets a 429, which kubectl follows by itself and Grafana shows as an error.
+- Only a few such lists run at once. Another waits up to 5 seconds, and then gets a 429, which kubectl follows by itself
+  and Grafana shows as an error.
+- A product's package can have another name, which a search for the product doesn't find: OpenSSL's library is `libssl3`
+  on Alpine.
 - A list returns rows of a fourth shape.
 
 **Considered:**
@@ -53,6 +58,8 @@ page. A copy of the names beside Grafana would answer everybody with the rights 
 - An index of the texts, or a table of the names: more to keep right, to save a second with 10,000 images. It changes no
   answer, so it can follow.
 - The values in the order of the alphabet: steady pages, but the first one wouldn't hold the most common.
+- The places of the lists that wait for the rows: a few people on one page would take them all, and the next list would
+  be refused at once.
 
 **Precedents:** Kubernetes' `spec.nodeName!=` finds the pods that have a node; Rancher's Steve filters a list by a part
 of a value with an operator of its own, beside the one for the whole value.

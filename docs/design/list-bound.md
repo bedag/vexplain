@@ -245,7 +245,8 @@ Error from server (Expired): the list of results.fleet.vexplain.bedag.ch is more
   anonymous memory; 96 at once all got 200, the slowest after 2.4 seconds, at 760 MiB. The runtime's soft limit,
   1,000 MiB, holds the heap of a longer burst.
 - **The rows keep their own limit.** At most half of the reads may wait for the rows to catch up, and one more such list
-  gets 429 at once, as the fleet view built it.
+  gets 429 at once, as the fleet view built it. The lists that count or search have a few places of their own, and one
+  that finds none waits as long as a read ([fleet view](fleet-view.md), section 6.2).
 
 ## 5. What each client sends, and gets
 

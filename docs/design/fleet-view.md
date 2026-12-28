@@ -2,8 +2,8 @@
 
 - **Status:** approved by the owner on 2026-12-17, from the owner's design session of that day. Statements marked
   **[call]** were the designer's proposals. The owner approved them with the design, so they stand, and they are the
-  first candidates to revisit. **Proposed on 2026-12-25, and not approved yet:** the search by a part of a value and the
-  rows of values, in section 3.7 and in what sections 1, 2, 3.1, 3.3 to 3.5, 6.2, 6.3 and 8 to 12 say of them.
+  first candidates to revisit. On 2026-12-28 the owner approved the search by a part of a value and the rows of values,
+  in section 3.7 and in what sections 1, 2, 3.1, 3.3 to 3.5, 6.2, 6.3 and 8 to 12 say of them.
 - **Part of:** the [architecture](architecture.md); it builds on the [data plane](data-plane.md) and on the
   [collector API](collector-api.md).
 - **Covers:** how people and dashboards look up the fleet's evidence on the hub, who may see which of it, the cache
@@ -11,7 +11,7 @@
   are designs of their own.
 - **Decisions:** [0029](../decisions/0029-evidence-as-rows.md),
   [0030](../decisions/0030-rows-in-a-file-of-their-own.md),
-  [0031](../decisions/0031-labels-that-find-results.md) and, proposed,
+  [0031](../decisions/0031-labels-that-find-results.md) and
   [0048](../decisions/0048-find-by-a-part-and-count.md).
 
 ## 1. In one paragraph
@@ -547,11 +547,12 @@ once, so that the engine's own reads always find room. kube-apiserver refuses li
 for the same reason. The server counts as ready while the rows are still being made, since evidence and results don't
 wait for them.
 
-**A list that counts, or that chooses by a part of a value, keeps its place in that half until it has its answer**
-**[call]**, since on a large fleet it reads for seconds (section 6.3). On kind, with 10,000 images, 20 counts at once
-took all 16 reads, and small reads such as the engine's got 429; beside eight counts, none did. A list that needn't wait
-takes no place, so other lookups go on beside the counts. A count ends as soon as its caller has gone, as when somebody
-types on in a dropdown.
+**A list that counts, or that chooses by a part of a value, takes one of a few places of its own** **[call]**, since on
+a large fleet it reads for seconds (section 6.3). On kind, with 10,000 images, 20 counts at once took all 16 reads, and
+small reads such as the engine's got 429; beside eight counts, none did. Together with the places of the lists that
+wait, they are fewer than the reads that the server lets in, so the engine's reads still find room. A list that finds no
+place waits for one up to `--inflight-wait`, as a read does ([the bound on a list](list-bound.md), section 4.6), and
+takes none of the reads meanwhile. Then it gets 429. A count ends as soon as its caller has gone.
 
 ### 6.3 What it costs
 
@@ -701,16 +702,16 @@ cluster-a   Deployment/registry/calendar-sync   pass      container-cves-triage 
 | A label for each field of the finding | What Assessments do, and the store finds a label's value at once. Results take more room | **chosen** |
 | Rows made from results | One way to ask for everything. Every result is kept twice, and the hub's controllers would rest on a view that can be behind | dropped |
 
-**How a package is found by a part of its name, and packages are counted** (proposed on 2026-12-25).
+**How a package is found by a part of its name, and packages are counted.**
 
 | Approach | Trade-off | |
 |---|---|---|
-| A part of a value in a selector, and rows of values | Any type, with the kind, the rights and the gaps that are there. The hub counts at each request, and a list returns one more shape of row | **proposed** |
-| The part alone, and Grafana counts | The least to build. A whole answer ends near 3,200 packages, so a common part such as `lib` is refused, nothing says how many there are, and no list offers names | not proposed |
-| A kind of its own for values | Lists of one shape. Another right in every role, and the same selectors twice | not proposed |
-| A kind for packages | The SOC's own words. The hub would have to know an evidence type | not proposed |
-| A copy of the names beside Grafana | Nothing to build in the hub. Everybody reads with the rights of one token, as late as its last run | not proposed |
-| Patterns in `data.<path>` | No new word. A value with a `*` in it could no longer be asked for exactly | not proposed |
+| A part of a value in a selector, and rows of values | Any type, with the kind, the rights and the gaps that are there. The hub counts at each request, and a list returns one more shape of row | **chosen** |
+| The part alone, and Grafana counts | The least to build. A whole answer ends near 3,200 packages, so a common part such as `lib` is refused, nothing says how many there are, and no list offers names | dropped |
+| A kind of its own for values | Lists of one shape. Another right in every role, and the same selectors twice | dropped |
+| A kind for packages | The SOC's own words. The hub would have to know an evidence type | dropped |
+| A copy of the names beside Grafana | Nothing to build in the hub. Everybody reads with the rights of one token, as late as its last run | dropped |
+| Patterns in `data.<path>` | No new word. A value with a `*` in it could no longer be asked for exactly | dropped |
 | An index of the texts, or a table of the names | Faster for a rare name. More to keep right, and not needed at these costs (section 6.3) | later, if needed |
 
 ## 9. What changes in vexplain
@@ -742,11 +743,11 @@ cluster-a   Deployment/registry/calendar-sync   pass      container-cves-triage 
 7. **The documents:** this design's changes in the [data plane](data-plane.md), the [architecture](architecture.md) and
    the [collector API](collector-api.md); in [`docs/collectors.md`](../collectors.md), how a schema becomes a table and
    what an author can add; a guide for admins with the two ways of section 5.3.
-8. **The search by a part and the rows of values, proposed on 2026-12-25:** `contains.<path>`, `by` and
-   `resource.cluster!=`, the fields `subjectCount` and `valueCounts` of `EvidenceRow` with their columns, the place that
-   such a list keeps (section 6.2), the guide [`docs/fleet-view.md`](../fleet-view.md), and the two dashboards that use
-   them ([the SOC's dashboards](dashboards.md), sections 3.3 and 3.7). No role changes: whoever may read a type may
-   search and count it. Decisions 0029 and 0038 take it in once it is approved.
+8. **The search by a part and the rows of values, approved on 2026-12-28:** `contains.<path>`, `by` and
+   `resource.cluster!=`, the fields `subjectCount` and `valueCounts` of `EvidenceRow` with their columns, the places of
+   such lists (section 6.2), the guide [`docs/fleet-view.md`](../fleet-view.md), and the two dashboards that use them
+   ([the SOC's dashboards](dashboards.md), sections 3.3 and 3.7). No role changes: whoever may read a type may search
+   and count it.
 
 The other dashboards, the tools in vexplain-mcp, and the bound on lists of results are others' work.
 
@@ -767,8 +768,9 @@ The other dashboards, the tools in vexplain-mcp, and the bound on lists of resul
   cases of a letter, the characters that other tools read as patterns, and an empty part; a subject with one value twice
   and with two; an entry without the value, and one with an empty text; one text spelt in two ways; an image that no
   longer runs; a withheld field in `contains`, `by` and `valueCounts`; the two refusals, also for a list inside another
-  one; pages, a change between two of them that moves a value over the edge, and one that only changes counts; one count
-  more at once than may, beside which a plain list still answers; a count whose caller has gone.
+  one; pages, a change between two of them that moves a value over the edge, and one that only changes counts; more
+  counts at once than have a place, where one waits and is answered, one waits too long and gets 429, and a plain list
+  is answered beside them; a count whose caller has gone.
 - **The cache:** a change, a deletion and a change while the rows are being made; a restart with and without the file; a
   broken file, a full one, one that can't be opened, and one of another version; results that are read while lists wait;
   a list in the middle of a fill, which never answers wrongly; a record that changes, or goes, between two pages; a
@@ -791,6 +793,7 @@ The other dashboards, the tools in vexplain-mcp, and the bound on lists of resul
 - The titles of the built-in types' fields.
 - How a key that isn't a digest is shortened in the SUBJECT column.
 - The SQL of the counts, and how much of `valueCounts` kubectl prints.
+- How many places the lists that count or search have, by a measurement with 1,000 and with 10,000 images.
 
 ## 12. Sources
 

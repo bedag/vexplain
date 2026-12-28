@@ -6,8 +6,8 @@
   any OIDC provider fits (sections 5.2, 5.3 and 5.7). It comes from a draft of 2026-12-21, tried on kind with its
   samples, which stay on the draft's branch and are not in the repository. Statements marked **[call]** were the
   designer's proposals. The owner approved them with the design, so they stand, and they are the first candidates to
-  revisit. **Proposed on 2026-12-25, and not approved yet:** the search for a package by a part of its name, in sections
-  3.3 and 3.7 and in what sections 3, 4 and 9 to 11 say of it.
+  revisit. On 2026-12-28 the owner approved the search for a package by a part of its name, in sections 3.3 and 3.7 and
+  in what sections 3, 4 and 9 to 11 say of it.
 - **Part of:** the [architecture](architecture.md); it builds on the [fleet view](fleet-view.md),
   [what needs action now](needs-action.md), [metrics and alerts](metrics.md) and [the bound on a list](list-bound.md).
 - **Covers:** what the SOC looks up in Grafana, how a dashboard asks the hub and Prometheus, and how an admin connects
@@ -15,7 +15,7 @@
   alerts are [metrics and alerts](metrics.md), and what a team reads of its own namespaces is
   [the view for namespace users](namespace-view.md).
 - **Decisions:** [0037](../decisions/0037-dashboards-read-with-each-persons-token.md),
-  [0038](../decisions/0038-dashboards-say-what-they-cant-speak-for.md) and, proposed,
+  [0038](../decisions/0038-dashboards-say-what-they-cant-speak-for.md) and
   [0048](../decisions/0048-find-by-a-part-and-count.md).
 
 ## 1. In one paragraph
@@ -110,7 +110,8 @@ that is open, and each question gets an address that can be shared.
   into nothing. Infinity makes it from the choice alone, with a JSONata expression, and asks nobody.
 - **No choice is refused** **[call]**: a dropdown without All has no value when its query finds nothing, as Playbook
   when Prometheus doesn't answer. An empty value would select nothing and show a false none, so its hidden variable
-  makes a requirement that the hub refuses (400), and the panel shows its red mark.
+  makes a requirement that the hub refuses (400), and the panel shows its red mark. For a field of the rows that is
+  `?=`: they take a `?` alone for a value, but no equals sign without a backslash before it.
 - **The panels from Prometheus say "whole fleet" in their titles:** Prometheus has no namespace label
   ([metrics](metrics.md)), so they follow neither dropdown.
 - **Playbook** names the playbook whose results without a finding are the images that it can't judge (section 3.1).
@@ -207,15 +208,31 @@ on the image opens where it runs, with each workload's owner.
 type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,by=packages.name,contains.packages.name=${__searchFilter},resource.cluster!=
 ```
 
-- **It offers up to 1,000 names,** those in the most images first ([fleet view](fleet-view.md), section 3.7). Whoever
-  misses one types more of it.
-- **Before anybody types, it says "Type a part of a name"** **[call]**: Grafana then sends the placeholder as it is,
-  which no name holds, and marks a dropdown without an entry as failed. The value of that entry is `?=`, which the hub
-  refuses (400), so that the page has its red marks while no package is chosen (section 3), and the table says to choose
-  one. The `=?` of the other dropdowns wouldn't do, since the rows take `?` for a value.
+It offers up to 1,000 names, those in the most images first ([fleet view](fleet-view.md), section 3.7), and an entry
+that says what a list of names can't **[call]**:
+
+| Entry | Shown when | Its value |
+|---|---|---|
+| Type a part of a name | nobody has typed yet: Grafana then sends the placeholder as it is | `*`, which no package is called, so the page shows its summary and no image |
+| zzz: no name holds it | no name holds what was typed, `zzz` | `*` |
+| lib: more names hold it, type more of it | more than 1,000 names hold what was typed, `lib` | `?=`, which the hub refuses (400), so that nobody takes it for none |
+
+- **The last two begin with what was typed,** since Grafana shows only the entries that match it.
+- **An empty choice is refused** **[call]**, as section 3 says. The dropdown has no value when the hub refuses the
+  names, as with a 429, and the panels would then ask for packages without a name and say "none" with no red mark. So a
+  hidden variable makes the panels' requirement from the choice, and `data.packages.name=?=` from an empty one.
+- **The tiles for images, versions and workloads say "–" where nothing is listed,** and not "none listed", since on this
+  page it can also mean that no package is chosen yet. The table says to choose one, or that no SBOM listed holds it.
+- **The search looks at the packages' own names,** and a product's package can have another one: OpenSSL's library is
+  `libssl3` on Alpine. The owner decided on 2026-12-28 that the pages say so, where a search finds nothing and behind
+  the field's (i).
+- **A late answer can take a name away again.** Grafana takes each answer for the dropdown as it comes, and cancels no
+  earlier search. So on a large fleet the answer for `lib`, cut at 1,000, can come after the one for `librare`, and
+  `librare1` goes from the dropdown. No entry then says that no name holds it. Typing on asks again, and the whole name
+  can always be typed.
 - **A name from a link stays,** and so does one that is typed whole, whether or not the dropdown lists it. Infinity's
-  README and changelog don't mention `${__searchFilter}` (read on 2026-12-25); should it stop working, the dropdown
-  takes the full name, as the text box before it did.
+  README and changelog don't mention `${__searchFilter}` (read on 2026-12-25). Should it stop working, the dropdown
+  offers no names, and takes the full name, as the text box before it did.
 
 ### 3.4 Which images run where
 
@@ -285,7 +302,8 @@ Image [ ▾]    Package contains [log4j]    Package type [All ▾]    Namespace 
 
 - **Find a package** lists the packages whose name holds what the box says, with how many running images hold each and
   in how many versions ([fleet view](fleet-view.md), section 3.7), and a click on one opens where it is. It names no
-  version **[call]**, since that page lists them all. With an empty box it shows the most common packages.
+  version **[call]**, since that page lists them all. With an empty box it shows the most common packages. Where it
+  finds nothing, and behind the box's (i), it says that a product's package can have another name (section 3.3).
 - **It lists the 1,000 packages in the most images** **[call]**, and says so in its title. How many there are stands
   above it, in all and of each type, so that nobody takes the first 1,000 for all.
 - **Different packages** and **Packages by type** come from one request, which the box narrows as well, and Package type
@@ -326,8 +344,8 @@ door beside the hub. Kueue documents the same way for its visibility API.
   reaches a request; the key of a workload and its image, since Grafana's join takes one field and the key is five,
   cluster, namespace, kind, name and digest; the owner, since no transformation reads a list of keys and values; which
   images are listed, those that run or the one chosen, since no transformation knows whether a dropdown is on All; and
-  the one entry of a dropdown that has no name to offer yet, since a dropdown has no transformations (section 3.3). On
-  kind, the key and the owner added a few hundredths of a second to a list.
+  the entries of a dropdown that are no names, since a dropdown has no transformations (section 3.3). On kind, the key
+  and the owner added a few hundredths of a second to a list.
 - **An empty list is an empty answer:** an expression that finds nothing is an error to Infinity, so one over `items`
   starts from an empty list, `$exists($.items) ? $append([], …)`, and the red mark stays with the requests that failed
   and the answers that aren't a list.
@@ -393,12 +411,13 @@ carried the summary would lose it where it matters most, when nothing is found.
 
 ### 4.4 When the hub is busy
 
-The hub API server answers 429 with `Retry-After: 1` when more lists wait for the rows, or count, than it lets, 8
-together ([fleet view guide](../fleet-view.md#how-it-stays-right)), and when a read finds its 16 reads in flight full
-for longer than the bound's wait, 5 seconds by default (`--inflight-wait`, [the bound on a list](list-bound.md), section
-4.6). kubectl retries by itself. **Grafana doesn't:** Infinity sends each request once and takes any status of 400 or
-more as an error, and Grafana's data source client adds no retry. The panel then shows `unsuccessful HTTP response
-code`, `status code : 429 Too Many Requests`, without the hub's message. So **[call]**:
+The hub API server answers 429 with `Retry-After: 1` when more lists wait for the rows than it lets wait, 8 ([fleet view
+guide](../fleet-view.md#how-it-stays-right)). It does so too when a read finds its 16 reads in flight full for longer
+than the bound's wait, 5 seconds by default (`--inflight-wait`, [the bound on a list](list-bound.md), section 4.6), or
+when a search for a package or a count finds no place for as long ([fleet view](fleet-view.md), section 6.2). kubectl
+retries by itself. **Grafana doesn't:** Infinity sends each request once and takes any status of 400 or more as an
+error, and Grafana's data source client adds no retry. The panel then shows `unsuccessful HTTP response code`, `status
+code : 429 Too Many Requests`, without the hub's message. So **[call]**:
 
 - **Each dashboard asks little** (sections 3 and 4.1), so that the people who look at once stay below the limits for
   as long as they can.
@@ -738,7 +757,7 @@ The dashboards follow one method for charts **[call]**:
 | The same panels behind a namespace's own address (`FleetNamespace`, the draft of the view for namespace users) | Rights by namespace | Parked with the teams' view across clusters; the SOC narrows by a label instead |
 | The packages' names copied beside Grafana, such as once an hour | Nothing to build in the hub | Everybody reads with the rights of one token, as late as the last copy; one more thing to run |
 | The search for a package in Grafana alone | Nothing to build in the hub | Grafana gets at most one answer, about 3,200 packages, which some 15 images hold |
-| A text box for the part, and a second dropdown with the names that hold it | Doesn't need Grafana's `${__searchFilter}` | One more step for people, where one dropdown does both |
+| A text box for the part, and a second dropdown with the names that hold it | Doesn't need Grafana's `${__searchFilter}` | That dropdown only filters the names that it has loaded, so a name beyond the first 1,000 looks as if it didn't exist (tried on 2026-12-28), and a list of all names passes the bound above 10,000 |
 | Rows made from the hub's refusal (Infinity's `ignoreStatusCodeCheck`) | The hub's message in the panel, in place of a red mark | Every panel and every count would have to read and leave out such a row; the owner kept the empty states |
 
 ## 10. What changes in vexplain
@@ -760,7 +779,7 @@ The dashboards follow one method for charts **[call]**:
 - **The release:** the JSON files as assets.
 - **Nothing in the hub's code** beyond what others bring: the bound on a list, and the namespace label on every result
   (0045). The role reads the owner fields already, and the fallback's account and binding are the site's.
-- **The search for a package, proposed on 2026-12-25:** `sbom.json` and `package.json` with their tests and their
+- **The search for a package, approved on 2026-12-28:** `sbom.json` and `package.json` with their tests and their
   requests in the e2e spec, and the guide, once the hub has the selectors ([fleet view](fleet-view.md), section 9). The
   dashboard role stays as it is.
 
@@ -839,9 +858,10 @@ against a hub without the bound's wait:
   samples' hub has no bound, so its budget was not tried.
 - **The search for a package, tried on 2026-12-25** on a kind cluster of its own, with a throwaway build of the hub,
   10,000 invented images, Grafana 13.3.3 and Infinity 4.1.9: the dropdown asked again with what was typed and offered
-  the names that hold it, the hint's `?=` left the package's table with its red mark and its text, and the three panels
-  showed the hub's counts, a plain column reading each one (`valueCounts.packages\.version`). What the requests cost is
-  in the [fleet view](fleet-view.md), section 6.3.
+  the names that hold it, and the three panels showed the hub's counts, a plain column reading each one
+  (`valueCounts.packages\.version`). What the requests cost is in the [fleet view](fleet-view.md), section 6.3. On
+  2026-12-28 the reviewer tried the dropdown's entries, an empty choice and a late answer in the same Grafana, against a
+  stand-in for the hub.
 - **Loading the mock fleet through the API** took 11 minutes, with four writers, which is the hub's limit of writes in
   flight.
 
