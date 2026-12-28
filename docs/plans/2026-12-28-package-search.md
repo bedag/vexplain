@@ -72,9 +72,9 @@ kind. No new dependency, kind, role, table or index.
 - **The dropdown can't escape what is typed:** Grafana has no format for it. A comma, an equals sign or a backslash
   inside a text makes the hub refuse the selector. Grafana then offers only to take the text as it is, with Enter, and
   the page finds that name, since the hidden variable escapes it. Nothing typed that way reads as "no name holds it".
-- **The two entries that speak of what was typed put it in quotes,** `"zzz": no name holds it`, so that a blank at its
-  end can be seen. Where "more names hold it" stands is Grafana's to say, which sorts the entries by how well they
-  match.
+- **The two entries that speak of what was typed begin with it.** `"zzz": no name holds it` puts it in quotes, so that a
+  blank at its end can be seen. `lib … more names hold it` begins with the text itself: where it stands is Grafana's to
+  say, which sorts the entries by how well they match.
 - **Infinity's expressions are pinned, not run, by the repository's tests** **[call]**, as those that there are. They
   stand here word for word as they were tried on 2026-12-28, in Grafana 13.3.3 against a stand-in for the hub that reads
   selectors with Kubernetes' own parser. Running them would take the JSONata library of Infinity as a dependency. The
@@ -639,7 +639,7 @@ $count($names) = 0
 ? [{"__text": $contains($typed, "__search" & "Filter") ? "Type a part of a name"
 : "\"" & $typed & "\": no name holds it", "__value": "*"}]
 : $exists($.metadata.continue)
-? $append($append([$names[0]], [{"__text": "\"" & $typed & "\": more names hold it, type more of it",
+? $append($append([$names[0]], [{"__text": $typed & " … more names hold it, type more of it",
 "__value": "?="}]), $filter($names, function($v, $i) { $i > 0 }))
 : $names)
 ```
@@ -661,13 +661,14 @@ $count($names) = 0
   `packageIs` is made as `namespaceField` is, with `skipUrlSync`. The texts:
   - `package`: "Start to type a part of a package's name, such as openssl or log4j, and choose one. It offers the 1,000
     names in the most images; capitals don't matter. " and `otherName`;
-  - "Images that hold it", nothing listed: "No image is listed: choose a package above. If you did, no SBOM listed holds
-    it, as far as the records counted above can tell. " + `otherName` + " A red mark in the corner means that the hub
-    didn't answer, or that you chose the entry that asks for more of the name.";
+  - "Images that hold it", nothing listed: "No image is listed. With a red mark in the corner, that says nothing about
+    the package: the hub didn't answer, or you chose the entry that asks for more of the name. Without one, choose a
+    package above. If you did, no image counted above holds it by that name, as far as its SBOM can tell. " +
+    `otherName`;
   - its description says "Each image that runs and whose SBOM lists the package", and no longer that the name must
     match.
-- [ ] **Step 4: run them again:** all pass. In the design's section 3.3 the two entries get their quotes, in the table
-  and where it says that they begin with what was typed.
+- [ ] **Step 4: run them again:** all pass. In the design's section 3.3 the two entries begin with what was typed, in
+  the table and where it says so.
 - [ ] **Step 5: commit** `feat: offer packages by a part of their name in Grafana`
 
 ### Task 10: what is in our images
@@ -706,10 +707,10 @@ $count($names) = 0
 
   | id | Panel | Type | x, y, w, h | Shows |
   |---|---|---|---|---|
-  | 1 | Images that run, by their SBOM | stat | 0, 0, 12, 11 | `current`, `partial`, `stale`, `missing` |
-  | 2 | Images by Linux distribution | bar gauge | 12, 0, 12, 11 | as today |
-  | 6 | Different packages | stat | 0, 11, 12, 8 | the sum of panel 7's Packages, through `-- Dashboard --` |
-  | 7 | Packages by type | bar gauge | 12, 11, 12, 8 | `data.packages.type` as Type, `valueCounts.packages\.name` as Packages, the most first |
+  | 1 | Images that run, by their SBOM | stat | 0, 0, 12, 9 | `current`, `partial`, `stale`, `missing` |
+  | 2 | Images by Linux distribution | bar gauge | 12, 0, 12, 9 | as today, each bar named, 50 at most |
+  | 6 | Different packages | stat | 0, 9, 12, 10 | the sum of panel 7's Packages, through `-- Dashboard --` |
+  | 7 | Packages by type | bar gauge | 12, 9, 12, 10 | `data.packages.type` as Type, `valueCounts.packages\.name` as Packages, the most first; each bar named, 50 at most |
   | 8 | Find a package: the 1,000 in the most images | table | 0, 19, 24, 12 | `data.packages.name`, `data.packages.type`, `subjectCount` as Images, `valueCounts.packages\.version` as Versions, in the hub's order |
   | 3 | Images | table | 0, 31, 24, 12 | as today, and "What is in it?" keeps the box |
   | 4 | What is in the chosen image | table | 0, 43, 24, 12 | as today |
@@ -724,15 +725,15 @@ $count($names) = 0
     of deb and of apk are two. Package contains and Namespace narrow it, Image and Package type don't.";
   - "Find a package", its description: "The packages that the images that run hold, those in the most images first. How
     many there are stands above, in all and of each type. Click one to see where it is. The dropdown Image doesn't narrow
-    it."; nothing listed: "No package is listed: no SBOM listed holds a package of the chosen type with such a name, as
-    far as the images counted above can tell. With Package type on All, every type is searched. " + `otherName` + " A red
-    mark in the corner means that the hub didn't answer.";
+    it."; nothing listed: "No package is listed. With a red mark in the corner, that says nothing: the hub didn't
+    answer. Without one, no image counted above holds a package of the chosen type with such a name, as far as its SBOM
+    can tell. With Package type on All, every type is searched. " + `otherName`;
   - "What is in the chosen image": its description begins "The packages of the image that you chose, narrowed by Package
-    contains and Package type."; nothing listed: "No package is listed: choose an image above. If you did, it has no
-    SBOM, no workload in the chosen namespace, or no package of that type or with that part of a name. " + `otherName` +
-    " A red mark in the corner means that the hub didn't answer, or that the image has too many packages for one answer:
-    choose a Package type or type a part of a name."; wherever else it says to choose a Package type, it adds "or type a
-    part of a name";
+    contains and Package type."; nothing listed: "No package is listed. With a red mark in
+    the corner, that says nothing: the hub didn't answer, or the image has too many packages for one answer: choose a
+    Package type or type a part of a name. Without one, choose an image above. If you did, it has no SBOM, no workload
+    in the chosen namespace, or no package of that type or with that part of a name. " + `otherName`; wherever else it
+    says to choose a Package type, it adds "or type a part of a name";
   - the page: "Every image that runs, the state of its SBOM, its Linux distribution, a search for a package by a part of
     its name, and the packages in one image."
 - [ ] **Step 4: run `go test ./hack/`:** all pass. **Commit** `feat: find a package and count packages in Grafana`
@@ -779,7 +780,7 @@ It("finds a package by a part of its name, and tells no such name from more name
   | nothing | "Type a part of a name" |
   | `stdc++`, `quote"`, `per%`, `com,`, `LOG4J` | the names that hold it |
   | `zzz` | `"zzz": no name holds it` |
-  | `lib`, which more than 1,000 names hold | names, and `"lib": more names hold it, type more of it` |
+  | `lib`, which more than 1,000 names hold | names, and `lib … more names hold it, type more of it` |
   | `com,ma`, `equ=al`, `back\slash` | no entry; Enter takes the text, and the page shows the image |
 
   Each odd name, chosen or clicked in "Find a package", shows its image, and each typed into "Package contains" is found
