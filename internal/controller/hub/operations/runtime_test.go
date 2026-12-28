@@ -48,6 +48,7 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	"k8s.io/klog/v2"
+	"k8s.io/utils/clock"
 	clocktesting "k8s.io/utils/clock/testing"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -294,6 +295,7 @@ type env struct {
 	api     client.WithWatch
 	store   *faultyStore
 	clock   *clocktesting.FakeClock
+	timers  chan time.Duration // how long each timer of the clock waits, in the order in which the runtime made them
 	invoker *fakeInvoker
 	catalog *catalog.Catalog
 	runtime *operations.Runtime
@@ -322,7 +324,7 @@ func envOf(t *testing.T, cs ...hubCollector) *env {
 	t.Helper()
 	_, api := hubAPI(t)
 	e := &env{api: api, store: &faultyStore{Store: hub.NewStore(api, api), holding: make(chan string, 16)},
-		clock: clocktesting.NewFakeClock(t0), invoker: &fakeInvoker{}, catalog: catalog.New()}
+		clock: clocktesting.NewFakeClock(t0), timers: make(chan time.Duration, 1000), invoker: &fakeInvoker{}, catalog: catalog.New()}
 	e.catalog.Put(beatOf(collectorOf(workloads, workloadsDeclared()), local), t0)
 	for _, c := range cs {
 		e.catalog.Put(beatOf(c, ""), t0)
@@ -347,7 +349,7 @@ func envOf(t *testing.T, cs ...hubCollector) *env {
 			defer e.mu.Unlock()
 			e.queued = append(e.queued, keys...)
 		},
-		Clock: e.clock,
+		Clock: notingClock{FakeClock: e.clock, timers: e.timers},
 	})
 	for _, c := range cs {
 		e.runtime.Sync(c.Collector, c.declared)
@@ -502,10 +504,33 @@ func (e *env) waitAnswered(t *testing.T) {
 	}, wait, poll, "an ask still runs")
 }
 
-// waitRetry waits until an ask waits to be asked again: the clock's one waiter.
-func (e *env) waitRetry(t *testing.T) {
+// waitRetry waits until an ask that failed waits for after to be asked again.
+func (e *env) waitRetry(t *testing.T, after time.Duration) {
 	t.Helper()
-	require.Eventually(t, func() bool { return e.clock.Waiters() == 1 }, wait, poll, "no ask waits to be asked again")
+	timeout := time.After(wait)
+	for {
+		select {
+		case d := <-e.timers:
+			if d == after {
+				return
+			}
+		case <-timeout:
+			t.Fatalf("no ask waits %s to be asked again", after)
+		}
+	}
+}
+
+// notingClock is a fake clock that notes how long each timer waits, once the clock knows the timer. It tells the timer
+// of an ask's backoff from the one that the upkeep keeps for the answers' ages.
+type notingClock struct {
+	*clocktesting.FakeClock
+	timers chan time.Duration
+}
+
+func (c notingClock) NewTimer(d time.Duration) clock.Timer {
+	timer := c.FakeClock.NewTimer(d)
+	c.timers <- d
+	return timer
 }
 
 // queuedKeys returns what the runtime queued so far.
@@ -923,7 +948,7 @@ func TestAnAnswerThatBreaksOffWhileWrittenIsMissingNotMixed(t *testing.T) {
 			}
 			e.store.failPuts(licenses, nil)
 			e.store.failDeletes(nil)
-			e.waitRetry(t)
+			e.waitRetry(t, time.Minute)
 			e.clock.Step(time.Minute)
 			e.invoker.call(t, 1).answer(t, sbomOf(image, "openssl", "zlib"), licensesOf(image, "Apache-2.0"))
 			require.Eventually(t, func() bool {
@@ -1018,7 +1043,7 @@ func TestAFailedAskIsRetriedFromAMinuteToAnHour(t *testing.T) {
 
 	for i, minutes := range []time.Duration{1, 2, 4, 8, 16, 32, 60, 60} {
 		e.invoker.call(t, i).end(unavailable)
-		e.waitRetry(t)
+		e.waitRetry(t, minutes*time.Minute)
 		e.clock.Step(minutes*time.Minute - time.Millisecond)
 		require.Never(t, func() bool { return e.invoker.count() > i+1 }, quiet, poll, "asked again before %s",
 			minutes*time.Minute)
@@ -1099,7 +1124,7 @@ func TestOneAskPerSubjectAtATime(t *testing.T) {
 	e.requireCalls(t, 1)
 
 	first.end(unavailable)
-	e.waitRetry(t)
+	e.waitRetry(t, time.Minute)
 	e.runtime.Ask(sbom, image)
 	e.requireCalls(t, 1)
 

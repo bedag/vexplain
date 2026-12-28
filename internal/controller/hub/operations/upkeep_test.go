@@ -524,7 +524,7 @@ func TestAnAnswerStaleOnArrivalIsAskedAgainAfterItsBackoff(t *testing.T) {
 	e.waitWhy(t, roleVerdict, admin, "review of role-reviewer failed: Internal: the answer is stale on arrival: its "+
 		"record of "+roleVerdict+" is older than two thirds of its maximum age")
 	e.requireCalls(t, 1)
-	e.waitRetry(t)
+	e.waitRetry(t, time.Minute)
 	e.clock.Step(time.Minute)
 	e.invoker.call(t, 1).answer(t, at(verdictOf(admin), e.clock.Now()))
 	e.waitWhy(t, roleVerdict, admin, "review of role-reviewer hasn't answered yet")
