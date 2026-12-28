@@ -146,7 +146,7 @@ test-unit: manifests generate fmt vet setup-envtest kustomize promtool ## Run th
 # the hub controller's suite under the race detector take close to go test's default 10 minutes on CI's runners, so
 # that step has 20.
 .PHONY: test-race
-test-race: ## Run the suites whose concurrency matters again, under the race detector.
+test-race: setup-envtest ## Run the suites whose concurrency matters again, under the race detector.
 	go test -race -count=3 -timeout 20m ./internal/apiserver/store/... ./internal/apiserver/sqlstore/ \
 		./internal/apiserver/storage/ ./internal/engine/ ./internal/playbook/ ./internal/catalog/ ./internal/controller/hub/ \
 		./internal/collector/streams/ ./internal/controller/hub/operations/ ./internal/controller/hub/copier/ \
