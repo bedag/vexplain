@@ -199,6 +199,19 @@ func TestWhatTheSchemaDoesntNameIsLeftOut(t *testing.T) {
 	}, rows)
 }
 
+func TestOneTextHasOneSpelling(t *testing.T) {
+	tb := tableOf(t, `{"type":"object","properties":{"a":{"type":"string"},"n":{"type":"number"}}}`)
+	for want, spellings := range map[string][]string{`"a&b"`: {`"a&b"`, `"a\u0026b"`}, `"a/b"`: {`"a/b"`, `"a\/b"`},
+		`"é"`: {`"é"`, `"\u00e9"`}, `"a\"b"`: {`"a\"b"`, `"a\u0022b"`}, `"\u2028"`: {"\"\u2028\"", `"\u2028"`}} {
+		for _, s := range spellings {
+			require.Equal(t, want, cell(t, tb, read(t, strings.NewReader(`{"a":`+s+`}`), tb)[0], "a"), s)
+		}
+	}
+	for _, n := range []string{"12345678901234567890", "1.10"} { // as they are written: no digit gets lost
+		require.Equal(t, n, cell(t, tb, read(t, strings.NewReader(`{"n":`+n+`}`), tb)[0], "n"))
+	}
+}
+
 func TestDataThatCantBeRead(t *testing.T) {
 	tb := tableOf(t, `{"type":"object","properties":{"name":{"type":"string"},
 		"items":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"}}}}}}`)
