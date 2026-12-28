@@ -111,15 +111,15 @@ func readBudget(next http.Handler, budget, counting int64, wait time.Duration) h
 }
 
 // places returns how many of the reads that the server serves at once may be lists that wait on for the rows, and how
-// many may be lists that count or search by a part of a value: half of them, and a quarter. From 3 reads on, that
-// leaves some to the others, such as the engine's. 0 reads set no bound, on these lists either.
+// many may be lists that count or search by a part of a value: half of them, and three eighths. From 3 reads on,
+// that leaves some to the others, such as the engine's. 0 reads set no bound, on these lists either.
 func places(reads int) (waiting, counting int) {
 	if reads == 0 {
 		return 0, 0
 	}
 	// shortcut: a server that takes 1 or 2 reads at once lets such lists take them all, since 0 means no bound; refuse
 	// them there if anyone runs the hub so.
-	return max(reads/2, 1), max(reads/4, 1)
+	return max(reads/2, 1), max(reads*3/8, 1)
 }
 
 // acquire takes n of room for req, waiting up to wait, and returns what gives it back, or nil once it has answered

@@ -205,7 +205,8 @@ record itself. A field that the type withholds needs the right to
 The hub counts anew for every page, and `kubectl` asks for 500 rows at a time. Read a long list in large pages, with
 `--chunk-size=10000`: it is faster. If the records change between two pages, so that the values already read are no
 longer the ones before the next page, the hub answers 410, `the values before this page are others by now`, rather than
-leave a value out without a word. Run the command again, with large pages.
+leave a value out without a word. Run the command again, with large pages. One new image can be enough for that, also
+with large pages: they help because there are fewer of them.
 
 ## Pages
 
@@ -247,8 +248,8 @@ patches:
       value: --rows-wait=2s
 ```
 
-At most 4 lists that search by a part of a value, with `contains.<path>`, or count, with `by`, run at once, since each
-may read for seconds on a large fleet: a quarter of the hub API server's `--max-requests-inflight`, which is 16. The
+At most 6 lists that search by a part of a value, with `contains.<path>`, or count, with `by`, run at once, since each
+may read for seconds on a large fleet: three eighths of the hub API server's `--max-requests-inflight`, which is 16. The
 next one waits for its place for up to 5 seconds (`--inflight-wait`), and holds none of the server's reads meanwhile.
 Then it is refused with 429 and Retry-After of 1 second.
 
