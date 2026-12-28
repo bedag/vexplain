@@ -562,7 +562,7 @@ A panel whose request failed looks empty but for the red mark in its corner. Wha
 
 | The mark says | It means |
 |---|---|
-| 400 | A dropdown has no choice: **Playbook** while Prometheus doesn't answer or knows of none, **Package** while the hub refuses to list the names. Or **Package** is on the entry that says that more names hold what you typed: type more of it. Or the hub is older than the dashboards. Or it doesn't know a type of evidence yet, as right after the install: the mark names it |
+| 400 | A dropdown has no choice: **Playbook** while Prometheus doesn't answer or knows of none, **Package** while the hub refuses to list the names. Or **Package** is on the entry that says that more names hold what you typed: type more of it. Or the hub is older than the dashboards. Or it doesn't know a type of evidence yet, as right after the install: `kubectl get evidencerows` lists the types it knows |
 | 401 | The kube-apiserver refused the token: [check it there](#checking-the-token-at-the-kube-apiserver) |
 | 403 | The person's groups may not read this, or they signed in with an account of Grafana's own, which has no token |
 | 410 | The answer is larger than the hub gives at once: choose a cluster or a namespace. For the packages of one image, choose a **Package type**, or type a part of a name into **Package contains** |
