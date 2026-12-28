@@ -542,10 +542,34 @@ until the rows have come that far: those of its type, and those that give it nam
 seconds. Then it fails, says how many records are left, and asks the client to try again in a second. kube-apiserver
 does the same when its watch cache is behind, with the same times. kubectl and vexplain's own clients try again by
 themselves: on kind, `kubectl get` during a fill took 4 to 5 seconds and printed the right rows. Grafana shows the
-error. At most half of the reads that the server lets in at once may wait, and another list that would have to fails at
-once, so that the engine's own reads always find room. kube-apiserver refuses lists at once while its watch cache fills,
-for the same reason. The server counts as ready while the rows are still being made, since evidence and results don't
-wait for them.
+error. The server counts as ready while the rows are still being made, since evidence and results don't wait for them.
+
+**A list may wait 1 second before it needs a place.** A list that waits holds one of the reads that the server lets in
+at once, and the engine's own reads need room too. So there are places for half of those reads, 8 on the hub:
+
+- **Once it has waited 1 second in all, a list needs a place.** Where none is free, it is refused with 429, and asked to
+  try again in a second. The rows of one written record are there long before that, so the lists that it holds up are
+  answered, however many come at once. Measured on kind with invented SBOMs of 2,000 packages, one written each second,
+  and 16 lists at once: none of 1,920 was refused, and the slowest answer took 0.4 seconds.
+- **While the rows are being made, a list that has to wait needs a place at once:** at a start, or after a break of the
+  file or of the watch, until the file holds what the evidence holds, and after a change of a type's fields, each time
+  with the indexes. Without a file, that takes seconds, or minutes for a big fleet (section 6.3). Measured while three
+  people refreshed a page of seven lists, the slowest small read took 0.05 seconds, and 0.5 to 0.8 when these lists too
+  could wait without a place. kube-apiserver refuses lists at once while its watch cache fills, for the same reason.
+- **`--rows-wait` sets another time,** above 0 and at most the 3 seconds after which a list gives up:
+
+  ```console
+  --rows-wait duration   How long any number of lists may wait for rows that are behind, above 0 and at most 3s.
+                         Then at most half of --max-requests-inflight wait on, and one more gets 429 with
+                         Retry-After. A longer wait refuses fewer lists, and lets those that wait hold up the
+                         other reads for longer. (default 1s)
+  ```
+
+- **The price:** for up to that long, waiting lists can hold every read that the server lets in. The other reads, the
+  engine's among them, then wait for room too, and get 429 only after 5 seconds ([the bound on a list](list-bound.md),
+  section 4.6).
+
+The owner decided on 1 second, and on a setting for it, on 2026-12-28.
 
 **A list that counts, or that chooses by a part of a value, takes one of a few places of its own** **[call]**, since on
 a large fleet it reads for seconds (section 6.3). On kind, with 10,000 images, 20 counts at once took all 16 reads, and

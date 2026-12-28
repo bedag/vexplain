@@ -48,7 +48,7 @@ func theWorld(t *testing.T) *world {
 	records, beats := fixture(t, now)
 	_, st := served(t, records, beats, nil)
 	s := st.(*storage)
-	tx, err := s.snapshot(t.Context())
+	tx, err := s.rows.follower.wait(t.Context())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = tx.Rollback() })
 	return &world{t: t, tx: tx, decl: s.rows.decl, records: records, heartbeat: beats, now: now}

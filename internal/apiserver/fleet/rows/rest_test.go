@@ -26,6 +26,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -85,7 +86,14 @@ func holding(t *testing.T, records []fleetv1alpha1.HubEvidence, beats []fleetv1a
 // following runs rows over s in the file at path until the test ends.
 func following(t *testing.T, s store.Store, path string) *Rows {
 	t.Helper()
-	r := New(s, Options{Path: path, MaxBytes: maxTestBytes, MaxAnswerBytes: maxTestAnswerBytes})
+	return limited(t, s, path, 0)
+}
+
+// limited is following, with maxWaiting places for the lists that have waited a second.
+func limited(t *testing.T, s store.Store, path string, maxWaiting int) *Rows {
+	t.Helper()
+	r := New(s, Options{Path: path, MaxBytes: maxTestBytes, MaxAnswerBytes: maxTestAnswerBytes, MaxWaiting: maxWaiting,
+		Grace: time.Second})
 	r.follower.patience = testPatience
 	go r.Run(context.Background())
 	t.Cleanup(func() { require.NoError(t, r.Close()) })
@@ -317,35 +325,263 @@ func TestAListIsRefusedWhatItCantDo(t *testing.T) {
 	}
 }
 
-// A list of a type waits twice, and one whose second wait finds as many lists waiting as may is refused and asked to
-// try again in a second, as at its first, never answered with a crash.
-func TestAListRefusedAtItsSecondWaitAsksToTryAgain(t *testing.T) {
-	records, heartbeats := fixture(t, time.Now())
-	s := holding(t, records, heartbeats)
-	r := New(s, Options{Path: filepath.Join(t.TempDir(), rowsFile), MaxBytes: maxTestBytes, MaxAnswerBytes: maxTestAnswerBytes,
-		MaxWaiting: 1})
-	r.follower.patience = testPatience
-	go r.Run(context.Background())
-	t.Cleanup(func() { require.NoError(t, r.Close()) })
-	allowed := allowing(sdkevidence.TypeSBOM)
-	var filled sync.Once
-	// The authorizer is asked between the two waits: another list takes the one place there.
-	st := r.REST(authorizer.AuthorizerFunc(func(ctx context.Context, a authorizer.Attributes) (authorizer.Decision,
-		string, error) {
-		filled.Do(func() { r.waiting <- struct{}{} })
-		return allowed.Authorize(ctx, a)
-	}))
+// burst begins n lists of the SBOMs' rows at once, and returns where each sends its error.
+func burst(t *testing.T, r *Rows, n int) <-chan error {
+	st, ended := r.REST(nil), make(chan error, n)
+	for range n {
+		go func() {
+			_, _, err := listed(t, st, "type="+sdkevidence.TypeSBOM, 0, "")
+			ended <- err
+		}()
+	}
+	return ended
+}
 
-	_, _, err := listed(t, st, "type="+sdkevidence.TypeSBOM, 0, "")
+// requireRefused checks that err is the refusal of a list that finds no place to wait: a 429 that asks to try again in
+// a second.
+func requireRefused(t *testing.T, err error) {
+	t.Helper()
 	require.True(t, apierrors.IsTooManyRequests(err), "%v", err)
 	delay, ok := apierrors.SuggestsClientDelay(err)
 	require.True(t, ok)
 	require.Equal(t, 1, delay)
+}
 
-	<-r.waiting
-	list, _, err := listed(t, st, "type="+sdkevidence.TypeSBOM, 0, "")
-	require.NoError(t, err)
-	require.NotEmpty(t, list.Items)
+// A list that needn't wait takes no place: while other lists hold every one, as many as the server lets in at once are
+// answered.
+func TestUpToDateRowsRefuseNoList(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		records, heartbeats := fixture(t, time.Now())
+		r := limited(t, holding(t, records, heartbeats), filepath.Join(t.TempDir(), rowsFile), 1)
+		synctest.Wait() // the rows and their indexes are made
+		r.follower.waiting <- struct{}{}
+		lists := burst(t, r, 16)
+		for range 16 {
+			require.NoError(t, <-lists)
+		}
+
+		// Nor while another type's index can't be made, which may stay so for long.
+		r.follower.mu.Lock()
+		r.follower.indexedFile = 0
+		r.follower.mu.Unlock()
+		lists = burst(t, r, 16)
+		for range 16 {
+			require.NoError(t, <-lists)
+		}
+		r.follower.mu.Lock()
+		defer r.follower.mu.Unlock()
+		require.Zero(t, r.follower.indexedFile, "the worker made nothing meanwhile")
+	})
+}
+
+// A list needs a place once it has waited a second, for the reader's answer or for the rows. Before that none is
+// refused, however many wait, and then as many wait on as there are places.
+func TestAListNeedsAPlaceOnceItHasWaitedASecond(t *testing.T) {
+	for name, held := range map[string]func(*gatedStore) store.Store{
+		"for the rows":            func(s *gatedStore) store.Store { return s },
+		"for the reader's answer": func(s *gatedStore) store.Store { return busyStore{s} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				records, heartbeats := fixture(t, time.Now())
+				s := gated(holding(t, records, heartbeats))
+				r := limited(t, held(s), filepath.Join(t.TempDir(), rowsFile), 8)
+				synctest.Wait()
+				s.shut()
+				write(t, s, 0, 1)
+
+				lists := burst(t, r, 20)
+				time.Sleep(time.Second - time.Nanosecond)
+				synctest.Wait()
+				require.Empty(t, lists, "a list ended before it had waited a second")
+				time.Sleep(time.Nanosecond)
+				synctest.Wait()
+				require.Len(t, lists, 12)
+				for range 12 {
+					requireRefused(t, <-lists)
+				}
+
+				s.open()
+				for range 8 {
+					require.NoError(t, <-lists)
+				}
+				require.Empty(t, r.follower.waiting, "a list kept its place")
+			})
+		})
+	}
+}
+
+// What a list waits adds up: for the reader's answer, for the rows, and for its type's once it knows its type.
+func TestWhatAListWaitsAddsUp(t *testing.T) {
+	t.Run("for the reader's answer and the rows", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			records, heartbeats := fixture(t, time.Now())
+			worker := gated(holding(t, records, heartbeats))
+			reader := gated(worker)
+			r := limited(t, busyStore{reader}, filepath.Join(t.TempDir(), rowsFile), 1)
+			synctest.Wait()
+			r.follower.waiting <- struct{}{}
+			worker.shut()
+			write(t, worker, 0, 1)
+			reader.shut()
+			time.AfterFunc(600*time.Millisecond, reader.open)
+
+			began := time.Now()
+			_, _, err := listed(t, r.REST(nil), "type="+sdkevidence.TypeSBOM, 0, "")
+			requireRefused(t, err)
+			require.Equal(t, time.Second, time.Since(began))
+		})
+	})
+	t.Run("before its type is known and after", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			records, heartbeats := fixture(t, time.Now())
+			s := gated(holding(t, records, heartbeats))
+			r := limited(t, s, filepath.Join(t.TempDir(), rowsFile), 1)
+			synctest.Wait()
+			s.shut()
+			write(t, s, 0, 1)
+			time.AfterFunc(600*time.Millisecond, s.open)
+			allowed := allowing(sdkevidence.TypeSBOM)
+			var between sync.Once
+			// The authorizer is asked between the list's two waits. The time that it takes is none of them.
+			st := r.REST(authorizer.AuthorizerFunc(func(ctx context.Context, a authorizer.Attributes) (
+				authorizer.Decision, string, error) {
+				between.Do(func() {
+					time.Sleep(time.Hour)
+					s.shut()
+					write(t, s, 1, 1)
+					r.follower.waiting <- struct{}{}
+				})
+				return allowed.Authorize(ctx, a)
+			}))
+
+			began := time.Now()
+			_, _, err := listed(t, st, "type="+sdkevidence.TypeSBOM, 0, "")
+			requireRefused(t, err)
+			require.Equal(t, time.Hour+time.Second, time.Since(began))
+
+			s.open()
+			<-r.follower.waiting
+			list, _, err := listed(t, st, "type="+sdkevidence.TypeSBOM, 0, "")
+			require.NoError(t, err)
+			require.NotEmpty(t, list.Items)
+		})
+	})
+}
+
+// A list that took a place keeps it for all its waits, so that no other list can take it away once its rows are there,
+// and leaves it before it is answered.
+func TestAListKeepsItsPlaceUntilItHasItsRows(t *testing.T) {
+	for name, tc := range map[string]struct {
+		selector string
+		held     int // when the authorizer is asked
+	}{
+		"of a type, between its waits":       {"type=" + sdkevidence.TypeSBOM, 1},
+		"of the types, while it is answered": {"", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				records, heartbeats := fixture(t, time.Now())
+				s := gated(holding(t, records, heartbeats))
+				r := limited(t, s, filepath.Join(t.TempDir(), rowsFile), 1)
+				synctest.Wait()
+				s.shut()
+				write(t, s, 0, 1)
+				time.AfterFunc(1500*time.Millisecond, s.open)
+				allowed, asked := allowing(sdkevidence.TypeSBOM), 0
+				st := r.REST(authorizer.AuthorizerFunc(func(ctx context.Context, a authorizer.Attributes) (
+					authorizer.Decision, string, error) {
+					asked++
+					assert.Len(t, r.follower.waiting, tc.held)
+					return allowed.Authorize(ctx, a)
+				}))
+				_, _, err := listed(t, st, tc.selector, 0, "")
+				require.NoError(t, err)
+				require.NotZero(t, asked)
+				require.Empty(t, r.follower.waiting, "the list kept its place")
+			})
+		})
+	}
+}
+
+// While the rows are being made, a list that has to wait needs a place at once: with eight of them taken, the ninth
+// list is refused before any time passes.
+func TestAListNeedsAPlaceAtOnceWhileTheRowsAreMade(t *testing.T) {
+	// behind holds a record back, and then sets the follower's state.
+	behind := func(set func(*follower)) func(*testing.T, *Rows, store.Store, []fleetv1alpha1.CollectorHeartbeat) {
+		return func(t *testing.T, r *Rows, s store.Store, _ []fleetv1alpha1.CollectorHeartbeat) {
+			write(t, s, 0, 1)
+			synctest.Wait() // the worker has taken the record
+			r.follower.mu.Lock()
+			defer r.follower.mu.Unlock()
+			set(r.follower)
+		}
+	}
+	for name, tc := range map[string]struct {
+		held  func(*gatedStore) store.Store
+		after func(*testing.T, *Rows, store.Store, []fleetv1alpha1.CollectorHeartbeat) // nil: made from nothing
+	}{
+		"from nothing, while the reader lists the evidence": {
+			held: func(s *gatedStore) store.Store { return busyStore{s} },
+		},
+		"from nothing, while the worker makes them": {
+			held: func(s *gatedStore) store.Store { return s },
+		},
+		"of one type, once its fields changed": {
+			held: func(s *gatedStore) store.Store { return s },
+			after: func(t *testing.T, _ *Rows, s store.Store, beats []fleetv1alpha1.CollectorHeartbeat) {
+				setBeat(t, s, scannerOf(t, beats, widened))
+			},
+		},
+		"of one type, while a record waits too": {
+			held: func(s *gatedStore) store.Store { return s },
+			after: func(t *testing.T, _ *Rows, s store.Store, beats []fleetv1alpha1.CollectorHeartbeat) {
+				setBeat(t, s, scannerOf(t, beats, widened))
+				write(t, s, 0, 1)
+			},
+		},
+		"without their indexes yet, while a record waits": {
+			held:  func(s *gatedStore) store.Store { return s },
+			after: behind(func(f *follower) { f.indexedFile = 0 }),
+		},
+		"anew, while the reader lists the evidence again": {
+			held:  func(s *gatedStore) store.Store { return s },
+			after: behind(func(f *follower) { f.listed = false }),
+		},
+		"anew, while the worker makes what the reader found missing": {
+			held:  func(s *gatedStore) store.Store { return s },
+			after: behind(func(f *follower) { f.listedSeq = f.seq }),
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				records, heartbeats := fixture(t, time.Now())
+				s := gated(holding(t, records, heartbeats))
+				if tc.after == nil {
+					s.shut()
+				}
+				r := limited(t, tc.held(s), filepath.Join(t.TempDir(), rowsFile), 8)
+				synctest.Wait()
+				if tc.after != nil {
+					s.shut()
+					tc.after(t, r, s, heartbeats)
+				}
+
+				lists := burst(t, r, 8)
+				synctest.Wait()
+				require.Empty(t, lists, "a list needn't wait")
+				began := time.Now()
+				_, _, err := listed(t, r.REST(nil), "type="+sdkevidence.TypeSBOM, 0, "")
+				requireRefused(t, err)
+				require.Zero(t, time.Since(began))
+
+				s.open()
+				for range 8 {
+					require.NoError(t, <-lists)
+				}
+			})
+		})
+	}
 }
 
 // listed lists the rows that selector chooses, a page of limit after token.
