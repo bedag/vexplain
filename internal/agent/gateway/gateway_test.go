@@ -489,6 +489,24 @@ func TestAnErrorNamesTheMCPServerAndNeverItsAddress(t *testing.T) {
 	}
 }
 
+func TestAServerWhoseCertificateIsNotUnderTheBundleIsRefused(t *testing.T) {
+	up := serveUpstream(t)
+	systemRoots, another, noCertificate := up.registered(advisories, toolSearch), up.registered(advisories, toolSearch), up.registered(advisories, toolSearch)
+	systemRoots.Spec.CABundle = nil
+	another.Spec.CABundle = anotherAuthority(t)
+	noCertificate.Spec.CABundle = []byte("no certificate")
+
+	for name, server := range map[string]*configv1alpha1.MCPServer{
+		"no bundle, so the system's roots":   systemRoots,
+		"the bundle of another authority":    another,
+		"a bundle that holds no certificate": noCertificate,
+	} {
+		_, err := over(t, server).Call(t.Context(), "advisories__search", json.RawMessage(`{}`), nowhere)
+		require.ErrorContains(t, err, "certificate", name)
+	}
+	require.Zero(t, up.requests.Load(), "no request reached a server whose certificate wasn't checked")
+}
+
 // An MCPServer that names no bundle is vexplain's own server, whose certificate vexplain's authority signed, or one
 // that a public authority vouches for: its certificate is checked against the authority's bundle beside the system's
 // roots. The bundle is the file's as it is now, so a renewed one is taken up with no restart. A caBundle is the admin's
