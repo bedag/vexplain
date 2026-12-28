@@ -881,7 +881,7 @@ func TestTheColumnsOfValues(t *testing.T) {
 	const items = "type=" + titledType + ",each=items,"
 
 	// Two titles that are equal show both paths, in the order of the paths however the selector writes them.
-	both := items + "by=items.label,by==items.id"
+	both := items + "by==items.label,by=items.id" // the parser puts the term with == first
 	heads, cells := columnsAndCells(t, st, both, rowsOf(t, st, both))
 	require.Equal(t, []string{nameColumn, subjectsColumn, itemsID, itemsLabel, valuesColumn}, heads)
 	require.Equal(t, []any{int32(1), "a", "A", "items.count=1"}, cells[0])

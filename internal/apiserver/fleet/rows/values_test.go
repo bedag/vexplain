@@ -20,7 +20,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"maps"
 	"slices"
 	"strconv"
@@ -206,7 +205,7 @@ func TestTwoSpellingsAreOneValue(t *testing.T) {
 	require.Equal(t, map[string]any{itemsList: map[string]any{"id": "a"}}, dataOf(t, list.Items[1]))
 	// The fields stand in the order of their paths, however the selector writes them.
 	for _, terms := range []string{"by=" + itemsLabel + ",by=" + itemsID, "by==" + itemsLabel + ",by=" + itemsID} {
-		require.Equal(t, names(list), names(rowsOf(t, st, "type="+titledType+",each=items,"+terms)), terms)
+		require.Equal(t, list.Items, rowsOf(t, st, "type="+titledType+",each=items,"+terms).Items, terms)
 	}
 }
 
@@ -241,6 +240,7 @@ func TestAChoiceOfValuesThatMakesNoSense(t *testing.T) {
 	sbom, presence := "type="+sdkevidence.TypeSBOM, "type="+sdkevidence.TypePresence
 	for selector, says := range map[string][]string{
 		byPackage + ",state=Missing":                                     {fieldState + "=Missing", "by,"},
+		presence + ",by=digestKind,state=Missing":                        {fieldState + "=Missing", "by,"},
 		presence + ",each=workloads,by=workloads.kind," + inTeamA:        {namesObjects, fieldNamespace},
 		presence + ",each=workloads,by=digestKind,resource.name=" + shop: {namesObjects, fieldName},
 		presence + ",each=workloads.pods.containers,by=workloads.pods.containers.name,resource.cluster=" +
@@ -428,16 +428,23 @@ func TestACountEndsWithItsCaller(t *testing.T) {
 	ctx := asked(t, new(warnings))
 	_, err = count(ctx) // the first one waits for the rows
 	require.NoError(t, err)
-	before, err := count(ctx)
-	require.NoError(t, err)
-
-	short, cancel := context.WithTimeout(ctx, before/10)
-	defer cancel()
-	took, err := count(short)
-	// The caller's own error: the interrupted query isn't taken for a broken file.
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-
-	after, err := count(ctx)
-	require.NoError(t, err)
-	require.Less(t, took, max(before, after), fmt.Sprintf("whole ones took %s and %s", before, after))
+	whole := time.Hour
+	for range 3 {
+		took, err := count(ctx)
+		require.NoError(t, err)
+		whole = min(whole, took)
+	}
+	// A busy machine only makes a count longer, so one that ends in half the time of the quickest whole one was cut.
+	quickest := time.Hour
+	for range 20 {
+		short, cancel := context.WithTimeout(ctx, whole/10)
+		took, err := count(short)
+		cancel()
+		// The caller's own error: the interrupted query isn't taken for a broken file.
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		if quickest = min(quickest, took); quickest < whole/2 {
+			return
+		}
+	}
+	require.Less(t, quickest, whole/2)
 }
