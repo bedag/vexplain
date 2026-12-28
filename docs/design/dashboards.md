@@ -413,7 +413,8 @@ the whole choice, and the panel shows its four numbers, current, partial, stale 
 carried the summary would lose it where it matters most, when nothing is found.
 
 - The search for a package by a part of its name has its summary in its page's first panel (section 3.7).
-- A search that finds nothing says, in the table, "as far as the records counted above can tell".
+- A search that finds nothing says, in the table, "as far as the records counted above can tell", or on the two pages of
+  packages "as far as its SBOM can tell".
 - The images that can't be judged stand beside every list of findings: their own result isn't a pass, so any
   vulnerability can hide in them.
 - A number from Prometheus that is missing reads "not known", never 0 (section 6).
@@ -875,12 +876,13 @@ against a hub without the bound's wait:
   stand-in for the hub.
 - **The two pages of packages, tried on 2026-12-28** in Grafana 13.3.3 with Infinity 4.1.9 against a hub on kind with
   10,000 invented images: names with a comma, an equals sign, a backslash, a quote, a blank, a plus or a percent sign
-  show their image, whether typed, clicked or handed on by a link (the dropdown doesn't offer `com,ma`, so it is typed
-  or clicked), and "Package contains" finds each. An empty choice and "more names" show red marks, and no refused
-  request showed a number or a 0. Two people who typed at once each got their names; typed slowly, some searches in
-  between got 429, and the last ones were answered. Grafana sorts a dropdown's entries, leaves out the name of a single
-  bar, and shows a refused search as one that never ends; the pages were changed for the first two, and for cut columns,
-  the bars' limit and empty tables that stated a finding, and only what each change does was tried again.
+  show their image, whether typed, clicked or handed on by a link (typing `com,` asks for `com`, which more than 1,000
+  names hold there, so `com,ma` was typed whole or clicked), and "Package contains" finds each. An empty choice and
+  "more names" show red marks, and no refused request showed a number or a 0. Two people who typed at once each got
+  their names; typed slowly, some searches in between got 429, and the last ones were answered. Grafana sorts a
+  dropdown's entries, leaves out the name of a single bar, and shows a refused search as one that never ends; the pages
+  were changed for the first two, and for cut columns, the bars' limit and empty tables that stated a finding, and only
+  what each change does was tried again.
 - **Loading the mock fleet through the API** took 11 minutes, with four writers, which is the hub's limit of writes in
   flight.
 

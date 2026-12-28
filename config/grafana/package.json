@@ -607,7 +607,7 @@
       "align": "auto",
       "filterable": true
      },
-     "noValue": "No image is listed. With a red mark in the corner, that says nothing about the package: the hub didn't answer, or you chose the entry that asks for more of the name. Without one, choose a package above. If you did, no image counted above holds it by that name, as far as its SBOM can tell. A product's package can have another name: OpenSSL's library is libssl3 on Alpine."
+     "noValue": "No image is listed. With a red mark in the corner, that says nothing about the package: the hub didn't answer, more images hold it than the hub gives at once (choose or type a Namespace), or you chose the entry that asks for more of the name. Without one, choose a package above. If you did, no image counted above holds it by that name, as far as its SBOM can tell. A product's package can have another name: OpenSSL's library is libssl3 on Alpine."
     },
     "overrides": [
      {
@@ -713,6 +713,10 @@
        {
         "id": "custom.width",
         "value": 110
+       },
+       {
+        "id": "noValue",
+        "value": "none"
        }
       ]
      },

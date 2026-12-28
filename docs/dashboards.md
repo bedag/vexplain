@@ -566,9 +566,10 @@ A panel whose request failed looks empty but for the red mark in its corner. Wha
 | 401 | The kube-apiserver refused the token: [check it there](#checking-the-token-at-the-kube-apiserver) |
 | 403 | The person's groups may not read this, or they signed in with an account of Grafana's own, which has no token |
 | 410 | The answer is larger than the hub gives at once: choose a cluster or a namespace. For the packages of one image, choose a **Package type**, or type a part of a name into **Package contains** |
-| 429 | The hub was busy, or a search or a count of packages found no place among those that [run at once](fleet-view.md#how-it-stays-right): refresh, or type on in **Package** |
+| 429 | The hub was busy, or a search or a count of packages found no place among those that [run at once](fleet-view.md#how-it-stays-right), or too many lists waited for rows that are behind: refresh, or type on in **Package** |
+| 504 | The hub's rows stayed behind for too long, as while the hub is still making them, for some minutes after an upgrade of a large fleet's hub: wait, then refresh |
 | `requested URL not allowed` | The address isn't one of `allowedHosts` |
-| `at least one field expected for variable` | A dropdown's own mark: the hub refused its list. A panel's mark says why; if no panel has one, the list is larger than the hub gives at once |
+| `at least one field expected for variable` | A dropdown's own mark, which doesn't say why: the hub gave it no list. A panel's mark may say more. If no panel has one, the hub was busy, the list is larger than the hub gives at once, or the person's groups may not read what it lists |
 
 A search refused while you type in **Package** gets no mark: the circle beside it keeps turning, and the list may still
 show the earlier names. Type on. Grafana's refresh doesn't ask for a dropdown's list again: load the page again in the

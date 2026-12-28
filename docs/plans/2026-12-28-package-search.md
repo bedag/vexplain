@@ -662,9 +662,9 @@ $count($names) = 0
   - `package`: "Start to type a part of a package's name, such as openssl or log4j, and choose one. It offers the 1,000
     names in the most images; capitals don't matter. " and `otherName`;
   - "Images that hold it", nothing listed: "No image is listed. With a red mark in the corner, that says nothing about
-    the package: the hub didn't answer, or you chose the entry that asks for more of the name. Without one, choose a
-    package above. If you did, no image counted above holds it by that name, as far as its SBOM can tell. " +
-    `otherName`;
+    the package: the hub didn't answer, more images hold it than the hub gives at once (choose or type a Namespace), or
+    you chose the entry that asks for more of the name. Without one, choose a package above. If you did, no image counted
+    above holds it by that name, as far as its SBOM can tell. " + `otherName`;
   - its description says "Each image that runs and whose SBOM lists the package", and no longer that the name must
     match.
 - [ ] **Step 4: run them again:** all pass. In the design's section 3.3 the two entries begin with what was typed, in
@@ -720,14 +720,14 @@ $count($names) = 0
   - `part`: "A part of a package's name, such as log4j or brotli; capitals don't matter. It narrows the packages of all
     images and those of the chosen one. Empty: every package. " + `otherName`;
   - `type`: "Narrows Find a package and the packages of the chosen image to one type, on the hub.", then what it says of
-    `java-archive` today;
+    `java-archive` today, and that `none` stands for packages without a type, and can't be chosen;
   - "Different packages": "How many different packages the images that run hold. A package is a name and a type: openssl
     of deb and of apk are two. Package contains and Namespace narrow it, Image and Package type don't.";
   - "Find a package", its description: "The packages that the images that run hold, those in the most images first. How
-    many there are stands above, in all and of each type. Click one to see where it is. The dropdown Image doesn't narrow
-    it."; nothing listed: "No package is listed. With a red mark in the corner, that says nothing: the hub didn't
-    answer. Without one, no image counted above holds a package of the chosen type with such a name, as far as its SBOM
-    can tell. With Package type on All, every type is searched. " + `otherName`;
+    many there are stands above, in all and of each type. Click one to see where it is, in every type that has its name.
+    The dropdown Image doesn't narrow it."; nothing listed: "No package is listed. With a red mark in the corner, that
+    says nothing: the hub didn't answer. Without one, no image counted above holds a package of the chosen type with
+    such a name, as far as its SBOM can tell. With Package type on All, every type is searched. " + `otherName`;
   - "What is in the chosen image": its description begins "The packages of the image that you chose, narrowed by Package
     contains and Package type."; nothing listed: "No package is listed. With a red mark in
     the corner, that says nothing: the hub didn't answer, or the image has too many packages for one answer: choose a
