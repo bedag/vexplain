@@ -214,10 +214,11 @@ that says what a list of names can't **[call]**:
 | Entry | Shown when | Its value |
 |---|---|---|
 | Type a part of a name | nobody has typed yet: Grafana then sends the placeholder as it is | `*`, which no package is called, so the page shows its summary and no image |
-| zzz: no name holds it | no name holds what was typed, `zzz` | `*` |
-| lib: more names hold it, type more of it | more than 1,000 names hold what was typed, `lib` | `?=`, which the hub refuses (400), so that nobody takes it for none |
+| "zzz": no name holds it | no name holds what was typed, `zzz` | `*` |
+| "lib": more names hold it, type more of it | more than 1,000 names hold what was typed, `lib` | `?=`, which the hub refuses (400), so that nobody takes it for none |
 
-- **The last two begin with what was typed,** since Grafana shows only the entries that match it.
+- **The last two begin with what was typed, in quotes,** since Grafana shows only the entries that match it, and so that
+  a blank at its end can be seen.
 - **An empty choice is refused** **[call]**, as section 3 says. The dropdown has no value when the hub refuses the
   names, as with a 429, and the panels would then ask for packages without a name and say "none" with no red mark. So a
   hidden variable makes the panels' requirement from the choice, and `data.packages.name=?=` from an empty one.

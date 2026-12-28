@@ -66,11 +66,48 @@ var resultSelections = []string{
 	"finding.vexplain.bedag.ch/vulnerabilityID=${vulnerability}", "fleet.vexplain.bedag.ch/finding=none${playbookLabel}",
 }
 
-// The names of the dropdown of namespaces and of the images'.
+// The names of the dropdown of namespaces, of the images' and of the packages'.
 const (
 	namespaceDropdown = "namespace"
 	imageDropdown     = "image"
+	packageDropdown   = "package"
 )
+
+// searchFilter is what Grafana replaces, in a dropdown's request, with what somebody types into it: no variable of a
+// page.
+const searchFilter = "__searchFilter"
+
+// otherName is what the two pages of packages say where a search finds nothing, and behind their fields' (i).
+const otherName = "A product's package can have another name: OpenSSL's library is libssl3 on Alpine."
+
+const packagesOf = "type=ch.bedag.vexplain.sbom.v1alpha1,each=packages"
+
+// offered is the expression of the dropdown of packages, which makes its entries from the names that the hub found.
+const offered = `($typed := $decodeUrlComponent("${__searchFilter:percentencode}"); ` +
+	`$names := $append([], $.items.{"__text": data.packages.name, "__value": data.packages.name}); ` +
+	`$count($names) = 0 ` +
+	`? [{"__text": $contains($typed, "__search" & "Filter") ? "Type a part of a name" ` +
+	`: "\"" & $typed & "\": no name holds it", "__value": "*"}] ` +
+	`: $exists($.metadata.continue) ` +
+	`? $append($append([$names[0]], [{"__text": "\"" & $typed & "\": more names hold it, type more of it", ` +
+	`"__value": "?="}]), $filter($names, function($v, $i) { $i > 0 })) ` +
+	`: $names)`
+
+// packageRequests are the requests of the two pages of packages, by file and by the panel or the variable that sends
+// each: its selector, its limit and its root.
+var packageRequests = map[string]map[string][3]string{"package.json": {
+	packageDropdown: {packagesOf + ",by=packages.name,contains.packages.name=${__searchFilter},resource.cluster!=",
+		"1000", offered},
+	"The SBOMs searched": {packagesOf + ",data.packages.name${packageIs},resource.cluster!=${namespaceField}",
+		"1", "summary"},
+	"Images that hold it": {packagesOf + ",data.packages.name${packageIs},resource.cluster!=${namespaceField}",
+		"", "items"},
+}}
+
+// ownExpressions are the hidden variables that no dropdown's rule makes: the data and the root of each.
+var ownExpressions = map[string][2]string{"packageIs": {`{"chosen": "${package:percentencode}"}`,
+	`($name := $decodeUrlComponent($.chosen); ` +
+		`[{"value": $name in ["", "?="] ? "=?=" : "=" & $replace($name, /[\\,=]/, "\\$0")}])`}}
 
 // hiddenRequirements are the hidden variables that turn a dropdown's choice into a requirement of a selector: the key
 // that each requires, and its dropdown.
@@ -185,8 +222,10 @@ func TestNoPanelListsResultsWithoutALabelSelector(t *testing.T) {
 		for _, r := range hubRequests(d) {
 			require.NotContains(t, r.params, "continue", "%s, %s: a list comes whole, or is refused", file, r.where)
 			if limit, ok := r.params["limit"]; ok {
-				require.Equal(t, "1", limit, "%s, %s: only a summary asks for a page, of one row", file, r.where)
-				require.Equal(t, "summary", r.root, "%s, %s: a list would be cut to one row", file, r.where)
+				summary := limit == "1" && r.root == "summary"
+				counted := limit == "1000" && strings.Contains(r.params["fieldSelector"], ",by=")
+				require.True(t, summary || counted, "%s, %s: only a summary asks for a page, of one row, and only a "+
+					"count for the 1,000 in the most images", file, r.where)
 			}
 			if !strings.HasSuffix(r.path, "/results") {
 				continue
@@ -208,14 +247,21 @@ func TestNoPanelListsResultsWithoutALabelSelector(t *testing.T) {
 func TestEveryListIsNarrowedOnItsPage(t *testing.T) {
 	for file, d := range readDashboards(t) {
 		vars := variables(d)
+		require.NotContains(t, vars, searchFilter, file)
 		for _, r := range hubRequests(d) {
 			for _, s := range append([]string{r.path, r.root}, slices.Collect(maps.Values(r.params))...) {
 				for _, m := range variableName.FindAllStringSubmatch(s, -1) {
+					if m[1] == searchFilter {
+						require.Equal(t, packageDropdown, r.where, "%s: Grafana fills ${%s} in a dropdown alone",
+							file, m[1])
+						continue
+					}
 					require.Contains(t, vars, m[1], "%s, %s names ${%s}, which the page doesn't have", file, r.where, m[1])
 				}
 			}
-			if _, ok := vars[namespaceDropdown]; !ok || r.where == namespaceDropdown || r.where == imageDropdown {
-				continue // the values of these two dropdowns come from the whole fleet
+			if _, ok := vars[namespaceDropdown]; !ok || r.where == namespaceDropdown || r.where == imageDropdown ||
+				r.where == packageDropdown {
+				continue // the values of these three dropdowns come from the whole fleet
 			}
 			if s, ok := r.params["labelSelector"]; ok {
 				narrow := "${namespaceLabel}"
@@ -253,10 +299,69 @@ func TestAnImageIsChosenByItsName(t *testing.T) {
 	require.Equal(t, 2, pages, "the images' page and the SBOMs'")
 }
 
+func TestThePackagePagesSendTheirRequests(t *testing.T) {
+	dashboards := readDashboards(t)
+	for file, requests := range packageRequests {
+		for where, want := range requests {
+			var got [][3]string
+			for _, r := range hubRequests(dashboards[file]) {
+				if r.where == where {
+					got = append(got, [3]string{r.params["fieldSelector"], r.params["limit"], r.root})
+				}
+			}
+			require.Equal(t, [][3]string{want}, got, "%s, %s", file, where)
+		}
+	}
+}
+
+// Grafana puts a variable's value in place of its name in an expression too, a function's or the expression's own.
+func TestAnExpressionsNamesArentThePagesVariables(t *testing.T) {
+	name := regexp.MustCompile(`\$(\w+)`)
+	names := 0
+	for file, d := range readDashboards(t) {
+		vars := variables(d)
+		visit(d, "", func(o map[string]any, where string) {
+			root, _ := o["root_selector"].(string)
+			for _, m := range name.FindAllStringSubmatch(root, -1) {
+				names++
+				require.NotContains(t, vars, m[1], "%s, %s: Grafana would put ${%s} in place of $%s", file, where,
+					m[1], m[1])
+			}
+		})
+	}
+	require.NotZero(t, names, "no name was found, and the test would pass for nothing")
+}
+
+func TestAPackageIsFoundByAPartOfItsName(t *testing.T) {
+	d := readDashboards(t)["package.json"]
+	chosen := variables(d)[packageDropdown]
+	require.Equal(t, "query", chosen["type"], "nobody has to know a package's name in full")
+	require.Equal(t, false, chosen["includeAll"])
+	require.Equal(t, float64(0), chosen["sort"], "the names in the most images come first")
+	require.Equal(t, float64(1), chosen["refresh"])
+	require.Contains(t, chosen["description"], otherName)
+	said := map[any]any{}
+	for _, p := range panels(d) {
+		said[p["title"]] = p["fieldConfig"].(map[string]any)["defaults"].(map[string]any)["noValue"]
+	}
+	require.Contains(t, said["Images that hold it"], otherName)
+	for _, tile := range []string{"Images", "Versions", "Workloads"} {
+		require.Equal(t, "–", said[tile], "%s: no package may be chosen yet", tile)
+	}
+}
+
 func TestAChoiceThatIsNoneIsAQueryTheHubRefuses(t *testing.T) {
 	requirements := 0
 	for file, d := range readDashboards(t) {
 		for name, v := range variables(d) {
+			q, _ := v["query"].(map[string]any)
+			query, _ := q["infinityQuery"].(map[string]any)
+			if own, ok := ownExpressions[name]; ok {
+				require.Equal(t, float64(2), v["hide"], "%s, %s", file, name)
+				require.Equal(t, []any{own[0], own[1]}, []any{query["data"], query["root_selector"]},
+					"%s, %s", file, name)
+				continue
+			}
 			want, ok := hiddenRequirements[name]
 			if !ok {
 				require.False(t, v["type"] == "query" && v["hide"] == float64(2), "%s, %s: a requirement this test "+
@@ -265,8 +370,6 @@ func TestAChoiceThatIsNoneIsAQueryTheHubRefuses(t *testing.T) {
 			}
 			requirements++
 			require.Equal(t, float64(2), v["hide"], "%s, %s", file, name)
-			q, _ := v["query"].(map[string]any)
-			query, _ := q["infinityQuery"].(map[string]any)
 			// All is nothing, and no choice a value that no selector takes, so that its panels show the red mark. The
 			// whole expression, since a wrong key or an empty value would show a false "none listed".
 			require.Equal(t, `$.chosen = "*" ? [{"value": ""}] : ($.chosen = "" ? [{"value": ",`+want.key+`=?"}] : `+
