@@ -655,21 +655,25 @@ takes, in two runs:
 
 **A search by a part, and a count, read every entry** that the rest of the choice leaves, since no index serves a part
 of a value. Measured on kind with invented packages, one request at a time: a throwaway build of section 3.7 on
-2026-12-25, with 226,000 packages in 1,000 images and 2,204,000 in 10,000, and what was then built on 2026-12-28, with
-221,000 and 2,163,000, the medians of five:
+2026-12-25, with 226,000 packages in 1,000 images and 2,204,000 in 10,000, and what ships, as it was built on the
+afternoon of 2026-12-28, with 221,000 and 2,163,000, the medians of five:
 
 | Asked | 1,000 images: throwaway | built | 10,000 images: throwaway | built |
 |---|---|---|---|---|
 | The packages by type | 0.3 s | 0.3 s | 3.3 s | 3.2 s |
-| The packages with a part in their name that about 1,100 have | 0.1 s | 0.1 s | 1.2 s | 1.3 s |
-| The 1,000 most common with a part that about 3,000 have | 0.2 s | 0.2 s | 2.0 s | 2.0 s |
+| The packages with a part in their name that about 1,100 have | 0.1 s | 0.1 s | 1.2 s | 1.0 s |
+| The 1,000 most common with a part that about 3,000 have | 0.2 s | 0.2 s | 2.0 s | 1.7 s |
 | The 1,000 most common of all, about 16,000 | 0.3 s | 0.3 s | 2.9 s | 3.0 s |
 | For comparison: the images that hold one exact name | 0.01 s | 0.01 s | 0.1 s | 0.1 s |
 
 - **The counts are right:** seven searches over the 10,000 images, pages included, gave what a plain walk over the
   invented packages counts, in both builds.
+- **A search by a part compares a text where the hub stores it.** Asking SQLite's driver for memory for each entry made
+  searches at once hold each other up. With 6 places, 20 searches at once for a rare part over 10,000 images now
+  answered 12 instead of 6, in a median of 7.5 s instead of 12.1. Counts of everything are as they were.
 - **Plain lists that keep coming slow a count:** beside 12 clients that list one exact name, one count over 10,000
-  images took 19 to 20 s instead of 3. The cause was not looked at.
+  images took 19 to 20 s instead of 3. A test outside this build found why: SQLite's page cache has one lock for all
+  connections, and those lists read every record page by page. A way around it needs a decision of its own.
 - **Eight of the dearest at once,** with the throwaway build, took 1.2 s each with 1,000 images and about 14 s with
   10,000, and the server's own memory from 70 to 272 MiB. Beside them a write to the hub took 5 ms at the median instead
   of 4, and the search for one exact name 0.3 s instead of 0.1.
@@ -677,9 +681,10 @@ of a value. Measured on kind with invented packages, one request at a time: a th
   with that build too.
 - **The file stays as it is:** no new table and no new index.
 - **A rare name can become faster later** **[call]**: the hub would look for the part among a field's different values,
-  by the index that each field has, and read only the entries that hold them. With 10,000 images, that took 0.3 s
-  instead of 1.0 for a name that few images have, and saved nothing for a common part. It changes no answer, so it can
-  wait until a fleet needs it.
+  by the index that each field has, and read only the entries that hold them. With the throwaway build and 10,000
+  images, that took 0.3 s instead of 1.0 for a name that few images have, and saved nothing for a common part. What
+  ships takes 0.7 s for a part that five names hold, so less is left to gain. It changes no answer, so it can wait until
+  a fleet needs it.
 
 ### 6.4 Its limits
 
