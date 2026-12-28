@@ -38,14 +38,10 @@ import (
 // counted lists the different values of the fields c.by, or sets of them, in the entries that c chooses, in one
 // snapshot: of each, how many subjects hold it, and how many different values each other field of the list has there.
 // Those that most subjects hold come first, and equal ones by the JSON text of their values. It is a page of at most
-// limit rows, whole where there is no limit. A list that doesn't fit b without a limit is an error.
+// limit rows after pos, whole where there is no limit. A list that doesn't fit b without a limit is an error, and so is
+// one whose rows before pos hold other values than they did.
 func counted(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now time.Time, limit int64, pos position,
 	b bounds) (*fleetv1alpha1.EvidenceRowList, error) {
-	if pos != (position{}) {
-		// The first page once more would read as the second.
-		return nil, apierrors.NewBadRequest("a list with by has no page after the first yet: ask for more rows with " +
-			"limit")
-	}
 	size := b.rows
 	if limit > 0 {
 		size = int(min(limit, int64(b.rows)))
@@ -72,14 +68,36 @@ func counted(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now tim
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	p := &asking{size: size, bytes: b.bytes,
-		list: &fleetv1alpha1.EvidenceRowList{Items: []fleetv1alpha1.EvidenceRow{}, Summary: &r.summary}}
-	for rows.Next() && !p.full() {
-		row, err := tr.valueRow(c, others, rows)
+	// The rows of the pages before are counted again and read over: only their values are added up.
+	var before position
+	for before.Values < pos.Values && rows.Next() {
+		_, cells, _, err := scanValues(c, others, rows)
 		if err != nil {
 			return nil, err
 		}
-		if err := p.push(row, position{Row: len(p.list.Items) + 1}); err != nil {
+		before.Values, before.Digest = before.Values+1, before.Digest+digestOf(textsOf(cells))
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if before != pos {
+		return nil, apierrors.NewResourceExpired("the values before this page are others by now: start the list " +
+			"again. Each page is counted anew, so read a long list in large pages, such as with kubectl's " +
+			"--chunk-size=10000")
+	}
+	p := &asking{size: size, bytes: b.bytes, last: pos,
+		list: &fleetv1alpha1.EvidenceRowList{Items: []fleetv1alpha1.EvidenceRow{}, Summary: &r.summary}}
+	for rows.Next() && !p.full() {
+		subjects, cells, counts, err := scanValues(c, others, rows)
+		if err != nil {
+			return nil, err
+		}
+		digest := digestOf(textsOf(cells))
+		row, err := tr.valueRow(c, others, subjects, cells, counts, digest)
+		if err != nil {
+			return nil, err
+		}
+		if err := p.push(row, position{Values: p.last.Values + 1, Digest: p.last.Digest + digest}); err != nil {
 			return nil, err
 		}
 	}
@@ -92,7 +110,7 @@ func counted(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now tim
 	if p.more {
 		p.list.Continue = p.last.String()
 	}
-	if len(p.list.Items) == 0 {
+	if pos == (position{}) && len(p.list.Items) == 0 {
 		if err := tr.warnKeys(ctx, tx, c); err != nil {
 			return nil, err
 		}
@@ -145,32 +163,46 @@ func (tr *tableReader) valuesSQL(c choice, others []wanted, records []standing) 
 		from, and("a0.record = r.record", where), by, by), a.vals, nil
 }
 
-// valueRow reads the row that rows of valuesSQL is at.
-func (tr *tableReader) valueRow(c choice, others []wanted, rows *sql.Rows) (fleetv1alpha1.EvidenceRow, error) {
-	row := fleetv1alpha1.EvidenceRow{Type: c.evidenceType, SubjectCount: new(int32)}
-	if c.each != "" {
-		row.Each = ptr.To(c.each)
-	}
-	cells, counts := make([]sql.NullString, len(c.by)), make([]int32, len(others))
+// scanValues reads what rows of valuesSQL is at: the count of the subjects, the values of c.by, and the count of the
+// different values of each of others.
+func scanValues(c choice, others []wanted, rows *sql.Rows) (subjects int32, cells []sql.NullString, counts []int32,
+	err error) {
+	cells, counts = make([]sql.NullString, len(c.by)), make([]int32, len(others))
 	dest := make([]any, 0, 1+len(cells)+len(counts))
-	dest = append(dest, row.SubjectCount)
+	dest = append(dest, &subjects)
 	for i := range cells {
 		dest = append(dest, &cells[i])
 	}
 	for i := range counts {
 		dest = append(dest, &counts[i])
 	}
-	if err := rows.Scan(dest...); err != nil {
-		return row, err
+	err = rows.Scan(dest...)
+	return subjects, cells, counts, err
+}
+
+// textsOf returns the values of cells as digestOf takes them.
+func textsOf(cells []sql.NullString) []string {
+	out := make([]string, len(cells))
+	for i, v := range cells {
+		out[i] = v.String
 	}
-	data, values := map[string]any{}, make([]string, 0, len(c.by))
+	return out
+}
+
+// valueRow is the row of what scanValues read, whose values have the hash digest.
+func (tr *tableReader) valueRow(c choice, others []wanted, subjects int32, cells []sql.NullString, counts []int32,
+	digest uint64) (fleetv1alpha1.EvidenceRow, error) {
+	row := fleetv1alpha1.EvidenceRow{Type: c.evidenceType, SubjectCount: &subjects}
+	if c.each != "" {
+		row.Each = ptr.To(c.each)
+	}
+	data := map[string]any{}
 	for i, w := range c.by {
-		values = append(values, cells[i].String)
 		if cells[i].Valid {
 			nest(data, tr.v.t.Lists[w.list].Fields[w.field].Segs, cells[i].String)
 		}
 	}
-	row.ObjectMeta = metav1.ObjectMeta{Name: fmt.Sprintf("%016x", digestOf(values))}
+	row.ObjectMeta = metav1.ObjectMeta{Name: fmt.Sprintf("%016x", digest)}
 	if len(data) > 0 {
 		raw, err := json.Marshal(data)
 		if err != nil {

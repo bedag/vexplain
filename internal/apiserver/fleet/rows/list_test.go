@@ -18,6 +18,7 @@ package rows
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -314,10 +315,28 @@ func TestTheTableOfRecords(t *testing.T) {
 }
 
 func TestABadContinueTokenIsABadRequest(t *testing.T) {
-	records, beats := fixture(t, time.Now())
+	records, beats := searched(t, time.Now())
 	_, st := served(t, records, beats, nil)
-	_, _, err := listed(t, st, "type="+sdkevidence.TypeSBOM, 1, "!!")
-	require.True(t, apierrors.IsBadRequest(err), "%v", err)
+	ofRecords := "type=" + sdkevidence.TypeSBOM + ",each=packages"
+	values := ofRecords + ",by=packages.name"
+	refused := func(selector, token string) {
+		_, _, err := listed(t, st, selector, 1, token)
+		require.True(t, apierrors.IsBadRequest(err), "%s %s: %v", selector, token, err)
+	}
+	refused(ofRecords, "!!")
+	// A token of one kind of list is none of the other's.
+	for selector, other := range map[string]string{ofRecords: values, values: ofRecords} {
+		page, _, err := listed(t, st, selector, 1, "")
+		require.NoError(t, err)
+		require.NotEmpty(t, page.Continue)
+		refused(other, page.Continue)
+	}
+	// A count without a digest, a digest without a count, a count below zero and a place in both kinds of list.
+	for _, forged := range []string{`{"c":1}`, `{"d":1}`, `{"c":-1,"d":1}`, `{"c":1,"d":1,"r":"a"}`} {
+		token := base64.RawURLEncoding.EncodeToString([]byte(forged))
+		refused(values, token)
+		refused(ofRecords, token)
+	}
 }
 
 func TestANegativeLimitIsNoLimit(t *testing.T) {

@@ -19,6 +19,7 @@ package rows
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -327,9 +328,83 @@ func TestAnAnswerOfValuesIsWholeOrAnError(t *testing.T) {
 		require.Len(t, list.Items, rows)
 		require.NotEmpty(t, list.Continue)
 	}
-	// Until a count has more than one page, a token is refused: the first page once more would look like the second.
-	_, err = answerOf(3, list.Continue, bounds{rows: maxRows, bytes: maxTestAnswerBytes})
-	require.True(t, apierrors.IsBadRequest(err), "%v", err)
+	// A page that ends at the byte bound is followed by the row after the last one that was sent.
+	whole, err := answerOf(0, "", bounds{rows: maxRows, bytes: maxTestAnswerBytes})
+	require.NoError(t, err)
+	var got []string
+	for token := ""; ; {
+		list, err = answerOf(3, token, bounds{rows: maxRows, bytes: 10})
+		require.NoError(t, err)
+		got = append(got, names(list)...)
+		if token = list.Continue; token == "" {
+			break
+		}
+	}
+	require.Equal(t, names(whole), got)
+}
+
+func TestPagesOfValuesAddUpToTheWhole(t *testing.T) {
+	records, beats := searched(t, time.Now())
+	_, st := served(t, records, beats, nil)
+	selector := "type=" + sdkevidence.TypeSBOM + ",each=packages,by=packages.name,by=packages.type"
+	whole := names(rowsOf(t, st, selector))
+	require.Greater(t, len(whole), 2)
+	for _, limit := range []int64{1, 2, 3} {
+		require.Equal(t, whole, pagesOf(t, st, selector, limit, nil), limit)
+	}
+}
+
+func TestAPageOfValuesAfterAChange(t *testing.T) {
+	// a in three images, b in two and c in one: the first page of two holds a and b.
+	first := map[string][]string{aa11: {"a", "b", "c"}, bb22: {"a", "b"}, cc33: {"a"}}
+	data := func(ids []string) []byte {
+		items := make([]any, 0, len(ids))
+		for _, id := range ids {
+			items = append(items, map[string]any{"id": id})
+		}
+		raw, err := json.Marshal(map[string]any{itemsList: items})
+		require.NoError(t, err)
+		return raw
+	}
+	for name, tc := range map[string]struct {
+		then map[string][]string // what the images hold before the second page
+		rest []any               // what it holds; nil: 410
+	}{
+		"nothing changes":           {first, []any{"c"}},
+		"a and b change places":     {map[string][]string{aa11: {"a", "b", "c"}, bb22: {"b"}, cc33: {"b"}}, []any{"c"}},
+		"c passes b":                {map[string][]string{aa11: {"a", "c"}, bb22: {"a", "c"}, cc33: {"a", "b"}}, nil},
+		"c is gone":                 {map[string][]string{aa11: {"a", "b"}, bb22: {"a", "b"}, cc33: {"a"}}, []any{}},
+		"fewer values than it held": {map[string][]string{aa11: {"a"}, bb22: {"a"}, cc33: {"a"}}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			records, beats := titled(t, time.Now(), map[string][]any{aa11: {}, bb22: {}, cc33: {}})
+			for i := range records {
+				records[i].Data.Raw = data(first[records[i].Subject.Name])
+			}
+			s, _, st := servedOver(t, records, beats, nil)
+			page, _, err := listed(t, st, byID, 2, "")
+			require.NoError(t, err)
+			require.Len(t, page.Items, 2)
+			for i := range records {
+				records[i].Data.Raw = data(tc.then[records[i].Subject.Name])
+				_, err := s.Update(t.Context(), objectOf(t, &records[i]))
+				require.NoError(t, err)
+			}
+			next, _, err := listed(t, st, byID, 2, page.Continue)
+			if tc.rest == nil {
+				require.True(t, apierrors.IsResourceExpired(err), "%v", err)
+				require.ErrorContains(t, err, "--chunk-size=10000")
+				return
+			}
+			require.NoError(t, err)
+			got := []any{}
+			for _, r := range next.Items {
+				got = append(got, at(dataOf(t, r), itemsList, "id"))
+			}
+			require.Equal(t, tc.rest, got)
+			require.Empty(t, next.Continue)
+		})
+	}
 }
 
 func TestACountEndsWithItsCaller(t *testing.T) {

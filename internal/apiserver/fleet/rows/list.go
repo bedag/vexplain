@@ -52,18 +52,32 @@ type bounds struct{ rows, bytes int }
 // position is where a page ended: a record by its name, or a missing subject by its key. With each, a page that ends
 // inside a record also holds the record's version and the number of the entry to go on with; where the record has
 // another version by then, it is read again from its first entry.
+//
+// A list of values is counted anew for each page, so its place is instead how many rows came before and the sum of
+// their hashes, which their order and counts don't change: other values there by then end the list, since one could
+// else go missing.
 type position struct {
 	Record  string `json:"r,omitempty"`
 	Missing string `json:"m,omitempty"`
 	Version uint64 `json:"v,omitempty"`
 	Row     int    `json:"n,omitempty"`
+	Values  int    `json:"c,omitempty"`
+	Digest  uint64 `json:"d,omitempty"`
+}
+
+// of says whether p is a place in a list of values, where values is true, or else in one of records.
+func (p position) of(values bool) bool {
+	if values {
+		return p == position{Values: p.Values, Digest: p.Digest} && p.Values > 0 && p.Digest != 0
+	}
+	return p.Values == 0 && p.Digest == 0
 }
 
 // pastTheEnd is the number of an entry that no record has: a record that a page read to its end goes on from it.
 const pastTheEnd = math.MaxInt32
 
-// readPosition reads a continue token; "" is the start.
-func readPosition(token string) (p position, err error) {
+// readPosition reads the continue token of a list of values, where values is true, or else of records; "" is the start.
+func readPosition(token string, values bool) (p position, err error) {
 	if token == "" {
 		return p, nil
 	}
@@ -71,7 +85,7 @@ func readPosition(token string) (p position, err error) {
 	if err == nil {
 		err = json.Unmarshal(b, &p)
 	}
-	if err != nil {
+	if err != nil || !p.of(values) {
 		return p, apierrors.NewBadRequest("the continue token is not one of this list")
 	}
 	return p, nil
@@ -110,7 +124,7 @@ func (b bounds) passed() error {
 // fit b without a limit is an error.
 func answer(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now time.Time, limit int64, token string,
 	b bounds) (*fleetv1alpha1.EvidenceRowList, error) {
-	pos, err := readPosition(token)
+	pos, err := readPosition(token, len(c.by) > 0)
 	if err != nil {
 		return nil, err
 	}
