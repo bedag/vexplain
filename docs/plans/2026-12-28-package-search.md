@@ -721,12 +721,20 @@ $count($names) = 0
   - `type`: "Narrows Find a package and the packages of the chosen image to one type, on the hub.", then what it says of
     `java-archive` today;
   - "Different packages": "How many different packages the images that run hold. A package is a name and a type: openssl
-    of deb and of apk are two. Package contains narrows it, Package type doesn't.";
+    of deb and of apk are two. Package contains and Namespace narrow it, Image and Package type don't.";
   - "Find a package", its description: "The packages that the images that run hold, those in the most images first. How
-    many there are stands above. Click one to see where it is."; nothing listed: "No package is listed: no SBOM listed
-    holds such a name, as far as the images counted above can tell. " + `otherName` + " A red mark in the corner means
-    that the hub didn't answer.";
-  - "What is in the chosen image": wherever it says to choose a Package type, it adds "or type a part of a name".
+    many there are stands above, in all and of each type. Click one to see where it is. The dropdown Image doesn't narrow
+    it."; nothing listed: "No package is listed: no SBOM listed holds a package of the chosen type with such a name, as
+    far as the images counted above can tell. With Package type on All, every type is searched. " + `otherName` + " A red
+    mark in the corner means that the hub didn't answer.";
+  - "What is in the chosen image": its description begins "The packages of the image that you chose, narrowed by Package
+    contains and Package type."; nothing listed: "No package is listed: choose an image above. If you did, it has no
+    SBOM, no workload in the chosen namespace, or no package of that type or with that part of a name. " + `otherName` +
+    " A red mark in the corner means that the hub didn't answer, or that the image has too many packages for one answer:
+    choose a Package type or type a part of a name."; wherever else it says to choose a Package type, it adds "or type a
+    part of a name";
+  - the page: "Every image that runs, the state of its SBOM, its Linux distribution, a search for a package by a part of
+    its name, and the packages in one image."
 - [ ] **Step 4: run `go test ./hack/`:** all pass. **Commit** `feat: find a package and count packages in Grafana`
 
 ### Task 11: the e2e spec, the guide and a trial

@@ -1,5 +1,5 @@
 {
- "description": "Every image that runs, the state of its SBOM, its Linux distribution, and the packages in one image.",
+ "description": "Every image that runs, the state of its SBOM, its Linux distribution, a search for a package by a part of its name, and the packages in one image.",
  "editable": false,
  "graphTooltip": 1,
  "links": [
@@ -340,7 +340,7 @@
   {
    "id": 6,
    "title": "Different packages",
-   "description": "How many different packages the images that run hold. A package is a name and a type: openssl of deb and of apk are two. Package contains narrows it, Package type doesn't. If it shows 429 Too Many Requests, the hub was busy: Grafana doesn't ask again by itself, so refresh in a moment. 403 Forbidden: your groups may not read this. 410 Gone: the answer would be more than the hub gives at once, so narrow the page, such as to one namespace.",
+   "description": "How many different packages the images that run hold. A package is a name and a type: openssl of deb and of apk are two. Package contains and Namespace narrow it, Image and Package type don't. If it shows 429 Too Many Requests, the hub was busy: Grafana doesn't ask again by itself, so refresh in a moment. 403 Forbidden: your groups may not read this. 410 Gone: the answer would be more than the hub gives at once, so narrow the page, such as to one namespace.",
    "type": "stat",
    "datasource": {
     "type": "datasource",
@@ -390,7 +390,7 @@
   {
    "id": 7,
    "title": "Packages by type",
-   "description": "How many different packages of each type the images that run hold. none: packages that the SBOM gives no type. Package contains narrows it, Package type doesn't. If it shows 429 Too Many Requests, the hub was busy: Grafana doesn't ask again by itself, so refresh in a moment. 403 Forbidden: your groups may not read this. 410 Gone: the answer would be more than the hub gives at once, so narrow the page, such as to one namespace.",
+   "description": "How many different packages of each type the images that run hold. none: packages that the SBOM gives no type. Package contains and Namespace narrow it, Image and Package type don't. If it shows 429 Too Many Requests, the hub was busy: Grafana doesn't ask again by itself, so refresh in a moment. 403 Forbidden: your groups may not read this. 410 Gone: the answer would be more than the hub gives at once, so narrow the page, such as to one namespace.",
    "type": "bargauge",
    "datasource": {
     "type": "yesoreyeram-infinity-datasource",
@@ -519,7 +519,7 @@
   {
    "id": 8,
    "title": "Find a package: the 1,000 in the most images",
-   "description": "The packages that the images that run hold, those in the most images first. How many there are stands above. Click one to see where it is. If it shows 429 Too Many Requests, the hub was busy: Grafana doesn't ask again by itself, so refresh in a moment. 403 Forbidden: your groups may not read this. 410 Gone: the answer would be more than the hub gives at once, so narrow the page, such as to one namespace.",
+   "description": "The packages that the images that run hold, those in the most images first. How many there are stands above, in all and of each type. Click one to see where it is. The dropdown Image doesn't narrow it. If it shows 429 Too Many Requests, the hub was busy: Grafana doesn't ask again by itself, so refresh in a moment. 403 Forbidden: your groups may not read this. 410 Gone: the answer would be more than the hub gives at once, so narrow the page, such as to one namespace.",
    "type": "table",
    "datasource": {
     "type": "yesoreyeram-infinity-datasource",
@@ -594,7 +594,7 @@
       "align": "auto",
       "filterable": true
      },
-     "noValue": "No package is listed: no SBOM listed holds such a name, as far as the images counted above can tell. A product's package can have another name: OpenSSL's library is libssl3 on Alpine. A red mark in the corner means that the hub didn't answer."
+     "noValue": "No package is listed: no SBOM listed holds a package of the chosen type with such a name, as far as the images counted above can tell. With Package type on All, every type is searched. A product's package can have another name: OpenSSL's library is libssl3 on Alpine. A red mark in the corner means that the hub didn't answer."
     },
     "overrides": [
      {
@@ -664,7 +664,21 @@
      }
     ]
    },
-   "transformations": []
+   "transformations": [
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {},
+      "indexByName": {
+       "Package": 0,
+       "Type": 1,
+       "Images": 2,
+       "Versions": 3
+      },
+      "renameByName": {}
+     }
+    }
+   ]
   },
   {
    "id": 3,
@@ -984,7 +998,7 @@
   {
    "id": 4,
    "title": "What is in the chosen image",
-   "description": "The packages of the image that you chose, narrowed by Package type. An image whose SBOM is Partial may hold more. A few images have more packages than the hub gives at once, and show 410 Gone: choose a Package type or type a part of a name for those. If it shows 429 Too Many Requests, the hub was busy: Grafana doesn't ask again by itself, so refresh in a moment. 403 Forbidden: your groups may not read this. 410 Gone: the answer would be more than the hub gives at once, so narrow the page, such as to one namespace.",
+   "description": "The packages of the image that you chose, narrowed by Package contains and Package type. An image whose SBOM is Partial may hold more. A few images have more packages than the hub gives at once, and show 410 Gone: choose a Package type or type a part of a name for those. If it shows 429 Too Many Requests, the hub was busy: Grafana doesn't ask again by itself, so refresh in a moment. 403 Forbidden: your groups may not read this. 410 Gone: the answer would be more than the hub gives at once, so narrow the page, such as to one namespace.",
    "type": "table",
    "datasource": {
     "type": "yesoreyeram-infinity-datasource",
@@ -1056,7 +1070,7 @@
       "align": "auto",
       "filterable": true
      },
-     "noValue": "No package is listed: choose an image above. If you did, it has no SBOM, or none of that type. A red mark in the corner means that the hub didn't answer, or that the image has too many packages for one answer: choose a Package type or type a part of a name."
+     "noValue": "No package is listed: choose an image above. If you did, it has no SBOM, no workload in the chosen namespace, or no package of that type or with that part of a name. A product's package can have another name: OpenSSL's library is libssl3 on Alpine. A red mark in the corner means that the hub didn't answer, or that the image has too many packages for one answer: choose a Package type or type a part of a name."
     },
     "overrides": [
      {

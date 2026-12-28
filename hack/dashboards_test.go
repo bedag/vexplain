@@ -381,6 +381,31 @@ func TestAPackageIsFoundByAPartOfItsName(t *testing.T) {
 		said[p["title"]] = p["fieldConfig"].(map[string]any)["defaults"].(map[string]any)["noValue"]
 	}
 	require.Contains(t, said["Find a package: the 1,000 in the most images"], otherName)
+
+	byTitle := map[any]map[string]any{}
+	for _, p := range panels(d) {
+		byTitle[p["title"]] = p
+	}
+	byType, different := byTitle["Packages by type"], byTitle["Different packages"]
+	require.NotNil(t, different)
+	targets := orNone(different["targets"])
+	require.Len(t, targets, 1)
+	target := targets[0].(map[string]any)
+	require.Equal(t, "-- Dashboard --", target["datasource"].(map[string]any)["uid"], "no request of its own")
+	require.Equal(t, byType["id"], target["panelId"], "the number is the sum of the types")
+	reduce := different["options"].(map[string]any)["reduceOptions"].(map[string]any)
+	require.Equal(t, []any{"sum"}, reduce["calcs"])
+	require.Equal(t, "/^Packages$/", reduce["fields"])
+
+	find := byTitle["Find a package: the 1,000 in the most images"]
+	require.Equal(t, []string{"data.packages.type as Type", `valueCounts.packages\.name as Packages`}, columns(byType))
+	require.Equal(t, []string{"data.packages.name as Package", "data.packages.type as Type", "subjectCount as Images",
+		`valueCounts.packages\.version as Versions`}, columns(find))
+	// Infinity sorts the columns by name, so the table puts them back.
+	transformations := orNone(find["transformations"])
+	require.Len(t, transformations, 1)
+	require.Equal(t, map[string]any{"Package": 0.0, "Type": 1.0, "Images": 2.0, "Versions": 3.0},
+		transformations[0].(map[string]any)["options"].(map[string]any)["indexByName"])
 }
 
 func TestAChoiceThatIsNoneIsAQueryTheHubRefuses(t *testing.T) {
@@ -423,6 +448,17 @@ func TestEveryPanelThatAsksTheHubSaysWhatItsErrorsMean(t *testing.T) {
 			require.Contains(t, description, busy, "%s, %s", file, p["title"])
 		}
 	}
+}
+
+// columns returns the selector and the text of each column that p's first request reads.
+func columns(p map[string]any) []string {
+	list := orNone(orNone(p["targets"])[0].(map[string]any)["columns"])
+	out := make([]string, len(list))
+	for i, c := range list {
+		column := c.(map[string]any)
+		out[i] = column["selector"].(string) + " as " + column["text"].(string)
+	}
+	return out
 }
 
 // panels returns d's panels, those of its rows among them.
