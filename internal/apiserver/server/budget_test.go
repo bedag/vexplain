@@ -335,13 +335,15 @@ func TestAMemberOfSystemMastersPassesAFullBudgetAtOnce(t *testing.T) {
 // The lists that wait for the rows and those that count or search leave a read for the others, from 3 reads on, and
 // each kind has a place whatever the number of reads.
 func TestThePlacesFollowTheReads(t *testing.T) {
-	for reads, want := range map[int][2]int{0: {0, 0}, 1: {1, 1}, 2: {1, 1}, 3: {1, 1}, 4: {2, 1}, 16: {8, 4}} {
+	for reads, want := range map[int][2]int{0: {0, 0}, 1: {1, 1}, 2: {1, 1}, 3: {1, 1}, 4: {2, 1}, 8: {4, 3}, 16: {8, 6}} {
 		waiting, counting := places(reads)
 		require.Equal(t, want, [2]int{waiting, counting}, "%d reads", reads)
 	}
 	for reads := 3; reads <= 64; reads++ {
 		waiting, counting := places(reads)
 		require.Less(t, waiting+counting, reads, "neither may take the last read of %d", reads)
+		require.Positive(t, waiting, "%d reads", reads)
+		require.Positive(t, counting, "%d reads", reads)
 	}
 }
 

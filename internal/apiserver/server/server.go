@@ -120,8 +120,8 @@ type Options struct {
 	// MaxListBytes is the most bytes of stored objects, or of rows, that one answer to a list holds.
 	MaxListBytes int64
 	// MaxRequestsInFlight is the most reads of objects that the server serves at once, and MaxMutatingRequestsInFlight
-	// the most writes, watches aside; 0 sets no bound. On the hub, at most a quarter of the reads, but at least one,
-	// may be lists that count or search by a part.
+	// the most writes, watches aside; 0 sets no bound. On the hub, at most three eighths of the reads, but at least
+	// one, may be lists that count or search by a part.
 	MaxRequestsInFlight, MaxMutatingRequestsInFlight int
 	// MaxMutatingBytesInFlight is the most bytes of body that the large writes in flight carry together; 0 sets no
 	// bound. The count of writes in flight bounds memory only for writes of one size.
@@ -185,8 +185,8 @@ func (o *Options) AddFlags(fs *pflag.FlagSet) {
 			"answers, each read in flight holds about 6 to 9 times as much: 16 reads of 4 MiB, about 400 to 600 MiB.")
 	fs.IntVar(&o.MaxRequestsInFlight, "max-requests-inflight", o.MaxRequestsInFlight,
 		"The most reads of objects that the server serves at once, watches aside; one more waits up to "+
-			"--inflight-wait for room, then gets 429. On the hub, at most a quarter of them, but at least one, may "+
-			"count or search by a part. 0 for no bound.")
+			"--inflight-wait for room, then gets 429. On the hub, at most three eighths of them, but at least one, "+
+			"may count or search by a part. 0 for no bound.")
 	fs.IntVar(&o.MaxMutatingRequestsInFlight, "max-mutating-requests-inflight", o.MaxMutatingRequestsInFlight,
 		"The most requests that write that the server serves at once; 0 for no bound.")
 	fs.Int64Var(&o.MaxMutatingBytesInFlight, "max-mutating-bytes-inflight", o.MaxMutatingBytesInFlight,

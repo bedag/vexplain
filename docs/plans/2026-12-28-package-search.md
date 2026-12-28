@@ -42,13 +42,13 @@ kind. No new dependency, kind, role, table or index.
 
 ## Where the plan is more exact than the design
 
-- **The number of places follows `--max-requests-inflight`** **[call]**: a quarter of it, beside the half that may wait
-  for the rows, each at least 1. There is no flag of its own. Task 8 measures 1, 2, 4 and 6 places at the install's
-  16 reads, and changes the quarter if 4 is wrong.
+- **The number of places follows `--max-requests-inflight`** **[call]**: three eighths of it, beside the half that may
+  wait for the rows, each at least 1. There is no flag of its own. Task 8 measured 1, 2, 4 and 6 places at the install's
+  16 reads, and chose 6.
 
   | `--max-requests-inflight` | Lists that wait for the rows | Lists that count or search | Reads that neither can take |
   |---|---|---|---|
-  | 16, the hub's install | 8 | 4 | 4 |
+  | 16, the hub's install | 8 | 6 | 2 |
   | 4 | 2 | 1 | 1 |
   | 3 | 1 | 1 | 1 |
   | 1 or 2 | 1 | 1 | none: such lists can take every read for a while |
@@ -360,12 +360,12 @@ func TestACountWaitsOnceForItsPlaceAndItsRead(t *testing.T) {
   compile: `undefined: places`, `undefined: Counts`.
 - [ ] **Step 3: implement.** `Counts` reads the selector with `fields.ParseSelector`. The place is taken by `acquire`,
   as a read is, and the read's wait is what is left of the first. The 429 says `as many lists count or search by a part
-  as may; retry in 1 s`. The help of `--max-requests-inflight` says that on the hub at most a quarter of them, but at
-  least one, may count or search by a part; that of `--inflight-wait`, that such a list waits as long for its place.
+  as may; retry in 1 s`. The help of `--max-requests-inflight` says that on the hub at most three eighths of them, but
+  at least one, may count or search by a part; that of `--inflight-wait`, that such a list waits as long for its place.
 - [ ] **Step 4: run them again:** all pass, and `-race` with them.
-- [ ] **Step 5: say it.** The guide: at most 4 such lists run at once, a quarter of `--max-requests-inflight`, and what
-  the next one gets. The design's section 6.2: how the places follow that number, and that with 1 or 2 reads such lists
-  can take them all for a while.
+- [ ] **Step 5: say it.** The guide: at most 6 such lists run at once, three eighths of `--max-requests-inflight`, and
+  what the next one gets. The design's section 6.2: how the places follow that number, and that with 1 or 2 reads such
+  lists can take them all for a while.
 - [ ] **Step 6: commit** `feat: give the lists that count or search places of their own`, and open PR 2:
   "Lists of rows can choose by a part of a value (`contains.<path>`) and by what still runs (`resource.cluster!=`). At
   most 4 of them run at once. Upgrade: nothing."

@@ -163,7 +163,7 @@ fd63a57d7f8db4eb   41         log4j-api        java-archive   packages.modularit
   images have 4 versions of `log4j-core`. Fields that the schema shows only with `-o wide`, such as a package's ID, and
   fields that you may not read are left out.
 - `NAME` is made from the values. The values that most subjects hold come first.
-- Entries without a value of a field that you count by share one row, whose cell is empty.
+- Entries without a value of a field that you count by are counted together, in a row whose cell is empty.
 - `resource.cluster!=` counts only what runs somewhere. Leave it out to count every image with an SBOM.
 
 To get each name once, whatever its type, count by the name alone:
@@ -205,7 +205,8 @@ record itself. A field that the type withholds needs the right to
 The hub counts anew for every page, and `kubectl` asks for 500 rows at a time. Read a long list in large pages, with
 `--chunk-size=10000`: it is faster. If the records change between two pages, so that the values already read are no
 longer the ones before the next page, the hub answers 410, `the values before this page are others by now`, rather than
-leave a value out without a word. Run the command again, with large pages.
+leave a value out without a word. Run the command again, with large pages. One new image can be enough for that, also
+with large pages: they help because there are fewer of them.
 
 ## Pages
 
@@ -247,8 +248,8 @@ patches:
       value: --rows-wait=2s
 ```
 
-At most 4 lists that search by a part of a value, with `contains.<path>`, or count, with `by`, run at once, since each
-may read for seconds on a large fleet: a quarter of the hub API server's `--max-requests-inflight`, which is 16. The
+At most 6 lists that search by a part of a value, with `contains.<path>`, or count, with `by`, run at once, since each
+may read for seconds on a large fleet: three eighths of the hub API server's `--max-requests-inflight`, which is 16. The
 next one waits for its place for up to 5 seconds (`--inflight-wait`), and holds none of the server's reads meanwhile.
 Then it is refused with 429 and Retry-After of 1 second.
 
