@@ -107,18 +107,6 @@ func requireEveryField(t *testing.T, typ reflect.Type, doc map[string]any, at st
 	}
 }
 
-// contentsOf returns the data of an image's contents record that holds the manifests in raw, each a JSON object.
-func contentsOf(t *testing.T, manifests ...[]byte) []byte {
-	t.Helper()
-	list := make([]json.RawMessage, 0, len(manifests))
-	for _, m := range manifests {
-		list = append(list, m)
-	}
-	raw, err := json.Marshal(map[string]any{"platforms": list})
-	require.NoError(t, err)
-	return raw
-}
-
 func compileSchema(t *testing.T) *jsonschema.Schema {
 	t.Helper()
 	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(result.Schema()))

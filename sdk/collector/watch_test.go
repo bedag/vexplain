@@ -80,7 +80,7 @@ func watchRequest(role collectorv1alpha2.Role) *collectorv1alpha2.WatchRequest {
 }
 
 // watching serves a collector whose Watch is watch, and opens a stream of the spoke role.
-func watching(t *testing.T, watch func(ctx context.Context, sink collector.Sink) error, opts ...grpc.CallOption) (
+func watching(t *testing.T, watch func(ctx context.Context, sink collector.Sink) error) (
 	*testServer, grpc.ServerStreamingClient[collectorv1alpha2.WatchResponse]) {
 	t.Helper()
 	s := serveWith(t, &fakeCollector{caps: capabilities(), watch: func(ctx context.Context, _ collector.WatchRequest,
@@ -90,7 +90,7 @@ func watching(t *testing.T, watch func(ctx context.Context, sink collector.Sink)
 	// The calls that carry tens of MiB gzip them, which is slow under the race detector.
 	ctx, cancel := context.WithTimeout(context.Background(), bigWait)
 	t.Cleanup(cancel)
-	stream, err := s.evidenceClient().Watch(ctx, watchRequest(collectorv1alpha2.Role_ROLE_SPOKE), opts...)
+	stream, err := s.evidenceClient().Watch(ctx, watchRequest(collectorv1alpha2.Role_ROLE_SPOKE))
 	require.NoError(t, err)
 	return s, stream
 }
