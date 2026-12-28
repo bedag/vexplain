@@ -28,7 +28,8 @@ page. A copy of the names beside Grafana would answer everybody with the rights 
   no new index. The hub counts when somebody asks.
 - **A count says what it can't speak for,** by the summary and the warning that every list has.
 - **Such lists have a few places of their own,** beside those of the lists that wait for the rows, so that the engine's
-  reads always find room. One that finds none waits as long as a read does, and then gets 429.
+  reads still find room, by default after a second where many lists wait for the rows. A list that finds no place of its
+  own waits as long as a read does, and then gets 429.
 - **Two dashboards use them.** What is in our images finds packages by a part of their name, and says how many there
   are. Where a package is offers the names while one types, and says when none holds what was typed, or more than it
   lists. Both say that they look at the packages' own names.

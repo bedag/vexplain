@@ -550,9 +550,10 @@ wait for them.
 **A list that counts, or that chooses by a part of a value, takes one of a few places of its own** **[call]**, since on
 a large fleet it reads for seconds (section 6.3). On kind, with 10,000 images, 20 counts at once took all 16 reads, and
 small reads such as the engine's got 429; beside eight counts, none did. Together with the places of the lists that
-wait, they are fewer than the reads that the server lets in, so the engine's reads still find room. A list that finds no
-place waits for one up to `--inflight-wait`, as a read does ([the bound on a list](list-bound.md), section 4.6), and
-takes none of the reads meanwhile. Then it gets 429. A count ends as soon as its caller has gone.
+wait, they are fewer than the reads that the server lets in, so the engine's reads still find room. That can take a
+second, by default, since a list that waits for the rows needs its place only after so long. A list that counts or
+searches waits for its place up to `--inflight-wait`, as a read does ([the bound on a list](list-bound.md), section
+4.6), and takes none of the reads meanwhile. Then it gets 429. A count ends as soon as its caller has gone.
 
 ### 6.3 What it costs
 

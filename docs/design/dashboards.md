@@ -411,13 +411,13 @@ carried the summary would lose it where it matters most, when nothing is found.
 
 ### 4.4 When the hub is busy
 
-The hub API server answers 429 with `Retry-After: 1` when more lists wait for the rows than it lets wait, 8 ([fleet view
-guide](../fleet-view.md#how-it-stays-right)). It does so too when a read finds its 16 reads in flight full for longer
-than the bound's wait, 5 seconds by default (`--inflight-wait`, [the bound on a list](list-bound.md), section 4.6), or
-when a search for a package or a count finds no place for as long ([fleet view](fleet-view.md), section 6.2). kubectl
-retries by itself. **Grafana doesn't:** Infinity sends each request once and takes any status of 400 or more as an
-error, and Grafana's data source client adds no retry. The panel then shows `unsuccessful HTTP response code`, `status
-code : 429 Too Many Requests`, without the hub's message. So **[call]**:
+The hub API server answers 429 with `Retry-After: 1` when more than 8 lists wait for the rows for over a second, by
+default ([fleet view guide](../fleet-view.md#how-it-stays-right)). It does so too when a read finds its 16 reads in
+flight full for longer than the bound's wait, 5 seconds by default (`--inflight-wait`, [the bound on a
+list](list-bound.md), section 4.6), or when a search for a package or a count finds no place for as long ([fleet
+view](fleet-view.md), section 6.2). kubectl retries by itself. **Grafana doesn't:** Infinity sends each request once and
+takes any status of 400 or more as an error, and Grafana's data source client adds no retry. The panel then shows
+`unsuccessful HTTP response code`, `status code : 429 Too Many Requests`, without the hub's message. So **[call]**:
 
 - **Each dashboard asks little** (sections 3 and 4.1), so that the people who look at once stay below the limits for
   as long as they can.
