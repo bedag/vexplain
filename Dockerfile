@@ -1,8 +1,7 @@
 # The stage builder holds the modules and the source, and builds nothing. Each binary has a build stage of its own,
-# and a final stage that holds it alone: make docker-build builds the targets manager, apiserver, mcp and agent, and
-# the end-to-end suite the target aggregation-apiserver too. BuildKit builds only the stages that a target needs. The
-# builds share the caches of BuildKit for modules and for compiled packages, with those of the other Dockerfiles too, so
-# that each package compiles once.
+# and a final stage that holds it alone: make docker-build builds the targets manager, apiserver, mcp and agent.
+# BuildKit builds only the stages that a target needs. The builds share the caches of BuildKit for modules and for
+# compiled packages, with those of the other Dockerfiles too, so that each package compiles once.
 FROM golang:1.26 AS builder
 
 WORKDIR /workspace
@@ -37,21 +36,6 @@ ARG TARGETOS
 ARG TARGETARCH
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -o manager cmd/main.go
-
-FROM builder AS aggregation-apiserver-build
-ARG TARGETOS
-ARG TARGETARCH
-RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -o aggregation-apiserver \
-    ./test/aggregation/apiserver
-
-# The end-to-end suite's aggregated API server, which proves that the aggregation layer passes large objects.
-FROM gcr.io/distroless/static:nonroot AS aggregation-apiserver
-WORKDIR /
-COPY --from=aggregation-apiserver-build /workspace/aggregation-apiserver .
-USER 65532:65532
-
-ENTRYPOINT ["/aggregation-apiserver"]
 
 FROM builder AS apiserver-build
 ARG TARGETOS

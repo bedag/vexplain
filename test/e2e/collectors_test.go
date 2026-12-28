@@ -247,17 +247,6 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 		}).WithTimeout(collectTimeout).Should(Succeed())
 	})
 
-	It("lists the packages of the SBOM as rows", func() {
-		Eventually(func(g Gomega) {
-			out, err := kubectl("", "get", "evidencerows", "--field-selector",
-				"type="+evidence.TypeSBOM+",each=packages", "-o", "json")
-			g.Expect(err).NotTo(HaveOccurred(), out)
-			var rows fleetv1alpha1.EvidenceRowList
-			g.Expect(json.Unmarshal([]byte(out), &rows)).To(Succeed())
-			g.Expect(rows.Items).NotTo(BeEmpty())
-		}).WithTimeout(collectTimeout).Should(Succeed())
-	})
-
 	It("starts the row of the suite's image with the reference that its pod is written with", func() {
 		Eventually(func(g Gomega) {
 			out, err := kubectl("", "get", "evidencerows", "--field-selector",

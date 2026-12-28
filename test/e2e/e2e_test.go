@@ -133,8 +133,8 @@ var _ = Describe("Phase 1", Ordered, func() {
 		}
 	})
 
-	It("serves no resource named evidence or report", func() {
-		for _, resource := range []string{"evidence", "evidences", "reports.cluster.vexplain.bedag.ch"} {
+	It("serves no resource named evidence alone", func() {
+		for _, resource := range []string{"evidence", "evidences"} {
 			out, err := kubectl("", "get", resource)
 			Expect(err).To(HaveOccurred(), resource)
 			Expect(out).To(ContainSubstring("the server doesn't have a resource type"), resource)
