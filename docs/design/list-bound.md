@@ -232,6 +232,8 @@ Error from server (Expired): the list of results.fleet.vexplain.bedag.ch is more
   a 429 by themselves, and lose nothing by the wait.
 - **What counts:** gets and lists of the servers' kinds, as many as `--max-requests-inflight` says, 16 on the hub.
   Watches, writes and the servers' own paths, such as their health checks, don't count, so a burst never fails a probe.
+- **Lists of rows that count or search wait as long for a place of their own,** before they take one of the reads
+  ([fleet view](fleet-view.md), section 6.2).
 - **One wait for reads and large writes.** A write above 1 MiB that finds `--max-mutating-bytes-inflight` full waits as
   long, where it waited 5 seconds before. 0 answers 429 at once, as the generic server does:
 
