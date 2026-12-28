@@ -82,6 +82,12 @@ const otherName = "A product's package can have another name: OpenSSL's library 
 
 const packagesOf = "type=ch.bedag.vexplain.sbom.v1alpha1,each=packages"
 
+// The two roots that take a list's answer as it is: its rows, or its summary.
+const (
+	itemsRoot   = "items"
+	summaryRoot = "summary"
+)
+
 // offered is the expression of the dropdown of packages, which makes its entries from the names that the hub found.
 const offered = `($typed := $decodeUrlComponent("${__searchFilter:percentencode}"); ` +
 	`$names := $append([], $.items.{"__text": data.packages.name, "__value": data.packages.name}); ` +
@@ -99,15 +105,28 @@ var packageRequests = map[string]map[string][3]string{"package.json": {
 	packageDropdown: {packagesOf + ",by=packages.name,contains.packages.name=${__searchFilter},resource.cluster!=",
 		"1000", offered},
 	"The SBOMs searched": {packagesOf + ",data.packages.name${packageIs},resource.cluster!=${namespaceField}",
-		"1", "summary"},
+		"1", summaryRoot},
 	"Images that hold it": {packagesOf + ",data.packages.name${packageIs},resource.cluster!=${namespaceField}",
-		"", "items"},
+		"", itemsRoot},
+}, "sbom.json": {
+	"Images that run, by their SBOM": {
+		"type=ch.bedag.vexplain.sbom.v1alpha1,resource.cluster!=${namespaceField}", "1", summaryRoot},
+	"Packages by type": {packagesOf +
+		",by=packages.type,contains.packages.name${partIs},resource.cluster!=${namespaceField}", "", itemsRoot},
+	"Find a package: the 1,000 in the most images": {packagesOf + ",by=packages.name,by=packages.type," +
+		"contains.packages.name${partIs},resource.cluster!=${typeField}${namespaceField}", "1000", itemsRoot},
+	"What is in the chosen image": {packagesOf +
+		",subject.name=${image},contains.packages.name${partIs}${typeField}${namespaceField}", "",
+		"$exists($.items) ? $append([], $.items)"},
 }}
 
 // ownExpressions are the hidden variables that no dropdown's rule makes: the data and the root of each.
 var ownExpressions = map[string][2]string{"packageIs": {`{"chosen": "${package:percentencode}"}`,
 	`($name := $decodeUrlComponent($.chosen); ` +
-		`[{"value": $name in ["", "?="] ? "=?=" : "=" & $replace($name, /[\\,=]/, "\\$0")}])`}}
+		`[{"value": $name in ["", "?="] ? "=?=" : "=" & $replace($name, /[\\,=]/, "\\$0")}])`},
+	"partIs": {`{"typed": "${part:percentencode}"}`,
+		`($text := $replace($decodeUrlComponent($.typed), /^\s+|\s+$/, ""); ` +
+			`[{"value": "=" & $replace($text, /[\\,=]/, "\\$0")}])`}}
 
 // hiddenRequirements are the hidden variables that turn a dropdown's choice into a requirement of a selector: the key
 // that each requires, and its dropdown.
@@ -222,7 +241,7 @@ func TestNoPanelListsResultsWithoutALabelSelector(t *testing.T) {
 		for _, r := range hubRequests(d) {
 			require.NotContains(t, r.params, "continue", "%s, %s: a list comes whole, or is refused", file, r.where)
 			if limit, ok := r.params["limit"]; ok {
-				summary := limit == "1" && r.root == "summary"
+				summary := limit == "1" && r.root == summaryRoot
 				counted := limit == "1000" && strings.Contains(r.params["fieldSelector"], ",by=")
 				require.True(t, summary || counted, "%s, %s: only a summary asks for a page, of one row, and only a "+
 					"count for the 1,000 in the most images", file, r.where)
@@ -258,6 +277,10 @@ func TestEveryListIsNarrowedOnItsPage(t *testing.T) {
 					}
 					require.Contains(t, vars, m[1], "%s, %s names ${%s}, which the page doesn't have", file, r.where, m[1])
 				}
+			}
+			// A package's name is required through the hidden variable alone, which no choice of none or comma breaks.
+			if s := r.params["fieldSelector"]; strings.Contains(s, "data.packages.name") {
+				require.Contains(t, s, "data.packages.name${packageIs}", "%s, %s", file, r.where)
 			}
 			if _, ok := vars[namespaceDropdown]; !ok || r.where == namespaceDropdown || r.where == imageDropdown ||
 				r.where == packageDropdown {
@@ -348,6 +371,16 @@ func TestAPackageIsFoundByAPartOfItsName(t *testing.T) {
 	for _, tile := range []string{"Images", "Versions", "Workloads"} {
 		require.Equal(t, "–", said[tile], "%s: no package may be chosen yet", tile)
 	}
+
+	d = readDashboards(t)["sbom.json"]
+	part := variables(d)["part"]
+	require.NotNil(t, part)
+	require.Equal(t, "textbox", part["type"], "a part of a name is typed, not chosen")
+	require.Contains(t, part["description"], otherName)
+	for _, p := range panels(d) {
+		said[p["title"]] = p["fieldConfig"].(map[string]any)["defaults"].(map[string]any)["noValue"]
+	}
+	require.Contains(t, said["Find a package: the 1,000 in the most images"], otherName)
 }
 
 func TestAChoiceThatIsNoneIsAQueryTheHubRefuses(t *testing.T) {
