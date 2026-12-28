@@ -281,8 +281,9 @@ func valueIs(typ, val, v string, a *sqlArgs) string {
 // partIs is the SQL that says a plain value, of the JSON type typ and the SQL value val, holds part. A boolean is read
 // as its word, since SQLite holds it as 1 or 0, and lower folds the letters a to z alone.
 func partIs(typ, val, part string, a *sqlArgs) string {
-	return fmt.Sprintf("%[1]s IN (%[3]s) AND instr(lower(CASE WHEN %[1]s IN ('true', 'false') THEN %[1]s ELSE %[2]s END), "+
-		"lower(%[4]s)) > 0", typ, val, plainTypes, a.bind(part))
+	return fmt.Sprintf("%[1]s IN (%[3]s) AND "+
+		"instr(lower(CASE WHEN %[1]s IN ('true', 'false') THEN %[1]s ELSE %[2]s END), lower(%[4]s)) > 0",
+		typ, val, plainTypes, a.bind(part))
 }
 
 // elementsOf is what a field of form holds in the column col, as the rows e of json_each: where they come from, the

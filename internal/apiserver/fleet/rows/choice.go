@@ -119,13 +119,9 @@ func choose(s fields.Selector, d *declarations, may, mayWithheld func(evidenceTy
 		}
 	}
 	if (c.each != "" || len(c.data) > 0) && c.missing {
-		term := fieldData
-		if slices.ContainsFunc(c.data, func(w wanted) bool { return w.part }) {
-			term = fieldPart
-		}
-		return c, apierrors.NewBadRequest(fmt.Sprintf("each and %[1]s<path> list what matches and state=Missing the "+
-			"subjects that have no record, which are two searches: ask for them without each and %[1]s<path>, or without "+
-			"state=Missing", term))
+		return c, apierrors.NewBadRequest("each, data.<path> and contains.<path> list what matches and state=Missing " +
+			"the subjects that have no record, which are two searches: ask for them without each, data.<path> and " +
+			"contains.<path>, or without state=Missing")
 	}
 	return c, nil
 }
@@ -233,8 +229,8 @@ func (c *choice) addData(r fields.Requirement) error {
 	}
 	t := c.typ.table
 	if len(t.Lists) == 0 {
-		return apierrors.NewBadRequest(fmt.Sprintf("%s has no fields to search with %s<path>: %s", c.evidenceType, prefix,
-			cmp.Or(c.typ.noTable, errNoLists)))
+		return apierrors.NewBadRequest(fmt.Sprintf("%s has no fields to search with %s<path>: %s", c.evidenceType,
+			prefix, cmp.Or(c.typ.noTable, errNoLists)))
 	}
 	v := visible(t, c.withheld)
 	path := strings.TrimPrefix(r.Field, prefix)

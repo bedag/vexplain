@@ -220,8 +220,8 @@ func TestAChoiceReachesWhatItNames(t *testing.T) {
 func TestAChoiceThatMakesNoSense(t *testing.T) {
 	w := theWorld(t)
 	for _, selector := range []string{"stat=Current", "cluster=cluster-a", "type=nothing", "type=" + sdkevidence.TypeSBOM +
-		",state=Fresh", "state=Missing", "state=Current", "state!=Current", "data.packages.name=a", "contains.packages.name=a",
-		"each=packages",
+		",state=Fresh", "state=Missing", "state=Current", "state!=Current", "data.packages.name=a",
+		"contains.packages.name=a", "contains.packages.name=", "each=packages",
 		"type=" + sdkevidence.TypeSBOM + ",subject.name!=x", "subject.name!=x", "resource.cluster!=a",
 		"type=" + sdkevidence.TypeSBOM + ",resource.cluster=a,resource.cluster=b", "type=", "type!=" + sdkevidence.TypeSBOM,
 	} {

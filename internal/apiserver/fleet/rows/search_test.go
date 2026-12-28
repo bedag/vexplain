@@ -310,8 +310,8 @@ func TestASearchFindsWhatAPlainWalkFinds(t *testing.T) {
 }
 
 func TestValuesArentReadAsAnythingElse(t *testing.T) {
-	values := []string{apostrophe, quoted, `a%b`, underscored, backslashed, commaed, equated, "a\nb", "ab", "aXb", `a\\b`, `a''b`,
-		`a<b`, `a>b`, `a&b`}
+	values := []string{apostrophe, quoted, `a%b`, underscored, backslashed, commaed, equated, "a\nb", "ab", "aXb",
+		`a\\b`, `a''b`, `a<b`, `a>b`, `a&b`}
 	items := make([]any, 0, len(values))
 	for _, v := range values {
 		items = append(items, map[string]any{"id": v, tagsField: []string{v}, attrsField: map[string]string{"k": v, v: "x"},
@@ -358,7 +358,8 @@ func TestValuesArentReadAsAnythingElse(t *testing.T) {
 
 // A part is taken as it is written: no character in it is a pattern or ends a term.
 func TestAPartIsFoundAsItIsWritten(t *testing.T) {
-	ids := []any{"100%", underscored, "a*b", backslashed, quoted, commaed, equated, apostrophe, "libstdc++6", mixedCase, "ÄRGER", "sp ace"}
+	ids := []any{"100%", underscored, "a*b", backslashed, quoted, commaed, equated, apostrophe, "libstdc++6", mixedCase,
+		"ÄRGER", "sp ace"}
 	items := make([]any, 0, len(ids))
 	for _, v := range ids {
 		items = append(items, map[string]any{"id": v, tagsField: []any{v}, attrsField: map[string]any{"k": v},
@@ -367,7 +368,8 @@ func TestAPartIsFoundAsItIsWritten(t *testing.T) {
 	records, beats := titled(t, time.Now(), map[string][]any{aa11: items})
 	_, st := served(t, records, beats, nil)
 	for part, found := range map[string][]any{
-		"%": {"100%"}, "_": {underscored}, "*": {"a*b"}, `\`: {backslashed}, `"`: {quoted}, ",": {commaed}, "=": {equated}, "'": {apostrophe},
+		"%": {"100%"}, "_": {underscored}, "*": {"a*b"}, `\`: {backslashed}, `"`: {quoted}, ",": {commaed},
+		"=": {equated}, "'": {apostrophe},
 		"C++": {"libstdc++6"}, " ": {"sp ace"}, "LOG4J": {mixedCase}, "log4j-c": {mixedCase},
 		"Ärger": {"ÄRGER"}, "ärger": {}, // the letters a to z alone match in either case
 	} {
@@ -377,6 +379,11 @@ func TestAPartIsFoundAsItIsWritten(t *testing.T) {
 			require.Len(t, idsOf(t, st, term+"!="+fields.EscapeValue(part)), len(ids)-len(found), "%s!=%q", path, part)
 		}
 	}
+	// Two parts of one field narrow together.
+	two := "contains.items.id=LOG4J,contains.items.id="
+	require.Equal(t, []any{mixedCase}, idsOf(t, st, two+"core"))
+	require.Empty(t, idsOf(t, st, two+"api"))
+	// Of items whose count is 944, 9.8 and true, the part 94 finds the first, .8 the second and RU the third.
 	records, beats = titled(t, time.Now(), map[string][]any{aa11: {map[string]any{"id": "n", countField: 944},
 		map[string]any{"id": "r", countField: 9.8}, map[string]any{"id": "b", countField: true}}})
 	_, st = served(t, records, beats, nil)
@@ -423,11 +430,7 @@ func TestASearchReturnsHitsAlone(t *testing.T) {
 		_, _, err := listed(t, st, join(exposure, search, "state=Missing"), 0, "")
 		require.True(t, apierrors.IsBadRequest(err), "%v", err)
 		require.ErrorContains(t, err, "state=Missing")
-		term := "data.<path>"
-		if strings.HasPrefix(search, "contains.") {
-			term = "contains.<path>"
-		}
-		require.ErrorContains(t, err, "without each and "+term)
+		require.ErrorContains(t, err, "without each, data.<path> and contains.<path>")
 	}
 	// Pages of a search add up to the whole, also where records that don't match end a page early: ee55's presence
 	// alone has no repositories.
@@ -509,6 +512,9 @@ func TestAWithheldFieldCantBeSearched(t *testing.T) {
 	require.NotContains(t, err.Error(), "labels")
 	part := strings.Replace(selector, "data.", "contains.", 1)
 	_, _, err = listed(t, st, part, 0, "")
+	require.True(t, apierrors.IsForbidden(err), "%v", err)
+	// An empty part is dropped only after its field was read.
+	_, _, err = listed(t, st, strings.TrimSuffix(part, shop), 0, "")
 	require.True(t, apierrors.IsForbidden(err), "%v", err)
 
 	_, st = served(t, records, beats, allowingRights(presence, presence+"/withheld"))

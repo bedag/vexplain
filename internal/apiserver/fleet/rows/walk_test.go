@@ -67,12 +67,14 @@ func readWalkAsk(selector string) (walkAsk, error) {
 	if err != nil {
 		return a, err
 	}
+	typed := false // a term that needs a type, though an empty part is dropped
 	for _, r := range sel.Requirements() {
 		not := r.Operator == selection.NotEquals
 		switch {
 		case strings.HasPrefix(r.Field, "data."):
 			a.data = append(a.data, r)
 		case strings.HasPrefix(r.Field, "contains."):
+			typed = true
 			if r.Value != "" { // an empty part is as if it weren't there
 				a.parts = append(a.parts, r)
 			}
@@ -88,10 +90,11 @@ func readWalkAsk(selector string) (walkAsk, error) {
 			a.want[r.Field] = r.Value
 		}
 	}
-	if a.want["type"] == "" && (len(a.states)+len(a.notStates)+len(a.searches()) > 0 || a.want["each"] != "") {
+	if a.want["type"] == "" && (typed || a.want["each"] != "" || len(a.states)+len(a.notStates)+len(a.data) > 0) {
 		return a, errors.New("state, each and data need a type")
 	}
-	if (a.want["each"] != "" || len(a.searches()) > 0) && slices.Contains(a.states, string(fleetv1alpha1.EvidenceMissing)) {
+	missing := slices.Contains(a.states, string(fleetv1alpha1.EvidenceMissing))
+	if missing && (a.want["each"] != "" || len(a.searches()) > 0) {
 		return a, errors.New("each and data, and state=Missing, are two searches")
 	}
 	return a, nil
