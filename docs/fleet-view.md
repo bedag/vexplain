@@ -142,11 +142,29 @@ fields of its lists change, and lists of that type fail meanwhile, as they do af
 made: the Timeout then says that the rows' indexes are being made, and asks to try again.
 
 A list holds everything that was written before it. While the rows are behind, it waits up to 3 seconds, and then fails
-with a request to try again in a second, which kubectl follows by itself. At most 8 lists wait at once; another list
-that would have to fails at once with 429 and Retry-After of 1 second. kubectl retries that by itself; another client,
-such as a Grafana data source, must do so itself. When the file can't be opened, or is full, every list says so, and
-evidence and results go on as before. Prometheus learns how far the rows are behind from `vexplain_rows_missing_records`
-and `vexplain_up_to_date_timestamp_seconds{part="rows"}` ([metrics](metrics.md)).
+with a request to try again in a second, which kubectl follows by itself. When the file can't be opened, or is full,
+every list says so, and evidence and results go on as before. Prometheus learns how far the rows are behind from
+`vexplain_rows_missing_records` and `vexplain_up_to_date_timestamp_seconds{part="rows"}` ([metrics](metrics.md)).
+
+Any number of lists may wait for 1 second, and at most 8 for longer: one more is refused with 429 and Retry-After of 1
+second. While the rows are being made, as after a start or a change of a type's fields, at most 8 wait at all.
+kubectl retries a 429 by itself; another client, such as a Grafana data source, must do so itself.
+
+The hub API server's `--rows-wait` sets another time than the 1 second, above 0 and at most 3 seconds. With a longer
+one, fewer lists are refused, but those that wait can hold all 16 reads of the server for longer, and the engine's reads
+wait meanwhile. Set it in your overlay:
+
+```yaml
+# my-vexplain/kustomization.yaml
+resources:
+- https://github.com/bedag/vexplain/releases/download/<version>/install.yaml
+patches:
+- target: {kind: Deployment, name: vexplain-hub-apiserver}
+  patch: |-
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --rows-wait=2s
+```
 
 ## Who may read which type
 

@@ -51,8 +51,6 @@ var (
 const (
 	batchSize = 64       // the records that one transaction of the file makes
 	pageBytes = 32 << 20 // the most bytes of data that a page of the store's lists holds
-	patience  = 3 * time.Second
-	soon      = 500 * time.Millisecond // far longer than the reader takes to answer on a busy server
 	reopen    = 10 * time.Second
 	pause     = time.Second // after a change of the file that failed, or a fill
 )
@@ -87,11 +85,11 @@ type follower struct {
 	open     func(context.Context) (*file, error)
 	decl     *declarations
 	patience time.Duration // how long wait waits
-	soon     time.Duration // how long it waits for the reader's answer before that counts as waiting
+	grace    time.Duration // how long a list waits before it needs a place in waiting
 	reopen   time.Duration // how long it waits to open the file again after it couldn't
 	marks    chan chan mark
 	breaks   chan struct{} // the file broke, once in a while: the reader stops following it
-	waiting  chan struct{} // a place for each call of wait that has to wait; nil: every one may
+	waiting  chan struct{} // the places of the lists that wait for longer; nil: none needs one
 
 	mu      sync.Mutex
 	changed chan struct{} // closed and replaced whenever what a waiter or the worker waits for changes
@@ -144,7 +142,7 @@ type mark struct{ gen, seq uint64 }
 // newFollower returns a follower of s. open is openFile with its arguments: the follower opens its file itself, every
 // 10 seconds again while it can't, and once more after it discarded a broken one.
 func newFollower(s store.Store, open func(context.Context) (*file, error), d *declarations) *follower {
-	return &follower{store: s, open: open, decl: d, patience: patience, soon: soon, reopen: reopen,
+	return &follower{store: s, open: open, decl: d, patience: Patience, reopen: reopen,
 		marks: make(chan chan mark), breaks: make(chan struct{}, 1), changed: make(chan struct{}),
 		pending: map[string]*entry{}, heldAll: time.Now(), beats: map[string]uint64{}}
 }
@@ -695,14 +693,21 @@ func (f *follower) settle(w work, err error) {
 // how many records are left, or that the indexes are being made; with a full file, it says so at once. While no file
 // is open because it can't be, its error says why at once, and names the file's path.
 //
-// A call that has to wait takes a place in waiting, and keeps it until it returns. Where none is free, its error is a
-// TooManyRequests that asks to try again in a second, at once, or after soon while the reader doesn't answer. With rows
-// that are up to date, no call needs a place, however many come at once.
+// A list that has waited for grace needs a place in waiting to wait on. While the rows are being made, which takes
+// longer than that, it needs one as soon as it has to wait. Where none is free, wait's error is a TooManyRequests that
+// asks to try again in a second.
 func (f *follower) wait(ctx context.Context, types ...declared) (*sql.Tx, error) {
+	p := f.newPlace()
+	defer p.leave()
+	return f.waitAt(ctx, p, types...)
+}
+
+// waitAt is wait for a list that waits more than once: its waits share p, and grace is for all of them together. The
+// list leaves p after the last, so that none that has its rows is refused at the next wait.
+func (f *follower) waitAt(ctx context.Context, p *place, types ...declared) (*sql.Tx, error) {
 	timer := time.NewTimer(f.patience)
 	defer timer.Stop()
-	p := place{in: f.waiting}
-	defer p.leave()
+	defer p.begin()()
 	var (
 		m     mark
 		asked bool
@@ -730,14 +735,10 @@ func (f *follower) wait(ctx context.Context, types ...declared) (*sql.Tx, error)
 			if err := p.take(); err != nil {
 				return nil, err
 			}
-			select {
-			case <-changed:
-				continue
-			case <-timer.C:
-				return nil, f.late()
-			case <-ctx.Done():
-				return nil, ctx.Err()
+			if err := f.next(ctx, changed, timer.C, p); err != nil {
+				return nil, err
 			}
+			continue
 		}
 		if ready && f.full != nil {
 			err := f.full
@@ -745,38 +746,47 @@ func (f *follower) wait(ctx context.Context, types ...declared) (*sql.Tx, error)
 			return nil, apierrors.NewServiceUnavailable(err.Error())
 		}
 		ask := !asked || m.gen != f.gen
-		away := f.file == nil || f.closing || !f.listed // the reader opens, fills or closes the file first
-		changed := f.changed
+		// What the worker makes holds up only a list whose rows aren't there, which the reader's answer tells.
+		making, changed := f.away() || !ask && f.making(), f.changed
 		f.mu.Unlock()
 
-		if !ask || away {
+		if making {
 			if err := p.take(); err != nil {
 				return nil, err
 			}
 		}
 		if ask {
 			var err error
-			if m, err = f.ask(ctx, timer.C, &p); err != nil {
+			if m, err = f.ask(ctx, timer.C, p); err != nil {
 				return nil, err
 			}
 			asked = true
 			continue
 		}
-		select {
-		case <-changed:
-		case <-timer.C:
-			return nil, f.late()
-		case <-ctx.Done():
-			return nil, ctx.Err()
+		if err := f.next(ctx, changed, timer.C, p); err != nil {
+			return nil, err
 		}
 	}
 }
 
-// ask asks the reader for wait's mark, until timeout. The reader answers in no time while it follows the store. One
-// that hasn't within soon is busy, and waiting for it takes a place too, so that no call slips past the limit there.
+// away says whether the reader opens, compares or closes the file, and answers no list meanwhile. f.mu is held.
+func (f *follower) away() bool {
+	return f.file == nil || f.closing || !f.listed
+}
+
+// making says whether the worker makes what the reader's comparison found missing, a type's rows again, or indexes.
+// f.mu is held.
+func (f *follower) making() bool {
+	if f.done() < f.listedSeq || f.indexedFile != f.gen {
+		return true
+	}
+	_, version := f.decl.shapes()
+	return f.indexedDecl != version
+}
+
+// ask asks the reader for wait's mark, and takes the place once it is due, until timeout. The reader answers in no time
+// while it follows the store.
 func (f *follower) ask(ctx context.Context, timeout <-chan time.Time, p *place) (mark, error) {
-	timer := time.NewTimer(f.soon)
-	defer timer.Stop()
 	reply, marks := make(chan mark, 1), f.marks
 	for {
 		select {
@@ -784,7 +794,7 @@ func (f *follower) ask(ctx context.Context, timeout <-chan time.Time, p *place) 
 			marks = nil // it asks once
 		case m := <-reply:
 			return m, nil
-		case <-timer.C:
+		case <-p.due:
 			if err := p.take(); err != nil {
 				return mark{}, err
 			}
@@ -796,13 +806,49 @@ func (f *follower) ask(ctx context.Context, timeout <-chan time.Time, p *place) 
 	}
 }
 
-// place is one call's place in the follower's waiting.
+// next waits for changed, or until the place is due, which it then takes, until timeout. Its error is wait's.
+func (f *follower) next(ctx context.Context, changed <-chan struct{}, timeout <-chan time.Time, p *place) error {
+	select {
+	case <-changed:
+		return nil
+	case <-p.due:
+		return p.take()
+	case <-timeout:
+		return f.late()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// place is a list's place in the follower's waiting, which it needs once it has waited for left.
 type place struct {
 	in    chan struct{}
+	left  time.Duration
+	due   <-chan time.Time // tells once left is over
 	taken bool
 }
 
-// take takes the place, unless the call has it already or every one may wait. Its error is wait's.
+func (f *follower) newPlace() *place { return &place{in: f.waiting, left: f.grace} }
+
+// begin begins a wait of the list, and returns what ends it: what the wait took is over.
+func (p *place) begin() (end func()) {
+	began, due := time.Now(), time.NewTimer(p.left)
+	p.due = due.C
+	return func() {
+		due.Stop()
+		p.left -= time.Since(began)
+	}
+}
+
+// leave frees the place, if the list took it.
+func (p *place) leave() {
+	if p.taken {
+		<-p.in
+		p.taken = false
+	}
+}
+
+// take takes the place, unless the list has it already or none needs one. Its error is wait's.
 func (p *place) take() error {
 	if p.taken || p.in == nil {
 		return nil
@@ -813,13 +859,6 @@ func (p *place) take() error {
 		return nil
 	default:
 		return apierrors.NewTooManyRequests("as many lists wait for the rows as may", 1)
-	}
-}
-
-// leave frees the place, if the call took it.
-func (p *place) leave() {
-	if p.taken {
-		<-p.in
 	}
 }
 

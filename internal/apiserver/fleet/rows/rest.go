@@ -114,7 +114,9 @@ func (s *storage) List(ctx context.Context, options *metainternalversion.ListOpt
 	}
 	// The rows wait before the choice is read: until they have caught up, a type that a heartbeat has just declared
 	// would be unknown, and a list right after a write would be refused instead of asked to try again.
-	tx, err := s.rows.follower.wait(ctx)
+	p := s.rows.follower.newPlace()
+	defer p.leave()
+	tx, err := s.rows.follower.waitAt(ctx, p)
 	if err != nil {
 		return nil, err
 	}
@@ -136,7 +138,8 @@ func (s *storage) List(ctx context.Context, options *metainternalversion.ListOpt
 				waitFor = append(waitFor, n)
 			}
 		}
-		typed, err := s.rows.follower.wait(ctx, waitFor...)
+		typed, err := s.rows.follower.waitAt(ctx, p, waitFor...)
+		p.leave()
 		if err != nil {
 			return nil, err
 		}
@@ -154,6 +157,7 @@ func (s *storage) List(ctx context.Context, options *metainternalversion.ListOpt
 		}
 		return list, nil
 	}
+	p.leave()
 	list := &fleetv1alpha1.EvidenceRowList{Items: []fleetv1alpha1.EvidenceRow{}}
 	known := false
 	for _, t := range s.rows.decl.types() {

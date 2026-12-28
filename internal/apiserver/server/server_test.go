@@ -80,6 +80,7 @@ const (
 	heartbeats               = "collectorheartbeats"
 	verbGet, verbList        = "get", "list"
 	argHub, rowsFlag         = "--mode=hub", "--rows-sqlite-path"
+	waitFlag                 = "--rows-wait"
 	deployment               = "Deployment"
 	appLabel                 = "app"
 	big                      = "big" // the name of the large Evidence
@@ -754,6 +755,9 @@ func TestOptionsRefuseAModeStoreOrRequestLimitThatIsNotOne(t *testing.T) {
 		{[]string{argHub, argStore, rowsFlag + "=store.db"}, rowsFlag},
 		{[]string{argHub, argStore, "--kept-sqlite-path=kept.db", rowsFlag + "=kept.db"}, rowsFlag},
 		{[]string{argHub, argStore, argRows, "--rows-max-bytes=0"}, "--rows-max-bytes"},
+		{[]string{argHub, argStore, argRows, waitFlag + "=0"}, waitFlag},
+		{[]string{argHub, argStore, argRows, waitFlag + "=-1s"}, waitFlag},
+		{[]string{argHub, argStore, argRows, waitFlag + "=3001ms"}, waitFlag},
 		{[]string{argSpoke, argStore, "--max-request-bytes=0"}, "--max-request-bytes"},
 		{[]string{argSpoke, argStore, "--max-request-bytes=-1"}, "--max-request-bytes"},
 		{[]string{argSpoke, argStore, "--max-list-bytes=0"}, "--max-list-bytes"},
@@ -768,6 +772,7 @@ func TestOptionsRefuseAModeStoreOrRequestLimitThatIsNotOne(t *testing.T) {
 
 func TestOptionsAcceptAModeAndAStore(t *testing.T) {
 	require.Empty(t, validate(t, argSpoke, argStore))
+	require.Empty(t, validate(t, argHub, argStore, argRows, waitFlag+"=3s"))
 }
 
 // The tests run without admission, which reads the cluster; this pins the plugins that a server in a cluster runs.
@@ -779,17 +784,19 @@ func TestAdmissionRunsNamespaceLifecycleAlone(t *testing.T) {
 
 // The request limit defaults to 64 MiB, and the requests in flight to the generic server's 400 and 200 mutating; an
 // install sets the values of its mode. The generic server bounds the writes alone, and the read budget the reads. Both
-// budgets wait 5 seconds for room unless --inflight-wait says otherwise.
+// budgets wait 5 seconds for room unless --inflight-wait says otherwise, and a list waits 1 second for the rows before
+// it needs a place unless --rows-wait does.
 func TestTheLimitsComeFromTheirFlags(t *testing.T) {
 	for _, tc := range []struct {
 		args                       []string
 		bytes, listBytes           int64
 		inFlight, mutatingInFlight int
-		wait                       time.Duration
+		wait, rowsWait             time.Duration
 	}{
-		{nil, 67108864, 4194304, 400, 200, 5 * time.Second},
+		{nil, 67108864, 4194304, 400, 200, 5 * time.Second, time.Second},
 		{[]string{"--max-request-bytes=1024", "--max-requests-inflight=8", "--max-mutating-requests-inflight=2",
-			"--max-list-bytes=1048576", "--inflight-wait=2s"}, 1024, 1048576, 8, 2, 2 * time.Second},
+			"--max-list-bytes=1048576", "--inflight-wait=2s", waitFlag + "=250ms"}, 1024, 1048576, 8, 2,
+			2 * time.Second, 250 * time.Millisecond},
 	} {
 		o := servertest.Options(t)
 		fs := pflag.NewFlagSet("apiserver", pflag.ContinueOnError)
@@ -804,6 +811,7 @@ func TestTheLimitsComeFromTheirFlags(t *testing.T) {
 		require.Zero(t, config.MaxRequestsInFlight, tc.args)
 		require.Equal(t, tc.mutatingInFlight, config.MaxMutatingRequestsInFlight, tc.args)
 		require.Equal(t, tc.wait, o.InflightWait, tc.args)
+		require.Equal(t, tc.rowsWait, o.RowsWait, tc.args)
 	}
 }
 
@@ -1155,9 +1163,16 @@ func (s hangingStore) Get(ctx context.Context, key store.Key) (store.Object, err
 	return s.Store.Get(ctx, key)
 }
 
-// Half of the reads that the server lets in may wait for the rows, and the others find room meanwhile.
+// Half of the reads that the server lets in may wait for the rows for longer than RowsWait, and the others find room
+// meanwhile.
 func TestWaitingListsLeaveRoom(t *testing.T) {
+	const rowsWait = 100 * time.Millisecond
 	s := hangingStore{store.NewMemory(opts)}
+	_, config := start(t, server.ModeHub, s, func(o *server.Options) {
+		o.MaxRequestsInFlight, o.RowsWait = 4, rowsWait
+	})
+	rows := "/apis/" + fleetv1alpha1.SchemeGroupVersion.String() + "/" + evidenceRows
+	read(t, config, rows) // the rows are made, and lack only what comes from here on
 	record := fleetEvidence(shop, []byte("{}"))
 	data, err := json.Marshal(record)
 	require.NoError(t, err)
@@ -1165,7 +1180,6 @@ func TestWaitingListsLeaveRoom(t *testing.T) {
 		Resource: schema.GroupResource{Group: fleetv1alpha1.SchemeGroupVersion.Group, Resource: hubEvidences},
 		Name:     record.Name}, Data: data})
 	require.NoError(t, err)
-	_, config := start(t, server.ModeHub, s, func(o *server.Options) { o.MaxRequestsInFlight = 4 })
 
 	type answer struct {
 		code       int
@@ -1178,8 +1192,7 @@ func TestWaitingListsLeaveRoom(t *testing.T) {
 	began := time.Now()
 	for range 8 {
 		go func() {
-			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
-				config.Host+"/apis/"+fleetv1alpha1.SchemeGroupVersion.String()+"/"+evidenceRows, nil)
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, config.Host+rows, nil)
 			if !assert.NoError(t, err) {
 				return
 			}
@@ -1194,7 +1207,7 @@ func TestWaitingListsLeaveRoom(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	reading := time.Now()
 	read(t, config, "/apis/"+fleetv1alpha1.SchemeGroupVersion.String()+"/"+results)
-	require.Less(t, time.Since(reading), time.Second, "a result waited for the rows")
+	require.Less(t, time.Since(reading), 2*time.Second, "a result waited as long as the lists that go on waiting")
 
 	var waited int
 	for range 8 {
@@ -1205,7 +1218,8 @@ func TestWaitingListsLeaveRoom(t *testing.T) {
 		}
 		require.Equal(t, http.StatusTooManyRequests, a.code)
 		require.Equal(t, "1", a.retryAfter)
-		require.Less(t, a.took, time.Second)
+		require.GreaterOrEqual(t, a.took, rowsWait)
+		require.Less(t, a.took, 2*time.Second)
 	}
 	require.Equal(t, 2, waited)
 }

@@ -19,6 +19,7 @@ package rows
 import (
 	"context"
 	"sync"
+	"time"
 
 	"k8s.io/apiserver/pkg/authorization/authorizer"
 	"k8s.io/apiserver/pkg/registry/rest"
@@ -26,15 +27,20 @@ import (
 	"github.com/bedag/vexplain/internal/apiserver/store"
 )
 
+// Patience is how long a list waits for the rows before it gives up.
+const Patience = 3 * time.Second
+
 // Options say where the rows' file lies, how large it may grow, and how many lists may wait for it.
 type Options struct {
 	// Path is the rows' SQLite file, which the rows make when it is missing.
 	Path string
 	// MaxBytes is the most that the file may grow to.
 	MaxBytes int64
-	// MaxWaiting is how many lists may wait for the rows at once; another that has to wait fails at once. 0: every
-	// one waits.
+	// MaxWaiting is how many places there are for the lists that wait for the rows. A list needs one once it has waited
+	// for Grace, or at once while the rows are being made, and fails where none is free. 0: none needs one.
 	MaxWaiting int
+	// Grace is how long a list may wait before it needs a place.
+	Grace time.Duration
 	// MaxAnswerBytes is the most bytes of text that the rows of one answer hold.
 	MaxAnswerBytes int64
 }
@@ -65,6 +71,7 @@ func New(s store.Store, o Options) *Rows {
 		return openFile(ctx, o.Path, o.MaxBytes, program)
 	}
 	r := &Rows{follower: newFollower(s, open, d), decl: d, maxBytes: int(o.MaxAnswerBytes)}
+	r.follower.grace = o.Grace
 	if o.MaxWaiting > 0 {
 		r.follower.waiting = make(chan struct{}, o.MaxWaiting)
 	}

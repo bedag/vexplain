@@ -112,6 +112,9 @@ type Options struct {
 	RowsSQLitePath string
 	// RowsMaxBytes is the most that the rows' file may grow to.
 	RowsMaxBytes int64
+	// RowsWait is how long a list may wait for rows that are behind before it needs a place: half of
+	// MaxRequestsInFlight may wait for longer.
+	RowsWait time.Duration
 	// MaxRequestBytes is the most that the body of a request may carry, and that a JSON patch may copy.
 	MaxRequestBytes int64
 	// MaxListBytes is the most bytes of stored objects, or of rows, that one answer to a list holds.
@@ -145,15 +148,15 @@ func NewOptions() *Options {
 	// size passes the 16 MiB that client-go decodes, so clients of bulky evidence watch its metadata alone and get each
 	// body. The installs set lower limits, as each server's memory allows.
 	defaults := genericapiserver.NewConfig(serializer.CodecFactory{})
-	return &Options{RowsMaxBytes: 2 << 30, MaxRequestBytes: 64 << 20, MaxListBytes: 4 << 20,
+	return &Options{RowsMaxBytes: 2 << 30, RowsWait: time.Second, MaxRequestBytes: 64 << 20, MaxListBytes: 4 << 20,
 		MaxRequestsInFlight:         defaults.MaxRequestsInFlight,
 		MaxMutatingRequestsInFlight: defaults.MaxMutatingRequestsInFlight, InflightWait: 5 * time.Second,
 		Recommended: r}
 }
 
 // AddFlags adds the flags of the options to fs: --mode, --sqlite-path, --kept-sqlite-path, --rows-sqlite-path,
-// --rows-max-bytes, --max-request-bytes, --max-list-bytes, --max-requests-inflight, --max-mutating-requests-inflight,
-// --max-mutating-bytes-inflight, --inflight-wait, and the generic server's.
+// --rows-max-bytes, --rows-wait, --max-request-bytes, --max-list-bytes, --max-requests-inflight,
+// --max-mutating-requests-inflight, --max-mutating-bytes-inflight, --inflight-wait, and the generic server's.
 func (o *Options) AddFlags(fs *pflag.FlagSet) {
 	fs.StringVar((*string)(&o.Mode), "mode", string(o.Mode),
 		`The group that the server serves: "spoke" for cluster.vexplain.bedag.ch, "hub" for fleet.vexplain.bedag.ch.`)
@@ -168,6 +171,10 @@ func (o *Options) AddFlags(fs *pflag.FlagSet) {
 	fs.Int64Var(&o.RowsMaxBytes, "rows-max-bytes", o.RowsMaxBytes,
 		"The most bytes that the rows' file may grow to; past it, lists of rows that are behind fail, and evidence and "+
 			"results go on.")
+	fs.DurationVar(&o.RowsWait, "rows-wait", o.RowsWait,
+		fmt.Sprintf("How long any number of lists may wait for rows that are behind, above 0 and at most %s. Then at "+
+			"most half of --max-requests-inflight wait on, and one more gets 429 with Retry-After. A longer wait "+
+			"refuses fewer lists, and lets those that wait hold up the other reads for longer.", rows.Patience))
 	fs.Int64Var(&o.MaxRequestBytes, "max-request-bytes", o.MaxRequestBytes,
 		"The most bytes that the body of a request may carry, and that a JSON patch may copy.")
 	fs.Int64Var(&o.MaxListBytes, "max-list-bytes", o.MaxListBytes,
@@ -216,6 +223,10 @@ func (o *Options) Validate() []error {
 	}
 	if o.RowsMaxBytes <= 0 {
 		errs = append(errs, fmt.Errorf("--rows-max-bytes must be above 0, not %d", o.RowsMaxBytes))
+	}
+	// Without any wait, a list of rows that are up to date would need a place too, while it asks whether they are.
+	if o.RowsWait <= 0 || o.RowsWait > rows.Patience {
+		errs = append(errs, fmt.Errorf("--rows-wait must be above 0 and at most %s, not %s", rows.Patience, o.RowsWait))
 	}
 	// The generic server and the storage read a limit of 0 as none, on bodies and on stored objects alike.
 	if o.MaxRequestBytes <= 0 {
@@ -281,9 +292,8 @@ var (
 )
 
 // Rows returns the rows of the hub's store s, in the file at RowsSQLitePath; nil without it. Half of the reads that
-// the server lets in may wait for them, so that the engine's reads always find room while lists wait, as
-// kube-apiserver refuses lists at once while its watch cache fills. Close them after the server has stopped, and
-// before s.
+// the server lets in may wait for them for longer than RowsWait, so that the engine's reads find room while lists
+// wait. Close them after the server has stopped, and before s.
 func (o *Options) Rows(s store.Store) *rows.Rows {
 	if o.RowsSQLitePath == "" {
 		return nil
@@ -295,7 +305,7 @@ func (o *Options) Rows(s store.Store) *rows.Rows {
 		waiting = max(waiting, 1)
 	}
 	return rows.New(s, rows.Options{Path: o.RowsSQLitePath, MaxBytes: o.RowsMaxBytes, MaxWaiting: waiting,
-		MaxAnswerBytes: o.MaxListBytes})
+		Grace: o.RowsWait, MaxAnswerBytes: o.MaxListBytes})
 }
 
 // New returns a server of mode's group over s, and over kept for the kinds that are kept, as config configures it.
