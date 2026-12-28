@@ -119,7 +119,8 @@ type EvidenceRow struct {
 	// +k8s:validation:minimum=0
 	SubjectCount *int32 `json:"subjectCount,omitempty"`
 	// valueCounts is how many different values each other field of the list that holds one value has, by its path, in
-	// the entries that the row counts.
+	// the entries that the row counts, 0 where no entry has a value. The fields that the schema shows with -o wide alone
+	// and those withheld from the caller are left out.
 	// +optional
 	// +k8s:validation:maxProperties=1000
 	//nolint:kubeapilinter // numbers by name, as a ResourceQuota's

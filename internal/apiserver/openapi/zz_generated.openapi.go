@@ -1629,7 +1629,7 @@ func schema_vexplain_api_fleet_v1alpha1_EvidenceRow(ref common.ReferenceCallback
 					},
 					"valueCounts": {
 						SchemaProps: spec.SchemaProps{
-							Description:   "valueCounts is how many different values each other field of the list that holds one value has, by its path, in the entries that the row counts.",
+							Description:   "valueCounts is how many different values each other field of the list that holds one value has, by its path, in the entries that the row counts, 0 where no entry has a value. The fields that the schema shows with -o wide alone and those withheld from the caller are left out.",
 							MaxProperties: ptr.To[int64](1000),
 							Type:          []string{"object"},
 							AdditionalProperties: &spec.SchemaOrBool{

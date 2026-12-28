@@ -272,7 +272,7 @@ SUBJECTS   PACKAGE          TYPE           VALUES
 ```
 
 ```yaml
-metadata: {name: 5436ded946043dbb}                      # made from the values
+metadata: {name: 34267c3b78b9df2a}                      # made from the values
 type: ch.bedag.vexplain.sbom.v1alpha1
 each: packages
 subjectCount: 38                                        # the images that hold it, each once
@@ -311,7 +311,8 @@ it:
   type has such an entry.
 - **A column of `by` always shows,** also where the schema moves its field to `-o wide`, and the fixed titles of this
   table are Name, Subjects and Values, so a field with one of these titles shows its path **[call]**.
-- **What the counts can't speak for** comes with them, as with any list: the `summary`, and kubectl's warning.
+- **What the counts can't speak for** comes with them, as with any list: the `summary`, and kubectl's warning. An image
+  whose SBOM is stale counts with what that SBOM last said; `state!=Stale` leaves those out.
 - **The values that most subjects hold come first** **[call]**, and equal ones by their values. So `limit=1000` gives
   the 1,000 most common, not the first 1,000 of the alphabet.
 - **Each page is counted anew,** since the hub keeps no answer between two requests. `continue` holds how many rows came
@@ -346,7 +347,7 @@ Nothing is needed. An author who wants a better table writes it into the schema:
 | In the schema, on a field | Does |
 |---|---|
 | `title` | names the column, such as `CVE` for `vulnerabilityID` |
-| `x-vexplain-wide: true` | shows the column with `-o wide` alone |
+| `x-vexplain-wide: true` | shows the column with `-o wide` alone, and leaves the field out of the counts of other values, in JSON too |
 | `x-vexplain-subject-name: true` | says that the field holds what people call the record's subject |
 
 ```json

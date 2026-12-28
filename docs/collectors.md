@@ -549,7 +549,7 @@ such as `packages.name`. An author who wants a better table adds three keywords 
 | On a field | Does |
 |---|---|
 | `title` | names the column, such as `CVE` for `vulnerabilityID` |
-| `x-vexplain-wide: true` | shows the column with `-o wide` alone |
+| `x-vexplain-wide: true` | shows the column with `-o wide` alone, and leaves the field out of the counts of other values, in JSON too |
 | `x-vexplain-subject-name: true` | says that the field holds what people call the record's subject |
 
 ```json
