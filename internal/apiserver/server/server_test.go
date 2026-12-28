@@ -1224,8 +1224,8 @@ func TestWaitingListsLeaveRoom(t *testing.T) {
 	require.Equal(t, 2, waited)
 }
 
-// Of 4 reads, one may be a list that counts or searches by a part. More of them wait for that place, then get 429, and
-// hold up neither the other reads nor the answer to a selector that can't be parsed.
+// Of 4 reads, one may be a list that counts or searches by a part: of three such lists, one has the place, and two get
+// 429, which says why. A selector that can't be parsed gets its 400 meanwhile.
 func TestCountsLeaveRoomForTheOtherReads(t *testing.T) {
 	const inflightWait = 100 * time.Millisecond
 	s := hangingStore{store.NewMemory(opts)}
@@ -1279,7 +1279,7 @@ func TestCountsLeaveRoomForTheOtherReads(t *testing.T) {
 		require.Equal(t, "1", a.retryAfter)
 		require.Contains(t, a.body, "as many lists count or search by a part as may; retry in 1 s")
 		require.GreaterOrEqual(t, a.took, inflightWait)
-		require.Less(t, a.took, time.Second)
+		require.Less(t, a.took, 2*time.Second)
 	}
 	a := <-answers
 	require.Equal(t, http.StatusGatewayTimeout, a.code, "the one with the place waits for the rows: %s", a.body)

@@ -133,7 +133,7 @@ type EvidenceRowFields struct {
 	Fields []EvidenceRowField `json:"fields,omitempty"`
 }
 
-// EvidenceRowField is one field that a selector can name, by data.<path>.
+// EvidenceRowField is one field that a selector can name, by data.<path> or contains.<path>.
 type EvidenceRowField struct {
 	// path is where the field lies in a row's data, from its root, with a dot between the names.
 	// +required

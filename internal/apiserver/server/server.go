@@ -120,13 +120,15 @@ type Options struct {
 	// MaxListBytes is the most bytes of stored objects, or of rows, that one answer to a list holds.
 	MaxListBytes int64
 	// MaxRequestsInFlight is the most reads of objects that the server serves at once, and MaxMutatingRequestsInFlight
-	// the most writes, watches aside; 0 sets no bound.
+	// the most writes, watches aside; 0 sets no bound. On the hub, at most a quarter of the reads, but at least one,
+	// may be lists that count or search by a part.
 	MaxRequestsInFlight, MaxMutatingRequestsInFlight int
 	// MaxMutatingBytesInFlight is the most bytes of body that the large writes in flight carry together; 0 sets no
 	// bound. The count of writes in flight bounds memory only for writes of one size.
 	MaxMutatingBytesInFlight int64
 	// InflightWait is how long a read beyond MaxRequestsInFlight, or a large write beyond MaxMutatingBytesInFlight,
-	// waits for room before it gets 429; 0 answers 429 at once.
+	// waits for room before it gets 429; 0 answers 429 at once. A list that counts or searches by a part waits as long
+	// for its place.
 	InflightWait time.Duration
 	// Recommended are the generic server's options.
 	Recommended *genericoptions.RecommendedOptions

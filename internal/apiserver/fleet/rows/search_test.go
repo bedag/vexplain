@@ -466,7 +466,8 @@ func TestASearchReturnsHitsAlone(t *testing.T) {
 	}
 	// Pages of a search add up to the whole, also where records that don't match end a page early: ee55's presence
 	// alone has no repositories.
-	for _, search := range []string{"data.repositories=", "data.repositories=artifacts.example/team-a/app"} {
+	for _, search := range []string{"data.repositories=", "data.repositories=artifacts.example/team-a/app",
+		"contains.repositories=TEAM-A"} {
 		selector := "type=" + sdkevidence.TypePresence + "," + search
 		whole := names(rowsOf(t, st, selector))
 		require.NotEmpty(t, whole)
@@ -474,8 +475,13 @@ func TestASearchReturnsHitsAlone(t *testing.T) {
 			require.Equal(t, whole, pagesOf(t, st, selector, limit, nil), limit)
 		}
 	}
-	sboms := "type=" + sdkevidence.TypeSBOM + ",each=packages,data.packages.name=" + noVersion
-	require.Equal(t, names(rowsOf(t, st, sboms)), pagesOf(t, st, sboms, 1, nil))
+	for _, search := range []string{"data.packages.name=" + noVersion,
+		"contains.packages.name=LOG4J,resource.cluster!="} {
+		selector := "type=" + sdkevidence.TypeSBOM + ",each=packages," + search
+		whole := names(rowsOf(t, st, selector))
+		require.NotEmpty(t, whole, search)
+		require.Equal(t, whole, pagesOf(t, st, selector, 1, nil), search)
+	}
 }
 
 func TestAFieldThatDoesntExist(t *testing.T) {
