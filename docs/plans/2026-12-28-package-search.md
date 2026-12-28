@@ -32,10 +32,10 @@ kind. No new dependency, kind, role, table or index.
 - **The pull requests come in their order,** each branched from the one before, which is its base until that one is
   merged. PR 2 is branched from `main` once PR 1 and
   [bedag/vexplain#77](https://github.com/bedag/vexplain/pull/77) are merged. The owner merges.
-- **#77 comes first,** since the number of the new places is measured beside the 8 for lists that wait for the rows.
-  With it, a list needs one of those 8 only once it has waited for a second, by default, as the owner decided on
-  2026-12-28. While the hub makes the rows from nothing, it needs one at once. So waiting lists can hold every read for
-  that second. The engine's reads then wait as long, and aren't refused.
+- **The code builds on #77.** With it, a list that waits for the rows needs one of its 8 places only once it has waited
+  for a second, by default (`--rows-wait`), as the owner decided on 2026-12-28, and at once while the rows are being
+  made. So waiting lists can hold every read for that second. The engine's reads then wait as long, and aren't refused.
+  The number of the new places is measured beside this.
 - **[bedag/vexplain#78](https://github.com/bedag/vexplain/pull/78),** still a draft, purges tests, those of
   `server_test.go` among them, and changes the Makefile, the CI and `servertest.go`. The tests and the make targets
   named here are those of `main` on 2026-12-28; whoever builds takes those that `main` then has.
@@ -360,9 +360,8 @@ func TestACountWaitsOnceForItsPlaceAndItsRead(t *testing.T) {
   compile: `undefined: places`, `undefined: Counts`.
 - [ ] **Step 3: implement.** `Counts` reads the selector with `fields.ParseSelector`. The place is taken by `acquire`,
   as a read is, and the read's wait is what is left of the first. The 429 says `as many lists count or search by a part
-  as may; retry in 1 s`. The help of `--max-requests-inflight` says that on the hub half of the reads may wait for the
-  rows, and a quarter count or search by a part, at least one each; that of `--inflight-wait`, that such a list waits as
-  long for its place.
+  as may; retry in 1 s`. The help of `--max-requests-inflight` says that on the hub at most a quarter of them, but at
+  least one, may count or search by a part; that of `--inflight-wait`, that such a list waits as long for its place.
 - [ ] **Step 4: run them again:** all pass, and `-race` with them.
 - [ ] **Step 5: say it.** The guide: at most 4 such lists run at once, a quarter of `--max-requests-inflight`, and what
   the next one gets. The design's section 6.2: how the places follow that number, and that with 1 or 2 reads such lists

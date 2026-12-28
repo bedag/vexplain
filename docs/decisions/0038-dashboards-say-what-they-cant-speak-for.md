@@ -15,7 +15,7 @@ Grafana shows no warning above an answer. Its Infinity data source can't page a 
 last page, where `continue` is missing, and it sends each request once: a 429 of the hub is an error in the panel. A
 dashboard that shows 0 images with a package, while 20 have no SBOM, looks clean and is wrong. The hub's API server
 answers a list without a limit whole up to its bound and with 410 above it, lets a read wait for room among its 16
-reads in flight, and lets 8 lists wait for the rows.
+reads in flight, and lets 8 lists wait for the rows for longer than a second.
 
 ## Decision
 
