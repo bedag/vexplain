@@ -351,6 +351,9 @@ func (tr *tableReader) dataOf(e elem) (*runtime.RawExtension, map[string]int32, 
 
 // chooses says whether the choice's resources, all of them, choose r.
 func (c choice) chooses(r playbook.Ref) bool {
+	if c.resource.somewhere && r.Cluster == "" {
+		return false
+	}
 	for _, m := range []struct {
 		want *string
 		got  string

@@ -37,12 +37,16 @@ deliver shows in `kubectl get spokes`.
 
 ## Choosing records, and finding the gaps
 
-With `type`, the list is a row for each record, and one for each subject that has none. Select with
-`--field-selector`: `type`, `each`, `state`, `subject.name`, `resource.cluster`, `resource.namespace`,
-`resource.kind` and `resource.name`. `state` also takes `!=`. The table shows a row's subject, as what people call it
-where a type names it (an image's first reference) and the first 12 digits of its digest, such as
+With `type`, the list is a row for each record, and one for each subject that has none. Select with `--field-selector`:
+`type`, `each`, `state`, `subject.name`, `resource.cluster`, `resource.namespace`, `resource.kind` and `resource.name`.
+`state` also takes `!=`, and so does `resource.cluster`, without a value. The table shows a row's subject, as what
+people call it where a type names it (an image's first reference) and the first 12 digits of its digest, such as
 `artifacts.example/shop:1.0@sha256:0123456789ab`; `subject.name` still takes the whole digest. It also shows the row's
 first resource, with `+N` for all the others. `-o yaml` shows the first 10 resources and `resourceCount`.
+
+`resource.cluster!=` chooses what runs somewhere: a subject without any resource is left out, of the rows and of the
+counts. An image that nothing runs keeps its SBOM for a day, so ask with it to see only the images that run. Beside
+other `resource.*` selectors, one and the same resource has to fit them all.
 
 The `STATE` of a row is that of its record: `Current`, `Partial`, `Stale` or `Missing`, as the overview counts them
 above.
@@ -95,6 +99,17 @@ $ kubectl get evidencerows --field-selector \
     type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,data.packages.name=log4j-core,data.packages.version=2.14.1
 Warning: this search can't speak for all 1000 Images: 20 have no such record (state=Missing lists them), 11 are covered only in part (state=Partial)
 ```
+
+`contains.<path>` finds the entries whose value holds a part, such as every package with `log4j` in its name:
+
+```console
+$ kubectl get evidencerows --field-selector \
+    type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,contains.packages.name=log4j
+```
+
+It takes the fields that `data.<path>` takes, with `=` and `!=`, and several parts narrow together. Case doesn't matter
+for the letters a to z. Every other character means itself, so `*` and `%` are no patterns. An empty part narrows
+nothing. No index helps such a search, so its pages are often short or empty.
 
 A search can only find what a record holds. The warning above the answer, on its first page, says for how many subjects
 it can't speak: those with no record of the type, which `state=Missing` lists, those whose records are only partly
@@ -165,6 +180,11 @@ patches:
       path: /spec/template/spec/containers/0/args/-
       value: --rows-wait=2s
 ```
+
+At most 4 lists that search by a part of a value, with `contains.<path>`, run at once, since each may read for seconds
+on a large fleet: a quarter of the hub API server's `--max-requests-inflight`, which is 16. The next one waits for its
+place for up to 5 seconds (`--inflight-wait`), and holds none of the server's reads meanwhile. Then it is refused with
+429 and Retry-After of 1 second too.
 
 ## Who may read which type
 

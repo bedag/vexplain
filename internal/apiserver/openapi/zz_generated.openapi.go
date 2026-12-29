@@ -1643,7 +1643,7 @@ func schema_vexplain_api_fleet_v1alpha1_EvidenceRowField(ref common.ReferenceCal
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "EvidenceRowField is one field that a selector can name, by data.<path>.",
+				Description: "EvidenceRowField is one field that a selector can name, by data.<path> or contains.<path>.",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"path": {

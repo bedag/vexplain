@@ -1224,6 +1224,67 @@ func TestWaitingListsLeaveRoom(t *testing.T) {
 	require.Equal(t, 2, waited)
 }
 
+// Of 4 reads, one may be a list that counts or searches by a part: of three such lists, one has the place, and two get
+// 429, which says why. A selector that can't be parsed gets its 400 meanwhile.
+func TestCountsLeaveRoomForTheOtherReads(t *testing.T) {
+	const inflightWait = 100 * time.Millisecond
+	s := hangingStore{store.NewMemory(opts)}
+	record := fleetEvidence(shop, []byte("{}"))
+	data, err := json.Marshal(record)
+	require.NoError(t, err)
+	_, err = s.Create(t.Context(), store.Object{Key: store.Key{
+		Resource: schema.GroupResource{Group: fleetv1alpha1.SchemeGroupVersion.Group, Resource: hubEvidences},
+		Name:     record.Name}, Data: data})
+	require.NoError(t, err)
+	_, config := start(t, server.ModeHub, s, func(o *server.Options) {
+		o.MaxRequestsInFlight, o.InflightWait = 4, inflightWait
+	})
+	httpClient, err := rest.HTTPClientFor(config)
+	require.NoError(t, err)
+	group := "/apis/" + fleetv1alpha1.SchemeGroupVersion.String() + "/"
+
+	type answer struct {
+		code             int
+		retryAfter, body string
+		took             time.Duration
+	}
+	list := func(selector string) (a answer) {
+		began := time.Now()
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
+			config.Host+group+evidenceRows+"?fieldSelector="+url.QueryEscape(selector), nil)
+		if !assert.NoError(t, err) {
+			return a
+		}
+		resp, err := httpClient.Do(req)
+		if !assert.NoError(t, err) {
+			return a
+		}
+		defer func() { _ = resp.Body.Close() }()
+		body, err := io.ReadAll(resp.Body)
+		assert.NoError(t, err)
+		return answer{resp.StatusCode, resp.Header.Get("Retry-After"), string(body), time.Since(began)}
+	}
+	answers := make(chan answer, 3)
+	for range 3 {
+		go func() { answers <- list("type=a,contains.c=x") }()
+	}
+	time.Sleep(inflightWait / 2)
+	unparsed := list("type=a,contains.c")
+	require.Equal(t, http.StatusBadRequest, unparsed.code, unparsed.body)
+	read(t, config, group+results)
+
+	for range 2 {
+		a := <-answers
+		require.Equal(t, http.StatusTooManyRequests, a.code, a.body)
+		require.Equal(t, "1", a.retryAfter)
+		require.Contains(t, a.body, "as many lists count or search by a part as may; retry in 1 s")
+		require.GreaterOrEqual(t, a.took, inflightWait)
+		require.Less(t, a.took, 2*time.Second)
+	}
+	a := <-answers
+	require.Equal(t, http.StatusGatewayTimeout, a.code, "the one with the place waits for the rows: %s", a.body)
+}
+
 // A list of one type's rows that waits too long asks to try again in a second, whatever its choice.
 func TestAListOfRowsSaysWhenToTryAgain(t *testing.T) {
 	s := hangingStore{store.NewMemory(opts)}

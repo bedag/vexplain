@@ -353,7 +353,7 @@ func TestACountWaitsOnceForItsPlaceAndItsRead(t *testing.T) {
 
   Over HTTP, on the pattern of `TestWaitingListsLeaveRoom` with its `hangingStore`, 4 reads and an `InflightWait` of 100
   ms: `TestCountsLeaveRoomForTheOtherReads`. Of three lists with `contains.c=x`, one waits for the rows, and two get 429
-  within a second, whose message names the lists that count or search. Meanwhile a list of results answers 200, and
+  within 2 seconds, whose message names the lists that count or search. Meanwhile a list of results answers 200, and
   `type=a,contains.c`, which can't be parsed, 400.
 - [ ] **Step 2: run them.**
   `go test ./internal/apiserver/server/ ./internal/apiserver/fleet/rows/ -run 'Count|Place|Budget|Reads'` doesn't

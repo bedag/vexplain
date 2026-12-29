@@ -26,6 +26,7 @@ import (
 	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/fields"
+	genericapirequest "k8s.io/apiserver/pkg/endpoints/request"
 	"k8s.io/utils/ptr"
 
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
@@ -93,7 +94,7 @@ func TestAChoiceReachesWhatAPlainWalkFinds(t *testing.T) {
 		states = append(states, "state="+string(s), "state!="+string(s))
 	}
 	states = append([]string{"", "state=Missing,state!=Missing"}, states...)
-	resources := make([]string, 0, 56)
+	resources := make([]string, 0, 59)
 	for _, cluster := range []string{"", "cluster-a", "cluster-b"} {
 		for _, namespace := range []string{"", teamA, teamB} {
 			for _, kind := range []string{"", kindDeployment} {
@@ -107,6 +108,9 @@ func TestAChoiceReachesWhatAPlainWalkFinds(t *testing.T) {
 	// A resource that is chosen by an empty value finds what has none: a Pod of the core group has no group, an
 	// object of a fleet-wide kind no namespace.
 	resources = append(resources, "resource.namespace=", "resource.kind=Pod,resource.namespace="+teamA)
+	// resource.cluster!= chooses what runs somewhere, by itself and beside other terms.
+	resources = append(resources, "resource.cluster!=", "resource.cluster!=,resource.cluster="+clusterA,
+		"resource.cluster!=,resource.namespace="+teamA)
 	// The sweep runs in one goroutine, where the race detector finds nothing and only slows SQLite: under it, every
 	// 13th selector is checked, which walks through every resource as the others change, and the whole sweep runs
 	// without it.
@@ -220,8 +224,10 @@ func TestAChoiceReachesWhatItNames(t *testing.T) {
 func TestAChoiceThatMakesNoSense(t *testing.T) {
 	w := theWorld(t)
 	for _, selector := range []string{"stat=Current", "cluster=cluster-a", "type=nothing", "type=" + sdkevidence.TypeSBOM +
-		",state=Fresh", "state=Missing", "state=Current", "state!=Current", "data.packages.name=a", "each=packages",
+		",state=Fresh", "state=Missing", "state=Current", "state!=Current", "data.packages.name=a",
+		"contains.packages.name=a", "contains.packages.name=", "each=packages",
 		"type=" + sdkevidence.TypeSBOM + ",subject.name!=x", "subject.name!=x", "resource.cluster!=a",
+		"resource.namespace!=", "resource.kind!=", "resource.name!=",
 		"type=" + sdkevidence.TypeSBOM + ",resource.cluster=a,resource.cluster=b", "type=", "type!=" + sdkevidence.TypeSBOM,
 	} {
 		sel, err := fields.ParseSelector(selector)
@@ -229,9 +235,11 @@ func TestAChoiceThatMakesNoSense(t *testing.T) {
 		_, err = choose(sel, w.decl, allowAll, allowAll)
 		require.True(t, apierrors.IsBadRequest(err), "%s: %v", selector, err)
 	}
+	noValue := "resource.cluster!= takes no value"
 	for selector, names := range map[string]string{"stat=Current": fieldSubjectName, "type=nothing": sdkevidence.TypeSBOM,
 		"type=" + sdkevidence.TypeSBOM + ",state=Fresh": string(fleetv1alpha1.EvidenceStale),
-		"state=Missing": "needs a type"} {
+		"state=Missing": "needs a type", "resource.cluster!=a": noValue, "resource.namespace!=": noValue,
+		"resource.kind!=": noValue, "resource.name!=": noValue} {
 		sel, err := fields.ParseSelector(selector)
 		require.NoError(t, err)
 		_, err = choose(sel, w.decl, allowAll, allowAll)
@@ -298,4 +306,29 @@ func TestAPageHoldsAPageOfGapsAndCountsTheRest(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, r.missing)
 	require.Equal(t, all.gaps, r.gaps)
+}
+
+// Only a list of rows that counts, or that searches by a part that isn't empty, takes a place of its own. A selector
+// that can't be parsed takes none, so that it gets its 400 while every place is taken.
+func TestTheListsThatTakeAPlaceOfTheirOwn(t *testing.T) {
+	const counts = "type=a,each=b,by=b.c"
+	of := func(verb, group, name, selector string) *genericapirequest.RequestInfo {
+		return &genericapirequest.RequestInfo{IsResourceRequest: true, Verb: verb, APIGroup: group, Resource: name,
+			FieldSelector: selector}
+	}
+	for selector, takes := range map[string]bool{
+		counts: true, "type=a,contains.c=x": true, "type=a,contains.c!=x": true,
+		"type=a,contains.c=": false, "type=a,contains.c!=": false, "type=a,data.c=x": false, "": false,
+		"type=a,contains.c": false, `type=a,contains.c=x\`: false, "type=a,contains.c=x=y": false, // can't be parsed
+	} {
+		require.Equal(t, takes, Counts(of("list", resource.Group, resource.Resource, selector)), selector)
+	}
+	for _, info := range []*genericapirequest.RequestInfo{
+		of("get", resource.Group, resource.Resource, counts),
+		of("watch", resource.Group, resource.Resource, counts),
+		of("list", resource.Group, "hubevidences", counts),
+		of("list", "cluster.vexplain.bedag.ch", resource.Resource, counts),
+	} {
+		require.False(t, Counts(info), "%s %s.%s", info.Verb, info.Resource, info.APIGroup)
+	}
 }

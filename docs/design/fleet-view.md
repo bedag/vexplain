@@ -573,11 +573,18 @@ The owner decided on 1 second, and on a setting for it, on 2026-12-28.
 
 **A list that counts, or that chooses by a part of a value, takes one of a few places of its own** **[call]**, since on
 a large fleet it reads for seconds (section 6.3). On kind, with 10,000 images, 20 counts at once took all 16 reads, and
-small reads such as the engine's got 429; beside eight counts, none did. Together with the places of the lists that
-wait, they are fewer than the reads that the server lets in, so the engine's reads still find room. That can take a
-second, by default, since a list that waits for the rows needs its place only after so long. A list that counts or
-searches waits for its place up to `--inflight-wait`, as a read does ([the bound on a list](list-bound.md), section
-4.6), and takes none of the reads meanwhile. Then it gets 429. A count ends as soon as its caller has gone.
+small reads such as the engine's got 429; beside eight counts, none did.
+
+- **The places follow `--max-requests-inflight`:** a quarter of it, but at least one, so 4 on the hub, beside the half
+  for the lists that wait for the rows. There is no setting of their own.
+- **Together, the two kinds of places are fewer than the reads that the server lets in,** from 3 reads on, so the
+  engine's reads still find room. That can take a second, by default, since a list that waits for the rows needs its
+  place only after so long. With 1 or 2 reads, such lists can take them all for a while.
+- **A list that counts or searches waits for its place up to `--inflight-wait`,** as a read does ([the bound on a
+  list](list-bound.md), section 4.6), and takes none of the reads meanwhile. Then it gets 429. The wait for its place
+  and the one for its read are one: together they take no longer.
+- **A selector that can't be parsed takes no place,** so it gets its 400 also while every place is taken.
+- **A count ends as soon as its caller has gone.**
 
 ### 6.3 What it costs
 

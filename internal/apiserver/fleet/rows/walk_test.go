@@ -51,12 +51,17 @@ func walkedOf(r fleetv1alpha1.ObjectRef) walkedObject {
 }
 
 // walkAsk is a selector as the walk reads it: the fields by their names, the states that it asks for or leaves out,
-// and the values that data.<path> asks for.
+// the values that data.<path> asks for, the parts that contains.<path> asks for, and whether resource.cluster!= asks
+// for what runs somewhere.
 type walkAsk struct {
 	want              map[string]string
+	somewhere         bool
 	states, notStates []string
-	data              []fields.Requirement
+	data, parts       []fields.Requirement
 }
+
+// searches are the terms that search the data: the values and the parts.
+func (a walkAsk) searches() []fields.Requirement { return slices.Concat(a.data, a.parts) }
 
 func readWalkAsk(selector string) (walkAsk, error) {
 	a := walkAsk{want: map[string]string{}}
@@ -64,27 +69,36 @@ func readWalkAsk(selector string) (walkAsk, error) {
 	if err != nil {
 		return a, err
 	}
+	typed := false // a term that needs a type, though an empty part is dropped
 	for _, r := range sel.Requirements() {
 		not := r.Operator == selection.NotEquals
 		switch {
 		case strings.HasPrefix(r.Field, "data."):
 			a.data = append(a.data, r)
+		case strings.HasPrefix(r.Field, "contains."):
+			typed = true
+			if r.Value != "" { // an empty part is as if it weren't there
+				a.parts = append(a.parts, r)
+			}
 		case r.Field == "state":
 			if not {
 				a.notStates = append(a.notStates, r.Value)
 			} else {
 				a.states = append(a.states, r.Value)
 			}
+		case not && r.Field == "resource.cluster" && r.Value == "":
+			a.somewhere = true
 		case not:
 			return a, fmt.Errorf("%s takes = alone", r.Field)
 		default:
 			a.want[r.Field] = r.Value
 		}
 	}
-	if a.want["type"] == "" && (len(a.states)+len(a.notStates)+len(a.data) > 0 || a.want["each"] != "") {
+	if a.want["type"] == "" && (typed || a.want["each"] != "" || len(a.states)+len(a.notStates)+len(a.data) > 0) {
 		return a, errors.New("state, each and data need a type")
 	}
-	if (a.want["each"] != "" || len(a.data) > 0) && slices.Contains(a.states, string(fleetv1alpha1.EvidenceMissing)) {
+	missing := slices.Contains(a.states, string(fleetv1alpha1.EvidenceMissing))
+	if missing && (a.want["each"] != "" || len(a.searches()) > 0) {
 		return a, errors.New("each and data, and state=Missing, are two searches")
 	}
 	return a, nil
@@ -171,15 +185,23 @@ func (w walker) reaches(where []walkedObject, subject fleetv1alpha1.ObjectRef) b
 	if v, ok := w.want["subject.name"]; ok && v != subject.Name {
 		return false
 	}
-	chosen := false
+	return !w.choosesResources() || slices.ContainsFunc(where, w.chosen)
+}
+
+// choosesResources says whether the choice has any term on resource.*.
+func (w walker) choosesResources() bool {
+	chosen := w.somewhere
 	for name := range w.want {
 		chosen = chosen || strings.HasPrefix(name, "resource.")
 	}
-	return !chosen || slices.ContainsFunc(where, w.chosen)
+	return chosen
 }
 
 // chosen says whether the choice's resources, all of them, choose o.
 func (w walker) chosen(o walkedObject) bool {
+	if w.somewhere && o.cluster == "" {
+		return false
+	}
 	for name, got := range map[string]string{"resource.cluster": o.cluster, "resource.namespace": o.namespace,
 		"resource.kind": o.kind, "resource.name": o.name} {
 		if v, ok := w.want[name]; ok && v != got {
@@ -263,7 +285,7 @@ func walk(records []fleetv1alpha1.HubEvidence, heartbeats []fleetv1alpha1.Collec
 		if slices.Equal(w.states, []string{string(fleetv1alpha1.EvidenceMissing)}) {
 			list.Items = []fleetv1alpha1.EvidenceRow{} // nothing but the gaps
 		}
-		if w.gapsListed() && w.want["each"] == "" && len(w.data) == 0 {
+		if w.gapsListed() && w.want["each"] == "" && len(w.searches()) == 0 {
 			for _, g := range gaps {
 				where := namedFor(w.records, g)
 				if g.Cluster != nil {
@@ -318,7 +340,7 @@ func (w walker) ofType(t string, heartbeats []fleetv1alpha1.CollectorHeartbeat,
 				row.Data, row.Counts = walkedData(table, rows[0])
 			}
 		}
-		if len(w.data) > 0 && (len(rows) == 0 || !w.matches(w.tables[t], rows[0])) {
+		if len(w.searches()) > 0 && (len(rows) == 0 || !w.matches(w.tables[t], rows[0])) {
 			continue
 		}
 		items = append(items, row)
@@ -602,11 +624,7 @@ func (w walker) entriesOf(e fleetv1alpha1.HubEvidence, row fleetv1alpha1.Evidenc
 		var count *int32
 		count, r.Resources = w.shown(w.entryRuns(e, table, we))
 		r.ResourceCount = count
-		chosen := false
-		for name := range w.want {
-			chosen = chosen || strings.HasPrefix(name, "resource.")
-		}
-		if chosen && *count == 0 || !w.matches(table, we) {
+		if w.choosesResources() && *count == 0 || !w.matches(table, we) {
 			continue
 		}
 		r.Data, r.Counts = walkedData(table, we)
@@ -670,12 +688,17 @@ func walkedField(table evidenceschema.Table, path string) (list int, field evide
 	return list, field, key, ok
 }
 
-// matches says whether the entry we holds every value that the choice's data.<path> asks for: a field matches where
-// one of its plain values is the value, by its JSON meaning, an empty value where it has no plain value at all, and
-// != where it doesn't match.
+// matches says whether the entry we holds every value and part that the choice asks for: a field matches data.<path>
+// where one of its plain values is the value, by its JSON meaning, an empty value where it has no plain value at all,
+// contains.<path> where one of its plain values holds the part, and != where it doesn't match.
 func (w walker) matches(table evidenceschema.Table, we walkedEntry) bool {
-	for _, r := range w.data {
-		j, f, key, ok := walkedField(table, strings.TrimPrefix(r.Field, "data."))
+	for _, r := range w.searches() {
+		path, part := strings.CutPrefix(r.Field, "contains.")
+		holds := walkedHasPart
+		if !part {
+			path, holds = strings.TrimPrefix(r.Field, "data."), walkedHolds
+		}
+		j, f, key, ok := walkedField(table, path)
 		k := slices.Index(we.lists, j)
 		if !ok || k < 0 {
 			return false
@@ -701,7 +724,7 @@ func (w walker) matches(table evidenceschema.Table, we walkedEntry) bool {
 				}
 			}
 		}
-		if walkedHolds(values, r.Value) == (r.Operator == selection.NotEquals) {
+		if holds(values, r.Value) == (r.Operator == selection.NotEquals) {
 			return false
 		}
 	}
@@ -733,4 +756,21 @@ func walkedHolds(values []any, want string) bool {
 		}
 	}
 	return want == "" && !plain
+}
+
+// walkedHasPart says whether one of the plain values holds part, where the letters a to z match in either case.
+func walkedHasPart(values []any, part string) bool {
+	fold := func(s string) string {
+		b := []byte(s)
+		for i, c := range b {
+			if c >= 'A' && c <= 'Z' {
+				b[i] = c - 'A' + 'a'
+			}
+		}
+		return string(b)
+	}
+	return slices.ContainsFunc(values, func(x any) bool {
+		text, ok := plainText(x)
+		return ok && strings.Contains(fold(text), fold(part))
+	})
 }
