@@ -100,8 +100,8 @@ func (r *Rows) Run(ctx context.Context) {
 // everything, as the handler chain does.
 func (r *Rows) REST(a authorizer.Authorizer) rest.Storage { return &storage{rows: r, authorizer: a} }
 
-// Close ends Run and waits for its end, if it ever ran. Call it once every list has returned: the file closes without
-// waiting for a snapshot.
+// Close ends Run and waits for its end, if it ever ran. Call it once every list has returned: the file waits for a
+// snapshot that is left only for closeWait.
 func (r *Rows) Close() error {
 	r.mu.Lock()
 	r.stop()
