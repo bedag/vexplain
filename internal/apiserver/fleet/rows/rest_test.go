@@ -841,3 +841,94 @@ func got2(t *testing.T, st rest.Storage, selector string) string {
 	require.NoError(t, err)
 	return string(raw)
 }
+
+// columnsAndCells are the table of list as a request with selector gets it: its columns' names and its rows' cells
+// after the name.
+func columnsAndCells(t *testing.T, st rest.Storage, selector string,
+	list *fleetv1alpha1.EvidenceRowList) ([]string, [][]any) {
+	t.Helper()
+	ctx := genericapirequest.WithRequestInfo(t.Context(), &genericapirequest.RequestInfo{FieldSelector: selector})
+	tbl, err := st.(rest.Lister).ConvertToTable(ctx, list, nil)
+	require.NoError(t, err)
+	heads := make([]string, 0, len(tbl.ColumnDefinitions))
+	for _, c := range tbl.ColumnDefinitions {
+		heads = append(heads, c.Name)
+	}
+	cells := make([][]any, 0, len(tbl.Rows))
+	for _, row := range tbl.Rows {
+		cells = append(cells, row.Cells[1:])
+	}
+	return heads, cells
+}
+
+func TestTheTableOfValues(t *testing.T) {
+	records, beats := searched(t, time.Now())
+	_, st := served(t, records, beats, nil)
+	selector := "type=" + sdkevidence.TypeSBOM + ",each=packages,by=packages.name,by=packages.type"
+	heads, cells := columnsAndCells(t, st, selector, rowsOf(t, st, selector))
+	require.Equal(t, []string{nameColumn, subjectsColumn, "Package", "Type", valuesColumn}, heads)
+	require.Equal(t, []any{int32(3), log4jCore, javaArchive,
+		"packages.modularityLabel=0,packages.purl=0,packages.version=1"}, cells[0])
+}
+
+func TestTheColumnsOfValues(t *testing.T) {
+	records, beats := titled(t, time.Now(), map[string][]any{
+		aa11: {map[string]any{"id": "a", "label": "A", "note": "n", countField: 3}},
+		bb22: {map[string]any{"id": "b"}},
+		cc33: {map[string]any{"id": "c"}},
+	})
+	_, st := served(t, records, beats, nil)
+	const items = "type=" + titledType + ",each=items,"
+
+	// Two titles that are equal show both paths, in the order of the paths however the selector writes them.
+	both := items + "by==items.label,by=items.id" // the parser puts the term with == first
+	heads, cells := columnsAndCells(t, st, both, rowsOf(t, st, both))
+	require.Equal(t, []string{nameColumn, subjectsColumn, itemsID, itemsLabel, valuesColumn}, heads)
+	require.Equal(t, []any{int32(1), "a", "A", "items.count=1"}, cells[0])
+
+	// The first row has no value, and a number is written as the records' table writes it.
+	counts := items + "by=items.count"
+	heads, cells = columnsAndCells(t, st, counts, rowsOf(t, st, counts))
+	require.Equal(t, []string{nameColumn, subjectsColumn, fieldState, valuesColumn}, heads)
+	require.Equal(t, [][]any{{int32(2), nil, "items.id=2,items.label=0"}, {int32(1), "3", "items.id=1,items.label=1"}},
+		cells)
+
+	// A page without a row has the same columns, also where more pages follow.
+	none := counts + ",subject.name=none"
+	empty := rowsOf(t, st, none)
+	require.Empty(t, empty.Items)
+	empty.Continue = "more"
+	heads, _ = columnsAndCells(t, st, none, empty)
+	require.Equal(t, []string{nameColumn, subjectsColumn, fieldState, valuesColumn}, heads)
+
+	// What is counted by shows without -o wide, even where the schema moves it there; nothing to count is nothing.
+	all := items + "by=items.count,by=items.id,by=items.label,by=items.note"
+	list := rowsOf(t, st, all)
+	ctx := genericapirequest.WithRequestInfo(t.Context(), &genericapirequest.RequestInfo{FieldSelector: all})
+	tbl, err := st.(rest.Lister).ConvertToTable(ctx, list, nil)
+	require.NoError(t, err)
+	for _, c := range tbl.ColumnDefinitions {
+		require.Zero(t, c.Priority, c.Name)
+	}
+	require.Nil(t, tbl.Rows[0].Cells[len(tbl.ColumnDefinitions)-1])
+
+	// Without a selector that says what was counted, the table is the one of a request that nothing is known of.
+	tbl, err = st.(rest.Lister).ConvertToTable(t.Context(), list, nil)
+	require.NoError(t, err)
+	unasked := make([]string, 0, len(tbl.ColumnDefinitions))
+	for _, c := range tbl.ColumnDefinitions {
+		unasked = append(unasked, c.Name)
+	}
+	for _, selector := range []string{"", "by"} {
+		heads, _ = columnsAndCells(t, st, selector, list)
+		require.Equal(t, unasked, heads, selector)
+	}
+
+	// A list of records keeps its columns, its wide ones too.
+	entries := rowsOf(t, st, "type="+titledType+",each=items")
+	heads, _ = columnsAndCells(t, st, items+"subject.name="+aa11, entries)
+	plain, err := st.(rest.Lister).ConvertToTable(t.Context(), entries, nil)
+	require.NoError(t, err)
+	require.Len(t, heads, len(plain.ColumnDefinitions))
+	require.Contains(t, heads, "items.note")
+}

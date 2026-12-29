@@ -124,7 +124,7 @@
    },
    "gridPos": {
     "h": 5,
-    "w": 12,
+    "w": 9,
     "x": 0,
     "y": 0
    },
@@ -184,7 +184,7 @@
       "params": [
        {
         "key": "fieldSelector",
-        "value": "type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,data.packages.name=${package}${namespaceField}"
+        "value": "type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,data.packages.name${packageIs},resource.cluster!=${namespaceField}"
        },
        {
         "key": "limit",
@@ -223,7 +223,7 @@
      "color": {
       "mode": "thresholds"
      },
-     "noValue": "none listed",
+     "noValue": "–",
      "thresholds": {
       "mode": "absolute",
       "steps": [
@@ -238,8 +238,8 @@
    },
    "gridPos": {
     "h": 5,
-    "w": 4,
-    "x": 12,
+    "w": 5,
+    "x": 9,
     "y": 0
    },
    "id": 3,
@@ -301,7 +301,7 @@
      "color": {
       "mode": "thresholds"
      },
-     "noValue": "none listed",
+     "noValue": "–",
      "thresholds": {
       "mode": "absolute",
       "steps": [
@@ -316,8 +316,8 @@
    },
    "gridPos": {
     "h": 5,
-    "w": 4,
-    "x": 16,
+    "w": 5,
+    "x": 14,
     "y": 0
    },
    "id": 4,
@@ -379,7 +379,7 @@
      "color": {
       "mode": "thresholds"
      },
-     "noValue": "none listed",
+     "noValue": "–",
      "thresholds": {
       "mode": "absolute",
       "steps": [
@@ -394,8 +394,8 @@
    },
    "gridPos": {
     "h": 5,
-    "w": 4,
-    "x": 20,
+    "w": 5,
+    "x": 19,
     "y": 0
    },
    "id": 5,
@@ -482,7 +482,7 @@
       "properties": [
        {
         "id": "custom.width",
-        "value": 80
+        "value": 105
        }
       ]
      },
@@ -494,7 +494,7 @@
       "properties": [
        {
         "id": "custom.width",
-        "value": 95
+        "value": 120
        }
       ]
      }
@@ -600,14 +600,14 @@
     "type": "yesoreyeram-infinity-datasource",
     "uid": "${hub}"
    },
-   "description": "Each image whose SBOM lists the package, with the first workload that runs it; Workloads counts them all. The name must match exactly, as the SBOM writes it. If it shows 429 Too Many Requests, the hub was busy: Grafana doesn't ask again by itself, so refresh in a moment. 403 Forbidden: your groups may not read this. 410 Gone: the answer would be more than the hub gives at once, so narrow the page, such as to one namespace.",
+   "description": "Each image that runs and whose SBOM lists the package, with the first workload that runs it; Workloads counts them all. If it shows 429 Too Many Requests, the hub was busy: Grafana doesn't ask again by itself, so refresh in a moment. 403 Forbidden: your groups may not read this. 410 Gone: the answer would be more than the hub gives at once, so narrow the page, such as to one namespace.",
    "fieldConfig": {
     "defaults": {
      "custom": {
       "align": "auto",
       "filterable": true
      },
-     "noValue": "No SBOM listed holds it, as far as the records counted above can tell. A red mark in the corner means that the hub didn't answer."
+     "noValue": "No image is listed. With a red mark in the corner, that says nothing about the package: the hub didn't answer, more images hold it than the hub gives at once (choose or type a Namespace), or you chose the entry that asks for more of the name. Without one, choose a package above. If you did, no image counted above holds it by that name, as far as its SBOM can tell. A product's package can have another name: OpenSSL's library is libssl3 on Alpine."
     },
     "overrides": [
      {
@@ -685,6 +685,10 @@
           "url": "/d/vexplain-images?var-image=${__data.fields[\"Image digest\"]}&${hub:queryparam}&${prometheus:queryparam}&${namespace:queryparam}"
          }
         ]
+       },
+       {
+        "id": "custom.minWidth",
+        "value": 300
        }
       ]
      },
@@ -696,7 +700,7 @@
       "properties": [
        {
         "id": "custom.width",
-        "value": 130
+        "value": 115
        }
       ]
      },
@@ -709,6 +713,10 @@
        {
         "id": "custom.width",
         "value": 110
+       },
+       {
+        "id": "noValue",
+        "value": "none"
        }
       ]
      },
@@ -720,7 +728,7 @@
       "properties": [
        {
         "id": "custom.width",
-        "value": 95
+        "value": 120
        }
       ]
      },
@@ -828,7 +836,7 @@
       "params": [
        {
         "key": "fieldSelector",
-        "value": "type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,data.packages.name=${package}${namespaceField}"
+        "value": "type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,data.packages.name${packageIs},resource.cluster!=${namespaceField}"
        }
       ]
      }
@@ -880,15 +888,61 @@
     "type": "datasource"
    },
    {
-    "current": {
-     "text": "",
-     "value": ""
+    "current": {},
+    "datasource": {
+     "type": "yesoreyeram-infinity-datasource",
+     "uid": "${hub}"
     },
-    "description": "A package's name, exactly as the SBOM writes it, such as openssl or log4j-core.",
+    "definition": "",
+    "description": "Start to type a part of a package's name, such as openssl or log4j, and choose one. It offers the 1,000 names in the most images; capitals don't matter. A product's package can have another name: OpenSSL's library is libssl3 on Alpine.",
+    "includeAll": false,
     "label": "Package",
+    "multi": false,
     "name": "package",
-    "query": "",
-    "type": "textbox"
+    "options": [],
+    "query": {
+     "infinityQuery": {
+      "columns": [
+       {
+        "selector": "__text",
+        "text": "__text",
+        "type": "string"
+       },
+       {
+        "selector": "__value",
+        "text": "__value",
+        "type": "string"
+       }
+      ],
+      "filters": [],
+      "format": "table",
+      "parser": "backend",
+      "refId": "variable",
+      "root_selector": "($typed := $decodeUrlComponent(\"${__searchFilter:percentencode}\"); $names := $append([], $.items.{\"__text\": data.packages.name, \"__value\": data.packages.name}); $count($names) = 0 ? [{\"__text\": $contains($typed, \"__search\" & \"Filter\") ? \"Type a part of a name\" : \"\\\"\" & $typed & \"\\\": no name holds it\", \"__value\": \"*\"}] : $exists($.metadata.continue) ? $append($append([$names[0]], [{\"__text\": $typed & \" … more names hold it, type more of it\", \"__value\": \"?=\"}]), $filter($names, function($v, $i) { $i > 0 })) : $names)",
+      "source": "url",
+      "type": "json",
+      "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows",
+      "url_options": {
+       "method": "GET",
+       "params": [
+        {
+         "key": "fieldSelector",
+         "value": "type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,by=packages.name,contains.packages.name=${__searchFilter},resource.cluster!="
+        },
+        {
+         "key": "limit",
+         "value": "1000"
+        }
+       ]
+      }
+     },
+     "queryType": "infinity",
+     "refId": "variable"
+    },
+    "refresh": 1,
+    "regex": "",
+    "sort": 0,
+    "type": "query"
    },
    {
     "allValue": "*",
@@ -940,6 +994,45 @@
     "refresh": 1,
     "regex": "",
     "sort": 1,
+    "type": "query"
+   },
+   {
+    "current": {},
+    "datasource": {
+     "type": "yesoreyeram-infinity-datasource",
+     "uid": "${hub}"
+    },
+    "definition": "",
+    "hide": 2,
+    "includeAll": false,
+    "multi": false,
+    "name": "packageIs",
+    "options": [],
+    "query": {
+     "infinityQuery": {
+      "columns": [
+       {
+        "selector": "value",
+        "text": "value",
+        "type": "string"
+       }
+      ],
+      "data": "{\"chosen\": \"${package:percentencode}\"}",
+      "filters": [],
+      "format": "table",
+      "parser": "backend",
+      "refId": "variable",
+      "root_selector": "($name := $decodeUrlComponent($.chosen); [{\"value\": $name in [\"\", \"?=\"] ? \"=?=\" : \"=\" & $replace($name, /[\\\\,=]/, \"\\\\$0\")}])",
+      "source": "inline",
+      "type": "json"
+     },
+     "queryType": "infinity",
+     "refId": "variable"
+    },
+    "refresh": 1,
+    "regex": "",
+    "skipUrlSync": true,
+    "sort": 0,
     "type": "query"
    },
    {

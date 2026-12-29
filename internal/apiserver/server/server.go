@@ -120,13 +120,15 @@ type Options struct {
 	// MaxListBytes is the most bytes of stored objects, or of rows, that one answer to a list holds.
 	MaxListBytes int64
 	// MaxRequestsInFlight is the most reads of objects that the server serves at once, and MaxMutatingRequestsInFlight
-	// the most writes, watches aside; 0 sets no bound.
+	// the most writes, watches aside; 0 sets no bound. On the hub, at most three eighths of the reads, but at least
+	// one, may be lists that count or search by a part.
 	MaxRequestsInFlight, MaxMutatingRequestsInFlight int
 	// MaxMutatingBytesInFlight is the most bytes of body that the large writes in flight carry together; 0 sets no
 	// bound. The count of writes in flight bounds memory only for writes of one size.
 	MaxMutatingBytesInFlight int64
 	// InflightWait is how long a read beyond MaxRequestsInFlight, or a large write beyond MaxMutatingBytesInFlight,
-	// waits for room before it gets 429; 0 answers 429 at once.
+	// waits for room before it gets 429; 0 answers 429 at once. A list that counts or searches by a part waits as long
+	// for its place.
 	InflightWait time.Duration
 	// Recommended are the generic server's options.
 	Recommended *genericoptions.RecommendedOptions
@@ -183,7 +185,8 @@ func (o *Options) AddFlags(fs *pflag.FlagSet) {
 			"answers, each read in flight holds about 6 to 9 times as much: 16 reads of 4 MiB, about 400 to 600 MiB.")
 	fs.IntVar(&o.MaxRequestsInFlight, "max-requests-inflight", o.MaxRequestsInFlight,
 		"The most reads of objects that the server serves at once, watches aside; one more waits up to "+
-			"--inflight-wait for room, then gets 429. 0 for no bound.")
+			"--inflight-wait for room, then gets 429. On the hub, at most three eighths of them, but at least one, "+
+			"may count or search by a part. 0 for no bound.")
 	fs.IntVar(&o.MaxMutatingRequestsInFlight, "max-mutating-requests-inflight", o.MaxMutatingRequestsInFlight,
 		"The most requests that write that the server serves at once; 0 for no bound.")
 	fs.Int64Var(&o.MaxMutatingBytesInFlight, "max-mutating-bytes-inflight", o.MaxMutatingBytesInFlight,
@@ -191,7 +194,8 @@ func (o *Options) AddFlags(fs *pflag.FlagSet) {
 			"waits up to --inflight-wait for room, then gets 429. 0 for no bound.")
 	fs.DurationVar(&o.InflightWait, "inflight-wait", o.InflightWait,
 		"How long a read beyond --max-requests-inflight, or a write above 1 MiB beyond --max-mutating-bytes-inflight, "+
-			"waits for room before it gets 429 with Retry-After; 0 answers 429 at once.")
+			"waits for room before it gets 429 with Retry-After; 0 answers 429 at once. A list that counts or "+
+			"searches by a part waits as long for its place.")
 	o.Recommended.AddFlags(fs)
 }
 
@@ -271,10 +275,11 @@ func (o *Options) Config() (*genericapiserver.RecommendedConfig, error) {
 	// which wait for room where the generic server would answer 429 at once.
 	config.MaxRequestsInFlight = 0
 	config.MaxMutatingRequestsInFlight = o.MaxMutatingRequestsInFlight
+	_, counting := places(o.MaxRequestsInFlight)
 	// The budgets run after authentication and the bound on writes, and before any body is read.
 	config.BuildHandlerChainFunc = func(h http.Handler, c *genericapiserver.Config) http.Handler {
 		return genericapiserver.DefaultBuildHandlerChain(readBudget(writeBudget(h, o.MaxMutatingBytesInFlight,
-			o.InflightWait), int64(o.MaxRequestsInFlight), o.InflightWait), c)
+			o.InflightWait), int64(o.MaxRequestsInFlight), int64(counting), o.InflightWait), c)
 	}
 	return config, nil
 }
@@ -298,12 +303,7 @@ func (o *Options) Rows(s store.Store) *rows.Rows {
 	if o.RowsSQLitePath == "" {
 		return nil
 	}
-	// shortcut: a server that takes a single read at once lets it wait, since 0 means no bound; refuse to wait there
-	// if anyone runs the hub so.
-	waiting := o.MaxRequestsInFlight / 2
-	if o.MaxRequestsInFlight > 0 {
-		waiting = max(waiting, 1)
-	}
+	waiting, _ := places(o.MaxRequestsInFlight)
 	return rows.New(s, rows.Options{Path: o.RowsSQLitePath, MaxBytes: o.RowsMaxBytes, MaxWaiting: waiting,
 		Grace: o.RowsWait, MaxAnswerBytes: o.MaxListBytes})
 }

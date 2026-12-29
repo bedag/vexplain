@@ -1,5 +1,5 @@
 {
- "description": "Every image that runs, the state of its SBOM, its Linux distribution, and the packages in one image.",
+ "description": "Every image that runs, the state of its SBOM, its Linux distribution, a search for a package by a part of its name, and the packages in one image.",
  "editable": false,
  "graphTooltip": 1,
  "links": [
@@ -134,7 +134,7 @@
     ]
    },
    "gridPos": {
-    "h": 11,
+    "h": 9,
     "w": 12,
     "x": 0,
     "y": 0
@@ -186,7 +186,7 @@
      "format": "table",
      "parser": "backend",
      "refId": "A",
-     "root_selector": "$merge([{\"current\": $count(items[resourceCount > 0 and state = \"Current\"]), \"partial\": $count(items[resourceCount > 0 and state = \"Partial\"]), \"stale\": $count(items[resourceCount > 0 and state = \"Stale\"]), \"missing\": $count(items[resourceCount > 0 and state = \"Missing\"])}])",
+     "root_selector": "summary",
      "source": "url",
      "type": "json",
      "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows",
@@ -195,7 +195,11 @@
       "params": [
        {
         "key": "fieldSelector",
-        "value": "type=ch.bedag.vexplain.sbom.v1alpha1${namespaceField}"
+        "value": "type=ch.bedag.vexplain.sbom.v1alpha1,resource.cluster!=${namespaceField}"
+       },
+       {
+        "key": "limit",
+        "value": "1"
        }
       ]
      }
@@ -265,7 +269,7 @@
     }
    ],
    "gridPos": {
-    "h": 11,
+    "h": 9,
     "w": 12,
     "x": 12,
     "y": 0
@@ -281,14 +285,15 @@
      "calcs": [],
      "fields": "",
      "values": true,
-     "limit": 20
+     "limit": 50
     },
     "showUnfilled": false,
     "sizing": "manual",
     "valueMode": "text",
     "legend": {
      "showLegend": false
-    }
+    },
+    "textMode": "value_and_name"
    },
    "fieldConfig": {
     "defaults": {
@@ -329,6 +334,354 @@
         "desc": true
        }
       ]
+     }
+    }
+   ]
+  },
+  {
+   "id": 6,
+   "title": "Different packages",
+   "description": "How many different packages the images that run hold. A package is a name and a type: openssl of deb and of apk are two. Package contains and Namespace narrow it, Image and Package type don't. If it shows 429 Too Many Requests, the hub was busy: Grafana doesn't ask again by itself, so refresh in a moment. 403 Forbidden: your groups may not read this. 410 Gone: the answer would be more than the hub gives at once, so narrow the page, such as to one namespace.",
+   "type": "stat",
+   "datasource": {
+    "type": "datasource",
+    "uid": "-- Dashboard --"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "datasource",
+      "uid": "-- Dashboard --"
+     },
+     "panelId": 7,
+     "refId": "A",
+     "withTransforms": false
+    }
+   ],
+   "gridPos": {
+    "h": 10,
+    "w": 12,
+    "x": 0,
+    "y": 9
+   },
+   "options": {
+    "colorMode": "none",
+    "graphMode": "none",
+    "justifyMode": "center",
+    "orientation": "auto",
+    "reduceOptions": {
+     "calcs": [
+      "sum"
+     ],
+     "fields": "/^Packages$/",
+     "values": false
+    },
+    "textMode": "value",
+    "wideLayout": true
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "–",
+     "unit": "locale"
+    },
+    "overrides": []
+   },
+   "transformations": []
+  },
+  {
+   "id": 7,
+   "title": "Packages by type",
+   "description": "How many different packages of each type the images that run hold. none: packages that the SBOM gives no type. Package contains and Namespace narrow it, Image and Package type don't. If it shows 429 Too Many Requests, the hub was busy: Grafana doesn't ask again by itself, so refresh in a moment. 403 Forbidden: your groups may not read this. 410 Gone: the answer would be more than the hub gives at once, so narrow the page, such as to one namespace.",
+   "type": "bargauge",
+   "datasource": {
+    "type": "yesoreyeram-infinity-datasource",
+    "uid": "${hub}"
+   },
+   "targets": [
+    {
+     "columns": [
+      {
+       "selector": "data.packages.type",
+       "text": "Type",
+       "type": "string"
+      },
+      {
+       "selector": "valueCounts.packages\\.name",
+       "text": "Packages",
+       "type": "number"
+      }
+     ],
+     "datasource": {
+      "type": "yesoreyeram-infinity-datasource",
+      "uid": "${hub}"
+     },
+     "format": "table",
+     "parser": "backend",
+     "refId": "A",
+     "root_selector": "items",
+     "source": "url",
+     "type": "json",
+     "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows",
+     "url_options": {
+      "method": "GET",
+      "params": [
+       {
+        "key": "fieldSelector",
+        "value": "type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,by=packages.type,contains.packages.name${partIs},resource.cluster!=${namespaceField}"
+       }
+      ]
+     }
+    }
+   ],
+   "gridPos": {
+    "h": 10,
+    "w": 12,
+    "x": 12,
+    "y": 9
+   },
+   "options": {
+    "displayMode": "basic",
+    "maxVizHeight": 26,
+    "minVizHeight": 12,
+    "minVizWidth": 8,
+    "namePlacement": "left",
+    "orientation": "horizontal",
+    "reduceOptions": {
+     "calcs": [],
+     "fields": "",
+     "values": true,
+     "limit": 50
+    },
+    "showUnfilled": false,
+    "sizing": "manual",
+    "valueMode": "text",
+    "legend": {
+     "showLegend": false
+    },
+    "textMode": "value_and_name"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#338ced"
+     },
+     "min": 0,
+     "noValue": "–"
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Type"
+      },
+      "properties": [
+       {
+        "id": "mappings",
+        "value": [
+         {
+          "type": "special",
+          "options": {
+           "match": "null",
+           "result": {
+            "text": "none"
+           }
+          }
+         },
+         {
+          "type": "special",
+          "options": {
+           "match": "empty",
+           "result": {
+            "text": "none"
+           }
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "transformations": [
+    {
+     "id": "sortBy",
+     "options": {
+      "fields": {},
+      "sort": [
+       {
+        "field": "Packages",
+        "desc": true
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": 8,
+   "title": "Find a package: the 1,000 in the most images",
+   "description": "The packages that the images that run hold, those in the most images first. How many there are stands above, in all and of each type. Click one to see where it is, in every type that has its name. The dropdown Image doesn't narrow it. If it shows 429 Too Many Requests, the hub was busy: Grafana doesn't ask again by itself, so refresh in a moment. 403 Forbidden: your groups may not read this. 410 Gone: the answer would be more than the hub gives at once, so narrow the page, such as to one namespace.",
+   "type": "table",
+   "datasource": {
+    "type": "yesoreyeram-infinity-datasource",
+    "uid": "${hub}"
+   },
+   "targets": [
+    {
+     "columns": [
+      {
+       "selector": "data.packages.name",
+       "text": "Package",
+       "type": "string"
+      },
+      {
+       "selector": "data.packages.type",
+       "text": "Type",
+       "type": "string"
+      },
+      {
+       "selector": "subjectCount",
+       "text": "Images",
+       "type": "number"
+      },
+      {
+       "selector": "valueCounts.packages\\.version",
+       "text": "Versions",
+       "type": "number"
+      }
+     ],
+     "datasource": {
+      "type": "yesoreyeram-infinity-datasource",
+      "uid": "${hub}"
+     },
+     "format": "table",
+     "parser": "backend",
+     "refId": "A",
+     "root_selector": "items",
+     "source": "url",
+     "type": "json",
+     "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows",
+     "url_options": {
+      "method": "GET",
+      "params": [
+       {
+        "key": "fieldSelector",
+        "value": "type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,by=packages.name,by=packages.type,contains.packages.name${partIs},resource.cluster!=${typeField}${namespaceField}"
+       },
+       {
+        "key": "limit",
+        "value": "1000"
+       }
+      ]
+     }
+    }
+   ],
+   "gridPos": {
+    "h": 12,
+    "w": 24,
+    "x": 0,
+    "y": 19
+   },
+   "options": {
+    "cellHeight": "sm",
+    "footer": {
+     "show": false
+    },
+    "showHeader": true
+   },
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "align": "auto",
+      "filterable": true
+     },
+     "noValue": "No package is listed. With a red mark in the corner, that says nothing: the hub didn't answer. Without one, no image counted above holds a package of the chosen type with such a name, as far as its SBOM can tell. With Package type on All, every type is searched. A product's package can have another name: OpenSSL's library is libssl3 on Alpine."
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": ".*"
+      },
+      "properties": [
+       {
+        "id": "noValue",
+        "value": "–"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Package"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Where is this package?",
+          "url": "/d/vexplain-package?var-package=${__value.raw:percentencode}&${hub:queryparam}&${prometheus:queryparam}&${namespace:queryparam}"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Type"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 120
+       },
+       {
+        "id": "noValue",
+        "value": "none"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Images"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 105
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Versions"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 110
+       }
+      ]
+     }
+    ]
+   },
+   "transformations": [
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {},
+      "indexByName": {
+       "Package": 0,
+       "Type": 1,
+       "Images": 2,
+       "Versions": 3
+      },
+      "renameByName": {}
      }
     }
    ]
@@ -417,7 +770,7 @@
     "h": 12,
     "w": 24,
     "x": 0,
-    "y": 11
+    "y": 31
    },
    "options": {
     "cellHeight": "sm",
@@ -438,7 +791,7 @@
       "align": "auto",
       "filterable": true
      },
-     "noValue": "No image with an SBOM is listed. A red mark in the corner means that the hub didn't answer."
+     "noValue": "No image with an SBOM is listed. With a red mark in the corner, that says nothing: the hub didn't answer, or there are more images than it gives at once: choose or type a Namespace."
     },
     "overrides": [
      {
@@ -498,7 +851,7 @@
        },
        {
         "id": "custom.width",
-        "value": 90
+        "value": 85
        }
       ]
      },
@@ -513,7 +866,7 @@
         "value": [
          {
           "title": "What is in it?",
-          "url": "/d/vexplain-sbom?var-image=${__data.fields[\"Image digest\"]}&${hub:queryparam}&${prometheus:queryparam}&${namespace:queryparam}&${type:queryparam}"
+          "url": "/d/vexplain-sbom?var-image=${__data.fields[\"Image digest\"]}&${hub:queryparam}&${prometheus:queryparam}&${namespace:queryparam}&${type:queryparam}&${part:queryparam}"
          },
          {
           "title": "Where does it run?",
@@ -522,8 +875,8 @@
         ]
        },
        {
-        "id": "custom.width",
-        "value": 520
+        "id": "custom.minWidth",
+        "value": 230
        }
       ]
      },
@@ -535,7 +888,7 @@
       "properties": [
        {
         "id": "custom.width",
-        "value": 125
+        "value": 120
        }
       ]
      },
@@ -547,7 +900,7 @@
       "properties": [
        {
         "id": "custom.width",
-        "value": 105
+        "value": 95
        }
       ]
      },
@@ -559,7 +912,7 @@
       "properties": [
        {
         "id": "custom.width",
-        "value": 120
+        "value": 115
        }
       ]
      },
@@ -571,7 +924,7 @@
       "properties": [
        {
         "id": "custom.width",
-        "value": 115
+        "value": 110
        }
       ]
      },
@@ -583,7 +936,7 @@
       "properties": [
        {
         "id": "custom.width",
-        "value": 120
+        "value": 115
        }
       ]
      },
@@ -599,7 +952,7 @@
        },
        {
         "id": "custom.width",
-        "value": 120
+        "value": 125
        }
       ]
      },
@@ -651,7 +1004,7 @@
   {
    "id": 4,
    "title": "What is in the chosen image",
-   "description": "The packages of the image that you chose, narrowed by Package type. An image whose SBOM is Partial may hold more. A few images have more packages than the hub gives at once, and show 410 Gone: choose a Package type for those. If it shows 429 Too Many Requests, the hub was busy: Grafana doesn't ask again by itself, so refresh in a moment. 403 Forbidden: your groups may not read this. 410 Gone: the answer would be more than the hub gives at once, so narrow the page, such as to one namespace.",
+   "description": "The packages of the image that you chose, narrowed by Package contains and Package type. An image whose SBOM is Partial may hold more. A few images have more packages than the hub gives at once, and show 410 Gone: choose a Package type or type a part of a name for those. If it shows 429 Too Many Requests, the hub was busy: Grafana doesn't ask again by itself, so refresh in a moment. 403 Forbidden: your groups may not read this. 410 Gone: the answer would be more than the hub gives at once, so narrow the page, such as to one namespace.",
    "type": "table",
    "datasource": {
     "type": "yesoreyeram-infinity-datasource",
@@ -692,7 +1045,7 @@
       "params": [
        {
         "key": "fieldSelector",
-        "value": "type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,subject.name=${image}${typeField}${namespaceField}"
+        "value": "type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,subject.name=${image},contains.packages.name${partIs}${typeField}${namespaceField}"
        }
       ]
      }
@@ -702,7 +1055,7 @@
     "h": 12,
     "w": 24,
     "x": 0,
-    "y": 23
+    "y": 43
    },
    "options": {
     "cellHeight": "sm",
@@ -723,7 +1076,7 @@
       "align": "auto",
       "filterable": true
      },
-     "noValue": "No package is listed: choose an image above. If you did, it has no SBOM, or none of that type. A red mark in the corner means that the hub didn't answer, or that the image has too many packages for one answer: choose a Package type."
+     "noValue": "No package is listed. With a red mark in the corner, that says nothing: the hub didn't answer, or the image has too many packages for one answer: choose a Package type or type a part of a name. Without one, choose an image above. If you did, it has no SBOM, no workload in the chosen namespace, or no package of that type or with that part of a name. A product's package can have another name: OpenSSL's library is libssl3 on Alpine."
     },
     "overrides": [
      {
@@ -764,6 +1117,10 @@
        {
         "id": "custom.width",
         "value": 120
+       },
+       {
+        "id": "noValue",
+        "value": "none"
        }
       ]
      }
@@ -853,7 +1210,7 @@
     "h": 9,
     "w": 24,
     "x": 0,
-    "y": 35
+    "y": 55
    },
    "options": {
     "cellHeight": "sm",
@@ -874,7 +1231,7 @@
       "align": "auto",
       "filterable": true
      },
-     "noValue": "No image without an SBOM is listed. A red mark in the corner means that the hub didn't answer."
+     "noValue": "No image without an SBOM is listed. With a red mark in the corner, that says nothing: the hub didn't answer, or there are more than it gives at once: choose or type a Namespace."
     },
     "overrides": [
      {
@@ -1051,9 +1408,20 @@
     "type": "query"
    },
    {
+    "current": {
+     "text": "",
+     "value": ""
+    },
+    "description": "A part of a package's name, such as log4j or brotli; capitals don't matter. It narrows the packages of all images and those of the chosen one. Empty: every package. A product's package can have another name: OpenSSL's library is libssl3 on Alpine.",
+    "label": "Package contains",
+    "name": "part",
+    "query": "",
+    "type": "textbox"
+   },
+   {
     "name": "type",
     "label": "Package type",
-    "description": "Narrows the packages of the chosen image to one type, on the hub. java-archive are Java libraries; deb, apk and rpm are packages of the Linux distribution; binary are programs that the scanner recognised by themselves. For a type that isn't listed, type its name.",
+    "description": "Narrows Find a package and the packages of the chosen image to one type, on the hub. java-archive are Java libraries; deb, apk and rpm are packages of the Linux distribution; binary are programs that the scanner recognised by themselves. For a type that isn't listed, type its name. none stands for packages without a type, and can't be chosen.",
     "type": "custom",
     "query": "apk,binary,deb,dotnet,gem,go-module,java-archive,npm,php-composer,python,rpm,rust-crate",
     "multi": false,
@@ -1181,6 +1549,45 @@
     "refresh": 1,
     "regex": "",
     "sort": 1,
+    "type": "query"
+   },
+   {
+    "current": {},
+    "datasource": {
+     "type": "yesoreyeram-infinity-datasource",
+     "uid": "${hub}"
+    },
+    "definition": "",
+    "hide": 2,
+    "includeAll": false,
+    "multi": false,
+    "name": "partIs",
+    "options": [],
+    "query": {
+     "infinityQuery": {
+      "columns": [
+       {
+        "selector": "value",
+        "text": "value",
+        "type": "string"
+       }
+      ],
+      "data": "{\"typed\": \"${part:percentencode}\"}",
+      "filters": [],
+      "format": "table",
+      "parser": "backend",
+      "refId": "variable",
+      "root_selector": "($text := $replace($decodeUrlComponent($.typed), /^\\s+|\\s+$/, \"\"); [{\"value\": \"=\" & $replace($text, /[\\\\,=]/, \"\\\\$0\")}])",
+      "source": "inline",
+      "type": "json"
+     },
+     "queryType": "infinity",
+     "refId": "variable"
+    },
+    "refresh": 1,
+    "regex": "",
+    "skipUrlSync": true,
+    "sort": 0,
     "type": "query"
    },
    {

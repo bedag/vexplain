@@ -27,6 +27,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -52,18 +53,32 @@ type bounds struct{ rows, bytes int }
 // position is where a page ended: a record by its name, or a missing subject by its key. With each, a page that ends
 // inside a record also holds the record's version and the number of the entry to go on with; where the record has
 // another version by then, it is read again from its first entry.
+//
+// A list of values is counted anew for each page, so its place is instead how many rows came before and the sum of
+// their hashes, which their order and counts don't change: other values there by then end the list, since one could
+// else go missing.
 type position struct {
 	Record  string `json:"r,omitempty"`
 	Missing string `json:"m,omitempty"`
 	Version uint64 `json:"v,omitempty"`
 	Row     int    `json:"n,omitempty"`
+	Values  int    `json:"c,omitempty"`
+	Digest  uint64 `json:"d,omitempty"`
+}
+
+// of says whether p is a place in a list of values, where values is true, or else in one of records.
+func (p position) of(values bool) bool {
+	if values {
+		return p == position{Values: p.Values, Digest: p.Digest} && p.Values > 0 && p.Digest != 0
+	}
+	return p.Values == 0 && p.Digest == 0
 }
 
 // pastTheEnd is the number of an entry that no record has: a record that a page read to its end goes on from it.
 const pastTheEnd = math.MaxInt32
 
-// readPosition reads a continue token; "" is the start.
-func readPosition(token string) (p position, err error) {
+// readPosition reads the continue token of a list of values, where values is true, or else of records; "" is the start.
+func readPosition(token string, values bool) (p position, err error) {
 	if token == "" {
 		return p, nil
 	}
@@ -71,7 +86,7 @@ func readPosition(token string) (p position, err error) {
 	if err == nil {
 		err = json.Unmarshal(b, &p)
 	}
-	if err != nil {
+	if err != nil || !p.of(values) {
 		return p, apierrors.NewBadRequest("the continue token is not one of this list")
 	}
 	return p, nil
@@ -98,13 +113,24 @@ func objectRef(r playbook.Ref) fleetv1alpha1.ObjectRef {
 	return o
 }
 
-// answer lists a type's records that c chooses, and then its missing subjects, in one snapshot: a page of at most limit
-// rows after the continue token, whole where there is no limit. A list that doesn't fit b without a limit is an error.
+// passed is the error of an answer without a limit that doesn't fit b.
+func (b bounds) passed() error {
+	return apierrors.NewResourceExpired(fmt.Sprintf("the answer is more than %d rows or %d bytes of text: "+
+		"choose less, such as with resource.namespace or contains.<path>, or ask for pages with limit", b.rows,
+		b.bytes))
+}
+
+// answer lists a type's records that c chooses, and then its missing subjects, or the values that it counts, in one
+// snapshot: a page of at most limit rows after the continue token, whole where there is no limit. A list that doesn't
+// fit b without a limit is an error.
 func answer(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now time.Time, limit int64, token string,
 	b bounds) (*fleetv1alpha1.EvidenceRowList, error) {
-	pos, err := readPosition(token)
+	pos, err := readPosition(token, len(c.by) > 0)
 	if err != nil {
 		return nil, err
+	}
+	if len(c.by) > 0 {
+		return counted(ctx, tx, c, d, now, limit, pos, b)
 	}
 	size := b.rows
 	if limit > 0 {
@@ -156,8 +182,7 @@ func answer(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now time
 		return nil, err
 	}
 	if p.more && limit <= 0 {
-		return nil, apierrors.NewResourceExpired(fmt.Sprintf("the answer is more than %d rows or %d bytes of text: "+
-			"choose less, such as with resource.namespace, or ask for pages with limit", b.rows, b.bytes))
+		return nil, b.passed()
 	}
 	if p.more {
 		p.list.Continue = p.last.String()
@@ -192,11 +217,11 @@ func (tr *tableReader) warnKeys(ctx context.Context, tx *sql.Tx, c choice) error
 	return nil
 }
 
-// hits returns the records that may hold the value of the first One field that data asks for with = and a value, nil
-// where it asks for none: an index finds them, and only their entries are searched.
+// hits returns the records that may hold the value of the first One field that data asks for with = and a whole value,
+// nil where it asks for none: an index finds them, and only their entries are searched.
 func (tr *tableReader) hits(ctx context.Context, tx *sql.Tx, data []wanted) (map[int64]bool, error) {
 	for _, w := range data {
-		if w.not || w.value == "" || tr.v.t.Lists[w.list].Fields[w.field].Form != evidenceschema.One {
+		if w.part || w.not || w.value == "" || tr.v.t.Lists[w.list].Fields[w.field].Form != evidenceschema.One {
 			continue
 		}
 		_, vals := plainOf(w.value)
@@ -278,6 +303,36 @@ func valueIs(typ, val, v string, a *sqlArgs) string {
 	return fmt.Sprintf("%s IN (%s) AND %s IN (%s)", val, strings.Join(marks, ", "), typ, strings.Join(types, ", "))
 }
 
+// partIs is the SQL that says a plain value, of the JSON type typ and the SQL value val, holds part. A boolean is read
+// as its word, since SQLite holds it as 1 or 0, and lower folds the letters a to z alone.
+func partIs(typ, val, part string, a *sqlArgs) string {
+	return fmt.Sprintf("%[1]s IN (%[3]s) AND "+
+		"instr(lower(CASE WHEN %[1]s IN ('true', 'false') THEN %[1]s ELSE %[2]s END), lower(%[4]s)) > 0",
+		typ, val, plainTypes, a.bind(part))
+}
+
+// longestPattern is the longest pattern that LIKE is asked for, in bytes. LIKE looks for a part letter by letter, so a
+// long one of repeated letters costs it far more than instr in a long text that repeats them too.
+const longestPattern = 1_000
+
+// likeEscaper writes a text so that LIKE, with ESCAPE '\', takes none of it for a pattern.
+var likeEscaper = strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`)
+
+// oneHasPart is the SQL that says the One in the column col, which isn't NULL, holds part, as partIs does. A text
+// without a backslash is stored as it is between its quotes, so LIKE compares it where it lies, and folds the letters a
+// to z alone too. partIs asks for memory for each row, all under one lock of SQLite's driver, so that searches at once
+// hold each other up. partIs still reads every other value, and looks for a part that is long, or that LIKE misreads:
+// LIKE stops at a zero byte, and takes bytes that aren't UTF-8 for other characters.
+func oneHasPart(col, part string, a *sqlArgs) string {
+	read := partIs("json_type("+col+")", "json_extract("+col+", '$')", part, a)
+	pattern := `"%` + likeEscaper.Replace(part) + `%"`
+	if len(pattern) > longestPattern || strings.Contains(part, "\x00") || !utf8.ValidString(part) {
+		return read
+	}
+	return fmt.Sprintf(`CASE WHEN %[1]s LIKE '"%%' AND instr(%[1]s, '\') = 0
+		THEN %[1]s LIKE %[2]s ESCAPE '\' ELSE %[3]s END`, col, a.bind(pattern), read)
+}
+
 // elementsOf is what a field of form holds in the column col, as the rows e of json_each: where they come from, the
 // condition that picks those of key, "" for a list of values, and the JSON type and the SQL value of each. An entry of
 // a list of pairs that isn't an object is no pair, and isn't read as one.
@@ -295,18 +350,24 @@ func elementsOf(col string, form evidenceschema.Form, key string, a *sqlArgs) (f
 }
 
 // sql is the SQL that says the field of form in the column col holds what w asks for: one of its plain values is w's
-// value, and an empty value also where it has no plain value at all; != is the opposite. It is never NULL, so that NOT
-// is its opposite. Every value is bound.
+// value, or holds it where it is a part, and an empty value also where it has no plain value at all; != is the
+// opposite. It is never NULL, so that NOT is its opposite. Every value is bound.
 func (w wanted) sql(col string, form evidenceschema.Form, a *sqlArgs) string {
 	var holds string
+	is := valueIs
+	if w.part {
+		is = partIs
+	}
 	switch {
 	case form == evidenceschema.One && w.value == "":
 		holds = col + " IS NULL OR " + valueIs("json_type("+col+")", "json_extract("+col+", '$')", "", a)
+	case form == evidenceschema.One && w.part:
+		holds = col + " IS NOT NULL AND " + oneHasPart(col, w.value, a)
 	case form == evidenceschema.One:
-		holds = col + " IS NOT NULL AND " + valueIs("json_type("+col+")", "json_extract("+col+", '$')", w.value, a)
+		holds = col + " IS NOT NULL AND " + is("json_type("+col+")", "json_extract("+col+", '$')", w.value, a)
 	default:
 		from, pick, typ, val := elementsOf(col, form, w.key, a)
-		holds = fmt.Sprintf("EXISTS (SELECT 1 FROM %s WHERE %s)", from, and(pick, valueIs(typ, val, w.value, a)))
+		holds = fmt.Sprintf("EXISTS (SELECT 1 FROM %s WHERE %s)", from, and(pick, is(typ, val, w.value, a)))
 		if w.value == "" {
 			from, pick, typ, _ := elementsOf(col, form, w.key, a)
 			holds = fmt.Sprintf("NOT EXISTS (SELECT 1 FROM %s WHERE %s) OR %s", from,
@@ -465,7 +526,7 @@ func (s standing) entries(p *asking) error {
 	return p.tr.entries(p.ctx, s.id, from, func(e elem) (bool, error) {
 		refs, count := c.shown(p.tr.runs(e, base))
 		if (c.resource.cluster != nil || c.resource.namespace != nil || c.resource.kind != nil ||
-			c.resource.name != nil) && count == 0 {
+			c.resource.name != nil || c.resource.somewhere) && count == 0 {
 			return false, nil
 		}
 		if p.full() {
@@ -560,12 +621,12 @@ const baseSQL = `SELECT w.cluster, w.api_group, w.kind, w.namespace, w.name FROM
 // record that names none, those that other records name for the subject.
 const runsSQL = `SELECT w.cluster, w.api_group, w.kind, w.namespace, w.name, count(*) OVER () FROM objects w
 	WHERE ` + resourceChosen + ` AND ` + runningAt + `
-	ORDER BY w.cluster, w.api_group, w.kind, w.namespace, w.name LIMIT ?7`
+	ORDER BY w.cluster, w.api_group, w.kind, w.namespace, w.name LIMIT ?8`
 
 func runsOf(ctx context.Context, stmt *sql.Stmt, c choice, record, subject int64) ([]fleetv1alpha1.ObjectRef, int32,
 	error) {
 	rows, err := stmt.QueryContext(ctx, record, subject, opt(c.resource.cluster), opt(c.resource.namespace),
-		opt(c.resource.kind), opt(c.resource.name), maxResources)
+		opt(c.resource.kind), opt(c.resource.name), c.resource.somewhere, maxResources)
 	if err != nil {
 		return nil, 0, err
 	}
