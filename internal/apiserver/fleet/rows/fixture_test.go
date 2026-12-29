@@ -70,6 +70,8 @@ const (
 	itemsList         = "items"
 	keyField          = "key"
 	nameColumn        = "Name"
+	subjectsColumn    = "Subjects"
+	valuesColumn      = "Values"
 	ageColumn         = "Age"
 	stateColumn       = "State"
 	subjectColumn     = "Subject"

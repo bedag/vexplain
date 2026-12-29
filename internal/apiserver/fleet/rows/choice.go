@@ -54,6 +54,7 @@ type choice struct {
 	state   func(fleetv1alpha1.EvidenceState) bool // nil: every state, the missing ones too
 	missing bool                                   // state=Missing: no record is listed
 	data    []wanted                               // what data.<path> and contains.<path> ask for, all of it
+	by      []wanted                               // the fields whose values are the rows, by their paths
 	hits    map[int64]bool                         // nil: every record; else those, by number, that data may find
 	page    struct {
 		after       string // a record's name: the records up to it were listed before; with each, it is listed again
@@ -91,7 +92,7 @@ const (
 )
 
 const fieldsHelp = "type, each, state, subject.name, resource.cluster, resource.namespace, resource.kind, " +
-	"resource.name, data.<path> and contains.<path>"
+	"resource.name, data.<path>, contains.<path> and by"
 
 // searches says whether field searches the data of the rows.
 func searches(field string) bool {
@@ -128,20 +129,43 @@ func choose(s fields.Selector, d *declarations, may, mayWithheld func(evidenceTy
 			return c, err
 		}
 	}
-	// The parser sorts the terms, so a search comes before each, which says where its field may lie.
+	// The parser sorts the terms, so a search and by come before each, which says where their fields may lie.
 	for _, r := range reqs {
-		if searches(r.Field) {
-			if err := c.addData(r); err != nil {
-				return c, err
-			}
+		var err error
+		switch {
+		case searches(r.Field):
+			err = c.addData(r)
+		case r.Field == fieldBy:
+			err = c.addBy(r.Value)
+		}
+		if err != nil {
+			return c, err
 		}
 	}
-	if (c.each != "" || len(c.data) > 0) && c.missing {
-		return c, apierrors.NewBadRequest("each, data.<path> and contains.<path> list what matches and state=Missing " +
-			"the subjects that have no record, which are two searches: ask for them without each, data.<path> and " +
-			"contains.<path>, or without state=Missing")
+	if (c.each != "" || len(c.data)+len(c.by) > 0) && c.missing {
+		return c, apierrors.NewBadRequest("by, each, data.<path> and contains.<path> list what matches and " +
+			"state=Missing the subjects that have no record, which are two searches: ask for them without by, each, " +
+			"data.<path> and contains.<path>, or without state=Missing")
 	}
-	return c, nil
+	return c, c.checkCount()
+}
+
+// checkCount refuses a count that chooses by a value of a resource where the entries, or those around them, name
+// objects of their own: it chooses whole records, so it would count an entry for another one's resource.
+func (c *choice) checkCount() error {
+	if len(c.by) == 0 || c.resource.cluster == nil && c.resource.namespace == nil && c.resource.kind == nil &&
+		c.resource.name == nil {
+		return nil
+	}
+	v := visible(c.typ.table, c.withheld)
+	for j := c.list; j > 0; j = v.t.Lists[j].Within {
+		if v.levelOf(j).namesObjects() {
+			return apierrors.NewBadRequest(fmt.Sprintf("the entries of %s name objects of their own, and a list with "+
+				"by chooses whole records, so it takes no value for resource.cluster, resource.namespace, "+
+				"resource.kind or resource.name there: ask without by, or without that value", v.t.Lists[j].Path))
+		}
+	}
+	return nil
 }
 
 // chooseType reads the type that reqs name, if any.
@@ -209,13 +233,13 @@ func (c *choice) add(r fields.Requirement, given map[string]bool) error {
 			"contains.<path>, and resource.cluster!= takes no value", f))
 	}
 	if c.evidenceType == "" && f != fieldSubjectName && !isResource {
-		if f == fieldState || f == fieldEach || isData {
+		if f == fieldState || f == fieldEach || f == fieldBy || isData {
 			return apierrors.NewBadRequest(fmt.Sprintf("%s needs a type: without one, only subject.name and "+
 				"resource.* apply", f))
 		}
 		return apierrors.NewBadRequest(fmt.Sprintf("there is no field %q; there are %s", f, fieldsHelp))
 	}
-	if f != fieldState && !isData && given[f] {
+	if f != fieldState && f != fieldBy && !isData && given[f] {
 		return apierrors.NewBadRequest(fmt.Sprintf("%s is given twice", f))
 	}
 	given[f] = true
@@ -235,6 +259,7 @@ func (c *choice) add(r fields.Requirement, given map[string]bool) error {
 		return c.addState(r)
 	case fieldEach:
 		return c.addEach(r.Value)
+	case fieldBy: // choose reads it once each is known
 	default:
 		if !isData {
 			return apierrors.NewBadRequest(fmt.Sprintf("there is no field %q; there are %s", f, fieldsHelp))
@@ -243,42 +268,83 @@ func (c *choice) add(r fields.Requirement, given map[string]bool) error {
 	return nil
 }
 
-// addData reads what data.<path> or contains.<path> asks for: a field of the list that each asks for, or of one that it
-// lies in, that the caller may read and that isn't JSON, with a map's key after the map's path.
+// addData reads what data.<path> or contains.<path> asks for.
 func (c *choice) addData(r fields.Requirement) error {
 	prefix := fieldData
 	if strings.HasPrefix(r.Field, fieldPart) {
 		prefix = fieldPart
 	}
+	w, err := c.fieldFor(prefix, strings.TrimPrefix(r.Field, prefix))
+	if err != nil {
+		return err
+	}
+	w.value, w.not, w.part = r.Value, r.Operator == selection.NotEquals, prefix == fieldPart
+	if w.part && w.value == "" {
+		return nil // an empty part narrows nothing, so that a dashboard whose box is empty shows everything
+	}
+	c.data = append(c.data, w)
+	return nil
+}
+
+// addBy reads a field whose values are the rows, and keeps them in the order of their paths, which the parser's order
+// isn't where a term is written with == or a path is escaped.
+func (c *choice) addBy(path string) error {
+	w, err := c.fieldFor(byPrefix, path)
+	if err != nil {
+		return err
+	}
+	if slices.Contains(c.by, w) {
+		return apierrors.NewBadRequest(fmt.Sprintf("by=%s is given twice", path))
+	}
+	c.by = append(c.by, w)
+	pathOf := func(w wanted) string { return c.typ.table.Lists[w.list].Fields[w.field].Path }
+	slices.SortFunc(c.by, func(a, b wanted) int { return strings.Compare(pathOf(a), pathOf(b)) })
+	return nil
+}
+
+// byPrefix is what stands before the path of a field whose values are the rows.
+const byPrefix = fieldBy + "="
+
+// fieldFor finds the field that path names after prefix, which is that of data.<path>, contains.<path> or by=<path>: a
+// field of the list that each asks for, or of one that it lies in, that the caller may read. A search takes any that
+// isn't JSON, with a map's key after the map's path, and by one that holds one value.
+func (c *choice) fieldFor(prefix, path string) (wanted, error) {
+	do := "search"
+	if prefix == byPrefix {
+		do = "count"
+	}
 	t := c.typ.table
 	if len(t.Lists) == 0 {
-		return apierrors.NewBadRequest(fmt.Sprintf("%s has no fields to search with %s<path>: %s", c.evidenceType,
-			prefix, cmp.Or(c.typ.noTable, errNoLists)))
+		return wanted{}, apierrors.NewBadRequest(fmt.Sprintf("%s has no fields to %s with %s<path>: %s", c.evidenceType,
+			do, prefix, cmp.Or(c.typ.noTable, errNoLists)))
 	}
 	v := visible(t, c.withheld)
-	path := strings.TrimPrefix(r.Field, prefix)
 	w, ok := fieldAt(t, path)
 	if !ok {
 		var there []string
 		for j, l := range t.Lists {
 			for i, f := range l.Fields {
-				if v.field(j, i) && f.Form != evidenceschema.JSON {
+				if v.field(j, i) && f.Form != evidenceschema.JSON &&
+					(prefix != byPrefix || f.Form == evidenceschema.One) {
 					there = append(there, f.Path)
 				}
 			}
 		}
-		return apierrors.NewBadRequest(fmt.Sprintf("%s has no field %q to search; there are %s", c.evidenceType, path,
-			strings.Join(there, ", ")))
+		return w, apierrors.NewBadRequest(fmt.Sprintf("%s has no field %q to %s; there are %s", c.evidenceType, path,
+			do, strings.Join(there, ", ")))
 	}
 	f := t.Lists[w.list].Fields[w.field]
 	switch {
 	case !v.field(w.list, w.field):
-		return apierrors.NewForbidden(resource, c.evidenceType, fmt.Errorf("searching %s, which %s withholds from "+
-			"models, takes get on evidencerows/withheld, named by the type", f.Path, c.evidenceType))
+		return w, apierrors.NewForbidden(resource, c.evidenceType, fmt.Errorf("%sing %s, which %s withholds from "+
+			"models, takes get on evidencerows/withheld, named by the type", do, f.Path, c.evidenceType))
 	case f.Form == evidenceschema.JSON:
-		return apierrors.NewBadRequest(fmt.Sprintf("%s holds JSON and can't be searched", f.Path))
+		return w, apierrors.NewBadRequest(fmt.Sprintf("%s holds JSON and can't be %sed", f.Path, do))
+	case prefix == byPrefix && f.Form != evidenceschema.One:
+		return w, apierrors.NewBadRequest(fmt.Sprintf("%s holds several values, and by takes a field that holds one",
+			f.Path))
 	case w.key == "" && (f.Form == evidenceschema.Map || f.Form == evidenceschema.Pairs):
-		return apierrors.NewBadRequest(fmt.Sprintf("%s is a map: a map's key follows its path, as in %s%s.<key>",
+		return w, apierrors.NewBadRequest(fmt.Sprintf("%s is a map: a map's key follows its path, as in %s%s.<key>",
 			f.Path, prefix, f.Path))
 	}
 	in := false
@@ -287,15 +353,10 @@ func (c *choice) addData(r fields.Requirement) error {
 	}
 	if !in {
 		l := t.Lists[w.list].Path
-		return apierrors.NewBadRequest(fmt.Sprintf("%s lies in the list %s: ask with each=%s, or a list inside it",
+		return w, apierrors.NewBadRequest(fmt.Sprintf("%s lies in the list %s: ask with each=%s, or a list inside it",
 			f.Path, l, l))
 	}
-	w.value, w.not, w.part = r.Value, r.Operator == selection.NotEquals, prefix == fieldPart
-	if w.part && w.value == "" {
-		return nil // an empty part narrows nothing, so that a dashboard whose box is empty shows everything
-	}
-	c.data = append(c.data, w)
-	return nil
+	return w, nil
 }
 
 // fieldAt finds the field that path names in t: the field of that path, or else the map whose path is the longest that

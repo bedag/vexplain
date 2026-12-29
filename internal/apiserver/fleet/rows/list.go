@@ -27,6 +27,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -52,18 +53,32 @@ type bounds struct{ rows, bytes int }
 // position is where a page ended: a record by its name, or a missing subject by its key. With each, a page that ends
 // inside a record also holds the record's version and the number of the entry to go on with; where the record has
 // another version by then, it is read again from its first entry.
+//
+// A list of values is counted anew for each page, so its place is instead how many rows came before and the sum of
+// their hashes, which their order and counts don't change: other values there by then end the list, since one could
+// else go missing.
 type position struct {
 	Record  string `json:"r,omitempty"`
 	Missing string `json:"m,omitempty"`
 	Version uint64 `json:"v,omitempty"`
 	Row     int    `json:"n,omitempty"`
+	Values  int    `json:"c,omitempty"`
+	Digest  uint64 `json:"d,omitempty"`
+}
+
+// of says whether p is a place in a list of values, where values is true, or else in one of records.
+func (p position) of(values bool) bool {
+	if values {
+		return p == position{Values: p.Values, Digest: p.Digest} && p.Values > 0 && p.Digest != 0
+	}
+	return p.Values == 0 && p.Digest == 0
 }
 
 // pastTheEnd is the number of an entry that no record has: a record that a page read to its end goes on from it.
 const pastTheEnd = math.MaxInt32
 
-// readPosition reads a continue token; "" is the start.
-func readPosition(token string) (p position, err error) {
+// readPosition reads the continue token of a list of values, where values is true, or else of records; "" is the start.
+func readPosition(token string, values bool) (p position, err error) {
 	if token == "" {
 		return p, nil
 	}
@@ -71,7 +86,7 @@ func readPosition(token string) (p position, err error) {
 	if err == nil {
 		err = json.Unmarshal(b, &p)
 	}
-	if err != nil {
+	if err != nil || !p.of(values) {
 		return p, apierrors.NewBadRequest("the continue token is not one of this list")
 	}
 	return p, nil
@@ -98,13 +113,24 @@ func objectRef(r playbook.Ref) fleetv1alpha1.ObjectRef {
 	return o
 }
 
-// answer lists a type's records that c chooses, and then its missing subjects, in one snapshot: a page of at most limit
-// rows after the continue token, whole where there is no limit. A list that doesn't fit b without a limit is an error.
+// passed is the error of an answer without a limit that doesn't fit b.
+func (b bounds) passed() error {
+	return apierrors.NewResourceExpired(fmt.Sprintf("the answer is more than %d rows or %d bytes of text: "+
+		"choose less, such as with resource.namespace or contains.<path>, or ask for pages with limit", b.rows,
+		b.bytes))
+}
+
+// answer lists a type's records that c chooses, and then its missing subjects, or the values that it counts, in one
+// snapshot: a page of at most limit rows after the continue token, whole where there is no limit. A list that doesn't
+// fit b without a limit is an error.
 func answer(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now time.Time, limit int64, token string,
 	b bounds) (*fleetv1alpha1.EvidenceRowList, error) {
-	pos, err := readPosition(token)
+	pos, err := readPosition(token, len(c.by) > 0)
 	if err != nil {
 		return nil, err
+	}
+	if len(c.by) > 0 {
+		return counted(ctx, tx, c, d, now, limit, pos, b)
 	}
 	size := b.rows
 	if limit > 0 {
@@ -156,8 +182,7 @@ func answer(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now time
 		return nil, err
 	}
 	if p.more && limit <= 0 {
-		return nil, apierrors.NewResourceExpired(fmt.Sprintf("the answer is more than %d rows or %d bytes of text: "+
-			"choose less, such as with resource.namespace, or ask for pages with limit", b.rows, b.bytes))
+		return nil, b.passed()
 	}
 	if p.more {
 		p.list.Continue = p.last.String()
@@ -286,6 +311,28 @@ func partIs(typ, val, part string, a *sqlArgs) string {
 		typ, val, plainTypes, a.bind(part))
 }
 
+// longestPattern is the longest pattern that LIKE is asked for, in bytes. LIKE looks for a part letter by letter, so a
+// long one of repeated letters costs it far more than instr in a long text that repeats them too.
+const longestPattern = 1_000
+
+// likeEscaper writes a text so that LIKE, with ESCAPE '\', takes none of it for a pattern.
+var likeEscaper = strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`)
+
+// oneHasPart is the SQL that says the One in the column col, which isn't NULL, holds part, as partIs does. A text
+// without a backslash is stored as it is between its quotes, so LIKE compares it where it lies, and folds the letters a
+// to z alone too. partIs asks for memory for each row, all under one lock of SQLite's driver, so that searches at once
+// hold each other up. partIs still reads every other value, and looks for a part that is long, or that LIKE misreads:
+// LIKE stops at a zero byte, and takes bytes that aren't UTF-8 for other characters.
+func oneHasPart(col, part string, a *sqlArgs) string {
+	read := partIs("json_type("+col+")", "json_extract("+col+", '$')", part, a)
+	pattern := `"%` + likeEscaper.Replace(part) + `%"`
+	if len(pattern) > longestPattern || strings.Contains(part, "\x00") || !utf8.ValidString(part) {
+		return read
+	}
+	return fmt.Sprintf(`CASE WHEN %[1]s LIKE '"%%' AND instr(%[1]s, '\') = 0
+		THEN %[1]s LIKE %[2]s ESCAPE '\' ELSE %[3]s END`, col, a.bind(pattern), read)
+}
+
 // elementsOf is what a field of form holds in the column col, as the rows e of json_each: where they come from, the
 // condition that picks those of key, "" for a list of values, and the JSON type and the SQL value of each. An entry of
 // a list of pairs that isn't an object is no pair, and isn't read as one.
@@ -314,6 +361,8 @@ func (w wanted) sql(col string, form evidenceschema.Form, a *sqlArgs) string {
 	switch {
 	case form == evidenceschema.One && w.value == "":
 		holds = col + " IS NULL OR " + valueIs("json_type("+col+")", "json_extract("+col+", '$')", "", a)
+	case form == evidenceschema.One && w.part:
+		holds = col + " IS NOT NULL AND " + oneHasPart(col, w.value, a)
 	case form == evidenceschema.One:
 		holds = col + " IS NOT NULL AND " + is("json_type("+col+")", "json_extract("+col+", '$')", w.value, a)
 	default:

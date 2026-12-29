@@ -18,6 +18,7 @@ package rows
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -314,10 +315,28 @@ func TestTheTableOfRecords(t *testing.T) {
 }
 
 func TestABadContinueTokenIsABadRequest(t *testing.T) {
-	records, beats := fixture(t, time.Now())
+	records, beats := searched(t, time.Now())
 	_, st := served(t, records, beats, nil)
-	_, _, err := listed(t, st, "type="+sdkevidence.TypeSBOM, 1, "!!")
-	require.True(t, apierrors.IsBadRequest(err), "%v", err)
+	ofRecords := "type=" + sdkevidence.TypeSBOM + ",each=packages"
+	values := ofRecords + ",by=packages.name"
+	refused := func(selector, token string) {
+		_, _, err := listed(t, st, selector, 1, token)
+		require.True(t, apierrors.IsBadRequest(err), "%s %s: %v", selector, token, err)
+	}
+	refused(ofRecords, "!!")
+	// A token of one kind of list is none of the other's.
+	for selector, other := range map[string]string{ofRecords: values, values: ofRecords} {
+		page, _, err := listed(t, st, selector, 1, "")
+		require.NoError(t, err)
+		require.NotEmpty(t, page.Continue)
+		refused(other, page.Continue)
+	}
+	// A count without a digest, a digest without a count, a count below zero and a place in both kinds of list.
+	for _, forged := range []string{`{"c":1}`, `{"d":1}`, `{"c":-1,"d":1}`, `{"c":1,"d":1,"r":"a"}`} {
+		token := base64.RawURLEncoding.EncodeToString([]byte(forged))
+		refused(values, token)
+		refused(ofRecords, token)
+	}
 }
 
 func TestANegativeLimitIsNoLimit(t *testing.T) {
@@ -443,6 +462,26 @@ func TestWhatRunsSomewhereHasACluster(t *testing.T) {
 		require.Contains(t, of("resource.namespace="+teamA), mixed, each)
 		require.NotContains(t, of("resource.cluster!=,resource.namespace="+teamA), mixed, each)
 	}
+}
+
+// An entry with a resource of its own that has no cluster runs nowhere, though its record runs somewhere.
+func TestAnEntryWithoutAClusterIsLeftOut(t *testing.T) {
+	now := time.Now()
+	records, beats := fixture(t, now)
+	adrift := deploymentRef(clusterA, teamA, "adrift")
+	running := deploymentRef(clusterA, teamB, shop)
+	e := presenceOf(t, clusterA, "sha256:3333", adrift, running)
+	e.Resources[0].Cluster = nil
+	e.Identify()
+	records = append(records, e)
+	_, st := served(t, records, beats, nil)
+	selector := "type=" + sdkevidence.TypePresence + ",each=workloads,subject.name=sha256:3333,resource.cluster!="
+	list := rowsOf(t, st, selector)
+	want, err := walk(records, beats, selector, now)
+	require.NoError(t, err)
+	requireSameRows(t, want, list, selector)
+	require.Len(t, list.Items, 1)
+	require.Equal(t, []fleetv1alpha1.ObjectRef{running}, list.Items[0].Resources)
 }
 
 func TestTheEntriesOfWorkloadsInANamespace(t *testing.T) {

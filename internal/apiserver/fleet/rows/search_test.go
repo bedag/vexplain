@@ -211,9 +211,27 @@ func partOf(value string) string {
 	}, string(r[len(r)/4:len(r)-len(r)/4]))
 }
 
+// writings are the texts that JSON writes in different ways, and the values that aren't texts, as items of the titled
+// type: a search by a part reads some of them where they lie and others by what they mean.
+func writings() []any {
+	return []any{
+		map[string]any{"id": "newline", labelField: "c\nd"}, map[string]any{"id": "backslash", labelField: `a\nb`},
+		map[string]any{"id": "quote", labelField: quoted}, map[string]any{"id": "letters", labelField: "anb"},
+		map[string]any{"id": "signs", labelField: "a%b_c"}, map[string]any{"id": "separator", labelField: "a\u2028b"},
+		map[string]any{"id": "zero", labelField: "a\x00b"}, map[string]any{"id": "none"},
+		map[string]any{"id": "empty", labelField: ""}, map[string]any{"id": "markup", labelField: "x<y"},
+		map[string]any{"id": "umlaut", labelField: "Äh"}, map[string]any{"id": "kelvin", labelField: "5\u212a"},
+		map[string]any{"id": "replaced", labelField: "o\ufffd"}, map[string]any{"id": "last", labelField: "o\uffff"},
+		map[string]any{"id": "space", labelField: "o\u00a0"},
+		map[string]any{"id": yes, labelField: true}, map[string]any{"id": "number", labelField: 120},
+	}
+}
+
 func TestASearchFindsWhatAPlainWalkFinds(t *testing.T) {
 	now := time.Now()
 	records, beats := searched(t, now)
+	written, beat := titled(t, now, map[string][]any{aa11: writings()})
+	records, beats = append(records, written...), append(beats, beat...)
 	// The hub judges freshness when it answers and the walk at now: a grace of ten minutes, not one, keeps the fresh
 	// collectors fresh while the sweep runs on a slow runner under the race detector, and cluster-c's silent.
 	for i := range beats {
@@ -424,6 +442,25 @@ func TestWhatSomebodyTypesIsFoundOrRefused(t *testing.T) {
 	require.Contains(t, idsOf(t, st, "contains.items.id=c++,resource.cluster!="), libstdcpp)
 }
 
+// What isn't a plain value holds no part, and leaves its entry to !=.
+func TestAPartIsOfAPlainValue(t *testing.T) {
+	const needle = "needle"
+	nested := map[string]any{"x": needle}
+	records, beats := titled(t, time.Now(), map[string][]any{aa11: {
+		map[string]any{"id": "nested", tagsField: []any{"a", nested}, attrsField: map[string]any{"k": nested},
+			labelsField: []any{map[string]any{keyField: "k", valueField: nested}}},
+		map[string]any{"id": "nil", tagsField: []any{nil}, attrsField: map[string]any{"k": nil},
+			labelsField: []any{map[string]any{keyField: "k", valueField: nil}}},
+		map[string]any{"id": "plain", tagsField: []any{needle}, attrsField: map[string]any{"k": needle},
+			labelsField: []any{map[string]any{keyField: "k", valueField: needle}}},
+	}})
+	_, st := served(t, records, beats, nil)
+	for _, path := range []string{tagsField, attrPath, labelPath} {
+		require.Equal(t, []any{"plain"}, idsOf(t, st, "contains.items."+path+"="+needle), path)
+		require.ElementsMatch(t, []any{"nested", "nil"}, idsOf(t, st, "contains.items."+path+"!="+needle), path)
+	}
+}
+
 // A dashboard whose box is empty shows everything, and a misspelt field still says so.
 func TestAnEmptyPartNarrowsNothing(t *testing.T) {
 	records, beats := fixture(t, time.Now())
@@ -462,7 +499,7 @@ func TestASearchReturnsHitsAlone(t *testing.T) {
 		_, _, err := listed(t, st, join(exposure, search, "state=Missing"), 0, "")
 		require.True(t, apierrors.IsBadRequest(err), "%v", err)
 		require.ErrorContains(t, err, "state=Missing")
-		require.ErrorContains(t, err, "without each, data.<path> and contains.<path>")
+		require.ErrorContains(t, err, "without by, each, data.<path> and contains.<path>")
 	}
 	// Pages of a search add up to the whole, also where records that don't match end a page early: ee55's presence
 	// alone has no repositories.
@@ -509,6 +546,11 @@ func TestAFieldThatDoesntExist(t *testing.T) {
 	_, _, err = listed(t, st, "type="+triageType+",each=cases,contains.cases.findingKey=x", 0, "")
 	require.ErrorContains(t, err, "contains.cases.findingKey.<key>")
 	missed, warned, err := listed(t, st, "type="+triageType+",each=cases,contains.cases.findingKey.nokey=x", 0, "")
+	require.NoError(t, err)
+	require.Empty(t, missed.Items)
+	require.Contains(t, strings.Join(warned, "\n"), `"nokey"`)
+	missed, warned, err = listed(t, st, "type="+triageType+
+		",each=cases,by=cases.state,data.cases.findingKey.nokey=x", 0, "")
 	require.NoError(t, err)
 	require.Empty(t, missed.Items)
 	require.Contains(t, strings.Join(warned, "\n"), `"nokey"`)
@@ -582,6 +624,11 @@ func TestASearchSaysWhatItCantSpeakFor(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, w, 1, "a search by a part says it too")
 
+	list, counted, err := listed(t, st, byPackage+",data.packages.name="+log4jCore, 0, "")
+	require.NoError(t, err)
+	require.Equal(t, w, counted, "and so does a count")
+	require.Equal(t, summary(2, 2, 0, ptr.To[int32](2)), list.Summary)
+
 	// Without each or data the list is of records, which say what they are.
 	_, w, err = listed(t, st, "type="+sdkevidence.TypeSBOM, 0, "")
 	require.NoError(t, err)
@@ -592,4 +639,34 @@ func TestASearchSaysWhatItCantSpeakFor(t *testing.T) {
 	_, w, err = listed(t, st, search, 0, "")
 	require.NoError(t, err)
 	require.Empty(t, w)
+}
+
+// A text is searched as it is and not as JSON writes it, and what isn't a text by its value. A part may be longer than
+// SQLite's own limit for LIKE, 50,000 bytes, hold a zero byte, where LIKE stops reading, or bytes that aren't UTF-8,
+// which LIKE takes for others.
+func TestAPartIsFoundHoweverTheTextIsWritten(t *testing.T) {
+	long := strings.Repeat("x", 60_000)
+	edge := long[:longestPattern-len(`"%%"`)] // its pattern is as long as LIKE is asked for
+	require.Contains(t, oneHasPart("c", edge, &sqlArgs{}), "LIKE")
+	require.NotContains(t, oneHasPart("c", edge+"x", &sqlArgs{}), "LIKE")
+	items := append(writings(), map[string]any{"id": "power", labelField: json.RawMessage(`1e3`)},
+		map[string]any{"id": "long", labelField: long})
+	records, beats := titled(t, time.Now(), map[string][]any{aa11: items})
+	_, st := served(t, records, beats, nil)
+	// Each part by the ids of the items that hold it, "" for none.
+	for ids, parts := range map[string][]string{
+		"backslash letters": {"NB"}, "backslash": {`\`}, "quote": {`"`, `a"`, `"b`}, "signs": {"%", "_", "%b", "B_C"},
+		"newline": {"\n"}, "separator": {"\u2028"}, "markup": {"<Y"}, yes: {"TRU"}, "number": {"12"}, "power": {"1000"},
+		"umlaut": {"ÄH", "\xc3"}, "kelvin": {"\u212a"}, "zero": {"\x00", "a\x00"}, "replaced": {"\ufffd"},
+		"last": {"\uffff"}, "space": {"\u00a0"}, "long": {edge, edge + "x", long[:50_001], long},
+		"": {`b"`, "a_b", "u2028", "u0000", "u003c", "1e3", "äh", "k", "\"\x00", "b\x00", "\ufffe", "\xff", "o\xff",
+			"\xa0", long + "x"},
+	} {
+		want := strings.Fields(ids)
+		for _, part := range parts {
+			term := "contains.items.label"
+			require.ElementsMatch(t, want, idsOf(t, st, term+"="+fields.EscapeValue(part)), "%.20q", part)
+			require.Len(t, idsOf(t, st, term+"!="+fields.EscapeValue(part)), len(items)-len(want), "%.20q", part)
+		}
+	}
 }
