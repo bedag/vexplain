@@ -30,6 +30,8 @@ import (
 	"k8s.io/apiserver/pkg/authentication/user"
 	"k8s.io/apiserver/pkg/endpoints/handlers/responsewriters"
 	genericapirequest "k8s.io/apiserver/pkg/endpoints/request"
+
+	"github.com/bedag/vexplain/internal/apiserver/fleet/rows"
 )
 
 const (
@@ -77,24 +79,47 @@ func writeBudget(next http.Handler, budget int64, wait time.Duration) http.Handl
 // readBudget lets budget reads of objects run at once. One more waits up to wait for room, since some clients, such
 // as Grafana's Infinity, send each request once and show a 429 as an error, and then gets 429 with Retry-After.
 // Watches, writes and the server's own paths, such as its health checks, don't count. A budget of 0 sets no bound.
-func readBudget(next http.Handler, budget int64, wait time.Duration) http.Handler {
+//
+// A list of rows that counts or searches by a part of a value takes one of counting places before it takes its read,
+// so that those that wait for a place leave the reads to the others. It waits for both together no longer than wait.
+func readBudget(next http.Handler, budget, counting int64, wait time.Duration) http.Handler {
 	if budget <= 0 {
 		return next
 	}
-	room := semaphore.NewWeighted(budget)
+	room, countingRoom := semaphore.NewWeighted(budget), semaphore.NewWeighted(counting)
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		info, ok := genericapirequest.RequestInfoFrom(req.Context())
 		if !ok || !info.IsResourceRequest || (info.Verb != verbGet && info.Verb != verbList) {
 			next.ServeHTTP(w, req)
 			return
 		}
-		release := acquire(w, req, room, 1, wait, "the server is serving as many reads as it may")
+		began := time.Now()
+		if rows.Counts(info) {
+			release := acquire(w, req, countingRoom, 1, wait, "as many lists count or search by a part as may")
+			if release == nil {
+				return
+			}
+			defer release()
+		}
+		release := acquire(w, req, room, 1, wait-time.Since(began), "the server is serving as many reads as it may")
 		if release == nil {
 			return
 		}
 		defer release()
 		next.ServeHTTP(w, req)
 	})
+}
+
+// places returns how many of the reads that the server serves at once may be lists that wait on for the rows, and how
+// many may be lists that count or search by a part of a value: half of them, and three eighths. From 3 reads on,
+// that leaves some to the others, such as the engine's. 0 reads set no bound, on these lists either.
+func places(reads int) (waiting, counting int) {
+	if reads == 0 {
+		return 0, 0
+	}
+	// shortcut: a server that takes 1 or 2 reads at once lets such lists take them all, since 0 means no bound; refuse
+	// them there if anyone runs the hub so.
+	return max(reads/2, 1), max(reads*3/8, 1)
 }
 
 // acquire takes n of room for req, waiting up to wait, and returns what gives it back, or nil once it has answered

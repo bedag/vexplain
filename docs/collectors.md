@@ -444,11 +444,11 @@ What the collectors declare reaches the hub as their heartbeats, and becomes the
 - **A field whose `enum` lists texts alone needs no `type`:** the rules read it as text. An `enum` that mixes texts with
   other values is not read, so give it a `type` or keep it texts.
 - **A type without a schema, or with one that can't be read as a table,** has rows without its data: the hub can't
-  select by `each` or `data.<path>`, and can't tell which fields a model may not see. vexplain says so with a
-  `Warning NoSchema` event on the Collector, whose note names each such type and the reason. It writes the event when
-  the declaration changes, and one event names all the types, since Kubernetes merges events that differ by their note
-  alone; a note past 1,024 bytes ends with how many types it leaves out. A schema that names the properties of an
-  object, as a table does, makes the event go away at the next change of the declaration.
+  select by `each`, `by`, `data.<path>` or `contains.<path>`, and can't tell which fields a model may not see. vexplain
+  says so with a `Warning NoSchema` event on the Collector, whose note names each such type and the reason. It writes
+  the event when the declaration changes, and one event names all the types, since Kubernetes merges events that differ
+  by their note alone; a note past 1,024 bytes ends with how many types it leaves out. A schema that names the
+  properties of an object, as a table does, makes the event go away at the next change of the declaration.
 
 ### Fields that an agent must not see
 
@@ -549,7 +549,7 @@ such as `packages.name`. An author who wants a better table adds three keywords 
 | On a field | Does |
 |---|---|
 | `title` | names the column, such as `CVE` for `vulnerabilityID` |
-| `x-vexplain-wide: true` | shows the column with `-o wide` alone |
+| `x-vexplain-wide: true` | shows the column with `-o wide` alone, and leaves the field out of the counts of other values, in JSON too |
 | `x-vexplain-subject-name: true` | says that the field holds what people call the record's subject |
 
 ```json

@@ -39,8 +39,9 @@ const (
 // EvidenceRow is one line of the fleet's evidence, as the hub reads it from its own records. Nobody writes it: the
 // hub builds each row from the evidence it holds and serves it read-only, so there is no create, update or delete.
 // A list without a field selector on type gives one row for each type of evidence, with a summary of its subjects.
-// The fields to select by are added with the pull requests that fill them; kubectl get evidencerows -o wide shows
-// the columns that the types' schemas ask for.
+// A field selector chooses rows by type, each, state, subject.name, resource.cluster, resource.namespace,
+// resource.kind, resource.name, data.<path> and contains.<path>, and by makes a row of each value of a field.
+// kubectl get evidencerows -o wide shows the columns that the types' schemas ask for.
 // +kubebuilder:object:root=true
 type EvidenceRow struct {
 	metav1.TypeMeta `json:",inline"`
@@ -104,7 +105,8 @@ type EvidenceRow struct {
 	// +listType=atomic
 	// +k8s:validation:maxItems=1000
 	Lists []EvidenceRowFields `json:"lists,omitempty"`
-	// each is the path of the list whose entry the row is, on the row of an entry alone.
+	// each is the path of the list whose entry the row is, or whose entries the row of values counts; absent on any
+	// other row.
 	// +optional
 	// +k8s:validation:maxLength=65536
 	Each *string `json:"each,omitempty"`
@@ -113,8 +115,20 @@ type EvidenceRow struct {
 	// +k8s:validation:maxProperties=1000
 	//nolint:kubeapilinter // numbers by name, as a ResourceQuota's
 	Counts map[string]int32 `json:"counts,omitempty"`
+	// subjectCount is how many subjects hold the values in data, each once, on the row of values alone.
+	// +optional
+	// +k8s:validation:minimum=0
+	SubjectCount *int32 `json:"subjectCount,omitempty"`
+	// valueCounts is how many different values each other field of the list that holds one value has, by its path, in
+	// the entries that the row counts, 0 where no entry has a value. The fields that the schema shows with -o wide alone
+	// and those withheld from the caller are left out.
+	// +optional
+	// +k8s:validation:maxProperties=1000
+	//nolint:kubeapilinter // numbers by name, as a ResourceQuota's
+	ValueCounts map[string]int32 `json:"valueCounts,omitempty"`
 	// data is the record's own shape with the values that the row holds: the record's own fields, or, for an entry,
-	// the fields of the entry and of every row around it.
+	// the fields of the entry and of every row around it, or, for a row of values, the fields that by names, without
+	// those that have no value.
 	// +optional
 	// +mapType=atomic
 	Data *runtime.RawExtension `json:"data,omitempty"`
@@ -133,7 +147,8 @@ type EvidenceRowFields struct {
 	Fields []EvidenceRowField `json:"fields,omitempty"`
 }
 
-// EvidenceRowField is one field that a selector can name, by data.<path>.
+// EvidenceRowField is one field that a selector can name, with data.<path> or contains.<path>, or, where it holds one
+// value, with by.
 type EvidenceRowField struct {
 	// path is where the field lies in a row's data, from its root, with a dot between the names.
 	// +required

@@ -36,7 +36,7 @@ import (
 // dashboardUIDs are the six dashboards, by the file that holds each.
 var dashboardUIDs = map[string]string{
 	"needs-action.json": "vexplain-needs-action", "vulnerability.json": "vexplain-vulnerability",
-	"package.json": "vexplain-package", "images.json": "vexplain-images", "sbom.json": "vexplain-sbom",
+	packagePage: "vexplain-package", "images.json": "vexplain-images", sbomPage: "vexplain-sbom",
 	"health.json": "vexplain-health",
 }
 
@@ -66,11 +66,74 @@ var resultSelections = []string{
 	"finding.vexplain.bedag.ch/vulnerabilityID=${vulnerability}", "fleet.vexplain.bedag.ch/finding=none${playbookLabel}",
 }
 
-// The names of the dropdown of namespaces and of the images'.
+// The names of the dropdown of namespaces, of the images' and of the packages'.
 const (
 	namespaceDropdown = "namespace"
 	imageDropdown     = "image"
+	packageDropdown   = "package"
 )
+
+// searchFilter is what Grafana replaces, in a dropdown's request, with what somebody types into it: no variable of a
+// page.
+const searchFilter = "__searchFilter"
+
+// otherName is what the two pages of packages say where a search finds nothing, and behind their fields' (i).
+const otherName = "A product's package can have another name: OpenSSL's library is libssl3 on Alpine."
+
+const packagesOf = "type=ch.bedag.vexplain.sbom.v1alpha1,each=packages"
+
+// The two pages of packages, by file, and the title of their tile and table of images.
+const (
+	packagePage = "package.json"
+	sbomPage    = "sbom.json"
+	imagesTitle = "Images"
+)
+
+// The two roots that take a list's answer as it is: its rows, or its summary.
+const (
+	itemsRoot   = "items"
+	summaryRoot = "summary"
+)
+
+// offered is the expression of the dropdown of packages, which makes its entries from the names that the hub found.
+const offered = `($typed := $decodeUrlComponent("${__searchFilter:percentencode}"); ` +
+	`$names := $append([], $.items.{"__text": data.packages.name, "__value": data.packages.name}); ` +
+	`$count($names) = 0 ` +
+	`? [{"__text": $contains($typed, "__search" & "Filter") ? "Type a part of a name" ` +
+	`: "\"" & $typed & "\": no name holds it", "__value": "*"}] ` +
+	`: $exists($.metadata.continue) ` +
+	`? $append($append([$names[0]], [{"__text": $typed & " … more names hold it, type more of it", ` +
+	`"__value": "?="}]), $filter($names, function($v, $i) { $i > 0 })) ` +
+	`: $names)`
+
+// packageRequests are the requests of the two pages of packages, by file and by the panel or the variable that sends
+// each: its selector, its limit and its root.
+var packageRequests = map[string]map[string][3]string{packagePage: {
+	packageDropdown: {packagesOf + ",by=packages.name,contains.packages.name=${__searchFilter},resource.cluster!=",
+		"1000", offered},
+	"The SBOMs searched": {packagesOf + ",data.packages.name${packageIs},resource.cluster!=${namespaceField}",
+		"1", summaryRoot},
+	"Images that hold it": {packagesOf + ",data.packages.name${packageIs},resource.cluster!=${namespaceField}",
+		"", itemsRoot},
+}, sbomPage: {
+	"Images that run, by their SBOM": {
+		"type=ch.bedag.vexplain.sbom.v1alpha1,resource.cluster!=${namespaceField}", "1", summaryRoot},
+	"Packages by type": {packagesOf +
+		",by=packages.type,contains.packages.name${partIs},resource.cluster!=${namespaceField}", "", itemsRoot},
+	"Find a package: the 1,000 in the most images": {packagesOf + ",by=packages.name,by=packages.type," +
+		"contains.packages.name${partIs},resource.cluster!=${typeField}${namespaceField}", "1000", itemsRoot},
+	"What is in the chosen image": {packagesOf +
+		",subject.name=${image},contains.packages.name${partIs}${typeField}${namespaceField}", "",
+		"$exists($.items) ? $append([], $.items)"},
+}}
+
+// ownExpressions are the hidden variables that no dropdown's rule makes: the data and the root of each.
+var ownExpressions = map[string][2]string{"packageIs": {`{"chosen": "${package:percentencode}"}`,
+	`($name := $decodeUrlComponent($.chosen); ` +
+		`[{"value": $name in ["", "?="] ? "=?=" : "=" & $replace($name, /[\\,=]/, "\\$0")}])`},
+	"partIs": {`{"typed": "${part:percentencode}"}`,
+		`($text := $replace($decodeUrlComponent($.typed), /^\s+|\s+$/, ""); ` +
+			`[{"value": "=" & $replace($text, /[\\,=]/, "\\$0")}])`}}
 
 // hiddenRequirements are the hidden variables that turn a dropdown's choice into a requirement of a selector: the key
 // that each requires, and its dropdown.
@@ -185,8 +248,10 @@ func TestNoPanelListsResultsWithoutALabelSelector(t *testing.T) {
 		for _, r := range hubRequests(d) {
 			require.NotContains(t, r.params, "continue", "%s, %s: a list comes whole, or is refused", file, r.where)
 			if limit, ok := r.params["limit"]; ok {
-				require.Equal(t, "1", limit, "%s, %s: only a summary asks for a page, of one row", file, r.where)
-				require.Equal(t, "summary", r.root, "%s, %s: a list would be cut to one row", file, r.where)
+				summary := limit == "1" && r.root == summaryRoot
+				counted := limit == "1000" && strings.Contains(r.params["fieldSelector"], ",by=")
+				require.True(t, summary || counted, "%s, %s: only a summary asks for a page, of one row, and only a "+
+					"count for the 1,000 in the most images", file, r.where)
 			}
 			if !strings.HasSuffix(r.path, "/results") {
 				continue
@@ -208,14 +273,25 @@ func TestNoPanelListsResultsWithoutALabelSelector(t *testing.T) {
 func TestEveryListIsNarrowedOnItsPage(t *testing.T) {
 	for file, d := range readDashboards(t) {
 		vars := variables(d)
+		require.NotContains(t, vars, searchFilter, file)
 		for _, r := range hubRequests(d) {
 			for _, s := range append([]string{r.path, r.root}, slices.Collect(maps.Values(r.params))...) {
 				for _, m := range variableName.FindAllStringSubmatch(s, -1) {
+					if m[1] == searchFilter {
+						require.Equal(t, packageDropdown, r.where, "%s: Grafana fills ${%s} in a dropdown alone",
+							file, m[1])
+						continue
+					}
 					require.Contains(t, vars, m[1], "%s, %s names ${%s}, which the page doesn't have", file, r.where, m[1])
 				}
 			}
-			if _, ok := vars[namespaceDropdown]; !ok || r.where == namespaceDropdown || r.where == imageDropdown {
-				continue // the values of these two dropdowns come from the whole fleet
+			// A package's name is required through the hidden variable alone, which no choice of none or comma breaks.
+			if s := r.params["fieldSelector"]; strings.Contains(s, "data.packages.name") {
+				require.Contains(t, s, "data.packages.name${packageIs}", "%s, %s", file, r.where)
+			}
+			if _, ok := vars[namespaceDropdown]; !ok || r.where == namespaceDropdown || r.where == imageDropdown ||
+				r.where == packageDropdown {
+				continue // the values of these three dropdowns come from the whole fleet
 			}
 			if s, ok := r.params["labelSelector"]; ok {
 				narrow := "${namespaceLabel}"
@@ -253,10 +329,111 @@ func TestAnImageIsChosenByItsName(t *testing.T) {
 	require.Equal(t, 2, pages, "the images' page and the SBOMs'")
 }
 
+func TestThePackagePagesSendTheirRequests(t *testing.T) {
+	dashboards := readDashboards(t)
+	for file, requests := range packageRequests {
+		for where, want := range requests {
+			var got [][3]string
+			for _, r := range hubRequests(dashboards[file]) {
+				if r.where == where {
+					got = append(got, [3]string{r.params["fieldSelector"], r.params["limit"], r.root})
+				}
+			}
+			require.Equal(t, [][3]string{want}, got, "%s, %s", file, where)
+		}
+	}
+}
+
+// Grafana puts a variable's value in place of its name in an expression too, a function's or the expression's own.
+func TestAnExpressionsNamesArentThePagesVariables(t *testing.T) {
+	name := regexp.MustCompile(`\$(\w+)`)
+	names := 0
+	for file, d := range readDashboards(t) {
+		vars := variables(d)
+		visit(d, "", func(o map[string]any, where string) {
+			root, _ := o["root_selector"].(string)
+			for _, m := range name.FindAllStringSubmatch(root, -1) {
+				names++
+				require.NotContains(t, vars, m[1], "%s, %s: Grafana would put ${%s} in place of $%s", file, where,
+					m[1], m[1])
+			}
+		})
+	}
+	require.NotZero(t, names, "no name was found, and the test would pass for nothing")
+}
+
+func TestAPackageIsFoundByAPartOfItsName(t *testing.T) {
+	d := readDashboards(t)[packagePage]
+	chosen := variables(d)[packageDropdown]
+	require.Equal(t, "query", chosen["type"], "nobody has to know a package's name in full")
+	require.Equal(t, false, chosen["includeAll"])
+	require.Equal(t, float64(0), chosen["sort"], "the names in the most images come first")
+	require.Equal(t, float64(1), chosen["refresh"])
+	require.Contains(t, chosen["description"], otherName)
+	// Grafana sorts the entries by how well they match: one that begins with a quote was out of sight.
+	require.Contains(t, chosen["query"].(map[string]any)["infinityQuery"].(map[string]any)["root_selector"],
+		`[{"__text": $typed & " … more names hold it`)
+	said := map[any]any{}
+	for _, p := range panels(d) {
+		said[p["title"]] = p["fieldConfig"].(map[string]any)["defaults"].(map[string]any)["noValue"]
+	}
+	require.Contains(t, said["Images that hold it"], otherName)
+	for _, tile := range []string{imagesTitle, "Versions", "Workloads"} {
+		require.Equal(t, "–", said[tile], "%s: no package may be chosen yet", tile)
+	}
+
+	d = readDashboards(t)[sbomPage]
+	part := variables(d)["part"]
+	require.NotNil(t, part)
+	require.Equal(t, "textbox", part["type"], "a part of a name is typed, not chosen")
+	require.Contains(t, part["description"], otherName)
+	for _, p := range panels(d) {
+		said[p["title"]] = p["fieldConfig"].(map[string]any)["defaults"].(map[string]any)["noValue"]
+	}
+	require.Contains(t, said["Find a package: the 1,000 in the most images"], otherName)
+
+	byTitle := map[any]map[string]any{}
+	for _, p := range panels(d) {
+		byTitle[p["title"]] = p
+	}
+	byType, different := byTitle["Packages by type"], byTitle["Different packages"]
+	require.NotNil(t, different)
+	targets := orNone(different["targets"])
+	require.Len(t, targets, 1)
+	target := targets[0].(map[string]any)
+	require.Equal(t, "-- Dashboard --", target["datasource"].(map[string]any)["uid"], "no request of its own")
+	require.Equal(t, byType["id"], target["panelId"], "the number is the sum of the types")
+	reduce := different["options"].(map[string]any)["reduceOptions"].(map[string]any)
+	require.Equal(t, []any{"sum"}, reduce["calcs"])
+	require.Equal(t, "/^Packages$/", reduce["fields"])
+
+	find := byTitle["Find a package: the 1,000 in the most images"]
+	require.Equal(t, []string{"data.packages.type as Type", `valueCounts.packages\.name as Packages`}, columns(byType))
+	require.Equal(t, []string{"data.packages.name as Package", "data.packages.type as Type", "subjectCount as Images",
+		`valueCounts.packages\.version as Versions`}, columns(find))
+	// Infinity sorts the columns by name, so the table puts them back.
+	transformations := orNone(find["transformations"])
+	require.Len(t, transformations, 1)
+	require.Equal(t, map[string]any{"Package": 0.0, "Type": 1.0, imagesTitle: 2.0, "Versions": 3.0},
+		transformations[0].(map[string]any)["options"].(map[string]any)["indexByName"])
+}
+
 func TestAChoiceThatIsNoneIsAQueryTheHubRefuses(t *testing.T) {
 	requirements := 0
 	for file, d := range readDashboards(t) {
 		for name, v := range variables(d) {
+			if v["type"] == "query" && v["hide"] == float64(2) {
+				require.Equal(t, true, v["skipUrlSync"], "%s, %s: a page's address would set it apart from the choice "+
+					"that the page shows", file, name)
+			}
+			q, _ := v["query"].(map[string]any)
+			query, _ := q["infinityQuery"].(map[string]any)
+			if own, ok := ownExpressions[name]; ok {
+				require.Equal(t, float64(2), v["hide"], "%s, %s", file, name)
+				require.Equal(t, []any{own[0], own[1]}, []any{query["data"], query["root_selector"]},
+					"%s, %s", file, name)
+				continue
+			}
 			want, ok := hiddenRequirements[name]
 			if !ok {
 				require.False(t, v["type"] == "query" && v["hide"] == float64(2), "%s, %s: a requirement this test "+
@@ -265,8 +442,6 @@ func TestAChoiceThatIsNoneIsAQueryTheHubRefuses(t *testing.T) {
 			}
 			requirements++
 			require.Equal(t, float64(2), v["hide"], "%s, %s", file, name)
-			q, _ := v["query"].(map[string]any)
-			query, _ := q["infinityQuery"].(map[string]any)
 			// All is nothing, and no choice a value that no selector takes, so that its panels show the red mark. The
 			// whole expression, since a wrong key or an empty value would show a false "none listed".
 			require.Equal(t, `$.chosen = "*" ? [{"value": ""}] : ($.chosen = "" ? [{"value": ",`+want.key+`=?"}] : `+
@@ -287,6 +462,49 @@ func TestEveryPanelThatAsksTheHubSaysWhatItsErrorsMean(t *testing.T) {
 			require.Contains(t, description, busy, "%s, %s", file, p["title"])
 		}
 	}
+}
+
+// Grafana shows a refused request as an empty answer, so a text must take back what it says before it says it.
+func TestAnEmptyTableNamesTheRedMarkFirst(t *testing.T) {
+	tables := map[string][]string{packagePage: {"Images that hold it"}, sbomPage: {
+		"Find a package: the 1,000 in the most images", imagesTitle, "What is in the chosen image",
+		"Images without an SBOM"}}
+	dashboards := readDashboards(t)
+	for file, titles := range tables {
+		said := map[any]any{}
+		for _, p := range panels(dashboards[file]) {
+			said[p["title"]] = p["fieldConfig"].(map[string]any)["defaults"].(map[string]any)["noValue"]
+		}
+		for _, title := range titles {
+			require.Regexp(t, `^No \w+( with(out)? an SBOM)? is listed\. With a red mark in the corner, that says nothing`,
+				said[title], "%s, %s", file, title)
+		}
+	}
+}
+
+// Grafana leaves a single bar's name out unless it is told to show it.
+func TestEveryBarIsNamed(t *testing.T) {
+	bars := 0
+	for file := range packageRequests {
+		for _, p := range panels(readDashboards(t)[file]) {
+			if p["type"] == "bargauge" {
+				bars++
+				require.Equal(t, "value_and_name", p["options"].(map[string]any)["textMode"], "%s, %s", file, p["title"])
+			}
+		}
+	}
+	require.NotZero(t, bars, "no bar gauge was found, and the test would pass for nothing")
+}
+
+// columns returns the selector and the text of each column that p's first request reads.
+func columns(p map[string]any) []string {
+	list := orNone(orNone(p["targets"])[0].(map[string]any)["columns"])
+	out := make([]string, len(list))
+	for i, c := range list {
+		column := c.(map[string]any)
+		out[i] = column["selector"].(string) + " as " + column["text"].(string)
+	}
+	return out
 }
 
 // panels returns d's panels, those of its rows among them.

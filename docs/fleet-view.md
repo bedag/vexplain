@@ -37,12 +37,17 @@ deliver shows in `kubectl get spokes`.
 
 ## Choosing records, and finding the gaps
 
-With `type`, the list is a row for each record, and one for each subject that has none. Select with
-`--field-selector`: `type`, `each`, `state`, `subject.name`, `resource.cluster`, `resource.namespace`,
-`resource.kind` and `resource.name`. `state` also takes `!=`. The table shows a row's subject, as what people call it
-where a type names it (an image's first reference) and the first 12 digits of its digest, such as
+With `type`, the list is a row for each record, and one for each subject that has none. Select with `--field-selector`:
+`type`, `each`, `state`, `subject.name`, `resource.cluster`, `resource.namespace`, `resource.kind` and `resource.name`.
+`data.<path>` and `contains.<path>` [search by value](#searching-by-value), and `by` [counts values](#counting-values).
+`state` also takes `!=`, and so does `resource.cluster`, without a value. The table shows a row's subject, as what
+people call it where a type names it (an image's first reference) and the first 12 digits of its digest, such as
 `artifacts.example/shop:1.0@sha256:0123456789ab`; `subject.name` still takes the whole digest. It also shows the row's
 first resource, with `+N` for all the others. `-o yaml` shows the first 10 resources and `resourceCount`.
+
+`resource.cluster!=` chooses what runs somewhere: a subject without any resource is left out, of the rows and of the
+counts. An image that nothing runs keeps its SBOM for a day, so ask with it to see only the images that run. Beside
+other `resource.*` selectors, one and the same resource has to fit them all.
 
 The `STATE` of a row is that of its record: `Current`, `Partial`, `Stale` or `Missing`, as the overview counts them
 above.
@@ -96,6 +101,17 @@ $ kubectl get evidencerows --field-selector \
 Warning: this search can't speak for all 1000 Images: 20 have no such record (state=Missing lists them), 11 are covered only in part (state=Partial)
 ```
 
+`contains.<path>` finds the entries whose value holds a part, such as every package with `log4j` in its name:
+
+```console
+$ kubectl get evidencerows --field-selector \
+    type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,contains.packages.name=log4j
+```
+
+It takes the fields that `data.<path>` takes, with `=` and `!=`, and several parts narrow together. Case doesn't matter
+for the letters a to z. Every other character means itself, so `*` and `%` are no patterns. An empty part narrows
+nothing. No index helps such a search, so its pages are often short or empty.
+
 A search can only find what a record holds. The warning above the answer, on its first page, says for how many subjects
 it can't speak: those with no record of the type, which `state=Missing` lists, those whose records are only partly
 there (`Partial`), and those whose records are stale. A record whose data can't be read as the type's table says counts
@@ -125,6 +141,72 @@ comma or an equals sign can't be searched, since a selector doesn't unescape key
 
 A key that no row has, such as a misspelt one, gets a warning on an empty first page: `no row of <type> has the key
 "<k>" in <path>`. With `!=` or an empty value, a misspelt key answers without a warning.
+
+## Counting values
+
+`by=<path>` makes a row of each value of a field, and says how many subjects hold it. To see which packages have
+`log4j` in their name, and how many running images hold each:
+
+```console
+$ kubectl get evidencerows --field-selector \
+    type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,resource.cluster!=,by=packages.name,by=packages.type,contains.packages.name=log4j
+Warning: this search can't speak for all 1000 Images: 20 have no such record (state=Missing lists them), 11 are covered only in part (state=Partial)
+NAME               SUBJECTS   PACKAGE          TYPE           VALUES
+fd63a57d7f8db4eb   41         log4j-api        java-archive   packages.modularityLabel=0,packages.purl=4,packages.version=4
+34267c3b78b9df2a   38         log4j-core       java-archive   packages.modularityLabel=0,packages.purl=4,packages.version=4
+2606ac437a660e70   2          liblog4j2-java   deb            packages.modularityLabel=0,packages.purl=1,packages.version=1
+```
+
+- `SUBJECTS` is how many subjects, here images, hold the value. An image with two versions of `log4j-core` counts once.
+  Don't add it up over the rows: one image holds many values.
+- `VALUES` says, for each other field of the list that holds one value, how many different ones it has there: the 38
+  images have 4 versions of `log4j-core`. Fields that the schema shows only with `-o wide`, such as a package's ID, and
+  fields that you may not read are left out.
+- `NAME` is made from the values. The values that most subjects hold come first.
+- Entries without a value of a field that you count by are counted together, in a row whose cell is empty.
+- `resource.cluster!=` counts only what runs somewhere. Leave it out to count every image with an SBOM.
+
+To get each name once, whatever its type, count by the name alone:
+
+```console
+$ kubectl get evidencerows --field-selector \
+    type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,resource.cluster!=,by=packages.name,contains.packages.name=log4j
+NAME               SUBJECTS   PACKAGE          VALUES
+1bb8b4192c9e9290   41         log4j-api        packages.modularityLabel=0,packages.purl=4,packages.type=1,packages.version=4
+24984110db5f6f73   38         log4j-core       packages.modularityLabel=0,packages.purl=4,packages.type=1,packages.version=4
+ae739ac763b6e54f   2          liblog4j2-java   packages.modularityLabel=0,packages.purl=1,packages.type=1,packages.version=1
+```
+
+To see how many different packages there are, count by the type. `packages.name` under `VALUES` is the number of names of
+each type, and their sum is the number in all, where a name of two types counts as two packages:
+
+```console
+$ kubectl get evidencerows --field-selector \
+    type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,resource.cluster!=,by=packages.type
+NAME               SUBJECTS   TYPE           VALUES
+ed89fd8db12d7332   702        deb            packages.modularityLabel=0,packages.name=912,packages.purl=1480,packages.version=1103
+add139d32b327ff4   214        java-archive   packages.modularityLabel=0,packages.name=655,packages.purl=890,packages.version=410
+```
+
+A count can't speak for every image, and kubectl warns of that above each of these answers, shown once here. An image
+without an SBOM is in no count, and one with a partial SBOM counts only for the packages that the SBOM holds. So a
+package that is not listed may still run somewhere. An image whose SBOM is stale counts with what that SBOM last said;
+`state!=Stale` leaves those out.
+
+`by` takes a field that holds one value, of the list that `each` names or of one around it, or, without `each`, of the
+record itself. A field that the type withholds needs the right to
+[withheld fields](#who-may-read-which-type). The other selectors choose what is counted, but two choices are refused:
+
+- `state=Missing` with `by`: an image without a record holds no value.
+- A value for `resource.cluster`, `resource.namespace`, `resource.kind` or `resource.name` on a list whose entries name
+  objects of their own, such as `each=workloads` of presence: the hub counts by records, so it would count a workload for
+  the namespace of another one with the same image.
+
+The hub counts anew for every page, and `kubectl` asks for 500 rows at a time. Read a long list in large pages, with
+`--chunk-size=10000`: it is faster. If the records change between two pages, so that the values already read are no
+longer the ones before the next page, the hub answers 410, `the values before this page are others by now`, rather than
+leave a value out without a word. Run the command again, with large pages. One new image can be enough for that, also
+with large pages: they help because there are fewer of them.
 
 ## Pages
 
@@ -165,6 +247,11 @@ patches:
       path: /spec/template/spec/containers/0/args/-
       value: --rows-wait=2s
 ```
+
+At most 6 lists that search by a part of a value, with `contains.<path>`, or count, with `by`, run at once, since each
+may read for seconds on a large fleet: three eighths of the hub API server's `--max-requests-inflight`, which is 16. The
+next one waits for its place for up to 5 seconds (`--inflight-wait`), and holds none of the server's reads meanwhile.
+Then it is refused with 429 and Retry-After of 1 second.
 
 ## Who may read which type
 

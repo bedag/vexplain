@@ -240,7 +240,8 @@ Error from server (Expired): the list of results.fleet.vexplain.bedag.ch is more
   ```console
   --inflight-wait duration   How long a read beyond --max-requests-inflight, or a write above 1 MiB beyond
                              --max-mutating-bytes-inflight, waits for room before it gets 429 with Retry-After;
-                             0 answers 429 at once. (default 5s)
+                             0 answers 429 at once. A list that counts or searches by a part waits as long for its
+                             place. (default 5s)
   ```
 
 - **Measured:** 48 pages of 4 MiB at once all got 200, the slowest after 1.4 seconds, and the server peaked at 713 MiB of

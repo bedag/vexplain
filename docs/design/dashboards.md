@@ -85,7 +85,9 @@ that is open, and each question gets an address that can be shared.
   images and owners among them. Its values are the namespaces
   of the workloads in the presence rows, one request when the page opens, which took a quarter of a second for the
   mock fleet on kind. A whole answer of rows ends at the bound, about 4,000 workloads; a fleet with more gets no values,
-  and its pages stay on All.
+  and its pages stay on All. The dropdown Image of the images' page and of the SBOMs' has a bound of its own, by images
+  and not by workloads: it is empty too on a fleet whose images pass the bound, as with the 10,000 of the trial of
+  2026-12-28 (section 11).
 - **Cluster** narrows the results by `fleet.vexplain.bedag.ch/cluster=<name>`, and the rows by
   `resource.cluster=<name>`, as Namespace does. Its values are the Spokes that Prometheus knows of over the page's time
   range, `label_values(vexplain_ready{kind="Spoke"}, cluster)`, so a Spoke that is gone stays among them for that long,
@@ -214,15 +216,21 @@ that says what a list of names can't **[call]**:
 | Entry | Shown when | Its value |
 |---|---|---|
 | Type a part of a name | nobody has typed yet: Grafana then sends the placeholder as it is | `*`, which no package is called, so the page shows its summary and no image |
-| zzz: no name holds it | no name holds what was typed, `zzz` | `*` |
-| lib: more names hold it, type more of it | more than 1,000 names hold what was typed, `lib` | `?=`, which the hub refuses (400), so that nobody takes it for none |
+| "zzz": no name holds it | no name holds what was typed, `zzz` | `*` |
+| lib … more names hold it, type more of it | more than 1,000 names hold what was typed, `lib` | `?=`, which the hub refuses (400), so that nobody takes it for none |
 
-- **The last two begin with what was typed,** since Grafana shows only the entries that match it.
+- **The last two begin with what was typed,** since Grafana shows only the entries that match it. "No name holds it"
+  puts it in quotes, so that a blank at its end can be seen. "More names hold it" begins with the typed text and a
+  blank, since Grafana sorts the entries by how well they match, and one that begins with a quote was far down. It is
+  still far down for some single letters.
+- **A search that the hub refuses shows no red mark,** since Grafana doesn't catch its error: a circle beside the field
+  keeps turning, and the names of the answer before may stay. Typing on asks again. The guide says so.
 - **An empty choice is refused** **[call]**, as section 3 says. The dropdown has no value when the hub refuses the
   names, as with a 429, and the panels would then ask for packages without a name and say "none" with no red mark. So a
   hidden variable makes the panels' requirement from the choice, and `data.packages.name=?=` from an empty one.
 - **The tiles for images, versions and workloads say "–" where nothing is listed,** and not "none listed", since on this
-  page it can also mean that no package is chosen yet. The table says to choose one, or that no SBOM listed holds it.
+  page it can also mean that no package is chosen yet. The table says first what a red mark means, then to choose one,
+  or that no image counted above holds it by that name.
 - **The search looks at the packages' own names,** and a product's package can have another one: OpenSSL's library is
   `libssl3` on Alpine. The owner decided on 2026-12-28 that the pages say so, where a search finds nothing and behind
   the field's (i).
@@ -313,7 +321,8 @@ Image [ ▾]    Package contains [log4j]    Package type [All ▾]    Namespace 
   of one or none, so the search needs no second request for it (section 4.3). The panel asks the hub for that summary,
   by `resource.cluster!=` and `limit=1`. Counting a row for each image, as it did before, gets a 410 above some 6,500
   images, where the search still answers. The table of the images needs a namespace by then, as every long list does
-  (section 4.2).
+  (section 4.2). The dropdown Image is empty there too, and a namespace chosen doesn't narrow it: the way in is the
+  table Images with a namespace typed.
 - **An image can hold more packages than one answer** **[call]**: from about 2,500, depending on how much the scanner
   says of each. Its table then shows the red mark, and says to choose a **Package type** or to type a part of a name,
   which narrow the list on the hub. The types are a fixed list, as the scanner names them; another can be typed.
@@ -404,7 +413,8 @@ the whole choice, and the panel shows its four numbers, current, partial, stale 
 carried the summary would lose it where it matters most, when nothing is found.
 
 - The search for a package by a part of its name has its summary in its page's first panel (section 3.7).
-- A search that finds nothing says, in the table, "as far as the records counted above can tell".
+- A search that finds nothing says, in the table, "as far as the records counted above can tell", or on the two pages of
+  packages "as far as its SBOM can tell".
 - The images that can't be judged stand beside every list of findings: their own result isn't a pass, so any
   vulnerability can hide in them.
 - A number from Prometheus that is missing reads "not known", never 0 (section 6).
@@ -430,7 +440,8 @@ hub's message. So **[call]**:
   rows, with a red mark in its corner alone, and Infinity's frame of an empty list has no fields, so no count can tell
   the two apart. On kind, a page whose requests were all refused showed green zeros beside the marks. So a panel
   without rows claims no more than that nothing is listed, and says what the mark means, and a count of none stays
-  plain, as a count of 0 does (section 7). The owner kept this over rows made from the hub's refusal (section 9).
+  plain, as a count of 0 does (section 7). Where a table of the two pages of packages says what an empty one means, it
+  names the mark first. The owner kept this over rows made from the hub's refusal (section 9).
 
 ## 5. Each person's own token
 
@@ -863,6 +874,15 @@ against a hub without the bound's wait:
   (`valueCounts.packages\.version`). What the requests cost is in the [fleet view](fleet-view.md), section 6.3. On
   2026-12-28 the reviewer tried the dropdown's entries, an empty choice and a late answer in the same Grafana, against a
   stand-in for the hub.
+- **The two pages of packages, tried on 2026-12-28** in Grafana 13.3.3 with Infinity 4.1.9 against a hub on kind with
+  10,000 invented images: names with a comma, an equals sign, a backslash, a quote, a blank, a plus or a percent sign
+  show their image, whether typed, clicked or handed on by a link (typing `com,` asks for `com`, which more than 1,000
+  names hold there, so `com,ma` was typed whole or clicked), and "Package contains" finds each. An empty choice and
+  "more names" show red marks, and no refused request showed a number or a 0. Two people who typed at once each got
+  their names; typed slowly, some searches in between got 429, and the last ones were answered. Grafana sorts a
+  dropdown's entries, leaves out the name of a single bar, and shows a refused search as one that never ends; the pages
+  were changed for the first two, and for cut columns, the bars' limit and empty tables that stated a finding, and only
+  what each change does was tried again.
 - **Loading the mock fleet through the API** took 11 minutes, with four writers, which is the hub's limit of writes in
   flight.
 

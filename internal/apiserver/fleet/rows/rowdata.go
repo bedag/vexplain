@@ -107,6 +107,9 @@ type level struct {
 	kind, namespace, name int
 }
 
+// namesObjects says whether the entries of the list name objects, as they have the three fields for it.
+func (l level) namesObjects() bool { return l.kind >= 0 && l.namespace >= 0 && l.name >= 0 }
+
 type inner struct {
 	n    int // the number of the count among those of its list
 	path string
@@ -197,7 +200,7 @@ func (v view) levelOf(j int) level {
 // lies in a1, and so on up to the record. The columns come from the record down. The names of tables and columns are
 // numbers that the table made, and the values that data asks for are bound from ?3 on: they are returned.
 func entriesSQL(typeID int64, levels []level, t evidenceschema.Table, data []wanted) (string, []any) {
-	var cols, from strings.Builder
+	var cols strings.Builder
 	for k, lv := range levels {
 		alias := fmt.Sprintf("a%d", len(levels)-1-k)
 		if k > 0 {
@@ -211,25 +214,36 @@ func entriesSQL(typeID int64, levels []level, t evidenceschema.Table, data []wan
 			fmt.Fprintf(&cols, ", %s.n%d", alias, c.n)
 		}
 	}
+	a := &sqlArgs{first: 3}
+	from, where := chosenSQL(typeID, levels, t, data, a)
+	return fmt.Sprintf("SELECT %s FROM %s WHERE %s ORDER BY a0.number", cols.String(), from,
+		and("a0.record = ?1 AND a0.number >= ?2", where)), a.vals
+}
+
+// chosenSQL is the tables of the entries a0 with the rows around them, a1 and so on, as entriesSQL names them, and the
+// condition that chooses the entries that hold what data asks for, "" for all.
+func chosenSQL(typeID int64, levels []level, t evidenceschema.Table, data []wanted, a *sqlArgs) (from, where string) {
+	var tables strings.Builder
 	for k := range levels {
 		lv := levels[len(levels)-1-k]
 		if k == 0 {
-			fmt.Fprintf(&from, "%s a0", listTable(typeID, lv.list))
+			fmt.Fprintf(&tables, "%s a0", listTable(typeID, lv.list))
 			continue
 		}
-		fmt.Fprintf(&from, " JOIN %s a%d ON a%d.record = a0.record AND a%d.number = a%d.within",
+		fmt.Fprintf(&tables, " JOIN %s a%d ON a%d.record = a0.record AND a%d.number = a%d.within",
 			listTable(typeID, lv.list), k, k, k, k-1)
 	}
-	where := make([]string, 0, 1+len(data))
-	where = append(where, "a0.record = ?1 AND a0.number >= ?2")
-	a := &sqlArgs{first: 3}
+	conds := make([]string, 0, len(data))
 	for _, w := range data {
-		k := slices.IndexFunc(levels, func(l level) bool { return l.list == w.list })
-		where = append(where, w.sql(fmt.Sprintf("a%d.c%d", len(levels)-1-k, w.field), t.Lists[w.list].Fields[w.field].Form,
-			a))
+		conds = append(conds, w.sql(columnOf(levels, w), t.Lists[w.list].Fields[w.field].Form, a))
 	}
-	return fmt.Sprintf("SELECT %s FROM %s WHERE %s ORDER BY a0.number", cols.String(), from.String(),
-		strings.Join(where, " AND ")), a.vals
+	return tables.String(), and(conds...)
+}
+
+// columnOf names the column of w's field in the tables of chosenSQL.
+func columnOf(levels []level, w wanted) string {
+	k := slices.IndexFunc(levels, func(l level) bool { return l.list == w.list })
+	return fmt.Sprintf("a%d.c%d", len(levels)-1-k, w.field)
 }
 
 // entries calls yield with the entries of the list in a record, those numbered from from on, in the order of their
@@ -281,7 +295,7 @@ func text(c sql.NullString) string {
 func (tr *tableReader) runs(e elem, base []playbook.Ref) []playbook.Ref {
 	for k := len(tr.levels) - 1; k >= 1; k-- {
 		lv := tr.levels[k]
-		if lv.kind < 0 || lv.namespace < 0 || lv.name < 0 {
+		if !lv.namesObjects() {
 			continue
 		}
 		kind, namespace, name := text(e.cells[k][lv.kind]), text(e.cells[k][lv.namespace]), text(e.cells[k][lv.name])
@@ -320,17 +334,7 @@ func (tr *tableReader) dataOf(e elem) (*runtime.RawExtension, map[string]int32, 
 			if !e.cells[k][p].Valid {
 				continue
 			}
-			into := data
-			segs := fields[i].Segs
-			for _, s := range segs[:len(segs)-1] {
-				next, ok := into[s].(map[string]any)
-				if !ok {
-					next = map[string]any{}
-					into[s] = next
-				}
-				into = next
-			}
-			into[segs[len(segs)-1]] = json.RawMessage(e.cells[k][p].String)
+			nest(data, fields[i].Segs, e.cells[k][p].String)
 		}
 		for p, c := range lv.counts {
 			if counts == nil {
@@ -349,8 +353,24 @@ func (tr *tableReader) dataOf(e elem) (*runtime.RawExtension, map[string]int32, 
 	return &runtime.RawExtension{Raw: raw}, counts, nil
 }
 
+// nest puts the JSON text cell at segs in data.
+func nest(data map[string]any, segs []string, cell string) {
+	for _, s := range segs[:len(segs)-1] {
+		next, ok := data[s].(map[string]any)
+		if !ok {
+			next = map[string]any{}
+			data[s] = next
+		}
+		data = next
+	}
+	data[segs[len(segs)-1]] = json.RawMessage(cell)
+}
+
 // chooses says whether the choice's resources, all of them, choose r.
 func (c choice) chooses(r playbook.Ref) bool {
+	if c.resource.somewhere && r.Cluster == "" {
+		return false
+	}
 	for _, m := range []struct {
 		want *string
 		got  string

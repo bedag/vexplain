@@ -42,13 +42,13 @@ kind. No new dependency, kind, role, table or index.
 
 ## Where the plan is more exact than the design
 
-- **The number of places follows `--max-requests-inflight`** **[call]**: a quarter of it, beside the half that may wait
-  for the rows, each at least 1. There is no flag of its own. Task 8 measures 2, 4 and 6 places at the install's 16
-  reads, and changes the quarter if 4 is wrong.
+- **The number of places follows `--max-requests-inflight`** **[call]**: three eighths of it, beside the half that may
+  wait for the rows, each at least 1. There is no flag of its own. Task 8 measured 1, 2, 4 and 6 places at the install's
+  16 reads, and chose 6.
 
   | `--max-requests-inflight` | Lists that wait for the rows | Lists that count or search | Reads that neither can take |
   |---|---|---|---|
-  | 16, the hub's install | 8 | 4 | 4 |
+  | 16, the hub's install | 8 | 6 | 2 |
   | 4 | 2 | 1 | 1 |
   | 3 | 1 | 1 | 1 |
   | 1 or 2 | 1 | 1 | none: such lists can take every read for a while |
@@ -72,9 +72,9 @@ kind. No new dependency, kind, role, table or index.
 - **The dropdown can't escape what is typed:** Grafana has no format for it. A comma, an equals sign or a backslash
   inside a text makes the hub refuse the selector. Grafana then offers only to take the text as it is, with Enter, and
   the page finds that name, since the hidden variable escapes it. Nothing typed that way reads as "no name holds it".
-- **The two entries that speak of what was typed put it in quotes,** `"zzz": no name holds it`, so that a blank at its
-  end can be seen. Where "more names hold it" stands is Grafana's to say, which sorts the entries by how well they
-  match.
+- **The two entries that speak of what was typed begin with it.** `"zzz": no name holds it` puts it in quotes, so that a
+  blank at its end can be seen. `lib … more names hold it` begins with the text itself: where it stands is Grafana's to
+  say, which sorts the entries by how well they match.
 - **Infinity's expressions are pinned, not run, by the repository's tests** **[call]**, as those that there are. They
   stand here word for word as they were tried on 2026-12-28, in Grafana 13.3.3 against a stand-in for the hub that reads
   selectors with Kubernetes' own parser. Running them would take the JSONata library of Infinity as a dependency. The
@@ -353,19 +353,19 @@ func TestACountWaitsOnceForItsPlaceAndItsRead(t *testing.T) {
 
   Over HTTP, on the pattern of `TestWaitingListsLeaveRoom` with its `hangingStore`, 4 reads and an `InflightWait` of 100
   ms: `TestCountsLeaveRoomForTheOtherReads`. Of three lists with `contains.c=x`, one waits for the rows, and two get 429
-  within a second, whose message names the lists that count or search. Meanwhile a list of results answers 200, and
+  within 2 seconds, whose message names the lists that count or search. Meanwhile a list of results answers 200, and
   `type=a,contains.c`, which can't be parsed, 400.
 - [ ] **Step 2: run them.**
   `go test ./internal/apiserver/server/ ./internal/apiserver/fleet/rows/ -run 'Count|Place|Budget|Reads'` doesn't
   compile: `undefined: places`, `undefined: Counts`.
 - [ ] **Step 3: implement.** `Counts` reads the selector with `fields.ParseSelector`. The place is taken by `acquire`,
   as a read is, and the read's wait is what is left of the first. The 429 says `as many lists count or search by a part
-  as may; retry in 1 s`. The help of `--max-requests-inflight` says that on the hub at most a quarter of them, but at
-  least one, may count or search by a part; that of `--inflight-wait`, that such a list waits as long for its place.
+  as may; retry in 1 s`. The help of `--max-requests-inflight` says that on the hub at most three eighths of them, but
+  at least one, may count or search by a part; that of `--inflight-wait`, that such a list waits as long for its place.
 - [ ] **Step 4: run them again:** all pass, and `-race` with them.
-- [ ] **Step 5: say it.** The guide: at most 4 such lists run at once, a quarter of `--max-requests-inflight`, and what
-  the next one gets. The design's section 6.2: how the places follow that number, and that with 1 or 2 reads such lists
-  can take them all for a while.
+- [ ] **Step 5: say it.** The guide: at most 6 such lists run at once, three eighths of `--max-requests-inflight`, and
+  what the next one gets. The design's section 6.2: how the places follow that number, and that with 1 or 2 reads such
+  lists can take them all for a while.
 - [ ] **Step 6: commit** `feat: give the lists that count or search places of their own`, and open PR 2:
   "Lists of rows can choose by a part of a value (`contains.<path>`) and by what still runs (`resource.cluster!=`). At
   most 4 of them run at once. Upgrade: nothing."
@@ -576,15 +576,17 @@ func TestTheTableOfValues(t *testing.T) {
   branch, which has #77, at the install's limits, and with invented SBOMs of about 220 packages an image, first 1,000
   images and then 10,000. The load program is the throwaway one of the design's measurement, on the local branch
   `spike/package-search`, which is never merged or pushed. First the five requests of the table in the design's section
-  6.3, one at a time. Then, for 2, 4 and 6 places, each a throwaway build, all of these at once:
+  6.3, one at a time. Then, for 1, 2, 4 and 6 places, each a throwaway build, all of these at once:
   - 20 counts of the dearest kind, `by=packages.name,by=packages.type,resource.cluster!=` with `limit=1000`, one every
     0.1 s;
   - 12 plain lists of rows while the load program writes, so that lists wait for the rows;
   - two readers of `hubevidences?limit=1`, as the engine reads, every 0.2 s.
-- [ ] **Step 2: choose** the largest number with which no small read gets a 429 and the server's own memory stays under
+- [ ] **Step 2: choose** among the numbers with which no small read gets a 429 and the server's own memory stays under
   half of its limit, counted as in the design's section 6.3, without the file cache, which can fill the rest of the
-  limit by itself. If that isn't 4, `places`, its test and the flag's help change, and so do the numbers in the guide,
-  in the design's section 6.2 and in this plan's table.
+  limit by itself. Of those, take the one with which the most of the 20 counts are answered, and of several that answer
+  as many, the one with the shortest median. The largest one could serve people worse: searches side by side slow each
+  other down, since SQLite's driver takes one lock for each allocation of memory. If that isn't 4, `places`, its test
+  and the flag's help change, and so do the numbers in the guide, in the design's section 6.2 and in this plan's table.
 - [ ] **Step 3: write it down** in the design: the number, how many counts got 429, the slowest answer and the longest
   wait of a small read in section 6.2; the final build's times beside those of the prototype in section 6.3.
 - [ ] **Step 4: the guide** gets a section "Counting values" after "Searching by value": the three requests of the
@@ -637,7 +639,7 @@ $count($names) = 0
 ? [{"__text": $contains($typed, "__search" & "Filter") ? "Type a part of a name"
 : "\"" & $typed & "\": no name holds it", "__value": "*"}]
 : $exists($.metadata.continue)
-? $append($append([$names[0]], [{"__text": "\"" & $typed & "\": more names hold it, type more of it",
+? $append($append([$names[0]], [{"__text": $typed & " … more names hold it, type more of it",
 "__value": "?="}]), $filter($names, function($v, $i) { $i > 0 }))
 : $names)
 ```
@@ -659,13 +661,14 @@ $count($names) = 0
   `packageIs` is made as `namespaceField` is, with `skipUrlSync`. The texts:
   - `package`: "Start to type a part of a package's name, such as openssl or log4j, and choose one. It offers the 1,000
     names in the most images; capitals don't matter. " and `otherName`;
-  - "Images that hold it", nothing listed: "No image is listed: choose a package above. If you did, no SBOM listed holds
-    it, as far as the records counted above can tell. " + `otherName` + " A red mark in the corner means that the hub
-    didn't answer, or that you chose the entry that asks for more of the name.";
+  - "Images that hold it", nothing listed: "No image is listed. With a red mark in the corner, that says nothing about
+    the package: the hub didn't answer, more images hold it than the hub gives at once (choose or type a Namespace), or
+    you chose the entry that asks for more of the name. Without one, choose a package above. If you did, no image counted
+    above holds it by that name, as far as its SBOM can tell. " + `otherName`;
   - its description says "Each image that runs and whose SBOM lists the package", and no longer that the name must
     match.
-- [ ] **Step 4: run them again:** all pass. In the design's section 3.3 the two entries get their quotes, in the table
-  and where it says that they begin with what was typed.
+- [ ] **Step 4: run them again:** all pass. In the design's section 3.3 the two entries begin with what was typed, in
+  the table and where it says so.
 - [ ] **Step 5: commit** `feat: offer packages by a part of their name in Grafana`
 
 ### Task 10: what is in our images
@@ -704,10 +707,10 @@ $count($names) = 0
 
   | id | Panel | Type | x, y, w, h | Shows |
   |---|---|---|---|---|
-  | 1 | Images that run, by their SBOM | stat | 0, 0, 12, 11 | `current`, `partial`, `stale`, `missing` |
-  | 2 | Images by Linux distribution | bar gauge | 12, 0, 12, 11 | as today |
-  | 6 | Different packages | stat | 0, 11, 12, 8 | the sum of panel 7's Packages, through `-- Dashboard --` |
-  | 7 | Packages by type | bar gauge | 12, 11, 12, 8 | `data.packages.type` as Type, `valueCounts.packages\.name` as Packages, the most first |
+  | 1 | Images that run, by their SBOM | stat | 0, 0, 12, 9 | `current`, `partial`, `stale`, `missing` |
+  | 2 | Images by Linux distribution | bar gauge | 12, 0, 12, 9 | as today, each bar named, 50 at most |
+  | 6 | Different packages | stat | 0, 9, 12, 10 | the sum of panel 7's Packages, through `-- Dashboard --` |
+  | 7 | Packages by type | bar gauge | 12, 9, 12, 10 | `data.packages.type` as Type, `valueCounts.packages\.name` as Packages, the most first; each bar named, 50 at most |
   | 8 | Find a package: the 1,000 in the most images | table | 0, 19, 24, 12 | `data.packages.name`, `data.packages.type`, `subjectCount` as Images, `valueCounts.packages\.version` as Versions, in the hub's order |
   | 3 | Images | table | 0, 31, 24, 12 | as today, and "What is in it?" keeps the box |
   | 4 | What is in the chosen image | table | 0, 43, 24, 12 | as today |
@@ -717,14 +720,22 @@ $count($names) = 0
   - `part`: "A part of a package's name, such as log4j or brotli; capitals don't matter. It narrows the packages of all
     images and those of the chosen one. Empty: every package. " + `otherName`;
   - `type`: "Narrows Find a package and the packages of the chosen image to one type, on the hub.", then what it says of
-    `java-archive` today;
+    `java-archive` today, and that `none` stands for packages without a type, and can't be chosen;
   - "Different packages": "How many different packages the images that run hold. A package is a name and a type: openssl
-    of deb and of apk are two. Package contains narrows it, Package type doesn't.";
+    of deb and of apk are two. Package contains and Namespace narrow it, Image and Package type don't.";
   - "Find a package", its description: "The packages that the images that run hold, those in the most images first. How
-    many there are stands above. Click one to see where it is."; nothing listed: "No package is listed: no SBOM listed
-    holds such a name, as far as the images counted above can tell. " + `otherName` + " A red mark in the corner means
-    that the hub didn't answer.";
-  - "What is in the chosen image": wherever it says to choose a Package type, it adds "or type a part of a name".
+    many there are stands above, in all and of each type. Click one to see where it is, in every type that has its name.
+    The dropdown Image doesn't narrow it."; nothing listed: "No package is listed. With a red mark in the corner, that
+    says nothing: the hub didn't answer. Without one, no image counted above holds a package of the chosen type with
+    such a name, as far as its SBOM can tell. With Package type on All, every type is searched. " + `otherName`;
+  - "What is in the chosen image": its description begins "The packages of the image that you chose, narrowed by Package
+    contains and Package type."; nothing listed: "No package is listed. With a red mark in
+    the corner, that says nothing: the hub didn't answer, or the image has too many packages for one answer: choose a
+    Package type or type a part of a name. Without one, choose an image above. If you did, it has no SBOM, no workload
+    in the chosen namespace, or no package of that type or with that part of a name. " + `otherName`; wherever else it
+    says to choose a Package type, it adds "or type a part of a name";
+  - the page: "Every image that runs, the state of its SBOM, its Linux distribution, a search for a package by a part of
+    its name, and the packages in one image."
 - [ ] **Step 4: run `go test ./hack/`:** all pass. **Commit** `feat: find a package and count packages in Grafana`
 
 ### Task 11: the e2e spec, the guide and a trial
@@ -769,7 +780,7 @@ It("finds a package by a part of its name, and tells no such name from more name
   | nothing | "Type a part of a name" |
   | `stdc++`, `quote"`, `per%`, `com,`, `LOG4J` | the names that hold it |
   | `zzz` | `"zzz": no name holds it` |
-  | `lib`, which more than 1,000 names hold | names, and `"lib": more names hold it, type more of it` |
+  | `lib`, which more than 1,000 names hold | names, and `lib … more names hold it, type more of it` |
   | `com,ma`, `equ=al`, `back\slash` | no entry; Enter takes the text, and the page shows the image |
 
   Each odd name, chosen or clicked in "Find a package", shows its image, and each typed into "Package contains" is found

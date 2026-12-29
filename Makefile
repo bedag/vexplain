@@ -143,12 +143,12 @@ test-unit: manifests generate fmt vet setup-envtest kustomize promtool ## Run th
 # suite runs under the race detector once more, and only once: its tests start API servers in the process, which takes
 # most of a minute, and its concurrency is one worker beside its watch and its drift check. So does the identity
 # package's, whose token source is called from several goroutines and whose suite starts an API server. Three runs of
-# the hub controller's suite under the race detector take close to go test's default 10 minutes on CI's runners, so
-# that step has 20. It skips the rows' sweeps against a plain walk: each runs in one goroutine, where the race detector
-# finds nothing, and test-unit runs them whole.
+# the hub controller's suite or of the rows' under the race detector come close to go test's default 10 minutes on CI's
+# runners or pass it, so that step has 30. It skips the rows' sweeps against a plain walk: each runs in one goroutine,
+# where the race detector finds nothing, and test-unit runs them whole.
 .PHONY: test-race
 test-race: setup-envtest ## Run the suites whose concurrency matters again, under the race detector.
-	go test -race -count=3 -timeout 20m -skip 'PlainWalkFinds$$' ./internal/apiserver/store/... ./internal/apiserver/sqlstore/ \
+	go test -race -count=3 -timeout 30m -skip 'PlainWalk(Finds|Counts)$$' ./internal/apiserver/store/... ./internal/apiserver/sqlstore/ \
 		./internal/apiserver/storage/ ./internal/engine/ ./internal/playbook/ ./internal/catalog/ ./internal/controller/hub/ \
 		./internal/collector/streams/ ./internal/controller/hub/operations/ ./internal/controller/hub/copier/ \
 		./internal/apiserver/fleet/rows/

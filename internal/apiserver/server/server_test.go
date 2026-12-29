@@ -1215,6 +1215,67 @@ func TestWaitingListsLeaveRoom(t *testing.T) {
 	require.Equal(t, 2, waited)
 }
 
+// Of 4 reads, one may be a list that counts or searches by a part: of three such lists, one has the place, and two get
+// 429, which says why. A selector that can't be parsed gets its 400 meanwhile.
+func TestCountsLeaveRoomForTheOtherReads(t *testing.T) {
+	const inflightWait = 100 * time.Millisecond
+	s := hangingStore{store.NewMemory(opts)}
+	record := fleetEvidence(shop, []byte("{}"))
+	data, err := json.Marshal(record)
+	require.NoError(t, err)
+	_, err = s.Create(t.Context(), store.Object{Key: store.Key{
+		Resource: schema.GroupResource{Group: fleetv1alpha1.SchemeGroupVersion.Group, Resource: hubEvidences},
+		Name:     record.Name}, Data: data})
+	require.NoError(t, err)
+	_, config := start(t, server.ModeHub, s, func(o *server.Options) {
+		o.MaxRequestsInFlight, o.InflightWait = 4, inflightWait
+	})
+	httpClient, err := rest.HTTPClientFor(config)
+	require.NoError(t, err)
+	group := "/apis/" + fleetv1alpha1.SchemeGroupVersion.String() + "/"
+
+	type answer struct {
+		code             int
+		retryAfter, body string
+		took             time.Duration
+	}
+	list := func(selector string) (a answer) {
+		began := time.Now()
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
+			config.Host+group+evidenceRows+"?fieldSelector="+url.QueryEscape(selector), nil)
+		if !assert.NoError(t, err) {
+			return a
+		}
+		resp, err := httpClient.Do(req)
+		if !assert.NoError(t, err) {
+			return a
+		}
+		defer func() { _ = resp.Body.Close() }()
+		body, err := io.ReadAll(resp.Body)
+		assert.NoError(t, err)
+		return answer{resp.StatusCode, resp.Header.Get("Retry-After"), string(body), time.Since(began)}
+	}
+	answers := make(chan answer, 3)
+	for range 3 {
+		go func() { answers <- list("type=a,contains.c=x") }()
+	}
+	time.Sleep(inflightWait / 2)
+	unparsed := list("type=a,contains.c")
+	require.Equal(t, http.StatusBadRequest, unparsed.code, unparsed.body)
+	read(t, config, group+results)
+
+	for range 2 {
+		a := <-answers
+		require.Equal(t, http.StatusTooManyRequests, a.code, a.body)
+		require.Equal(t, "1", a.retryAfter)
+		require.Contains(t, a.body, "as many lists count or search by a part as may; retry in 1 s")
+		require.GreaterOrEqual(t, a.took, inflightWait)
+		require.Less(t, a.took, 2*time.Second)
+	}
+	a := <-answers
+	require.Equal(t, http.StatusGatewayTimeout, a.code, "the one with the place waits for the rows: %s", a.body)
+}
+
 // A list of one type's rows that waits too long asks to try again in a second, whatever its choice.
 func TestAListOfRowsSaysWhenToTryAgain(t *testing.T) {
 	s := hangingStore{store.NewMemory(opts)}
@@ -1308,4 +1369,36 @@ func TestASelectorThatDoesntParse(t *testing.T) {
 	// The hub of this test declares no type, so the escaped value goes to a field that needs none: the list answers.
 	status, body = get(`subject.name=pkg:deb/debian/openssl@3.0.13?arch\=amd64`)
 	require.Equal(t, http.StatusOK, status, body)
+}
+
+// A list of counted values that is asked for as a table, as kubectl asks, has the columns of what it counts by: the
+// request's selector is there when the table is made.
+func TestTheTableOfValuesOverHTTP(t *testing.T) {
+	c, config := start(t, server.ModeHub, store.NewMemory(opts))
+	beat := heartbeat()
+	beat.Declaration.Produces[0].Schema = ptr.To(
+		`{"type":"object","properties":{"zone":{"title":"Zone","type":"string"}}}`)
+	require.NoError(t, c.Create(t.Context(), beat))
+	require.NoError(t, c.Create(t.Context(), fleetEvidence(shop, []byte(`{"zone":"eu"}`))))
+
+	httpClient, err := rest.HTTPClientFor(config)
+	require.NoError(t, err)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, config.Host+"/apis/"+
+		fleetv1alpha1.SchemeGroupVersion.String()+"/"+evidenceRows+"?fieldSelector="+
+		url.QueryEscape("type="+exampleType+",by=zone"), nil)
+	require.NoError(t, err)
+	req.Header.Set("Accept", "application/json;as=Table;v=v1;g=meta.k8s.io")
+	resp, err := httpClient.Do(req)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var table metav1.Table
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&table))
+	heads := make([]string, 0, len(table.ColumnDefinitions))
+	for _, col := range table.ColumnDefinitions {
+		heads = append(heads, col.Name)
+	}
+	require.Equal(t, []string{"Name", "Subjects", "Zone", "Values"}, heads)
+	require.Len(t, table.Rows, 1)
+	require.Equal(t, []any{float64(1), "eu", nil}, table.Rows[0].Cells[1:])
 }
