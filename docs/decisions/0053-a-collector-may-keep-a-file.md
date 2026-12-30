@@ -1,6 +1,6 @@
 # 0053 A collector may keep a small file, and makes its records from the cluster and that file
 
-- **Status:** Proposed on 2026-12-30. The owner chose the file on a volume that day, and hasn't approved the design yet.
+- **Status:** Accepted on 2026-12-30, from the owner's review of the design.
 - **Design:** [CronJobs are judged](../design/cronjobs.md).
 
 ## Context

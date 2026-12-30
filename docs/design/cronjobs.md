@@ -1,7 +1,7 @@
 # vexplain: CronJobs are judged
 
-- **Status:** draft of 2026-12-30, waits for the owner's approval. The owner chose the file on a volume that day.
-  Statements marked **[call]** are the designer's proposals.
+- **Status:** approved by the owner on 2026-12-30. Statements marked **[call]** were the designer's proposals. The owner
+  approved them with the design, so they stand, and they are the first candidates to revisit.
 - **Part of:** the [architecture](architecture.md). It builds on the [data plane](data-plane.md) and the [collector
   API](collector-api.md), and changes neither's contract.
 - **Covers:** how a CronJob gets results that stay between two runs, and what a collector may keep on a volume.
