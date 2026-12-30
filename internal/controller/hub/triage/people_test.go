@@ -26,6 +26,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -34,6 +35,7 @@ import (
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
+	"github.com/bedag/vexplain/internal/agent/evidence"
 	"github.com/bedag/vexplain/internal/agent/ledger"
 	"github.com/bedag/vexplain/internal/agent/proposal"
 	"github.com/bedag/vexplain/internal/settings"
@@ -357,6 +359,84 @@ func TestASettledCaseLeavesTheQueue(t *testing.T) {
 				require.Equal(t, earlier.Proposal, got.Status.Proposal)
 				require.Equal(t, earlier.Attempt, got.Status.Attempt)
 			}
+		})
+	}
+}
+
+// A queued case whose finding has no result any more waits while the image's own result is an error, as while the image
+// is scanned again: nothing then says that the finding is gone, and the Once Investigation that queued the case isn't
+// complete. Once the findings are listed without it, or no result is left of the image, a case of people's agents
+// leaves the queue, and the Investigation completes. A model's runner finds out by itself that its case is settled.
+func TestAQueuedCaseWaitsWhileItsFindingsCantBeListed(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		profile *configv1alpha1.AgentProfile
+		// then is the outcome of the image's own result once the findings are listed again; "": the image has none.
+		then   fleetv1alpha1.Outcome
+		leaves bool
+	}{
+		{name: "people's agents, then a pass", profile: interactiveProfile("default"),
+			then: fleetv1alpha1.OutcomePass, leaves: true},
+		{name: "people's agents, then a low coverage", profile: interactiveProfile("default"), then: warn, leaves: true},
+		{name: "people's agents, then the image is gone", profile: interactiveProfile("default"), leaves: true},
+		{name: "a model's runner", profile: agentProfile("default", 2, 60), then: fleetv1alpha1.OutcomePass},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(t, investigationWith(10, nil), interceptor.Funcs{}, func(pb *configv1alpha1.Playbook) {
+				pb.Spec.Findings = &configv1alpha1.PlaybookFindings{Type: findingsType, Each: vulnerabilities,
+					Key: []string{idField}}
+				pb.Spec.Triage.MatchConditions = []configv1alpha1.MatchCondition{{Name: "findings",
+					Expression: `case.finding.vulnerabilityID != ""`}}
+			})
+			require.NoError(t, w.c.Create(t.Context(), tc.profile))
+			w.evidence.Serve(findingsType, evidence.Type{Subjects: []schema.GroupKind{{Group: subjectGroup,
+				Kind: subjectKind}}})
+			w.evidence.Put(findingsRecord(imageRef("d"), map[string]any{idField: cve1}))
+			create := func(key map[string]string, outcome fleetv1alpha1.Outcome) *fleetv1alpha1.Result {
+				res := resultOf(reservedPlaybook, imageRef("d"), key, workload("d"), outcome)
+				res.Name, res.Labels = fleetv1alpha1.ResultName(res.Playbook, res.Subject, res.Finding, res.Resource),
+					res.DerivedLabels()
+				require.NoError(t, w.c.Create(t.Context(), &res))
+				return &res
+			}
+			own, found := create(nil, fleetv1alpha1.OutcomePass), create(map[string]string{idField: cve1}, warn)
+			requireQueued := func() {
+				t.Helper()
+				var list triagev1alpha1.AssessmentList
+				require.NoError(t, w.c.List(t.Context(), &list))
+				require.Len(t, list.Items, 1)
+				require.Equal(t, map[string]string{idField: cve1}, list.Items[0].Spec.FindingKey)
+				require.Nil(t, list.Items[0].DeletionTimestamp, "the case leaves the queue")
+				require.Equal(t, triagev1alpha1.ReasonQueued, readyOf(&list.Items[0]).Reason)
+				require.Nil(t, w.investigation(t).Status.CompletionTime, "the Investigation is complete")
+			}
+			require.NoError(t, w.reconcile(t))
+			requireQueued()
+
+			require.NoError(t, w.c.Delete(t.Context(), found))
+			own.Outcome = fleetv1alpha1.OutcomeError
+			own.Properties = map[string]string{fleetv1alpha1.PropertyReason: fleetv1alpha1.ReasonFindingsMissing}
+			require.NoError(t, w.c.Update(t.Context(), own))
+			require.NoError(t, w.reconcile(t))
+			requireQueued()
+
+			if tc.then == "" {
+				require.NoError(t, w.c.Delete(t.Context(), own))
+			} else {
+				own.Outcome, own.Properties = tc.then, nil
+				require.NoError(t, w.c.Update(t.Context(), own))
+			}
+			require.NoError(t, w.reconcile(t))
+			if !tc.leaves {
+				requireQueued()
+				return
+			}
+			var list triagev1alpha1.AssessmentList
+			require.NoError(t, w.c.List(t.Context(), &list))
+			for i := range list.Items { // it goes once the controller has deleted its ledger
+				require.NotNil(t, list.Items[i].DeletionTimestamp, "a settled case stays in the queue")
+			}
+			require.NotNil(t, w.investigation(t).Status.CompletionTime, "the Investigation isn't complete")
 		})
 	}
 }

@@ -395,7 +395,7 @@ type tally struct {
 	// left counts the matched cases that hold no Assessment on their current evidence, whether for want of evidence, of
 	// the cap, or of a run.
 	left int
-	// inProgress says that an Assessment of a matched case waits or runs.
+	// inProgress says that an Assessment of a matched case, or another that the Investigation queued, waits or runs.
 	inProgress bool
 }
 
@@ -539,6 +539,16 @@ func (r *reconciler) plan(ctx context.Context, inv *triagev1alpha1.Investigation
 	for _, a := range settled {
 		steps = append(steps, step{a: a, withdraw: true})
 	}
+	// A case that the selection doesn't hold now, as while its finding can't be listed, is still the Investigation's.
+	for i := range list.Items {
+		a := &list.Items[i]
+		if ref := a.Status.InvestigationRef; ref == nil || ref.UID != string(inv.UID) || slices.Contains(settled, a) {
+			continue
+		}
+		if p := phaseOf(a); p == queuedPhase || p == runningPhase {
+			t.inProgress = true
+		}
+	}
 	return t, steps, nil
 }
 
@@ -546,10 +556,12 @@ func (r *reconciler) plan(ctx context.Context, inv *triagev1alpha1.Investigation
 // more, when people's agents take the playbook's cases: such a case may wait for weeks, and would be taken for nothing.
 // A model's runner takes a case soon, and finds it settled itself. A case that the selection holds stays, and so does
 // one that still has a warn: its evidence may only be missing, or a condition can't tell for now, as while the record
-// of its finding is gone.
+// of its finding is gone. One without any result stays while the subject's own result is an error, as while an image is
+// scanned again: the findings can't be listed in full then, so nothing says that this one is gone.
 //
-// shortcut: one list of results for each queued case that the selection doesn't hold; cases that wait for weeks in
-// large numbers would make it many lists each pass, and then the selection could say which of them it read as settled.
+// shortcut: one or two lists of results for each queued case that the selection doesn't hold; cases that wait for weeks
+// in large numbers would make it many lists each pass, and then the selection could say which of them it read as
+// settled.
 func (r *reconciler) settled(ctx context.Context, inv *triagev1alpha1.Investigation, pb *configv1alpha1.Playbook,
 	selected selection.Selection, held []triagev1alpha1.Assessment) ([]*triagev1alpha1.Assessment, error) {
 	var p configv1alpha1.AgentProfile
@@ -581,7 +593,18 @@ func (r *reconciler) settled(ctx context.Context, inv *triagev1alpha1.Investigat
 		if err := selection.ReadCase(ctx, r.opts.Hub, groups, c); err != nil {
 			return nil, err
 		}
-		if !slices.ContainsFunc(groups.Cases(), func(c cases.Case) bool { return c.Results.Warn > 0 }) {
+		read := groups.Cases()
+		if len(read) == 0 {
+			own := cases.NewGroups(pb.Name)
+			c.FindingKey = nil
+			if err := selection.ReadCase(ctx, r.opts.Hub, own, c); err != nil {
+				return nil, err
+			}
+			if slices.ContainsFunc(own.Cases(), func(c cases.Case) bool { return c.Results.Error > 0 }) {
+				continue
+			}
+		}
+		if !slices.ContainsFunc(read, func(c cases.Case) bool { return c.Results.Warn > 0 }) {
 			out = append(out, a)
 		}
 	}
