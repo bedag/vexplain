@@ -24,7 +24,7 @@ e2e suite with Ginkgo on two kind clusters. No new dependency, kind, role, table
 | # | Branch | What it brings | What it costs at an upgrade |
 |---|---|---|---|
 | 1 | `docs/api-versions` | The design, both decisions and this plan | Nothing |
-| 2 | `feat/beta-kinds` | The beta kinds in both versions. The samples, the guides, the install's own manifests and the dashboards say `v1beta1` | The one-file install has to be applied twice, as at a first install. An overlay whose patches name the install's own objects says `v1beta1` too. Import the dashboards |
+| 2 | `feat/beta-kinds` | The beta kinds in both versions. The samples, the guides, the install's own manifests and the dashboards say `v1beta1` | The CRDs are applied first, or the one-file install twice, as at a first install. An overlay whose patches name the install's own objects says `v1beta1` too. Import the dashboards |
 | 3 | `feat/collector-api-v1beta1` | The collector API as `v1beta1`, and collectors that answer under both names | A collector of one's own is built with the new SDK and rolled out first |
 | 4 | `feat/stricter-checks` | The date of a record and of a sign of life, the time of an operation, the maximum age that an admin sets, a type's fields while a cluster is behind, the labels of a Job | A `spec.produces` that is longer than the age that the collector declares makes the Collector not Ready. A label on a Job's pod template alone names no owner any more |
 | 5 | `feat/evidence-types-v1` | The names of the six types, the hub's reading of the former ones, cases that wait while every image is scanned again, the corrected descriptions, the upgrade notes | Rules, playbooks, roles and conditions name the new types, and the new dashboards come with the hub. Every image is scanned again, and its findings are gone from the reports until then |
@@ -55,7 +55,7 @@ e2e suite with Ginkgo on two kind clusters. No new dependency, kind, role, table
   read `config/crd/bases`, as envtest does, see `v1alpha1` alone. The e2e suite applies `config/crd`, with both.
 - **The install's own manifests say `v1beta1`** **[call]**, since people copy from them. `kubectl` can't create an
   object in a version whose CRD the same file brings, so a one-file install, `make deploy` too, reports `no matches for
-  kind` at its first run, and the second one succeeds. The e2e suite applies the CRDs first.
+  kind` at its first run, and the second one succeeds. The e2e suite and the upgrade notes apply the CRDs first.
 - **The date of a record is checked beside `Checker.Check`,** in a function of its own **[call]**. The SDK's server ends
   the whole stream when its checker refuses a record, while vexplain refuses that record alone. The conformance kit
   checks the date too, so an author learns of it before an install does.
@@ -73,9 +73,10 @@ e2e suite with Ginkgo on two kind clusters. No new dependency, kind, role, table
   write every result twice. The upgrade notes say so.
 - **What was tried:** tasks 1 to 3, 5 to 13 and 16 were written once in a throwaway copy of `main` (a33a0d01) on
   2026-12-30. The tests named there pass, and the two scripts are the ones that ran. The spec of task 16 passes against
-  `main`'s own cluster: it is what led to the hand-over of task 12. The commands of the notes (task 15) ran against test
-  API servers. The descriptions (tasks 4 and 14), the edits by hand and the samples' namespace of task 3, and the
-  upgrade of a hub with data (17) weren't tried.
+  `main`'s own cluster: it is what led to the hand-over of task 12. The images of its older cluster were built, and the
+  suite didn't run against them. The commands of the notes (task 15) ran against test API servers. The descriptions
+  (tasks 4 and 14), the edits by hand and the samples' namespace of task 3, and the upgrade of a hub with data (17)
+  weren't tried.
 
 ## Global constraints
 
@@ -659,7 +660,8 @@ beside them in `sdk/evidence`; the settings in `collectors/network-reach/interna
 ### Task 15: the guides and the upgrade notes
 
 **Files:** create `docs/upgrading.md`; modify `README.md` ("Installing" and the list of guides), `docs/collectors.md`,
-`docs/remote-spokes.md`, `GLOSSARY.md`, `sdk/evidence/evidence.go` (`TypePattern`'s comment).
+`docs/remote-spokes.md`, `GLOSSARY.md`, `sdk/evidence/evidence.go` (`TypePattern`'s comment),
+`config/crd/kustomization.yaml` (its comment says that it isn't applied alone, which the upgrade notes now do).
 
 - [ ] **Step 1: the guide for authors.** "Types": the number at the end of a type's name counts its schemas. It changes
   when a rule that reads the type would break, a new optional field or a text doesn't change it, and a type of one's own
@@ -687,6 +689,8 @@ beside them in `sdk/evidence`; the settings in `collectors/network-reach/interna
   >    - A Collector whose `spec.produces` sets a longer maximum age than its collector declares won't be Ready: shorten
   >      it.
   >    - Where Jobs get their owner from a label, set it on the Job, and not on its pod template alone.
+  >    - List what can't be judged already, by the command below. After the scans, the same list shows what the upgrade
+  >      added.
   >    - If you use the agent, [switch it off](triage.md#switch-the-agent-off). Otherwise it takes cases whose findings
   >      are gone in point 2, and they end without a verdict. Every case keeps its place.
   > 2. **The hub:**
@@ -697,27 +701,48 @@ beside them in `sdk/evidence`; the settings in `collectors/network-reach/interna
   >    - If a GitOps tool applies your manifests, pause it, or it starts the hub's manager again.
   >    - Stop that manager, or it judges your new rules with the old program:
   >      `kubectl scale -n vexplain-hub deployment/vexplain-hub-controller-manager --replicas=0`.
-  >    - Apply your manifests.
-  >    - Apply the release as you installed it, with your overlay if you have one, twice. The first run ends with `no
-  >      matches for kind`, since `kubectl` can't write an object in a version that the same files bring. The manager
-  >      starts again with it. Where your overlay names `config.vexplain.bedag.ch/v1alpha1` for one of vexplain's own
-  >      objects, it has to say `v1beta1`.
+  >    - Apply the release's CRDs alone, and wait until the cluster serves `v1beta1`. The commands are below.
+  >    - Apply your manifests, and the rules and playbooks that you take from the release.
+  >    - Apply the release as you installed it, with your overlay if you have one. The manager starts again with it.
+  >      Where your overlay names `config.vexplain.bedag.ch/v1alpha1` for one of vexplain's own objects, it has to say
+  >      `v1beta1`.
   >    - Import the release's dashboards. The earlier ones ask for the former names.
-  >    - Your rules, playbooks, Investigations, Assessments, Verdicts and the ledger stay. Every image is scanned again.
-  >      Until then its findings are gone, a report counts it under `NOT CHECKED`, and what needs action is counted too
-  >      low. The findings come back as new results, so how long each has been there starts over, and for three days
-  >      nothing counts as overdue.
-  >    - The scans are done once `kubectl get resourcereports -A` shows no more `NOT CHECKED` than before the upgrade.
-  >      `vexplain_results{outcome="error"}` says the same for all clusters. Then switch the agent on again.
-  > 3. **Each other cluster:** apply the release there as you installed it, twice as well.
+  >    - Your rules, playbooks, Investigations, Assessments, Verdicts and the ledger stay. Every image is scanned again,
+  >      which takes hours where there are hundreds. Until then its findings are gone, and a report counts it under
+  >      `NOT CHECKED`. What needs action is counted too low until then, and what is overdue for three days more. The
+  >      findings come back as new results, so how long each has been there starts over.
+  >    - An image that its registry no longer has can't be scanned again. Its workload runs on, and has no findings
+  >      until it gets an image that can be pulled.
+  >    - The list of what can't be judged first fills with `hasn't answered yet`. The scans are done once none of these
+  >      is left. What failed says why. Then switch the agent on again.
+  > 3. **Each other cluster:** apply the CRDs and then the release there, in the same way.
   > 4. **When it suits you:** write `v1beta1` in your own manifests of these kinds.
-  > 5. **At the end:** delete what was scanned under the former names, which nothing reads any more.
+  > 5. **At the end:** delete what was scanned under the former names, which nothing reads any more. For an image that
+  >    couldn't be scanned again, it is the last scan there is.
 
-  Then the table of the six names, the command that finds the former ones, the command of point 5, and the way back:
+  Then the table of the six names, the commands, each with a line that says what it is for, and the way back. The one
+  that finds the former names:
 
   ```sh
   grep -rnE 'ch\.bedag\.vexplain\.(config-secrets|exposure|presence|sbom|scanner\.image-contents|vulnerable-packages)\.v1alpha1' <folder>
   ```
+
+  The CRDs alone. From a checkout it is `-k config/crd`, and whoever installs with `--server-side` adds it here too:
+
+  ```sh
+  kubectl apply -k 'https://github.com/bedag/vexplain//config/crd?ref=<version>'
+  until kubectl get --raw /apis/config.vexplain.bedag.ch/v1beta1 >/dev/null 2>&1; do sleep 1; done
+  ```
+
+  `kubectl wait --for=condition=Established` doesn't do: a CRD that was there before is established already.
+
+  What can't be judged, and why:
+
+  ```sh
+  kubectl get results.fleet.vexplain.bedag.ch -l fleet.vexplain.bedag.ch/finding=none
+  ```
+
+  The deletion of point 5:
 
   ```sh
   kubectl get hubevidences.fleet.vexplain.bedag.ch -o name \
@@ -729,18 +754,19 @@ beside them in `sdk/evidence`; the settings in `collectors/network-reach/interna
 
   > **The way back** is the release of before with its dashboards, and your own manifests as they were: with the former
   > names, and in `v1alpha1` where you did point 4. The other clusters that you upgraded go first, since the earlier hub
-  > doesn't know the new names, and then the hub as in point 2. As long as point 5 waits, nothing is scanned again. Then
-  > delete what was scanned under the new names, by the command of point 5 with the labels
-  > `0107eab22f44f76c041ad99bcb153ca66145a05c`, `6bc9f5ce4e890928678df559a2f225f420822c27` and
-  > `10999163db67a5a80dea59e188d27b1a0bbb7ac1`. Delete the two entries too that the earlier release doesn't serve, on
-  > each cluster that has them, or Kubernetes counts them as broken and holds up the deletion of any namespace:
+  > doesn't know the new names, and then the hub as in point 2, without the wait: the earlier CRDs don't serve
+  > `v1beta1`. As long as point 5 waits, nothing is scanned again. Then delete what was scanned under the new names, by
+  > the command of point 5 with the labels `0107eab22f44f76c041ad99bcb153ca66145a05c`,
+  > `6bc9f5ce4e890928678df559a2f225f420822c27` and `10999163db67a5a80dea59e188d27b1a0bbb7ac1`. Delete the two entries
+  > too that the earlier release doesn't serve, on each cluster that has them, or Kubernetes counts them as broken and
+  > holds up the deletion of any namespace:
 
   ```sh
   kubectl delete apiservices --ignore-not-found v1beta1.cluster.vexplain.bedag.ch v1beta1.fleet.vexplain.bedag.ch
   ```
 
-  > An object that `kubectl apply --server-side`, or a tool that applies so, wrote as `v1beta1` refuses the earlier
-  > release with "request to convert CR to an invalid group/version", vexplain's own objects too. Clear what they
+  > An object that `kubectl apply --server-side`, or a tool that applies so, wrote as `v1beta1` can't be changed under
+  > the earlier CRDs, vexplain's own objects too: "request to convert CR to an invalid group/version". Clear what they
   > remember of that version, and apply again with `--force-conflicts`, since nobody owns their fields any more:
 
   ```sh
@@ -778,8 +804,9 @@ and `func installSpoke(checkout string)`, the second one taken out of `joinClust
 - [ ] **Step 1: take `installSpoke` out.** It loads the five images of a spoke into cluster-b, applies
   `<checkout>/config/crd`, waits for the CRDs, applies `<checkout>/test/e2e/config-b` and waits for the APIService
   `v1alpha1.cluster.vexplain.bedag.ch`, which every version has. `buildSpoke` builds the five in a checkout, under the
-  same names, by `make -C <checkout>` with the variables of `loadedImages` and the targets `docker-build-manager`,
-  `docker-build-apiserver`, `docker-build-workloads`, `docker-build-network-reach` and `docker-build-config-secrets`.
+  same names, by `make -C <checkout> -f <this checkout>/Makefile` with the variables of `loadedImages` and the targets
+  `docker-build-manager`, `docker-build-apiserver`, `docker-build-workloads`, `docker-build-network-reach` and
+  `docker-build-config-secrets`. The Makefile is this checkout's, since an older one has no target for each image.
   `joinClusterB` calls it first when the variable names a checkout. The hub's cluster holds its own images by then, and
   kind loads a name again when its image is another.
 - [ ] **Step 2:** the suite with `E2E_LABELS=remote` and without the variable. Expected: PASS, as before.
@@ -793,10 +820,11 @@ and `func installSpoke(checkout string)`, the second one taken out of `joinClust
   - wait until cluster-b holds no SpokeEvidence under a former name and has one of presence under the new one;
   - for 11 minutes, so past the copier's next sweep, the copies and the results are the same, uids included. The pod of
     cluster-b's API server is replaced meanwhile, so the hub's watch breaks: this is how a real upgrade looks to it.
-- [ ] **Step 4: run it against the version before this work:**
+- [ ] **Step 4: run it against a version older than the last one before this work,** since a cluster may be behind
+  already:
 
   ```sh
-  git worktree add --detach ../earlier a33a0d01
+  git worktree add --detach ../earlier f6a128b4
   make test-e2e KIND_CLUSTER=api-versions E2E_KUBECONFIG="$PWD/bin/api-versions.kubeconfig" E2E_LABELS=remote \
     E2E_SPOKE_CHECKOUT="$(cd ../earlier && pwd)"
   ```
@@ -807,25 +835,28 @@ and `func installSpoke(checkout string)`, the second one taken out of `joinClust
 ### Task 17: an install with data is upgraded on kind
 
 By hand, on two kind clusters of its own, with the suite's images and overlays (`test/e2e/config`, `config-b` and
-`config/triage`), whose vulnerability database comes in an image and whose model is a script. `<earlier>` is the
-checkout of task 16.
+`config/triage`), whose vulnerability database comes in an image and whose model is a script.
 
-- [ ] **Step 1: the earlier version on both clusters,** cluster-b joined, with the sample rules and the sample playbook,
-  a Deployment with the planted image on each, an Investigation that the scripted model works, and a Verdict on its
-  Assessment that settles one finding of the hub's cluster. One more case waits for a person's agent, in an
-  Investigation with the trigger `Once`. Wait for the results and the reports.
+- [ ] **Step 1: the earlier versions.** The hub's cluster comes from a checkout of a33a0d01, the last version before
+  this work, and cluster-b from that of task 16. Join cluster-b. There are the sample rules and the sample playbook, a
+  Deployment with the planted image on each cluster, an Investigation that the scripted model works, and a Verdict on
+  its Assessment that settles one finding of the hub's cluster. One more case waits for a person's agent, in an
+  Investigation with the trigger `Once`, and one more Deployment on the hub's cluster runs an image of its own. Wait for
+  the results and the reports. Then delete that image from the suite's registry.
 - [ ] **Step 2: note** the uid and the spec of every object of the `config` and `triage` groups, the outcome of every
   result, and the names and uids of cluster-b's copies.
-- [ ] **Step 3: upgrade the hub** by the notes of task 15, word by word, with the overlay rendered into one file and
-  applied twice.
+- [ ] **Step 3: upgrade the hub** by the notes of task 15, word by word, with the CRDs of the checkout and the overlay
+  rendered into one file. The release goes in at the first run.
 - [ ] **Step 4: compare.** The same objects with the same uids and specs. Both APIServices of the hub's groups are
   Available. Cluster-b's evidence stands under the new names, once each. The waiting case is still queued while the
   images are scanned, and its Investigation isn't complete. After the scans every outcome is the same, and the Verdict
-  still counts. The agent is on again: the waiting case can be taken, and is charged once. No pod restarted on its own.
+  still counts. The Deployment whose image the registry lost has an error in place of its findings, whose message says
+  that the scan failed, and nothing of it passes. The agent is on again: the waiting case can be taken, and is charged
+  once. No pod restarted on its own.
 - [ ] **Step 5: go back** by the notes, with the rules of before. The outcomes are the same and no scan Job started.
   Then upgrade again.
 - [ ] **Step 6: the end.** Delete the former answers with the command of the notes: `kubectl get hubevidences` then
   shows each type once. Upgrade cluster-b: its copies on the hub keep their uids.
 - [ ] **Step 7: correct the notes** where a step didn't go as they say, and say in the pull request what was seen.
 - [ ] **Step 8: commit** `docs: correct the upgrade notes after a trial`, if anything changed. Then
-  `make cleanup-test-e2e` with the same variables, and `git worktree remove ../earlier`.
+  `make cleanup-test-e2e` with the same variables, and `git worktree remove` for both checkouts.

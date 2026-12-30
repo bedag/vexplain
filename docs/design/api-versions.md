@@ -184,11 +184,13 @@ A description is what vexplain promises, so these get corrected before the promi
    gone in step 2 can end without a verdict. Then look through section 7.
 2. **The hub first,** with the new type names in its rules, its playbooks, the `spec.produces` of its Collectors and the
    roles that name a type, and with the new dashboards. Its manager stands still until the new rules are there, or it
-   would judge them with the old program and write every result twice. Rules, playbooks, Investigations, Assessments,
-   Verdicts and the ledger stay as they are. The scanner looks at every image again under the new names. Until it has, a
-   report shows an error for the image in place of its findings, and what needs action is counted too low. The findings
-   come back as new results, so how long each has been there starts over, and for three days nothing counts as overdue.
-   A case that waits for a person's agent keeps its place.
+   would judge them with the old program and write every result twice. The CRDs go before the rules, on their own, since
+   the release's rules say `v1beta1`. Rules, playbooks, Investigations, Assessments, Verdicts and the ledger stay as
+   they are. The scanner looks at every image again under the new names. Until it has, a report shows an error for the
+   image in place of its findings. What needs action is counted too low until then, and what is overdue for three days
+   more. The findings come back as new results, so how long each has been there starts over. An image that its registry
+   no longer has can't be scanned again: its workload runs on, and has no findings until it gets another image. A case
+   that waits for a person's agent keeps its place.
 3. **The other clusters,** at any time after it.
 4. **When it suits you:** write `v1beta1` in your own manifests of the beta kinds.
 5. **At the end,** delete what the hub's collectors stored under the former names, which nothing reads any more. There
@@ -248,7 +250,7 @@ then:
 | The names stay | Nothing changes, and every rule says alpha for good, with a sentence that it doesn't count | |
 | Rules may use both names | Works for a rule's inputs, and not in roles, conditions and dashboards: much code for few rules | |
 | Every cluster changes on the same day | No translation, and no cluster may stay behind | |
-| Carry the SBOMs over to the new names | No scan at the upgrade, for code that runs once | |
+| Carry the SBOMs over to the new names | No scan at the upgrade, and an image that its registry no longer has keeps its findings, for code that runs once | |
 
 ## 12. Testing
 

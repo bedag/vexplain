@@ -30,8 +30,11 @@ its name is wrong, and to take it out later would change all of them.
 
 - Whoever wrote a rule, a playbook or a role for one of the six types changes its name once, at the hub's upgrade.
 - The scanner looks at every image again after the hub's upgrade, since the hub's own answers go by the type's name.
-  Until it has, a report shows an error for the image in place of its findings. They come back as new results: how long
-  each has been there starts over, for a page as for the alert about overdue findings.
+  Until it has, a report shows an error for the image in place of its findings. They come back as new results, so how
+  long each has been there starts over. So does the alert about overdue findings, which goes by the fewest of three
+  days.
+- An image that its registry no longer has can't be scanned again. Its workload runs on, and has no findings until it
+  gets another image.
 - What the hub's collectors stored under the former names stays until an admin deletes it, and makes the way back quick.
 - A collector of one's own that takes or delivers one of the six types is changed together with the hub.
 - The list for what clusters deliver goes when no cluster delivers a former name any more. The one for the ledger and
@@ -44,7 +47,8 @@ its name is wrong, and to take it out later would change all of them.
 - Both names in a rule: it works for a rule's inputs and not in roles, conditions and dashboards.
 - Collectors that deliver both names for some time: twice the evidence in every cluster, and twice the scans.
 - No translation, with every cluster upgraded on the same day: many platforms can't.
-- The SBOMs carried over to the new names: it would save one round of scans, with code that runs once.
+- The SBOMs carried over to the new names: it would save one round of scans, and the findings of an image that its
+  registry no longer has, with code that runs once.
 
 **Precedents:** CloudEvents' primer, by which a type's name changes only when its data changes in a way that breaks who
 reads it; RFC 6648, which advises against names that say experimental, since they stay when the thing no longer is.
