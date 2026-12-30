@@ -62,8 +62,6 @@ const (
 	maxVersionLength       = 128
 	// maxQuotedLength is how much of a name that a collector chose a message repeats.
 	maxQuotedLength = 64
-	// defaultTimeout is the timeout of an operation that declares none, as the SDK has it.
-	defaultTimeout = 600 * time.Second
 )
 
 // The shapes that a status holds of a kind's group and name, as the API's schema has them.
@@ -366,18 +364,22 @@ func producedTypesOf(produced []collector.EvidenceType) ([]configv1alpha1.Produc
 }
 
 // checkProduces refuses, for ProducesInvalid, the overrides of spec.produces that name a type that the collector
-// doesn't produce, or that no operation of it returns, and names those types. A maxAge applies to the evidence that
-// operations return: a stream writes a record only when it changes, so a maxAge would expire current records.
+// doesn't produce, or that no operation of it returns, or that set a longer maxAge than the collector declares, and
+// names those types. A maxAge applies to the evidence that operations return: a stream writes a record only when it
+// changes, so a maxAge would expire current records.
 func checkProduces(overrides []configv1alpha1.ProducedTypeOverride, capabilities *configv1alpha1.CollectorCapabilities) *refusal {
-	var unknown, streamed []string
+	var unknown, streamed, longer []string
 	for _, o := range overrides {
+		i := slices.IndexFunc(capabilities.Produces, func(p configv1alpha1.ProducedType) bool { return p.Type == o.Type })
 		switch {
-		case !slices.ContainsFunc(capabilities.Produces, func(p configv1alpha1.ProducedType) bool { return p.Type == o.Type }):
+		case i < 0:
 			unknown = append(unknown, quote(o.Type))
 		case !slices.ContainsFunc(capabilities.Operations, func(op configv1alpha1.CollectorOperation) bool {
 			return slices.Contains(op.Produces, o.Type)
 		}):
 			streamed = append(streamed, quote(o.Type))
+		case capabilities.Produces[i].MaxAgeSeconds != nil && o.MaxAgeSeconds > *capabilities.Produces[i].MaxAgeSeconds:
+			longer = append(longer, quote(o.Type))
 		}
 	}
 	switch {
@@ -388,6 +390,10 @@ func checkProduces(overrides []configv1alpha1.ProducedTypeOverride, capabilities
 		return refuse(configv1alpha1.ReasonProducesInvalid,
 			"spec.produces overrides the maxAge of %s, which no operation of the collector returns: a maxAge applies to "+
 				"the evidence that operations return.", strings.Join(streamed, ", "))
+	case len(longer) > 0:
+		return refuse(configv1alpha1.ReasonProducesInvalid,
+			"spec.produces sets the maxAge of %s longer than the collector declares. It may only shorten it, or evidence "+
+				"would count for longer than its collector stands for.", strings.Join(longer, ", "))
 	}
 	return nil
 }
@@ -449,7 +455,7 @@ func operationsOf(operations []collector.Operation) ([]configv1alpha1.CollectorO
 		}
 		timeout := op.Timeout
 		if timeout == 0 {
-			timeout = defaultTimeout
+			timeout = collector.DefaultTimeout
 		}
 		recorded = append(recorded, configv1alpha1.CollectorOperation{
 			Name: name, Subject: groupKindOf(op.Subject), Produces: produces, Consumes: consumes, When: when,

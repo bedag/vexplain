@@ -33,7 +33,7 @@ import (
 const DefaultGraceSeconds = 300
 
 // DefaultTimeoutSeconds is the timeout of an operation that declares none.
-const DefaultTimeoutSeconds = 600
+const DefaultTimeoutSeconds = int64(collector.DefaultTimeout / time.Second)
 
 // Declaration is what a Collector declares, and the state of one of its streams, as the catalog holds it.
 type Declaration struct {
@@ -158,7 +158,7 @@ func DeclarationOf(c *configv1alpha1.Collector, d *Declared, s Stream) Declarati
 	for _, op := range d.Capabilities.Operations {
 		timeout := op.Timeout
 		if timeout == 0 {
-			timeout = DefaultTimeoutSeconds * time.Second
+			timeout = collector.DefaultTimeout
 		}
 		o := DeclaredOperation{
 			Name: op.Name, Subject: groupKinds([]schema.GroupKind{op.Subject})[0], Produces: slices.Sorted(slices.Values(op.Produces)),

@@ -111,7 +111,7 @@ spec:
 | `spec.settings` | The collector's own settings, an object of any shape, which vexplain checks against the schema that the collector declares and with its `ValidateSettings`. |
 | `spec.runtimeConfigRef` | The `CollectorRuntimeConfig` that shapes the collector's Deployment, `default` when it names none. |
 | `spec.triggers` | For a schedule that the collector declares, by its name, a cron expression in UTC that runs in place of the declared one. |
-| `spec.produces` | For a type that an operation of the collector returns, by its name, a `maxAgeSeconds` in place of the declared maximum age, from 60 to 2592000. |
+| `spec.produces` | For a type that an operation of the collector returns, by its name, a `maxAgeSeconds` in place of the declared maximum age, from 60 to 2592000. It may only shorten a declared one, else the Collector is `ProducesInvalid`; where the collector declares none, any is allowed. |
 | `spec.graceSeconds` | How long the collector's records stay current once its heartbeat is no longer renewed: from 120 to 3600 seconds, 300 when it sets none. |
 | `spec.maxConcurrentOperations` | How many operations vexplain asks the collector at once: from 1 to 64, 4 when it sets none. |
 
@@ -348,7 +348,9 @@ collector.Operation{
 
 - **An operation declares** its name, the subject kind that it answers for, which is a subject kind of each type that
   it produces, the types that it produces, the types that it consumes as inputs, when vexplain asks it, and how long a
-  call may take: 600 seconds when it declares no timeout, else from 1 second to an hour.
+  call may take: 600 seconds when it declares no timeout, else from 1 second to an hour. That time is at most two
+  thirds of the maximum age of each type that the operation produces, or its answer could be out of date when it
+  arrives.
 - **When it runs:**
   - `EverySubject`: for every subject of its kind that a stream record is about, such as every image that a cluster
     runs, as long as its answer isn't held whole: a record of it that went has it asked again;
@@ -681,7 +683,7 @@ Apply the new sample rules and playbook together with the release.
 | A live stream's bookmarks | At least every 30 seconds (`collector.BookmarkInterval`). vexplain renews a heartbeat every 60 seconds. |
 | A Collector's grace | 300 seconds, or `spec.graceSeconds` from 120 to 3600. |
 | Operations at once | 4, or `spec.maxConcurrentOperations` from 1 to 64. |
-| An operation's timeout | 600 seconds when it declares none, else from 1 second to an hour (`collector.MaxTimeout`). |
+| An operation's timeout | 600 seconds when it declares none, else from 1 second to an hour (`collector.MaxTimeout`). At most two thirds of the maximum age of what it produces. |
 | A type's maximum age | 0, current until replaced, or from a minute to 30 days. |
 | A failed ask | Asked again after a minute, doubling to an hour. |
 | A broken stream | Opened again after a second, doubling to a minute. |

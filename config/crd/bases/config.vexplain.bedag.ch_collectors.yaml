@@ -119,7 +119,8 @@ spec:
                     maxAgeSeconds:
                       description: |-
                         maxAgeSeconds is how long evidence of the type stays current, in seconds, in place of the maxAge that the
-                        collector declares. From 60 seconds to 30 days.
+                        collector declares. From 60 seconds to 30 days, and no longer than the collector declares, where it
+                        declares one.
                       format: int64
                       maximum: 2592000
                       minimum: 60

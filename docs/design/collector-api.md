@@ -117,7 +117,8 @@ Kept from today:
   of workloads stay get, list and watch.
 - **Settings** are the collector's own, checked against the schema it declares and by `ValidateSettings`.
 - **Schedules** run by `Fire`, with the admin's cron overrides in `spec.triggers` (section 8).
-- **`spec.produces`** lets an admin shorten a type's maximum age.
+- **`spec.produces`** lets an admin shorten a type's maximum age, never lengthen it: the collector declares the age,
+  since it knows how long its evidence stands. Where it declares none, any age is allowed.
 
 New:
 
@@ -362,6 +363,8 @@ sequenceDiagram
   that run, not every image that ever ran.
 - **Concurrency:** vexplain asks a collector at most a set number of times at once, 4 unless its Collector sets
   another **[call]**.
+- **An operation's timeout**, 600 seconds when it declares none, is at most two thirds of the maximum age of what it
+  returns, or its answer could be out of date when it arrives.
 - **Operations run on the hub in V1** **[call]**. A cluster's own facts come from streams.
 
 ## 9. Schedules and feeds

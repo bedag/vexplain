@@ -119,7 +119,8 @@ type ProducedTypeOverride struct {
 	// +kubebuilder:validation:Pattern=`^[a-z0-9-]+(\.[a-z0-9-]+)+\.v[0-9]+((alpha|beta)[0-9]+)?$`
 	Type string `json:"type,omitempty"`
 	// maxAgeSeconds is how long evidence of the type stays current, in seconds, in place of the maxAge that the
-	// collector declares. From 60 seconds to 30 days.
+	// collector declares. From 60 seconds to 30 days, and no longer than the collector declares, where it
+	// declares one.
 	// +required
 	// +kubebuilder:validation:Minimum=60
 	// +kubebuilder:validation:Maximum=2592000

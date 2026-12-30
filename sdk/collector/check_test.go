@@ -81,6 +81,12 @@ func TestCheckCapabilitiesRefuses(t *testing.T) {
 		"an operation with a timeout above an hour": {func(c *collector.Capabilities) {
 			c.Operations[0].Timeout = time.Hour + time.Second
 		}, "timeout"},
+		"a timeout of more than two thirds of a maxAge": {func(c *collector.Capabilities) {
+			c.Operations[0].Timeout, c.Produces[0].MaxAge = 10*time.Minute+time.Second, 15*time.Minute
+		}, "two thirds"},
+		"no timeout with a maxAge of 10 minutes": {func(c *collector.Capabilities) {
+			c.Operations[0].Timeout, c.Produces[0].MaxAge = 0, 10*time.Minute
+		}, "two thirds"},
 		"an operation without a When": {func(c *collector.Capabilities) { c.Operations[0].When = 0 }, "When"},
 		"a schedule without a name":   {func(c *collector.Capabilities) { c.Schedules[0].Name = "" }, "without a name"},
 		"a schedule without a cron expression": {func(c *collector.Capabilities) {
@@ -96,6 +102,14 @@ func TestCheckCapabilitiesRefuses(t *testing.T) {
 			tc.change(&caps)
 			require.ErrorContains(t, collector.CheckCapabilities(caps), tc.words)
 		})
+	}
+}
+
+func TestCheckCapabilitiesTakesATimeoutOfTwoThirds(t *testing.T) {
+	for _, timeout := range []time.Duration{10 * time.Minute, 0} {
+		caps := capabilities()
+		caps.Operations[0].Timeout, caps.Produces[0].MaxAge = timeout, 15*time.Minute
+		require.NoError(t, collector.CheckCapabilities(caps), timeout)
 	}
 }
 

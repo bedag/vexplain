@@ -18,6 +18,7 @@ package collector
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -40,7 +41,9 @@ import (
 //   - an operation without a name, of a name declared twice, producing a type that the collector
 //     doesn't produce, of a subject kind that isn't a subject kind of each type it produces,
 //     OnRequest and producing a type without a maximum age (its answers would never go), with a
-//     timeout beyond MaxTimeout or not in whole seconds, or with an unset When;
+//     timeout beyond MaxTimeout or not in whole seconds, or one, DefaultTimeout without one, of more
+//     than two thirds of the maximum age of a type that it produces (its answer could be out of date
+//     when it arrives), or with an unset When;
 //   - a schedule without a name or a cron expression, or two of one name.
 //
 // The errors name the part, and repeat the capabilities' own names: they go to the collector's
@@ -143,6 +146,9 @@ func checkOperations(operations []Operation, produced map[string]EvidenceType) e
 			case op.When == WhenOnRequest && t.MaxAge == 0:
 				return fmt.Errorf("operation %q is asked on request and produces %q, which has no maxAge: "+
 					"its answers would never go", op.Name, name)
+			case t.MaxAge != 0 && cmp.Or(op.Timeout, DefaultTimeout)*3 > t.MaxAge*2:
+				return fmt.Errorf("operation %q has the timeout %s, more than two thirds of the maxAge %s of %q: "+
+					"its answer could be out of date when it arrives", op.Name, cmp.Or(op.Timeout, DefaultTimeout), t.MaxAge, name)
 			}
 		}
 	}

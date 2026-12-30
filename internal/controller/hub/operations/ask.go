@@ -46,8 +46,6 @@ const (
 	// follows, and lastRetry at most.
 	firstRetry = time.Minute
 	lastRetry  = time.Hour
-	// defaultTimeout is how long an operation that declares no timeout may take.
-	defaultTimeout = 600 * time.Second
 )
 
 // askKey names an ask: a collector's operation about a subject, of which one runs at a time.
