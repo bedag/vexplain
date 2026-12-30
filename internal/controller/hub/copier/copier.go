@@ -336,8 +336,9 @@ func (c *Copier) work(ctx context.Context) {
 }
 
 // reconcile makes the hub's copy of the spoke's record name equal to it: written when its digest differs, and deleted
-// when the record is gone, unless another record has the fact now. It leaves the copies of a record whose collector has
-// no heartbeat, and returns errHeldBack.
+// when the record is gone, unless another record has the fact now. While the cluster holds a fact under both names of its
+// type, the record under the name of now alone writes: the former one says something older. It leaves the copies of a
+// record whose collector has no heartbeat, and returns errHeldBack.
 func (c *Copier) reconcile(ctx context.Context, name string) error {
 	if name == "" { // a copy that names no record
 		return c.drop(ctx, name, "")
@@ -363,6 +364,9 @@ func (c *Copier) reconcile(ctx context.Context, name string) error {
 	if _, ok := known.sources[e.Source]; !ok {
 		c.await(ctx, e.Source)
 		return errHeldBack
+	}
+	if c.replaced(&e) {
+		return c.handOver(ctx, name) // and no drop: the copy stays until the other record writes it
 	}
 	digest, err := digestOf(&e)
 	if err != nil {
@@ -390,14 +394,27 @@ func (c *Copier) reconcile(ctx context.Context, name string) error {
 		}
 		c.held[name][cp.Name] = digest
 		c.mu.Unlock()
+		if c.replaced(&e) { // the other record came meanwhile, and this write may have come after its own
+			return c.handOver(ctx, name)
+		}
 	}
 	return c.drop(ctx, name, cp.Name)
 }
 
-// handOver gives each copy of the spoke's record name, which is gone, to the record that has the same fact under the
-// other name of its type, if the cluster holds one, and queues that record: it writes the copy anew, or has it deleted
-// when the hub refuses it. So a copy stays while the cluster changes from a type's former name to the one of now, or
-// back. The copy itself says whose it is, so that a restart in between loses nothing.
+// replaced says whether e has a former name of its type, and the cluster holds the same fact under the name of now.
+func (c *Copier) replaced(e *clusterv1alpha1.SpokeEvidence) bool {
+	current := evidenceschema.CurrentType(e.Type)
+	if current == e.Type {
+		return false
+	}
+	_, inStore, _ := c.store.GetByKey(clusterv1alpha1.EvidenceName(current, e.Subject, e.Source))
+	return inStore
+}
+
+// handOver gives each copy of the spoke's record name, which is gone or replaced, to the record that has the same fact
+// under the other name of its type, if the cluster holds one, and queues that record: it writes the copy anew, or has it
+// deleted when the hub refuses it. So a copy stays while the cluster changes from a type's former name to the one of now,
+// or back. The copy itself says whose it is, so that a restart in between loses nothing.
 func (c *Copier) handOver(ctx context.Context, name string) error {
 	c.mu.Lock()
 	old := maps.Clone(c.held[name])
@@ -436,7 +453,8 @@ func (c *Copier) handOver(ctx context.Context, name string) error {
 func (c *Copier) otherRecord(cp *fleetv1alpha1.HubEvidence, name string) string {
 	subject := clusterv1alpha1.ObjectRef{Group: cp.Subject.Group, Kind: cp.Subject.Kind, Namespace: cp.Subject.Namespace,
 		Name: cp.Subject.Name}
-	for _, evidenceType := range []string{cp.Type, evidenceschema.FormerType(cp.Type)} {
+	current := evidenceschema.CurrentType(cp.Type) // the hub's own copy can be from before the rename
+	for _, evidenceType := range []string{current, evidenceschema.FormerType(current)} {
 		other := clusterv1alpha1.EvidenceName(evidenceType, subject, cp.Source)
 		if _, inStore, _ := c.store.GetByKey(other); inStore && other != name {
 			return other
@@ -527,9 +545,15 @@ func refOf(r clusterv1alpha1.ObjectRef) collector.Ref {
 	return collector.Ref{Group: ptr.Deref(r.Group, ""), Kind: r.Kind, Namespace: ptr.Deref(r.Namespace, ""), Name: r.Name}
 }
 
+// refused reports that the hub refuses e. It has the record of the same fact under the former name of its type looked at
+// again, which gives up the copy that it may still have: what it says is older than e.
 func (c *Copier) refused(e *clusterv1alpha1.SpokeEvidence) {
 	if c.opts.Refused != nil {
 		c.opts.Refused(e.Source)
+	}
+	former := clusterv1alpha1.EvidenceName(evidenceschema.FormerType(e.Type), e.Subject, e.Source)
+	if _, inStore, _ := c.store.GetByKey(former); inStore && former != e.Name {
+		c.queue.Add(former)
 	}
 }
 

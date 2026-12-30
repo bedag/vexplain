@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 )
@@ -78,7 +79,9 @@ func TestTheHeartbeatOfAClusterBehindTheHub(t *testing.T) {
 				require.Equal(t, []string{presenceType, otherType}, h.Declaration.Operations[0].Produces)
 				require.Equal(t, "ch.bedag.vexplain.sbom.v1", h.Declaration.Operations[0].Consumes[0].Type)
 			}
-			require.Equal(t, tc.declared, c.Status.Capabilities.Produces[0].Type, "the status stays as it was")
+			var after configv1alpha1.Collector
+			require.NoError(t, e.collectors.Get(t.Context(), client.ObjectKeyFromObject(c), &after))
+			require.Equal(t, c.Status.Capabilities, after.Status.Capabilities, "the Collector stays as it was")
 		})
 	}
 

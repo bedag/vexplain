@@ -72,13 +72,22 @@ func (e *env) settled() {
 	require.Eventually(e.t, func() bool { return !e.copier.UpToDate().IsZero() }, 10*time.Second, 10*time.Millisecond)
 }
 
-// garble has the spoke's record hold data that doesn't decode.
-func (e *env) garble(ev *clusterv1alpha1.SpokeEvidence) {
+// swept waits until the copier has listed the copies n times more.
+func (e *env) swept(n int64) {
 	e.t.Helper()
+	want := e.hubSpy.lists.Load() + n
+	require.Eventually(e.t, func() bool { return e.hubSpy.lists.Load() >= want }, 10*time.Second, 10*time.Millisecond)
+}
+
+// putGarbled writes a record under presenceType into the spoke whose data never decodes.
+func (e *env) putGarbled() *clusterv1alpha1.SpokeEvidence {
+	e.t.Helper()
+	ev, err := records.ClusterEvidence(presence(`{"v":2}`), workloads)
+	require.NoError(e.t, err)
 	ev.Annotations, ev.Data = nil, runtime.RawExtension{}
 	ev.BinaryData, ev.DataContentEncoding = []byte("not gzip"), ptr.To(clusterv1alpha1.DataContentEncodingGzip)
-	ev.ResourceVersion = ""
-	require.NoError(e.t, e.spoke.Update(e.t.Context(), ev))
+	require.NoError(e.t, e.spoke.Create(e.t.Context(), ev))
+	return ev
 }
 
 func TestAClusterBehindTheHub(t *testing.T) {
@@ -93,7 +102,9 @@ func TestAClusterBehindTheHub(t *testing.T) {
 
 	current := e.put(workloads, presence(`{"v":2}`))
 	e.says(current, got.UID)
+	gets := e.spokeSpy.gets.Load()
 	require.NoError(t, e.spoke.Delete(t.Context(), former))
+	e.looked(gets)
 	e.stays(got.UID)
 	e.says(current, got.UID)
 
@@ -101,25 +112,74 @@ func TestAClusterBehindTheHub(t *testing.T) {
 	e.gone(imageAName)
 }
 
-// Both records write the copy in the first sweep, in either order, so the copy can name the one that goes.
+// While the cluster holds both records, the copy is the one's under the name of now, sweep after sweep: the former one
+// says something older. When the one under the name of now goes, as when the cluster goes back, the former one has it.
 func TestASweepWhileAClusterHoldsBothNames(t *testing.T) {
 	e := newEnv(t)
+	e.sweep = 100 * time.Millisecond
 	e.heartbeat(workloads, fleetImage)
-	first, second := e.put(workloads, formerPresence()), e.put(workloads, presence(`{"v":2}`))
+	former, current := e.put(workloads, formerPresence()), e.put(workloads, presence(`{"v":2}`))
 	e.run()
 	e.settled()
 	got := e.copyOf(imageAName)
-	if got.Annotations[copier.AnnotationCopyOf] == second.Name {
-		first, second = second, first
+	e.says(current, got.UID)
+	for range 5 {
+		e.swept(1)
+		require.Equal(t, got.ResourceVersion, e.copyOf(imageAName).ResourceVersion, "a sweep had the copy written again")
 	}
-	require.Equal(t, first.Name, got.Annotations[copier.AnnotationCopyOf])
 
-	require.NoError(t, e.spoke.Delete(t.Context(), first))
-	e.says(second, got.UID)
+	require.NoError(t, e.spoke.Delete(t.Context(), current))
+	e.says(former, got.UID)
 	e.stays(got.UID)
-
-	require.NoError(t, e.spoke.Delete(t.Context(), second))
+	require.NoError(t, e.spoke.Delete(t.Context(), former))
 	e.gone(imageAName)
+}
+
+// A record under the name of now that the hub can't read leaves the fact without evidence: what the former record says
+// is older, and would stand for as long as the cluster holds it.
+func TestTheFormerRecordDoesNotFillInForOneThatNeverDecodes(t *testing.T) {
+	t.Run("from the start", func(t *testing.T) {
+		e := newEnv(t)
+		e.sweep = 100 * time.Millisecond
+		e.heartbeat(workloads, fleetImage)
+		former, current := e.put(workloads, formerPresence()), e.putGarbled()
+		e.refused = make(chan string, 1000) // each sweep refuses it again
+		e.run()
+		e.settled()
+		e.swept(5)
+		e.keepsTo(0, "the former record filled in")
+
+		require.NoError(t, e.spoke.Delete(t.Context(), current))
+		e.says(former, e.copyOf(imageAName).UID)
+	})
+	t.Run("when it comes", func(t *testing.T) {
+		e := newEnv(t)
+		e.heartbeat(workloads, fleetImage)
+		e.put(workloads, formerPresence())
+		e.run()
+		e.settled()
+		e.copyOf(imageAName)
+		e.putGarbled()
+		e.gone(imageAName)
+		e.keepsTo(1, "the former record filled in")
+	})
+}
+
+// The former record's write can still be on its way when the one under the name of now comes and is copied.
+func TestAFormerRecordThatIsWrittenLateGivesTheCopyBack(t *testing.T) {
+	e := newEnv(t)
+	hang := make(chan struct{})
+	e.heartbeat(workloads, fleetImage)
+	former := e.put(workloads, formerPresence())
+	e.hubSpy.hang, e.hubSpy.hangOf = hang, former.Name
+	e.run()
+	require.Eventually(t, func() bool { return e.hubSpy.wasCreated(imageAName) }, 10*time.Second, 10*time.Millisecond)
+	current := e.put(workloads, presence(`{"v":2}`))
+	uid := e.copyOf(imageAName).UID
+	e.says(current, uid)
+	close(hang)
+	e.settled()
+	e.says(current, uid)
 }
 
 func TestAChangeOfNamesThatTheHubMissed(t *testing.T) {
@@ -154,7 +214,7 @@ func TestAChangeOfNamesToARecordThatTheHubRefuses(t *testing.T) {
 	stop := e.run()
 	e.copyOf(imageAName)
 	stop()
-	e.garble(e.put(workloads, presence(`{"v":2}`)))
+	e.putGarbled()
 	require.NoError(t, e.spoke.Delete(t.Context(), former))
 
 	e.run()
@@ -163,22 +223,29 @@ func TestAChangeOfNamesToARecordThatTheHubRefuses(t *testing.T) {
 }
 
 func TestACopyUnderTheFormerNameIsReplaced(t *testing.T) {
-	e := newEnv(t)
-	e.heartbeat(workloads, fleetImage)
-	former := e.put(workloads, formerPresence())
-	before, err := records.FleetEvidence(formerPresence(), workloads, cluster)
-	require.NoError(t, err)
-	before.Subject.Cluster = nil
-	before.Resources[0].Cluster = ptr.To(cluster)
-	before.Identify()
-	before.Annotations[copier.AnnotationCopyOf] = former.Name
-	require.NoError(t, e.hub.Create(t.Context(), before))
+	for name, both := range map[string]bool{"by the former record": false, "by the new one, while both are there": true} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.heartbeat(workloads, fleetImage)
+			former := e.put(workloads, formerPresence())
+			before, err := records.FleetEvidence(formerPresence(), workloads, cluster)
+			require.NoError(t, err)
+			before.Subject.Cluster = nil
+			before.Resources[0].Cluster = ptr.To(cluster)
+			before.Identify()
+			before.Annotations[copier.AnnotationCopyOf] = former.Name
+			require.NoError(t, e.hub.Create(t.Context(), before))
+			want := former
+			if both {
+				want = e.put(workloads, presence(`{"v":2}`))
+			}
 
-	e.run()
-	require.Equal(t, former.Name, e.copyOf(imageAName).Annotations[copier.AnnotationCopyOf])
-	e.gone(before.Name)
-	e.settled()
-	e.copyOf(imageAName)
+			e.run()
+			e.gone(before.Name)
+			e.settled()
+			e.says(want, e.copyOf(imageAName).UID)
+		})
+	}
 }
 
 // The copier can find a record gone before its watch tells it, and then doesn't know yet of the one under the new name,

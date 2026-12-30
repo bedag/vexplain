@@ -121,8 +121,8 @@ has version numbers of its own.
   the others do. That is the newest one, since a version only adds to a type. So the promise to rules holds for later
   releases too.
 - **When the cluster follows, the hub keeps its copy.** The cluster's record comes under the new name before the one
-  under the former name goes, and both are one record on the hub. Once the former one is gone, the copy goes on as that
-  of the new one, so no finding is missing in between.
+  under the former name goes, and both are one record on the hub. While the cluster holds both, the hub copies the one
+  under the new name. When one of them goes, the copy goes on as that of the other, so no finding is missing in between.
 - **What is kept from before stays readable:** `vexplain-mcp` shows a ledger entry whose record has a former name, and
   what a decision was based on has the same hash as before, so decisions go on counting.
 - **Rules, playbooks, roles and conditions name the new types.** A playbook whose findings have a former name turns not

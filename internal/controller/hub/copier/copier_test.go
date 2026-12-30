@@ -108,6 +108,7 @@ type hubSpy struct {
 	created []string
 	create  error         // what a create answers instead of the write; set under mu while the copier runs
 	hang    chan struct{} // while set, a create waits until it closes
+	hangOf  string        // the one record whose copy's create hangs; "": every one
 	// hangList is hang for a list, which has read what it answers by then.
 	hangList chan struct{}
 	// hangGet is hang for a get of the copies' metadata alone, or of whole copies, as hangMetadata says. gets counts those
@@ -166,6 +167,9 @@ func (h *hubSpy) Create(ctx context.Context, obj client.Object, opts ...client.C
 	h.mu.Lock()
 	h.created = append(h.created, obj.GetName())
 	fail, hang := h.create, h.hang
+	if h.hangOf != "" && obj.GetAnnotations()[copier.AnnotationCopyOf] != h.hangOf {
+		hang = nil
+	}
 	h.mu.Unlock()
 	if hang != nil {
 		select {
