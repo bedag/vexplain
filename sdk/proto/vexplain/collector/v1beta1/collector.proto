@@ -18,13 +18,13 @@
 //
 // A record keeps the attribute names of CloudEvents. A stream works like a Kubernetes watch.
 //
-// v1alpha2 makes no compatibility promise. A version reaches v1 together with the conformance
-// tests of the SDK.
+// This version is beta: within it no field goes or changes its meaning, and an enum may get more
+// values.
 syntax = "proto3";
 
-package vexplain.collector.v1alpha2;
+package vexplain.collector.v1beta1;
 
-option go_package = "github.com/bedag/vexplain/sdk/api/collector/v1alpha2;collectorv1alpha2";
+option go_package = "github.com/bedag/vexplain/sdk/api/collector/v1beta1;collectorv1beta1";
 
 import "google/protobuf/timestamp.proto";
 
@@ -62,7 +62,8 @@ service Evidence {
   rpc Fire(FireRequest) returns (FireResponse);
 }
 
-// Role is where a collector runs.
+// Role is where a collector runs. More values may follow. vexplain refuses a collector that declares
+// one that it doesn't know.
 enum Role {
   ROLE_UNSPECIFIED = 0;
   // ROLE_SPOKE is in a cluster.
@@ -71,7 +72,8 @@ enum Role {
   ROLE_HUB = 2;
 }
 
-// KindScope says where the subjects of an introduced kind are known.
+// KindScope says where the subjects of an introduced kind are known. More values may follow. vexplain
+// refuses a collector that declares one that it doesn't know.
 enum KindScope {
   KIND_SCOPE_UNSPECIFIED = 0;
   // KIND_SCOPE_FLEET subjects are the same in every cluster, such as an image by its digest.
@@ -80,7 +82,8 @@ enum KindScope {
   KIND_SCOPE_CLUSTER = 2;
 }
 
-// When says when vexplain asks an operation.
+// When says when vexplain asks an operation. More values may follow. vexplain refuses a collector that
+// declares one that it doesn't know.
 enum When {
   WHEN_UNSPECIFIED = 0;
   // WHEN_EVERY_SUBJECT asks for every subject of the operation's kind, without anything needing it.
@@ -89,7 +92,8 @@ enum When {
   WHEN_ON_REQUEST = 2;
 }
 
-// OnChange says what vexplain does with an answer when an input of it changes.
+// OnChange says what vexplain does with an answer when an input of it changes. More values may
+// follow.
 enum OnChange {
   ON_CHANGE_UNSPECIFIED = 0;
   // ON_CHANGE_ASK asks again. Unset reads as this.
@@ -98,7 +102,7 @@ enum OnChange {
   ON_CHANGE_IGNORE = 2;
 }
 
-// EventType is what happened to a record, as in a Kubernetes watch.
+// EventType is what happened to a record, as in a Kubernetes watch. More values may follow.
 enum EventType {
   EVENT_TYPE_UNSPECIFIED = 0;
   // EVENT_TYPE_ADDED is a record that is new, or current when the stream began.
@@ -177,7 +181,7 @@ message GetInfoResponse {
   string name = 1;
   // version is the version of the collector.
   string version = 2;
-  // api_versions are the versions of this API that the collector speaks, such as v1alpha2.
+  // api_versions are the versions of this API that the collector speaks, such as v1beta1.
   repeated string api_versions = 3;
   // feeds are the versions of the collector's own feeds. A change in one tells vexplain that the
   // records that depend on it may have changed.

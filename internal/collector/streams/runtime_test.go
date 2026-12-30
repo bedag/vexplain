@@ -60,7 +60,7 @@ import (
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/collector/streams"
 	"github.com/bedag/vexplain/internal/collectorclient"
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
@@ -116,7 +116,7 @@ type env struct {
 	clock   *clocktesting.FakeClock
 	runtime *streams.Runtime
 	// cluster is what the runtime's Context answers, and contexts counts its calls.
-	cluster  atomic.Pointer[collectorv1alpha2.Context]
+	cluster  atomic.Pointer[collectorv1beta1.Context]
 	contexts atomic.Int64
 
 	mu  sync.Mutex
@@ -145,13 +145,13 @@ func newEnvWith(t *testing.T, pool streams.Watcher) *env {
 	if pool == nil {
 		pool = e.watcher
 	}
-	e.cluster.Store(&collectorv1alpha2.Context{Cluster: "cluster-a", OperatorNamespace: namespace})
+	e.cluster.Store(&collectorv1beta1.Context{Cluster: "cluster-a", OperatorNamespace: namespace})
 	e.runtime = streams.New(streams.Options{
 		Pool: pool,
 		// The hub's role has a store as well, to show that a Collector of the spoke role doesn't run a stream of it.
 		Stores: map[configv1alpha1.CollectorRole]streams.Store{
 			configv1alpha1.CollectorRoleSpoke: e.store, configv1alpha1.CollectorRoleHub: e.store},
-		Context: func(context.Context) (*collectorv1alpha2.Context, error) {
+		Context: func(context.Context) (*collectorv1beta1.Context, error) {
 			e.contexts.Add(1)
 			return e.cluster.Load(), nil
 		},
@@ -200,9 +200,9 @@ type fakeWatcher struct {
 	streams []*fakeStream
 }
 
-func (w *fakeWatcher) Watch(ctx context.Context, name string, req *collectorv1alpha2.WatchRequest) (
-	grpc.ServerStreamingClient[collectorv1alpha2.WatchResponse], error) {
-	s := &fakeStream{ctx: ctx, collector: name, req: req, events: make(chan *collectorv1alpha2.WatchResponse),
+func (w *fakeWatcher) Watch(ctx context.Context, name string, req *collectorv1beta1.WatchRequest) (
+	grpc.ServerStreamingClient[collectorv1beta1.WatchResponse], error) {
+	s := &fakeStream{ctx: ctx, collector: name, req: req, events: make(chan *collectorv1beta1.WatchResponse),
 		ended: make(chan error, 1)}
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -231,15 +231,15 @@ type fakeStream struct {
 	grpc.ClientStream // the runtime calls Recv alone
 	ctx               context.Context
 	collector         string
-	req               *collectorv1alpha2.WatchRequest
-	events            chan *collectorv1alpha2.WatchResponse
+	req               *collectorv1beta1.WatchRequest
+	events            chan *collectorv1beta1.WatchResponse
 	ended             chan error
 	// receives counts the calls of Recv, and sent the events that the test sent.
 	receives atomic.Int64
 	sent     int64
 }
 
-func (s *fakeStream) Recv() (*collectorv1alpha2.WatchResponse, error) {
+func (s *fakeStream) Recv() (*collectorv1beta1.WatchResponse, error) {
 	s.receives.Add(1)
 	select {
 	case resp := <-s.events:
@@ -252,7 +252,7 @@ func (s *fakeStream) Recv() (*collectorv1alpha2.WatchResponse, error) {
 }
 
 // send hands the runtime each event in turn, and returns once it has handled the last: when it asks for the next.
-func (s *fakeStream) send(t *testing.T, events ...*collectorv1alpha2.WatchResponse) {
+func (s *fakeStream) send(t *testing.T, events ...*collectorv1beta1.WatchResponse) {
 	t.Helper()
 	for _, event := range events {
 		select {
@@ -307,39 +307,39 @@ func keys(name string, n int) collector.Record {
 }
 
 // event returns the event of the type about r, as the SDK sends it: its data gzipped above the threshold.
-func event(t *testing.T, kind collectorv1alpha2.EventType, r collector.Record) *collectorv1alpha2.WatchResponse {
+func event(t *testing.T, kind collectorv1beta1.EventType, r collector.Record) *collectorv1beta1.WatchResponse {
 	t.Helper()
 	p, err := r.Proto()
 	require.NoError(t, err)
 	return eventOf(kind, p, false)
 }
 
-func eventOf(kind collectorv1alpha2.EventType, p *collectorv1alpha2.Record,
-	initialEnd bool) *collectorv1alpha2.WatchResponse {
-	return &collectorv1alpha2.WatchResponse{Item: &collectorv1alpha2.WatchResponse_Event{
-		Event: &collectorv1alpha2.WatchEvent{Type: kind, Record: p, InitialEventsEnd: initialEnd},
+func eventOf(kind collectorv1beta1.EventType, p *collectorv1beta1.Record,
+	initialEnd bool) *collectorv1beta1.WatchResponse {
+	return &collectorv1beta1.WatchResponse{Item: &collectorv1beta1.WatchResponse_Event{
+		Event: &collectorv1beta1.WatchEvent{Type: kind, Record: p, InitialEventsEnd: initialEnd},
 	}}
 }
 
-func added(t *testing.T, r collector.Record) *collectorv1alpha2.WatchResponse {
+func added(t *testing.T, r collector.Record) *collectorv1beta1.WatchResponse {
 	t.Helper()
-	return event(t, collectorv1alpha2.EventType_EVENT_TYPE_ADDED, r)
+	return event(t, collectorv1beta1.EventType_EVENT_TYPE_ADDED, r)
 }
 
-func modified(t *testing.T, r collector.Record) *collectorv1alpha2.WatchResponse {
+func modified(t *testing.T, r collector.Record) *collectorv1beta1.WatchResponse {
 	t.Helper()
-	return event(t, collectorv1alpha2.EventType_EVENT_TYPE_MODIFIED, r)
+	return event(t, collectorv1beta1.EventType_EVENT_TYPE_MODIFIED, r)
 }
 
 // deleted is the DELETED event of r's type and subject.
-func deleted(t *testing.T, r collector.Record) *collectorv1alpha2.WatchResponse {
+func deleted(t *testing.T, r collector.Record) *collectorv1beta1.WatchResponse {
 	t.Helper()
-	return event(t, collectorv1alpha2.EventType_EVENT_TYPE_DELETED, collector.Record{Type: r.Type, Subject: r.Subject})
+	return event(t, collectorv1beta1.EventType_EVENT_TYPE_DELETED, collector.Record{Type: r.Type, Subject: r.Subject})
 }
 
 // plain is the event of the type about r with its data plain, however large, as a collector without the SDK may send
 // it.
-func plain(t *testing.T, kind collectorv1alpha2.EventType, r collector.Record) *collectorv1alpha2.WatchResponse {
+func plain(t *testing.T, kind collectorv1beta1.EventType, r collector.Record) *collectorv1beta1.WatchResponse {
 	t.Helper()
 	p, err := collector.Record{Type: r.Type, Subject: r.Subject, Time: r.Time}.Proto()
 	require.NoError(t, err)
@@ -348,17 +348,17 @@ func plain(t *testing.T, kind collectorv1alpha2.EventType, r collector.Record) *
 }
 
 // synced is the bookmark that ends the initial events, and bookmark a bookmark that says that the stream is alive.
-func synced() *collectorv1alpha2.WatchResponse {
-	return eventOf(collectorv1alpha2.EventType_EVENT_TYPE_BOOKMARK, nil, true)
+func synced() *collectorv1beta1.WatchResponse {
+	return eventOf(collectorv1beta1.EventType_EVENT_TYPE_BOOKMARK, nil, true)
 }
 
-func bookmark() *collectorv1alpha2.WatchResponse {
-	return eventOf(collectorv1alpha2.EventType_EVENT_TYPE_BOOKMARK, nil, false)
+func bookmark() *collectorv1beta1.WatchResponse {
+	return eventOf(collectorv1beta1.EventType_EVENT_TYPE_BOOKMARK, nil, false)
 }
 
 // feedChanged says that the feed changed for the subjects.
-func feedChanged(feed collector.Feed, subjects ...collector.Ref) *collectorv1alpha2.WatchResponse {
-	change := &collectorv1alpha2.FeedChange{Feed: &collectorv1alpha2.Feed{Name: feed.Name, Version: feed.Version}}
+func feedChanged(feed collector.Feed, subjects ...collector.Ref) *collectorv1beta1.WatchResponse {
+	change := &collectorv1beta1.FeedChange{Feed: &collectorv1beta1.Feed{Name: feed.Name, Version: feed.Version}}
 	if !feed.BuiltTime.IsZero() {
 		change.Feed.BuiltTime = timestamppb.New(feed.BuiltTime)
 	}
@@ -366,7 +366,7 @@ func feedChanged(feed collector.Feed, subjects ...collector.Ref) *collectorv1alp
 		p, _ := collector.Record{Subject: subject}.Proto() // a record without data always converts
 		change.Subjects = append(change.Subjects, p.GetSubject())
 	}
-	return &collectorv1alpha2.WatchResponse{Item: &collectorv1alpha2.WatchResponse_FeedChange{FeedChange: change}}
+	return &collectorv1beta1.WatchResponse{Item: &collectorv1beta1.WatchResponse_FeedChange{FeedChange: change}}
 }
 
 // nameOf returns the name of r in the store, from scan.
@@ -593,7 +593,7 @@ func TestARecordTooLargeForTheSpokeIsRefusedAndItsOldRecordGoes(t *testing.T) {
 	large := keys("a", 0)
 	large.Data = json.RawMessage(`{"blob": "` + base64.StdEncoding.EncodeToString(random) + `"}`)
 
-	s.send(t, plain(t, collectorv1alpha2.EventType_EVENT_TYPE_MODIFIED, large))
+	s.send(t, plain(t, collectorv1beta1.EventType_EVENT_TYPE_MODIFIED, large))
 
 	require.Empty(t, e.data())
 	refused := e.runtime.Refused(scan)
@@ -824,7 +824,7 @@ func TestAChangedDeclarationSettingsOrContextStartsANewStream(t *testing.T) {
 	c, d := collectorNamed(scan), declared(true)
 	e.runtime.Sync(c, d)
 	first := e.watcher.stream(t, 0)
-	require.Equal(t, collectorv1alpha2.Role_ROLE_SPOKE, first.req.GetRole())
+	require.Equal(t, collectorv1beta1.Role_ROLE_SPOKE, first.req.GetRole())
 	require.JSONEq(t, `{}`, string(first.req.GetSettings()), "no settings")
 	require.Equal(t, "cluster-a", first.req.GetContext().GetCluster())
 
@@ -846,7 +846,7 @@ func TestAChangedDeclarationSettingsOrContextStartsANewStream(t *testing.T) {
 	third.send(t, added(t, values), synced())
 	require.Contains(t, e.evidenceOf(scan), e.nameOf(values), "the new stream takes the new type")
 
-	e.cluster.Store(&collectorv1alpha2.Context{Cluster: "cluster-b", OperatorNamespace: namespace})
+	e.cluster.Store(&collectorv1beta1.Context{Cluster: "cluster-b", OperatorNamespace: namespace})
 	e.clock.Step(time.Minute)
 	fourth := e.watcher.stream(t, 3)
 	waitDone(t, third.ctx)

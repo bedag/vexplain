@@ -27,7 +27,7 @@ import (
 	"google.golang.org/grpc/stats"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
@@ -115,13 +115,13 @@ func (s *streaming) Invoke(_ context.Context, req collector.InvokeRequest) ([]co
 // raw is a collector that answers whatever the test tells it, without the SDK and its checks, as a collector that
 // isn't built with the SDK can. It records the compression of each call that comes in.
 type raw struct {
-	collectorv1alpha2.UnimplementedEvidenceServer
+	collectorv1beta1.UnimplementedEvidenceServer
 	health *health.Server
 
 	mu           sync.Mutex
 	compressions []string
 	// fire is what Fire does for a request. Without it, Fire answers at once.
-	fire func(ctx context.Context, req *collectorv1alpha2.FireRequest) error
+	fire func(ctx context.Context, req *collectorv1beta1.FireRequest) error
 }
 
 func newRaw() *raw {
@@ -129,20 +129,20 @@ func newRaw() *raw {
 }
 
 // fireWith makes Fire do what fire does.
-func (r *raw) fireWith(fire func(ctx context.Context, req *collectorv1alpha2.FireRequest) error) {
+func (r *raw) fireWith(fire func(ctx context.Context, req *collectorv1beta1.FireRequest) error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.fire = fire
 }
 
-func (r *raw) Fire(ctx context.Context, req *collectorv1alpha2.FireRequest) (*collectorv1alpha2.FireResponse, error) {
+func (r *raw) Fire(ctx context.Context, req *collectorv1beta1.FireRequest) (*collectorv1beta1.FireResponse, error) {
 	r.mu.Lock()
 	fire := r.fire
 	r.mu.Unlock()
 	if fire == nil {
-		return &collectorv1alpha2.FireResponse{}, nil
+		return &collectorv1beta1.FireResponse{}, nil
 	}
-	return &collectorv1alpha2.FireResponse{}, fire(ctx, req)
+	return &collectorv1beta1.FireResponse{}, fire(ctx, req)
 }
 
 // The methods of stats.Handler, through which raw records the compression of the calls that come in.

@@ -34,7 +34,7 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
@@ -272,12 +272,12 @@ func dial(t *testing.T, listener *bufconn.Listener) *grpc.ClientConn {
 	return conn
 }
 
-func (s *testServer) identityClient() collectorv1alpha2.IdentityClient {
-	return collectorv1alpha2.NewIdentityClient(s.conn)
+func (s *testServer) identityClient() collectorv1beta1.IdentityClient {
+	return collectorv1beta1.NewIdentityClient(s.conn)
 }
 
-func (s *testServer) evidenceClient() collectorv1alpha2.EvidenceClient {
-	return collectorv1alpha2.NewEvidenceClient(s.conn)
+func (s *testServer) evidenceClient() collectorv1beta1.EvidenceClient {
+	return collectorv1beta1.NewEvidenceClient(s.conn)
 }
 
 // callContext bounds a test's call, so that a server that never answers fails the test instead of
@@ -353,12 +353,12 @@ func serveInBackground(t *testing.T, c collector.Collector, opts collector.Optio
 }
 
 // infoAt calls GetInfo on the server at address, without TLS, once it serves.
-func infoAt(t *testing.T, address string) (*collectorv1alpha2.GetInfoResponse, error) {
+func infoAt(t *testing.T, address string) (*collectorv1beta1.GetInfoResponse, error) {
 	t.Helper()
 	conn, err := grpc.NewClient("passthrough:///"+address, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	require.NoError(t, err)
 	defer func() { _ = conn.Close() }()
-	return collectorv1alpha2.NewIdentityClient(conn).GetInfo(callContext(t), &collectorv1alpha2.GetInfoRequest{},
+	return collectorv1beta1.NewIdentityClient(conn).GetInfo(callContext(t), &collectorv1beta1.GetInfoRequest{},
 		grpc.WaitForReady(true))
 }
 

@@ -5,7 +5,8 @@
   the Collector's status (sections 5, 7, 11 and 17), and the kinds' names (section 15). Those of 2026-12-11, from
   the owner's remote-spokes design session, were approved by the owner that day: a Collector's role (sections
   4 and 5). That of 2026-12-17, from the owner's session on the [fleet view](fleet-view.md), was approved by the
-  owner that day: that a type's schema also gives its table (section 11).
+  owner that day: that a type's schema also gives its table (section 11). Those of 2026-12-30 are from the
+  [versions of the APIs](api-versions.md): the API's version, in sections 5, 14 and 18.
 - **Part of:** the [architecture](architecture.md); it builds on the [data plane](data-plane.md). Statements marked
   **[call]** were the designer's proposals. The owner approved them with the design, so they stand, and they are the
   first candidates to revisit.
@@ -125,9 +126,12 @@ New:
 - **The status holds the declaration and the heartbeat:** what the collector declares, its types' schemas included,
   and the state of each of its streams (sections 7 and 11).
   A refused record is missing evidence, never a pass, and the status says why.
-- **A collector speaks the API version it declares.** `GetInfo` lists its versions, as today. This contract is
-  `vexplain.collector.v1alpha2` **[call]**: a collector that speaks only `v1alpha1` gets the condition
-  `UnsupportedAPIVersion`, rather than records that fail one by one.
+- **A collector speaks the API versions it declares.** `GetInfo` lists its versions, as today. This contract is
+  `vexplain.collector.v1beta1`: a collector that speaks only `v1alpha1` gets the condition `UnsupportedAPIVersion`,
+  rather than records that fail one by one. A collector built with the SDK answers under `v1alpha2` too, whose messages
+  are the same, for a cluster that isn't upgraded yet.
+- **An enum may get more values.** vexplain refuses a collector that declares a role, a scope or a `when` that it
+  doesn't know.
 
 ## 6. The record
 
@@ -476,8 +480,9 @@ open finding or an error, never as a false pass.
 - **The conformance kit** drives a collector over gRPC and checks it against this contract, as CSI's `csi-sanity`
   does for storage drivers, as today. It also ships as a command, so that a collector in any language can run it
   against its own build **[call]**.
-- **`v1alpha2` makes no compatibility promise,** as `v1alpha1` doesn't; a version reaches `v1` together with its
-  conformance tests.
+- **`v1beta1` is beta:** within it no field goes or changes its meaning, and an enum may get more values
+  ([the versions of the APIs, section 4](api-versions.md#4-what-vexplain-promises)). The SDK has version numbers of its
+  own, and the promise doesn't cover its Go code.
 
 ## 15. With kubectl
 
@@ -519,7 +524,7 @@ open finding or an error, never as a false pass.
 
 Phase 3 builds this design, each step with its tests:
 
-1. The contract: `v1alpha2`, the SDK and the conformance kit.
+1. The contract: `v1beta1`, the SDK and the conformance kit.
 2. The record's changes in the API servers: the encoding, `binaryData`, printer columns.
 3. The collector runtime on a cluster: streams into the spoke API server, and the hub's copy of its own cluster.
 4. The catalog on the hub, in place of the stand-in.

@@ -31,7 +31,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
@@ -40,7 +40,10 @@ func TestGRPCHealthCheckAnswersServing(t *testing.T) {
 	client := healthpb.NewHealthClient(s.conn)
 
 	// The deployer checks the server as a whole, and a client may check each service of the API.
-	for _, service := range []string{"", "vexplain.collector.v1alpha2.Identity", "vexplain.collector.v1alpha2.Evidence"} {
+	for _, service := range []string{
+		"", "vexplain.collector.v1beta1.Identity", "vexplain.collector.v1beta1.Evidence",
+		"vexplain.collector.v1alpha2.Identity", "vexplain.collector.v1alpha2.Evidence",
+	} {
 		resp, err := client.Check(callContext(t), &healthpb.HealthCheckRequest{Service: service})
 		require.NoError(t, err, service)
 		require.Equal(t, healthpb.HealthCheckResponse_SERVING, resp.GetStatus(), service)
@@ -102,14 +105,14 @@ func TestMetricsCountTheCallsOfTheCollectorAPI(t *testing.T) {
 		return sink.Synced()
 	}})
 
-	_, err := s.identityClient().GetInfo(callContext(t), &collectorv1alpha2.GetInfoRequest{})
+	_, err := s.identityClient().GetInfo(callContext(t), &collectorv1beta1.GetInfoRequest{})
 	require.NoError(t, err)
-	watch, err := s.evidenceClient().Watch(callContext(t), watchRequest(collectorv1alpha2.Role_ROLE_SPOKE))
+	watch, err := s.evidenceClient().Watch(callContext(t), watchRequest(collectorv1beta1.Role_ROLE_SPOKE))
 	require.NoError(t, err)
 	_, err = receiveAll(watch)
 	require.NoError(t, err)
-	invoke, err := s.evidenceClient().Invoke(callContext(t), &collectorv1alpha2.InvokeRequest{
-		Operation: "wave", Context: &collectorv1alpha2.Context{Cluster: clusterA},
+	invoke, err := s.evidenceClient().Invoke(callContext(t), &collectorv1beta1.InvokeRequest{
+		Operation: "wave", Context: &collectorv1beta1.Context{Cluster: clusterA},
 	})
 	require.NoError(t, err)
 	_, err = receiveAll(invoke)
@@ -146,7 +149,7 @@ func TestMetricsGoToTheRegistryOfTheOptions(t *testing.T) {
 	// Two servers can share a registry, as the tests of a collector may.
 	for range 2 {
 		s := serveWith(t, plainCollector{}, opts)
-		_, err := s.identityClient().GetInfo(callContext(t), &collectorv1alpha2.GetInfoRequest{})
+		_, err := s.identityClient().GetInfo(callContext(t), &collectorv1beta1.GetInfoRequest{})
 		require.NoError(t, err)
 
 		metrics := scrape(t, s.health)

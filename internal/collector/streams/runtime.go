@@ -41,7 +41,7 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/collector/records"
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
@@ -68,8 +68,8 @@ var roles = map[collector.Role]configv1alpha1.CollectorRole{
 
 // Watcher opens a collector's stream, as collectorclient.Pool does.
 type Watcher interface {
-	Watch(ctx context.Context, name string, req *collectorv1alpha2.WatchRequest) (
-		grpc.ServerStreamingClient[collectorv1alpha2.WatchResponse], error)
+	Watch(ctx context.Context, name string, req *collectorv1beta1.WatchRequest) (
+		grpc.ServerStreamingClient[collectorv1beta1.WatchResponse], error)
 }
 
 // Options are what a Runtime reads and writes through.
@@ -77,7 +77,7 @@ type Options struct {
 	Pool   Watcher
 	Stores map[configv1alpha1.CollectorRole]Store // a role without a store runs nothing
 	// Context builds what each stream tells the collector about the cluster, as collectorclient.ClusterContext does.
-	Context func(context.Context) (*collectorv1alpha2.Context, error)
+	Context func(context.Context) (*collectorv1beta1.Context, error)
 	// Feeds hears of each feed change of a stream, from the stream's goroutine; nil: nothing does. The hub's
 	// operations ask again what the change concerns.
 	Feeds func(source string, feed collector.Feed, subjects []collector.Ref)

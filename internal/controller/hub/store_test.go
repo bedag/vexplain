@@ -34,7 +34,7 @@ import (
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/collector/streams"
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
@@ -176,8 +176,8 @@ func streamIs(rt *streams.Runtime, name string, state configv1alpha1.CollectorSt
 // that streams no record, only its feed changes, does.
 type syncedWatcher struct{}
 
-func (syncedWatcher) Watch(ctx context.Context, _ string, _ *collectorv1alpha2.WatchRequest) (
-	grpc.ServerStreamingClient[collectorv1alpha2.WatchResponse], error) {
+func (syncedWatcher) Watch(ctx context.Context, _ string, _ *collectorv1beta1.WatchRequest) (
+	grpc.ServerStreamingClient[collectorv1beta1.WatchResponse], error) {
 	return &syncedStream{ctx: ctx}, nil
 }
 
@@ -187,11 +187,11 @@ type syncedStream struct {
 	synced            bool
 }
 
-func (s *syncedStream) Recv() (*collectorv1alpha2.WatchResponse, error) {
+func (s *syncedStream) Recv() (*collectorv1beta1.WatchResponse, error) {
 	if !s.synced {
 		s.synced = true
-		end := &collectorv1alpha2.WatchEvent{Type: collectorv1alpha2.EventType_EVENT_TYPE_BOOKMARK, InitialEventsEnd: true}
-		return &collectorv1alpha2.WatchResponse{Item: &collectorv1alpha2.WatchResponse_Event{Event: end}}, nil
+		end := &collectorv1beta1.WatchEvent{Type: collectorv1beta1.EventType_EVENT_TYPE_BOOKMARK, InitialEventsEnd: true}
+		return &collectorv1beta1.WatchResponse{Item: &collectorv1beta1.WatchResponse_Event{Event: end}}, nil
 	}
 	<-s.ctx.Done()
 	return nil, s.ctx.Err()
@@ -211,8 +211,8 @@ func TestAnAnswerIsLeftToTheOperationsThatWroteIt(t *testing.T) {
 	rt := startStreams(t, streams.Options{
 		Pool:   syncedWatcher{},
 		Stores: map[configv1alpha1.CollectorRole]streams.Store{configv1alpha1.CollectorRoleHub: s},
-		Context: func(context.Context) (*collectorv1alpha2.Context, error) {
-			return &collectorv1alpha2.Context{Cluster: "local"}, nil
+		Context: func(context.Context) (*collectorv1beta1.Context, error) {
+			return &collectorv1beta1.Context{Cluster: "local"}, nil
 		},
 	})
 	gone := func(name string) bool {

@@ -70,7 +70,7 @@ import (
 	"github.com/bedag/vexplain/internal/engine"
 	"github.com/bedag/vexplain/internal/playbook"
 	"github.com/bedag/vexplain/internal/playbook/playbooktest"
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
@@ -119,7 +119,7 @@ var (
 	// t0 is when the clock of the tests starts, in whole seconds, which a stored time keeps.
 	t0 = time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
 	// clusterContext is what the runtime's Context answers.
-	clusterContext = &collectorv1alpha2.Context{Cluster: local, OperatorNamespace: "vexplain-system"}
+	clusterContext = &collectorv1beta1.Context{Cluster: local, OperatorNamespace: "vexplain-system"}
 	// unavailable is how an ask fails where a test needs it to.
 	unavailable = status.Error(codes.Unavailable, "the registry doesn't answer")
 )
@@ -332,7 +332,7 @@ func envOf(t *testing.T, cs ...hubCollector) *env {
 	e.runtime = operations.New(operations.Options{
 		Pool: e.invoker, Catalog: e.catalog, Bodies: hub.NewBodies(api), Store: e.store,
 		Collectors: collectorsOf(t, cs...),
-		Context: func(ctx context.Context) (*collectorv1alpha2.Context, error) {
+		Context: func(ctx context.Context) (*collectorv1beta1.Context, error) {
 			e.mu.Lock()
 			defer e.mu.Unlock()
 			e.asks = append(e.asks, ctx)
@@ -628,9 +628,9 @@ type fakeInvoker struct {
 	calls []*call
 }
 
-func (f *fakeInvoker) Invoke(ctx context.Context, name string, req *collectorv1alpha2.InvokeRequest) (
-	grpc.ServerStreamingClient[collectorv1alpha2.InvokeResponse], error) {
-	c := &call{ctx: ctx, collector: name, req: req, records: make(chan *collectorv1alpha2.Record),
+func (f *fakeInvoker) Invoke(ctx context.Context, name string, req *collectorv1beta1.InvokeRequest) (
+	grpc.ServerStreamingClient[collectorv1beta1.InvokeResponse], error) {
+	c := &call{ctx: ctx, collector: name, req: req, records: make(chan *collectorv1beta1.Record),
 		ended: make(chan error, 1)}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -659,15 +659,15 @@ type call struct {
 	grpc.ClientStream // the runtime calls Recv alone
 	ctx               context.Context
 	collector         string
-	req               *collectorv1alpha2.InvokeRequest
-	records           chan *collectorv1alpha2.Record
+	req               *collectorv1beta1.InvokeRequest
+	records           chan *collectorv1beta1.Record
 	ended             chan error
 }
 
-func (c *call) Recv() (*collectorv1alpha2.InvokeResponse, error) {
+func (c *call) Recv() (*collectorv1beta1.InvokeResponse, error) {
 	select {
 	case r := <-c.records:
-		return &collectorv1alpha2.InvokeResponse{Record: r}, nil
+		return &collectorv1beta1.InvokeResponse{Record: r}, nil
 	case err := <-c.ended:
 		if err == nil {
 			return nil, io.EOF
@@ -1420,7 +1420,7 @@ func TestAFailureNamesItsStatusInTheFindings(t *testing.T) {
 	rt = operations.New(operations.Options{
 		Pool: invoker, Catalog: h.Catalog(), Bodies: hub.NewBodies(api), Store: hub.NewStore(api, api),
 		Collectors: collectorsOf(t, scanning, matching),
-		Context:    func(context.Context) (*collectorv1alpha2.Context, error) { return clusterContext, nil },
+		Context:    func(context.Context) (*collectorv1beta1.Context, error) { return clusterContext, nil },
 		Readers:    h.Readers, Queue: h.Queue,
 	})
 	for _, c := range []hubCollector{scanning, matching} {

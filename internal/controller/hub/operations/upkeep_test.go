@@ -33,7 +33,7 @@ import (
 	"github.com/bedag/vexplain/internal/controller/hub/operations"
 	"github.com/bedag/vexplain/internal/engine"
 	"github.com/bedag/vexplain/internal/playbook"
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
@@ -759,7 +759,7 @@ func TestAfterARestartTheStampsSayIt(t *testing.T) {
 	second := operations.New(operations.Options{
 		Pool: invoker, Catalog: e.catalog, Bodies: hub.NewBodies(e.api), Store: e.store,
 		Collectors: collectorsOf(t),
-		Context:    func(context.Context) (*collectorv1alpha2.Context, error) { return clusterContext, nil },
+		Context:    func(context.Context) (*collectorv1beta1.Context, error) { return clusterContext, nil },
 		Readers:    func(string, playbook.Ref) []engine.Key { return nil },
 		Queue:      func([]engine.Key) {},
 		Clock:      e.clock,

@@ -57,7 +57,7 @@ import (
 	"github.com/bedag/vexplain/internal/collectorclient"
 	configcontroller "github.com/bedag/vexplain/internal/controller/config"
 	"github.com/bedag/vexplain/internal/setup"
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
@@ -134,11 +134,11 @@ var _ = Describe("Checking a collector", func() {
 	It("records the schedules and the feeds of a collector, and writes the feeds only when they change", func() {
 		built := time.Date(2026, 11, 8, 3, 0, 0, 0, time.UTC)
 		f := newFakeCollector()
-		f.answer(func(info *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
-			caps.Schedules = []*collectorv1alpha2.Schedule{
+		f.answer(func(info *collectorv1beta1.GetInfoResponse, caps *collectorv1beta1.GetCapabilitiesResponse) {
+			caps.Schedules = []*collectorv1beta1.Schedule{
 				{Name: scheduleRefresh, Cron: cronEverySixHours}, {Name: scheduleCompact, Cron: cronWeekly},
 			}
-			info.Feeds = []*collectorv1alpha2.Feed{
+			info.Feeds = []*collectorv1beta1.Feed{
 				{Name: databaseFeed, Version: "v7", BuiltTime: timestamppb.New(built)},
 			}
 		})
@@ -162,7 +162,7 @@ var _ = Describe("Checking a collector", func() {
 		}, 3*time.Second, 500*time.Millisecond).Should(Equal(got.ResourceVersion))
 
 		By("writing the new version of a feed")
-		f.answer(func(info *collectorv1alpha2.GetInfoResponse, _ *collectorv1alpha2.GetCapabilitiesResponse) {
+		f.answer(func(info *collectorv1beta1.GetInfoResponse, _ *collectorv1beta1.GetCapabilitiesResponse) {
 			info.Feeds[0].Version = "v8"
 		})
 		Eventually(func(g Gomega) []configv1alpha1.CollectorFeed {
@@ -173,8 +173,8 @@ var _ = Describe("Checking a collector", func() {
 
 	It("is PackageInvalid for a collector whose feeds are malformed, and records none of them", func() {
 		f := newFakeCollector()
-		f.answer(func(info *collectorv1alpha2.GetInfoResponse, _ *collectorv1alpha2.GetCapabilitiesResponse) {
-			info.Feeds = []*collectorv1alpha2.Feed{{Name: databaseFeed}}
+		f.answer(func(info *collectorv1beta1.GetInfoResponse, _ *collectorv1beta1.GetCapabilitiesResponse) {
+			info.Feeds = []*collectorv1beta1.Feed{{Name: databaseFeed}}
 		})
 		name := newCollector(helloSpec(""))
 		serveFake(name, f)
@@ -187,7 +187,7 @@ var _ = Describe("Checking a collector", func() {
 
 	It("is UnsupportedAPIVersion for a collector that speaks only v1alpha1, records none of its answer, and says so once", func() {
 		f := newFakeCollector()
-		f.answer(func(info *collectorv1alpha2.GetInfoResponse, _ *collectorv1alpha2.GetCapabilitiesResponse) {
+		f.answer(func(info *collectorv1beta1.GetInfoResponse, _ *collectorv1beta1.GetCapabilitiesResponse) {
 			info.ApiVersions = []string{oldAPIVersion}
 		})
 		name := newCollector(helloSpec(""))
@@ -195,7 +195,7 @@ var _ = Describe("Checking a collector", func() {
 		makeAvailable(name, runningDigest)
 
 		got, ready := expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonUnsupportedAPIVersion)
-		Expect(ready.Message).To(And(ContainSubstring(`"v1alpha1"`), ContainSubstring("v1alpha2")))
+		Expect(ready.Message).To(And(ContainSubstring(`"v1alpha1"`), ContainSubstring("v1beta1")))
 		Expect(meta.IsStatusConditionTrue(got.Status.Conditions, configv1alpha1.ConditionStalled)).To(BeTrue())
 		Expect(got.Status.Capabilities).To(BeNil())
 		Expect(got.Status.Version).To(BeNil())
@@ -205,7 +205,7 @@ var _ = Describe("Checking a collector", func() {
 
 	It("is PackageInvalid for a collector that declares a type outside the pattern of types, and records none of its capabilities", func() {
 		f := newFakeCollector()
-		f.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
+		f.answer(func(_ *collectorv1beta1.GetInfoResponse, caps *collectorv1beta1.GetCapabilitiesResponse) {
 			caps.Produces[0].Type = "Hello Type"
 		})
 		name := newCollector(helloSpec(""))
@@ -217,7 +217,7 @@ var _ = Describe("Checking a collector", func() {
 		Expect(got.Status.Capabilities).To(BeNil(), "nothing partial is written")
 
 		By("recording the capabilities once the package declares types that it may")
-		f.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
+		f.answer(func(_ *collectorv1beta1.GetInfoResponse, caps *collectorv1beta1.GetCapabilitiesResponse) {
 			caps.Produces[0].Type = helloType
 		})
 		got, _ = expectReady(name, metav1.ConditionTrue, configv1alpha1.ReasonHealthy)
@@ -230,7 +230,7 @@ var _ = Describe("Checking a collector", func() {
 	It("writes each produced type's schema into the status", func() {
 		schemaText := `{"type": "object", "description": "` + strings.Repeat("a", 2048) + `"}`
 		f := newFakeCollector()
-		f.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
+		f.answer(func(_ *collectorv1beta1.GetInfoResponse, caps *collectorv1beta1.GetCapabilitiesResponse) {
 			caps.Produces[0].Schema = []byte(schemaText)
 		})
 		name := newCollector(helloSpec(""))
@@ -243,12 +243,12 @@ var _ = Describe("Checking a collector", func() {
 
 	It("tells the author which types have no table", func() {
 		const backups, tapes, extra = "com.example.backups.v1alpha1", "com.example.tapes.v1alpha1", "com.example.disks.v1alpha1"
-		declare := func(types ...string) func(*collectorv1alpha2.GetInfoResponse, *collectorv1alpha2.GetCapabilitiesResponse) {
-			return func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
+		declare := func(types ...string) func(*collectorv1beta1.GetInfoResponse, *collectorv1beta1.GetCapabilitiesResponse) {
+			return func(_ *collectorv1beta1.GetInfoResponse, caps *collectorv1beta1.GetCapabilitiesResponse) {
 				caps.Produces = caps.Produces[:1]
 				caps.Produces[0].Schema = []byte(`{"type": "object", "properties": {"text": {"type": "string"}}}`)
 				for _, t := range types {
-					p := &collectorv1alpha2.EvidenceType{Type: t, Subjects: []*collectorv1alpha2.GroupKind{{Kind: helloKind}}}
+					p := &collectorv1beta1.EvidenceType{Type: t, Subjects: []*collectorv1beta1.GroupKind{{Kind: helloKind}}}
 					if t != backups {
 						// A schema that compiles, and describes no object, which no table can be made of.
 						p.Schema = []byte(`{"type": "string"}`)
@@ -283,7 +283,7 @@ var _ = Describe("Checking a collector", func() {
 
 	It("tells no one of a collector whose types have tables", func() {
 		f := newFakeCollector()
-		f.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
+		f.answer(func(_ *collectorv1beta1.GetInfoResponse, caps *collectorv1beta1.GetCapabilitiesResponse) {
 			caps.Produces[0].Schema = []byte(`{"type": "object", "properties": {"text": {"type": "string"}}}`)
 		})
 		name := newCollector(helloSpec(""))
@@ -295,7 +295,7 @@ var _ = Describe("Checking a collector", func() {
 
 	It("refuses a schema above 64 KiB as PackageInvalid, naming the type, its size and the cap", func() {
 		f := newFakeCollector()
-		f.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
+		f.answer(func(_ *collectorv1beta1.GetInfoResponse, caps *collectorv1beta1.GetCapabilitiesResponse) {
 			caps.Produces[0].Schema = []byte(`{"description": "` + strings.Repeat("a", 65537-19) + `"}`)
 		})
 		name := newCollector(helloSpec(""))
@@ -311,12 +311,12 @@ var _ = Describe("Checking a collector", func() {
 
 	It("refuses schemas above 512 KiB in all as PackageInvalid", func() {
 		f := newFakeCollector()
-		f.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
+		f.answer(func(_ *collectorv1beta1.GetInfoResponse, caps *collectorv1beta1.GetCapabilitiesResponse) {
 			big := []byte(`{"type": "object", "description": "` + strings.Repeat("a", 60*1024) + `"}`)
 			caps.Produces = nil
 			for i := range 9 {
-				caps.Produces = append(caps.Produces, &collectorv1alpha2.EvidenceType{
-					Type: fmt.Sprintf("com.example.big%d.v1alpha1", i), Subjects: []*collectorv1alpha2.GroupKind{{Kind: helloKind}}, Schema: big,
+				caps.Produces = append(caps.Produces, &collectorv1beta1.EvidenceType{
+					Type: fmt.Sprintf("com.example.big%d.v1alpha1", i), Subjects: []*collectorv1beta1.GroupKind{{Kind: helloKind}}, Schema: big,
 				})
 			}
 			caps.Operations = nil
@@ -467,7 +467,7 @@ var _ = Describe("Checking a collector", func() {
 	// report at its next check, through the status, which moves no generation: its own write starts no check.
 	It("writes the streams that the runtimes report into the status, and the generation stays", func() {
 		f := newFakeCollector()
-		f.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
+		f.answer(func(_ *collectorv1beta1.GetInfoResponse, caps *collectorv1beta1.GetCapabilitiesResponse) {
 			caps.Watches = false
 		})
 		name := newCollector(helloSpec(""))
@@ -497,17 +497,17 @@ var _ = Describe("Checking a collector", func() {
 
 func TestAnAnswerToGetInfoWithoutANameOrAVersionIsPackageInvalid(t *testing.T) {
 	for name, tc := range map[string]struct {
-		change func(*collectorv1alpha2.GetInfoResponse)
+		change func(*collectorv1beta1.GetInfoResponse)
 		reason string
 		says   string
 	}{
-		"no name":                        {func(i *collectorv1alpha2.GetInfoResponse) { i.Name = "" }, configv1alpha1.ReasonPackageInvalid, "no name"},
-		"no version":                     {func(i *collectorv1alpha2.GetInfoResponse) { i.Version = "" }, configv1alpha1.ReasonPackageInvalid, "no version"},
-		"a version of 129 characters":    {func(i *collectorv1alpha2.GetInfoResponse) { i.Version = strings.Repeat("1", 129) }, configv1alpha1.ReasonPackageInvalid, "128"},
-		"a version that isn't printable": {func(i *collectorv1alpha2.GetInfoResponse) { i.Version = "1.0\n" }, configv1alpha1.ReasonPackageInvalid, "printable"},
-		"no version of the API":          {func(i *collectorv1alpha2.GetInfoResponse) { i.ApiVersions = nil }, configv1alpha1.ReasonUnsupportedAPIVersion, "v1alpha2"},
-		"only another version of the API": {func(i *collectorv1alpha2.GetInfoResponse) { i.ApiVersions = []string{"v9", "v1beta1"} },
-			configv1alpha1.ReasonUnsupportedAPIVersion, `"v9", "v1beta1"`},
+		"no name":                        {func(i *collectorv1beta1.GetInfoResponse) { i.Name = "" }, configv1alpha1.ReasonPackageInvalid, "no name"},
+		"no version":                     {func(i *collectorv1beta1.GetInfoResponse) { i.Version = "" }, configv1alpha1.ReasonPackageInvalid, "no version"},
+		"a version of 129 characters":    {func(i *collectorv1beta1.GetInfoResponse) { i.Version = strings.Repeat("1", 129) }, configv1alpha1.ReasonPackageInvalid, "128"},
+		"a version that isn't printable": {func(i *collectorv1beta1.GetInfoResponse) { i.Version = "1.0\n" }, configv1alpha1.ReasonPackageInvalid, "printable"},
+		"no version of the API":          {func(i *collectorv1beta1.GetInfoResponse) { i.ApiVersions = nil }, configv1alpha1.ReasonUnsupportedAPIVersion, "v1beta1"},
+		"only another version of the API": {func(i *collectorv1beta1.GetInfoResponse) { i.ApiVersions = []string{"v9", "v1alpha2"} },
+			configv1alpha1.ReasonUnsupportedAPIVersion, `"v9", "v1alpha2"`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			info := newFakeCollector().info
@@ -521,7 +521,7 @@ func TestAnAnswerToGetInfoWithoutANameOrAVersionIsPackageInvalid(t *testing.T) {
 		})
 	}
 
-	version, reason, message := configcontroller.CheckInfo(&collectorv1alpha2.GetInfoResponse{
+	version, reason, message := configcontroller.CheckInfo(&collectorv1beta1.GetInfoResponse{
 		Name: helloName, Version: "1.2.3", ApiVersions: []string{"v9", speaks},
 	})
 	require.Equal(t, "1.2.3", version, "a collector that also speaks another version is fine")
@@ -545,181 +545,181 @@ func TestAMalformedAnswerToGetCapabilitiesIsPackageInvalidAndNothingOfItIsRecord
 		saysLabelLength   = "63"
 	)
 	// rule returns a permission rule of the groups, resources and verbs.
-	rule := func(groups, resources, verbs []string) []*collectorv1alpha2.PolicyRule {
-		return []*collectorv1alpha2.PolicyRule{{ApiGroups: groups, Resources: resources, Verbs: verbs}}
+	rule := func(groups, resources, verbs []string) []*collectorv1beta1.PolicyRule {
+		return []*collectorv1beta1.PolicyRule{{ApiGroups: groups, Resources: resources, Verbs: verbs}}
 	}
 	core, secrets, get := []string{""}, []string{"secrets"}, []string{verbGet}
 	typeNamed := func(n int) string { return fmt.Sprintf("com.example.type%d.v1alpha1", n) }
 	for name, tc := range map[string]struct {
-		change func(*collectorv1alpha2.GetCapabilitiesResponse)
+		change func(*collectorv1beta1.GetCapabilitiesResponse)
 		says   string
 	}{
-		"no role": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
-			c.Roles = []collectorv1alpha2.Role{collectorv1alpha2.Role_ROLE_UNSPECIFIED}
+		"no role": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
+			c.Roles = []collectorv1beta1.Role{collectorv1beta1.Role_ROLE_UNSPECIFIED}
 		}, saysRole},
-		"a role that no version knows": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
-			c.Roles = []collectorv1alpha2.Role{7}
+		"a role that no version knows": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
+			c.Roles = []collectorv1beta1.Role{7}
 		}, saysRole},
-		"a role listed twice": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
-			c.Roles = []collectorv1alpha2.Role{collectorv1alpha2.Role_ROLE_HUB, collectorv1alpha2.Role_ROLE_HUB}
+		"a role listed twice": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
+			c.Roles = []collectorv1beta1.Role{collectorv1beta1.Role_ROLE_HUB, collectorv1beta1.Role_ROLE_HUB}
 		}, saysTwice},
-		"a produced type without a name": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+		"a produced type without a name": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			c.Produces[0].Type = ""
 		}, `the type ""`},
-		"a produced type outside the pattern of types": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+		"a produced type outside the pattern of types": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			c.Produces[0].Type = outsideThePattern
 		}, saysNamedHello},
-		"a produced type of 254 characters": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+		"a produced type of 254 characters": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			c.Produces[0].Type = "com." + strings.Repeat("a", 241) + ".v1alpha1"
 		}, "253"},
-		"a produced type without subjects": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+		"a produced type without subjects": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			c.Produces[0].Subjects = nil
 		}, "no subjects"},
-		"a subject kind that isn't in CamelCase": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
-			c.Produces[0].Subjects = []*collectorv1alpha2.GroupKind{{Kind: "hello kind"}}
+		"a subject kind that isn't in CamelCase": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
+			c.Produces[0].Subjects = []*collectorv1beta1.GroupKind{{Kind: "hello kind"}}
 		}, "CamelCase"},
-		"a subject kind of an API group that no group is": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
-			c.Produces[0].Subjects = []*collectorv1alpha2.GroupKind{{Group: "Hello_Group", Kind: helloKind}}
+		"a subject kind of an API group that no group is": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
+			c.Produces[0].Subjects = []*collectorv1beta1.GroupKind{{Group: "Hello_Group", Kind: helloKind}}
 		}, "API group"},
-		"9 subject kinds": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+		"9 subject kinds": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			c.Produces[0].Subjects = nil
 			for i := range 9 {
-				c.Produces[0].Subjects = append(c.Produces[0].Subjects, &collectorv1alpha2.GroupKind{Kind: "Kind" + strings.Repeat("X", i)})
+				c.Produces[0].Subjects = append(c.Produces[0].Subjects, &collectorv1beta1.GroupKind{Kind: "Kind" + strings.Repeat("X", i)})
 			}
 		}, moreThan8},
-		"33 resource kinds": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+		"33 resource kinds": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			for i := range 33 {
-				c.Produces[0].Resources = append(c.Produces[0].Resources, &collectorv1alpha2.GroupKind{Kind: "Kind" + strings.Repeat("X", i)})
+				c.Produces[0].Resources = append(c.Produces[0].Resources, &collectorv1beta1.GroupKind{Kind: "Kind" + strings.Repeat("X", i)})
 			}
 		}, "more than the 32"},
-		"a maximum age of 59 seconds": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+		"a maximum age of 59 seconds": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			c.Produces[0].MaxAgeSeconds = 59
 		}, "maxAge"},
-		"a kind without a key": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
-			c.Kinds = []*collectorv1alpha2.IntroducedKind{{Kind: &collectorv1alpha2.GroupKind{Kind: helloKind},
-				Scope: collectorv1alpha2.KindScope_KIND_SCOPE_FLEET}}
+		"a kind without a key": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
+			c.Kinds = []*collectorv1beta1.IntroducedKind{{Kind: &collectorv1beta1.GroupKind{Kind: helloKind},
+				Scope: collectorv1beta1.KindScope_KIND_SCOPE_FLEET}}
 		}, "no key"},
-		"a kind without a scope": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
-			c.Kinds = []*collectorv1alpha2.IntroducedKind{{Kind: &collectorv1alpha2.GroupKind{Kind: helloKind}, Key: itsName}}
+		"a kind without a scope": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
+			c.Kinds = []*collectorv1beta1.IntroducedKind{{Kind: &collectorv1beta1.GroupKind{Kind: helloKind}, Key: itsName}}
 		}, "no scope"},
-		"a kind key of 257 characters": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
-			c.Kinds = []*collectorv1alpha2.IntroducedKind{{Kind: &collectorv1alpha2.GroupKind{Kind: helloKind},
-				Key: strings.Repeat("k", 257), Scope: collectorv1alpha2.KindScope_KIND_SCOPE_FLEET}}
+		"a kind key of 257 characters": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
+			c.Kinds = []*collectorv1beta1.IntroducedKind{{Kind: &collectorv1beta1.GroupKind{Kind: helloKind},
+				Key: strings.Repeat("k", 257), Scope: collectorv1beta1.KindScope_KIND_SCOPE_FLEET}}
 		}, "256"},
-		"17 kinds": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+		"17 kinds": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			for i := range 17 {
-				c.Kinds = append(c.Kinds, &collectorv1alpha2.IntroducedKind{Kind: &collectorv1alpha2.GroupKind{Kind: "Kind" + strings.Repeat("X", i)},
-					Key: itsName, Scope: collectorv1alpha2.KindScope_KIND_SCOPE_FLEET})
+				c.Kinds = append(c.Kinds, &collectorv1beta1.IntroducedKind{Kind: &collectorv1beta1.GroupKind{Kind: "Kind" + strings.Repeat("X", i)},
+					Key: itsName, Scope: collectorv1beta1.KindScope_KIND_SCOPE_FLEET})
 			}
 		}, "more than the 16"},
-		"a schema that isn't JSON": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+		"a schema that isn't JSON": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			c.Produces[0].Schema = []byte(`{"type":`)
 		}, "schema"},
-		"a schema that doesn't compile": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+		"a schema that doesn't compile": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			c.Produces[0].Schema = []byte(`{"type": 5}`)
 		}, saysNoCompile},
-		"a schema that refers outside itself": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+		"a schema that refers outside itself": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			c.Produces[0].Schema = []byte(`{"$ref": "https://schemas.example/hello.json"}`)
 		}, saysNoCompile},
-		"a produced type listed twice": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+		"a produced type listed twice": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			c.Produces = append(c.Produces, c.Produces[0])
 		}, saysTwice},
-		"33 produced types": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+		"33 produced types": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			c.Produces = nil
 			for i := range 33 {
-				c.Produces = append(c.Produces, &collectorv1alpha2.EvidenceType{
-					Type: typeNamed(i), Subjects: []*collectorv1alpha2.GroupKind{{Kind: helloKind}}, Schema: []byte(`{}`),
+				c.Produces = append(c.Produces, &collectorv1beta1.EvidenceType{
+					Type: typeNamed(i), Subjects: []*collectorv1beta1.GroupKind{{Kind: helloKind}}, Schema: []byte(`{}`),
 				})
 			}
 		}, saysTooMany},
-		"an operation without a name": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+		"an operation without a name": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			c.Operations[0].Name = ""
 		}, "without a name"},
-		"an operation of a name of 64 characters": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+		"an operation of a name of 64 characters": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			c.Operations[0].Name = strings.Repeat("o", 64)
 		}, saysLabelLength},
-		"an operation whose name isn't printable": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+		"an operation whose name isn't printable": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			c.Operations[0].Name = "greet\n"
 		}, saysPrintable},
-		"an operation listed twice": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+		"an operation listed twice": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			c.Operations = append(c.Operations, c.Operations[0])
 		}, "two operations named"},
-		"17 operations": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+		"17 operations": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			c.Operations = nil
 			for i := range 17 {
-				c.Operations = append(c.Operations, &collectorv1alpha2.Operation{
-					Name: fmt.Sprintf("op-%d", i), Subject: &collectorv1alpha2.GroupKind{Kind: helloKind},
-					When: collectorv1alpha2.When_WHEN_EVERY_SUBJECT,
+				c.Operations = append(c.Operations, &collectorv1beta1.Operation{
+					Name: fmt.Sprintf("op-%d", i), Subject: &collectorv1beta1.GroupKind{Kind: helloKind},
+					When: collectorv1beta1.When_WHEN_EVERY_SUBJECT,
 				})
 			}
 		}, "16"},
-		"an operation of a subject kind that its type doesn't have": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
-			c.Operations[0].Subject = &collectorv1alpha2.GroupKind{Kind: "Other"}
+		"an operation of a subject kind that its type doesn't have": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
+			c.Operations[0].Subject = &collectorv1beta1.GroupKind{Kind: "Other"}
 			c.Operations[0].Produces = []string{helloType}
 		}, "isn't a subject kind"},
-		"an operation without a moment": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
-			c.Operations[0].When = collectorv1alpha2.When_WHEN_UNSPECIFIED
+		"an operation without a moment": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
+			c.Operations[0].When = collectorv1beta1.When_WHEN_UNSPECIFIED
 		}, "no When"},
-		"an operation with a timeout of 3601 seconds": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+		"an operation with a timeout of 3601 seconds": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			c.Operations[0].TimeoutSeconds = 3601
 		}, "timeout"},
-		"an operation that consumes a type outside the pattern of types": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
-			c.Operations[0].Consumes = []*collectorv1alpha2.ConsumedType{{Type: "Findings"}}
+		"an operation that consumes a type outside the pattern of types": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
+			c.Operations[0].Consumes = []*collectorv1beta1.ConsumedType{{Type: "Findings"}}
 		}, `"Findings"`},
-		"an operation that consumes 33 types": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+		"an operation that consumes 33 types": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			c.Operations[0].Consumes = nil
 			for i := range 33 {
-				c.Operations[0].Consumes = append(c.Operations[0].Consumes, &collectorv1alpha2.ConsumedType{Type: typeNamed(i)})
+				c.Operations[0].Consumes = append(c.Operations[0].Consumes, &collectorv1beta1.ConsumedType{Type: typeNamed(i)})
 			}
 		}, saysTooMany},
-		"an operation that consumes an answer to a change that no version knows": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
-			c.Operations[0].Consumes = []*collectorv1alpha2.ConsumedType{{Type: helloType, OnChange: 7}}
+		"an operation that consumes an answer to a change that no version knows": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
+			c.Operations[0].Consumes = []*collectorv1beta1.ConsumedType{{Type: helloType, OnChange: 7}}
 		}, "answer to a change"},
-		"an operation that produces a type outside the pattern of types": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+		"an operation that produces a type outside the pattern of types": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			c.Operations[0].Produces = []string{outsideThePattern}
 		}, saysNamedHello},
-		"an operation that consumes a type listed twice": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
-			c.Operations[0].Consumes = []*collectorv1alpha2.ConsumedType{{Type: helloType}, {Type: helloType}}
+		"an operation that consumes a type listed twice": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
+			c.Operations[0].Consumes = []*collectorv1beta1.ConsumedType{{Type: helloType}, {Type: helloType}}
 		}, saysTwice},
-		"a settings schema that doesn't compile": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+		"a settings schema that doesn't compile": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			c.SettingsSchema = []byte(`{"properties": []}`)
 		}, saysNoCompile},
-		"a permission rule without an API group": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+		"a permission rule without an API group": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			c.Permissions = rule(nil, secrets, get)
 		}, "API group"},
-		"a permission rule without a resource": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+		"a permission rule without a resource": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			c.Permissions = rule(core, nil, get)
 		}, "resource"},
-		"a permission rule without a verb": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+		"a permission rule without a verb": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			c.Permissions = rule(core, secrets, nil)
 		}, "verb"},
-		"a permission rule with an empty resource": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+		"a permission rule with an empty resource": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			c.Permissions = rule(core, []string{""}, get)
 		}, "resource"},
-		"a permission rule with an empty verb": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+		"a permission rule with an empty verb": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			c.Permissions = rule(core, secrets, []string{""})
 		}, "verb"},
-		"an API group of 254 characters": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+		"an API group of 254 characters": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			c.Permissions = rule([]string{strings.Repeat("g", 254)}, secrets, get)
 		}, "253"},
-		"a resource of 64 characters": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+		"a resource of 64 characters": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			c.Permissions = rule(core, []string{strings.Repeat("r", 64)}, get)
 		}, saysLabelLength},
-		"a subresource of 64 characters": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+		"a subresource of 64 characters": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			c.Permissions = rule(core, []string{"pods/" + strings.Repeat("s", 64)}, get)
 		}, saysLabelLength},
-		"a verb of 64 characters": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+		"a verb of 64 characters": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			c.Permissions = rule(core, secrets, []string{strings.Repeat("v", 64)})
 		}, saysLabelLength},
-		"a verb that isn't printable": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+		"a verb that isn't printable": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			c.Permissions = rule(core, secrets, []string{"get\x1b[31m"})
 		}, saysPrintable},
-		"more permissions than the deployer checks": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+		"more permissions than the deployer checks": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			verbs := make([]string, 0, 129)
 			for i := range 129 {
 				verbs = append(verbs, fmt.Sprintf("verb-%d", i))
 			}
-			c.Permissions = []*collectorv1alpha2.PolicyRule{{ApiGroups: []string{""}, Resources: []string{"secrets"}, Verbs: verbs}}
+			c.Permissions = []*collectorv1beta1.PolicyRule{{ApiGroups: []string{""}, Resources: []string{"secrets"}, Verbs: verbs}}
 		}, "128"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -739,27 +739,27 @@ func TestAMalformedAnswerToGetCapabilitiesIsPackageInvalidAndNothingOfItIsRecord
 // What status.capabilities records doesn't depend on the order in which a collector lists what it declares, so a
 // collector that answers in another order each time doesn't change the status each time.
 func TestTheCapabilitiesAreRecordedInOrder(t *testing.T) {
-	kind := func(group, name string) *collectorv1alpha2.GroupKind {
-		return &collectorv1alpha2.GroupKind{Group: group, Kind: name}
+	kind := func(group, name string) *collectorv1beta1.GroupKind {
+		return &collectorv1beta1.GroupKind{Group: group, Kind: name}
 	}
-	answer := &collectorv1alpha2.GetCapabilitiesResponse{
-		Roles: []collectorv1alpha2.Role{collectorv1alpha2.Role_ROLE_SPOKE, collectorv1alpha2.Role_ROLE_HUB},
-		Kinds: []*collectorv1alpha2.IntroducedKind{
-			{Kind: kind("", "Zone"), Key: itsName, Scope: collectorv1alpha2.KindScope_KIND_SCOPE_CLUSTER},
-			{Kind: kind("", "Image"), Key: "its digest", Scope: collectorv1alpha2.KindScope_KIND_SCOPE_FLEET},
+	answer := &collectorv1beta1.GetCapabilitiesResponse{
+		Roles: []collectorv1beta1.Role{collectorv1beta1.Role_ROLE_SPOKE, collectorv1beta1.Role_ROLE_HUB},
+		Kinds: []*collectorv1beta1.IntroducedKind{
+			{Kind: kind("", "Zone"), Key: itsName, Scope: collectorv1beta1.KindScope_KIND_SCOPE_CLUSTER},
+			{Kind: kind("", "Image"), Key: "its digest", Scope: collectorv1beta1.KindScope_KIND_SCOPE_FLEET},
 		},
 		// An operation asked on request needs the maximum age of what it produces.
-		Produces: []*collectorv1alpha2.EvidenceType{
-			{Type: helloType, Subjects: []*collectorv1alpha2.GroupKind{kind("", "Zone"), kind("", "Image")}, MaxAgeSeconds: 600,
-				Resources: []*collectorv1alpha2.GroupKind{kind("apps", "StatefulSet"), kind("apps", "Deployment")}},
-			{Type: greetingType, Subjects: []*collectorv1alpha2.GroupKind{kind("", "Image")}, MaxAgeSeconds: 600},
+		Produces: []*collectorv1beta1.EvidenceType{
+			{Type: helloType, Subjects: []*collectorv1beta1.GroupKind{kind("", "Zone"), kind("", "Image")}, MaxAgeSeconds: 600,
+				Resources: []*collectorv1beta1.GroupKind{kind("apps", "StatefulSet"), kind("apps", "Deployment")}},
+			{Type: greetingType, Subjects: []*collectorv1beta1.GroupKind{kind("", "Image")}, MaxAgeSeconds: 600},
 		},
-		Operations: []*collectorv1alpha2.Operation{
+		Operations: []*collectorv1beta1.Operation{
 			{Name: "wave", Subject: kind("", "Image"), Produces: []string{helloType, greetingType},
-				When: collectorv1alpha2.When_WHEN_ON_REQUEST, TimeoutSeconds: 90},
-			{Name: greet, Subject: kind("", "Image"), When: collectorv1alpha2.When_WHEN_EVERY_SUBJECT,
-				Consumes: []*collectorv1alpha2.ConsumedType{{Type: helloType},
-					{Type: greetingType, OnChange: collectorv1alpha2.OnChange_ON_CHANGE_IGNORE}}},
+				When: collectorv1beta1.When_WHEN_ON_REQUEST, TimeoutSeconds: 90},
+			{Name: greet, Subject: kind("", "Image"), When: collectorv1beta1.When_WHEN_EVERY_SUBJECT,
+				Consumes: []*collectorv1beta1.ConsumedType{{Type: helloType},
+					{Type: greetingType, OnChange: collectorv1beta1.OnChange_ON_CHANGE_IGNORE}}},
 		},
 	}
 
@@ -807,9 +807,9 @@ func TestAnOverrideOfAMaxAge(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newGraceEnv(t)
-			e.collector.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
-				caps.Produces = append(caps.Produces, &collectorv1alpha2.EvidenceType{
-					Type: streamed, Subjects: []*collectorv1alpha2.GroupKind{{Kind: helloKind}}, Schema: []byte(`{"type": "object"}`),
+			e.collector.answer(func(_ *collectorv1beta1.GetInfoResponse, caps *collectorv1beta1.GetCapabilitiesResponse) {
+				caps.Produces = append(caps.Produces, &collectorv1beta1.EvidenceType{
+					Type: streamed, Subjects: []*collectorv1beta1.GroupKind{{Kind: helloKind}}, Schema: []byte(`{"type": "object"}`),
 				})
 			})
 			obj := e.collectorObject()
@@ -838,24 +838,24 @@ func TestAnOverrideOfAMaxAge(t *testing.T) {
 }
 
 func TestMalformedSchedulesAreRefused(t *testing.T) {
-	many := make([]*collectorv1alpha2.Schedule, 9)
+	many := make([]*collectorv1beta1.Schedule, 9)
 	for i := range many {
-		many[i] = &collectorv1alpha2.Schedule{Name: fmt.Sprintf("schedule-%d", i), Cron: cronHourly}
+		many[i] = &collectorv1beta1.Schedule{Name: fmt.Sprintf("schedule-%d", i), Cron: cronHourly}
 	}
 	tests := map[string]struct {
-		schedules []*collectorv1alpha2.Schedule
+		schedules []*collectorv1beta1.Schedule
 		says      string
 	}{
-		"a schedule without a name": {[]*collectorv1alpha2.Schedule{{Cron: cronHourly}}, aboutAMissingName},
-		"a schedule without a cron": {[]*collectorv1alpha2.Schedule{{Name: scheduleRefresh}}, `"refresh"`},
+		"a schedule without a name": {[]*collectorv1beta1.Schedule{{Cron: cronHourly}}, aboutAMissingName},
+		"a schedule without a cron": {[]*collectorv1beta1.Schedule{{Name: scheduleRefresh}}, `"refresh"`},
 		"a name that isn't printable": {
-			[]*collectorv1alpha2.Schedule{{Name: "re\x07fresh", Cron: cronHourly}}, "printable"},
+			[]*collectorv1beta1.Schedule{{Name: "re\x07fresh", Cron: cronHourly}}, "printable"},
 		"a name that is too long": {
-			[]*collectorv1alpha2.Schedule{{Name: strings.Repeat("a", 64), Cron: cronHourly}}, "63"},
+			[]*collectorv1beta1.Schedule{{Name: strings.Repeat("a", 64), Cron: cronHourly}}, "63"},
 		"a cron that is too long": {
-			[]*collectorv1alpha2.Schedule{{Name: scheduleRefresh, Cron: strings.Repeat("*", 129)}}, "128"},
+			[]*collectorv1beta1.Schedule{{Name: scheduleRefresh, Cron: strings.Repeat("*", 129)}}, "128"},
 		"a name twice": {
-			[]*collectorv1alpha2.Schedule{{Name: scheduleRefresh, Cron: cronHourly}, {Name: scheduleRefresh, Cron: "1 * * * *"}}, "two schedules"},
+			[]*collectorv1beta1.Schedule{{Name: scheduleRefresh, Cron: cronHourly}, {Name: scheduleRefresh, Cron: "1 * * * *"}}, "two schedules"},
 		"more schedules than the status holds": {many, moreThan8},
 	}
 	for name, tc := range tests {
@@ -874,7 +874,7 @@ func TestMalformedSchedulesAreRefused(t *testing.T) {
 func TestTheFeedsAreRecordedInOrderInWholeSeconds(t *testing.T) {
 	built := time.Date(2026, 11, 8, 3, 0, 0, 500, time.UTC)
 	info := newFakeCollector().info
-	info.Feeds = []*collectorv1alpha2.Feed{
+	info.Feeds = []*collectorv1beta1.Feed{
 		{Name: databaseFeed, Version: "v7", BuiltTime: timestamppb.New(built)},
 		{Name: advisoriesName, Version: "2026-11-01"},
 	}
@@ -889,20 +889,20 @@ func TestTheFeedsAreRecordedInOrderInWholeSeconds(t *testing.T) {
 }
 
 func TestMalformedFeedsArePackageInvalid(t *testing.T) {
-	many := make([]*collectorv1alpha2.Feed, 9)
+	many := make([]*collectorv1beta1.Feed, 9)
 	for i := range many {
-		many[i] = &collectorv1alpha2.Feed{Name: fmt.Sprintf("feed-%d", i), Version: "v1"}
+		many[i] = &collectorv1beta1.Feed{Name: fmt.Sprintf("feed-%d", i), Version: "v1"}
 	}
 	tests := map[string]struct {
-		feeds []*collectorv1alpha2.Feed
+		feeds []*collectorv1beta1.Feed
 		says  string
 	}{
-		"a feed without a name":    {[]*collectorv1alpha2.Feed{{Version: "v1"}}, aboutAMissingName},
-		"a feed without a version": {[]*collectorv1alpha2.Feed{{Name: databaseFeed}}, "\"" + databaseFeed + "\""},
+		"a feed without a name":    {[]*collectorv1beta1.Feed{{Version: "v1"}}, aboutAMissingName},
+		"a feed without a version": {[]*collectorv1beta1.Feed{{Name: databaseFeed}}, "\"" + databaseFeed + "\""},
 		"a version that is too long": {
-			[]*collectorv1alpha2.Feed{{Name: databaseFeed, Version: strings.Repeat("v", 129)}}, "128"},
+			[]*collectorv1beta1.Feed{{Name: databaseFeed, Version: strings.Repeat("v", 129)}}, "128"},
 		"a name twice": {
-			[]*collectorv1alpha2.Feed{{Name: "a", Version: "1"}, {Name: "a", Version: "2"}}, "twice"},
+			[]*collectorv1beta1.Feed{{Name: "a", Version: "1"}, {Name: "a", Version: "2"}}, "twice"},
 		"more feeds than the status holds": {many, moreThan8},
 	}
 	for name, tc := range tests {
@@ -1550,8 +1550,8 @@ func TestACollectorWhosePackageLacksItsRoleIsWrongRole(t *testing.T) {
 	e.setRole(configv1alpha1.CollectorRoleHub)
 	r := e.start()
 	r.Role = configv1alpha1.CollectorRoleHub
-	e.collector.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
-		caps.Roles, caps.Operations = []collectorv1alpha2.Role{collectorv1alpha2.Role_ROLE_SPOKE}, nil
+	e.collector.answer(func(_ *collectorv1beta1.GetInfoResponse, caps *collectorv1beta1.GetCapabilitiesResponse) {
+		caps.Roles, caps.Operations = []collectorv1beta1.Role{collectorv1beta1.Role_ROLE_SPOKE}, nil
 	})
 
 	e.reconcile(r)
@@ -1808,8 +1808,8 @@ func TestDeployerKeepsAnUnreportedRolesEntry(t *testing.T) {
 	e.reconcile(restarted)
 	require.Equal(t, written, e.collectorObject().ResourceVersion, "the entry stays as it was")
 
-	e.collector.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
-		caps.Roles = []collectorv1alpha2.Role{collectorv1alpha2.Role_ROLE_HUB}
+	e.collector.answer(func(_ *collectorv1beta1.GetInfoResponse, caps *collectorv1beta1.GetCapabilitiesResponse) {
+		caps.Roles = []collectorv1beta1.Role{collectorv1beta1.Role_ROLE_HUB}
 	})
 	e.reconcile(restarted)
 	require.Empty(t, e.collectorObject().Status.Streams, "the collector no longer takes the Spoke role")
@@ -1860,8 +1860,8 @@ func TestAGrantLeftToReviewStillWritesStreams(t *testing.T) {
 	e.serve()
 	grantAndReview(e, r)
 	before := e.collectorObject().Status
-	e.collector.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
-		caps.Permissions = []*collectorv1alpha2.PolicyRule{{
+	e.collector.answer(func(_ *collectorv1beta1.GetInfoResponse, caps *collectorv1beta1.GetCapabilitiesResponse) {
+		caps.Permissions = []*collectorv1beta1.PolicyRule{{
 			ApiGroups: []string{groupApps}, Resources: []string{resourceDeployments}, Verbs: []string{verbGet},
 		}}
 	})
@@ -1884,7 +1884,7 @@ func TestAGrantLeftToReviewStillWritesStreams(t *testing.T) {
 // only when the stream runtime asks, as the deployer's watch of its requests does.
 func TestARenewalReachesTheStatusWithoutWaitingForTheResync(t *testing.T) {
 	e := newGraceEnv(t)
-	e.collector.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
+	e.collector.answer(func(_ *collectorv1beta1.GetInfoResponse, caps *collectorv1beta1.GetCapabilitiesResponse) {
 		caps.Watches = false
 	})
 	streamClock := clocktesting.NewFakeClock(e.now)
@@ -1937,8 +1937,8 @@ func TestDeployerListsOnlyTheStreamOfTheCollectorsRole(t *testing.T) {
 	reporting.report(hub, spoke)
 	both := e.start()
 	both.Runtimes = []configcontroller.CollectorRuntime{reporting}
-	e.collector.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
-		caps.Roles = []collectorv1alpha2.Role{collectorv1alpha2.Role_ROLE_SPOKE, collectorv1alpha2.Role_ROLE_HUB}
+	e.collector.answer(func(_ *collectorv1beta1.GetInfoResponse, caps *collectorv1beta1.GetCapabilitiesResponse) {
+		caps.Roles = []collectorv1beta1.Role{collectorv1beta1.Role_ROLE_SPOKE, collectorv1beta1.Role_ROLE_HUB}
 	})
 
 	e.healthy(both)

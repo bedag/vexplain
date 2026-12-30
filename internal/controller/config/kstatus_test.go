@@ -33,7 +33,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 )
 
 // kstatusOf computes the status that kstatus gives obj, as Flux, kpt and Config Sync compute it.
@@ -153,7 +153,7 @@ var _ = Describe("kstatus", func() {
 
 		It("is Failed with an invalid package, and Stalled with the reason and message of Ready", func() {
 			f := newFakeCollector()
-			f.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
+			f.answer(func(_ *collectorv1beta1.GetInfoResponse, caps *collectorv1beta1.GetCapabilitiesResponse) {
 				caps.Produces[0].Type = "Hello Type"
 			})
 			name := newCollector(helloSpec(""))

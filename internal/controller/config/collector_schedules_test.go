@@ -40,7 +40,7 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	configcontroller "github.com/bedag/vexplain/internal/controller/config"
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 )
 
 // The cron expressions, run-now values and other values of the tests of the schedules.
@@ -95,7 +95,7 @@ type testFirer struct {
 	held    chan struct{}
 }
 
-func (f *testFirer) Fire(ctx context.Context, collector string, req *collectorv1alpha2.FireRequest) error {
+func (f *testFirer) Fire(ctx context.Context, collector string, req *collectorv1beta1.FireRequest) error {
 	f.mu.Lock()
 	f.calls = append(f.calls, firedCall{collector: collector, schedule: req.GetSchedule(),
 		settings: string(req.GetSettings()), cluster: req.GetContext().GetCluster()})
@@ -165,8 +165,8 @@ func newSchedulerEnv(t *testing.T) *schedulerEnv {
 		clock: clocktesting.NewFakeClock(halfPastFive),
 		firer: &testFirer{failing: map[string]error{}},
 	}
-	clusterContext := func(context.Context) (*collectorv1alpha2.Context, error) {
-		return &collectorv1alpha2.Context{Cluster: scheduledCluster}, nil
+	clusterContext := func(context.Context) (*collectorv1beta1.Context, error) {
+		return &collectorv1beta1.Context{Cluster: scheduledCluster}, nil
 	}
 	e.scheduler = configcontroller.NewScheduler(e.firer, clusterContext, retryDelay, e.clock)
 	return e
@@ -586,13 +586,13 @@ func TestTheSchedulerRunsTheSchedulesOnItsClock(t *testing.T) {
 
 // helloSchedules are the schedules that the test's collector declares: a refresh every six hours, and a compaction
 // once a week.
-func helloSchedules() []*collectorv1alpha2.Schedule {
-	return []*collectorv1alpha2.Schedule{{Name: scheduleRefresh, Cron: cronEverySixHours}, {Name: scheduleCompact, Cron: cronWeekly}}
+func helloSchedules() []*collectorv1beta1.Schedule {
+	return []*collectorv1beta1.Schedule{{Name: scheduleRefresh, Cron: cronEverySixHours}, {Name: scheduleCompact, Cron: cronWeekly}}
 }
 
 // declare makes the test's collector declare the schedules.
-func (e *graceEnv) declare(schedules ...*collectorv1alpha2.Schedule) {
-	e.collector.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
+func (e *graceEnv) declare(schedules ...*collectorv1beta1.Schedule) {
+	e.collector.answer(func(_ *collectorv1beta1.GetInfoResponse, caps *collectorv1beta1.GetCapabilitiesResponse) {
 		caps.Schedules = schedules
 	})
 }
@@ -656,7 +656,7 @@ func TestTriggersThatNameNoScheduleOrACronExpressionThatDoesntParseAreTriggersIn
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newGraceEnv(t)
-			e.declare(&collectorv1alpha2.Schedule{Name: scheduleRefresh, Cron: tc.declared})
+			e.declare(&collectorv1beta1.Schedule{Name: scheduleRefresh, Cron: tc.declared})
 			e.setTriggers(tc.triggers...)
 			r := e.start()
 			e.reconcile(r)
@@ -682,8 +682,8 @@ func TestTriggersThatNameNoScheduleOrACronExpressionThatDoesntParseAreTriggersIn
 // spec.triggers sets for it. A trigger can replace a declared expression that doesn't parse.
 func TestTheStatusListsTheSchedulesWithTheCronExpressionsOfTheTriggers(t *testing.T) {
 	e := newGraceEnv(t)
-	e.declare(&collectorv1alpha2.Schedule{Name: scheduleRefresh, Cron: "61 * * * *"},
-		&collectorv1alpha2.Schedule{Name: scheduleCompact, Cron: cronWeekly})
+	e.declare(&collectorv1beta1.Schedule{Name: scheduleRefresh, Cron: "61 * * * *"},
+		&collectorv1beta1.Schedule{Name: scheduleCompact, Cron: cronWeekly})
 	e.setTriggers(configv1alpha1.CollectorTrigger{Name: scheduleRefresh, Schedule: ptr.To(cronHourly)},
 		configv1alpha1.CollectorTrigger{Name: scheduleCompact})
 	r := e.start()
@@ -759,7 +759,7 @@ func TestRunNowWaitsUntilReadyFiresOnceAndIsRecorded(t *testing.T) {
 // passed, the schedule fires again, and the status records the value.
 func TestAFailedFireForRunNowLeavesTheValueUnhandledAndRecordsTheFailure(t *testing.T) {
 	e := newGraceEnv(t)
-	e.declare(&collectorv1alpha2.Schedule{Name: scheduleRefresh, Cron: cronEverySixHours})
+	e.declare(&collectorv1beta1.Schedule{Name: scheduleRefresh, Cron: cronEverySixHours})
 	r := e.start()
 	e.healthy(r)
 	e.collector.failFires(status.Error(codes.Unavailable, mirrorDown))
@@ -804,7 +804,7 @@ func TestTheDeployerHearsOfANewRunNowValue(t *testing.T) {
 var _ = Describe("Running the schedules of a collector", func() {
 	It("fires each schedule once for a new value of the run-now annotation, and records the value", func() {
 		f := newFakeCollector()
-		f.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
+		f.answer(func(_ *collectorv1beta1.GetInfoResponse, caps *collectorv1beta1.GetCapabilitiesResponse) {
 			caps.Schedules = helloSchedules()
 		})
 		name := newCollector(helloSpec(""))

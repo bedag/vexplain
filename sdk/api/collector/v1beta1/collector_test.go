@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package collectorv1alpha2_test
+package collectorv1beta1_test
 
 import (
 	"testing"
@@ -23,7 +23,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
 
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 )
 
 func find[T any](t *testing.T, name string) T {
@@ -44,11 +44,11 @@ func TestServices(t *testing.T) {
 		methods map[string]bool
 	}{
 		{
-			service: "vexplain.collector.v1alpha2.Identity",
+			service: "vexplain.collector.v1beta1.Identity",
 			methods: map[string]bool{"GetInfo": false, "GetCapabilities": false, "ValidateSettings": false},
 		},
 		{
-			service: "vexplain.collector.v1alpha2.Evidence",
+			service: "vexplain.collector.v1beta1.Evidence",
 			methods: map[string]bool{"Watch": true, "Invoke": true, "Fire": false},
 		},
 	}
@@ -64,12 +64,12 @@ func TestServices(t *testing.T) {
 			}
 		})
 	}
-	require.Equal(t, "/vexplain.collector.v1alpha2.Evidence/Watch", collectorv1alpha2.Evidence_Watch_FullMethodName)
+	require.Equal(t, "/vexplain.collector.v1beta1.Evidence/Watch", collectorv1beta1.Evidence_Watch_FullMethodName)
 }
 
 // The record keeps CloudEvents' attribute names, and its numbers are on the wire.
 func TestTheRecordKeepsItsWireNames(t *testing.T) {
-	record := find[protoreflect.MessageDescriptor](t, "vexplain.collector.v1alpha2.Record")
+	record := find[protoreflect.MessageDescriptor](t, "vexplain.collector.v1beta1.Record")
 	want := map[protoreflect.FieldNumber]string{
 		1: "type", 2: "subject", 3: "resources", 4: "time", 5: "coverage_percent",
 		6: "data", 7: "data_content_encoding", 8: "source", 9: "cluster",
@@ -85,14 +85,14 @@ func TestTheRecordKeepsItsWireNames(t *testing.T) {
 
 // A stream works like a Kubernetes watch.
 func TestTheStreamSpeaksKubernetesWatch(t *testing.T) {
-	events := find[protoreflect.EnumDescriptor](t, "vexplain.collector.v1alpha2.EventType")
+	events := find[protoreflect.EnumDescriptor](t, "vexplain.collector.v1beta1.EventType")
 	for number, name := range map[protoreflect.EnumNumber]string{
 		1: "EVENT_TYPE_ADDED", 2: "EVENT_TYPE_MODIFIED", 3: "EVENT_TYPE_DELETED", 4: "EVENT_TYPE_BOOKMARK",
 	} {
 		require.Equal(t, protoreflect.Name(name), events.Values().ByNumber(number).Name())
 	}
 
-	response := find[protoreflect.MessageDescriptor](t, "vexplain.collector.v1alpha2.WatchResponse")
+	response := find[protoreflect.MessageDescriptor](t, "vexplain.collector.v1beta1.WatchResponse")
 	item := response.Oneofs().ByName("item")
 	require.NotNil(t, item)
 	require.Equal(t, 2, item.Fields().Len())

@@ -41,7 +41,7 @@ import (
 	"google.golang.org/grpc/status"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
@@ -143,18 +143,18 @@ func serveSDKWith(t *testing.T, c collector.Collector, opts collector.Options) s
 
 // oldCollector speaks the collector API of another version, which the suite must refuse.
 type oldCollector struct {
-	collectorv1alpha2.UnimplementedIdentityServer
+	collectorv1beta1.UnimplementedIdentityServer
 }
 
-func (oldCollector) GetInfo(context.Context, *collectorv1alpha2.GetInfoRequest) (
-	*collectorv1alpha2.GetInfoResponse, error) {
-	return &collectorv1alpha2.GetInfoResponse{Name: "old", Version: "1.0.0", ApiVersions: []string{"v1alpha1"}}, nil
+func (oldCollector) GetInfo(context.Context, *collectorv1beta1.GetInfoRequest) (
+	*collectorv1beta1.GetInfoResponse, error) {
+	return &collectorv1beta1.GetInfoResponse{Name: "old", Version: "1.0.0", ApiVersions: []string{"v1alpha1"}}, nil
 }
 
-func (oldCollector) GetCapabilities(context.Context, *collectorv1alpha2.GetCapabilitiesRequest) (
-	*collectorv1alpha2.GetCapabilitiesResponse, error) {
-	return &collectorv1alpha2.GetCapabilitiesResponse{
-		Roles: []collectorv1alpha2.Role{collectorv1alpha2.Role_ROLE_SPOKE},
+func (oldCollector) GetCapabilities(context.Context, *collectorv1beta1.GetCapabilitiesRequest) (
+	*collectorv1beta1.GetCapabilitiesResponse, error) {
+	return &collectorv1beta1.GetCapabilitiesResponse{
+		Roles: []collectorv1beta1.Role{collectorv1beta1.Role_ROLE_SPOKE},
 	}, nil
 }
 
@@ -163,7 +163,7 @@ func serveOld(t *testing.T) string {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	server := grpc.NewServer()
-	collectorv1alpha2.RegisterIdentityServer(server, oldCollector{})
+	collectorv1beta1.RegisterIdentityServer(server, oldCollector{})
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(server.Stop)
 	return listener.Addr().String()
@@ -172,13 +172,13 @@ func serveOld(t *testing.T) string {
 func TestTheCommandPassesAConformingCollectorAndFailsABrokenOne(t *testing.T) {
 	var out bytes.Buffer
 	require.Zero(t, run([]string{flagAddress, serveSDK(t, hello{}), flagInsecure}, &out), out.String())
-	require.Contains(t, out.String(), "PASS GetInfo/has a name, a version and v1alpha2\n")
+	require.Contains(t, out.String(), "PASS GetInfo/has a name, a version and v1beta1\n")
 	require.Contains(t, out.String(), "PASS Watch/hub/a bookmark follows the initial events in time\n")
 	require.NotContains(t, out.String(), "FAIL")
 
 	out.Reset()
 	require.Equal(t, 1, run([]string{flagAddress, serveOld(t), flagInsecure}, &out), out.String())
-	require.Contains(t, out.String(), "FAIL GetInfo/has a name, a version and v1alpha2: GetInfo lists the API versions")
+	require.Contains(t, out.String(), "FAIL GetInfo/has a name, a version and v1beta1: GetInfo lists the API versions")
 	require.Contains(t, out.String(), "PASS GetInfo/every feed has a name and a version\n")
 }
 
@@ -289,7 +289,7 @@ func TestTheCommandCallsACollectorOverMutualTLS(t *testing.T) {
 
 	var out bytes.Buffer
 	require.Zero(t, run([]string{flagAddress, address, flagTLSDir, dir}, &out), out.String())
-	require.Contains(t, out.String(), "PASS GetInfo/has a name, a version and v1alpha2\n")
+	require.Contains(t, out.String(), "PASS GetInfo/has a name, a version and v1beta1\n")
 
 	out.Reset()
 	code := run([]string{flagAddress, address, flagInsecure}, &out)

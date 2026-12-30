@@ -38,7 +38,7 @@ import (
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/ctrlutil"
 	"github.com/bedag/vexplain/internal/text"
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
 	sdkevidence "github.com/bedag/vexplain/sdk/evidence"
 )
@@ -97,7 +97,7 @@ var (
 // checkInfo returns the version of a collector's answer to GetInfo. It refuses, for UnsupportedAPIVersion, an answer
 // that doesn't list the version of the collector API that this operator speaks, and, for PackageInvalid, one without a
 // name or a version, or with a version that the status can't hold.
-func checkInfo(info *collectorv1alpha2.GetInfoResponse) (string, *refusal) {
+func checkInfo(info *collectorv1beta1.GetInfoResponse) (string, *refusal) {
 	if !slices.Contains(info.GetApiVersions(), collector.APIVersion) {
 		return "", refuse(configv1alpha1.ReasonUnsupportedAPIVersion,
 			"The collector speaks %s of the collector API, and this operator speaks %s.", spoken(info.GetApiVersions()),
@@ -121,7 +121,7 @@ func checkInfo(info *collectorv1alpha2.GetInfoResponse) (string, *refusal) {
 // seconds, as the API keeps them, so that an answer that doesn't change doesn't change the status. It refuses, for
 // PackageInvalid, an answer with more feeds than the status holds, and a feed whose name or version the status can't
 // hold.
-func feedsOf(info *collectorv1alpha2.GetInfoResponse) ([]collector.Feed, *refusal) {
+func feedsOf(info *collectorv1beta1.GetInfoResponse) ([]collector.Feed, *refusal) {
 	feeds := info.GetFeeds()
 	if len(feeds) > maxFeeds {
 		return nil, refuse(configv1alpha1.ReasonPackageInvalid,
@@ -209,7 +209,7 @@ type declarations struct {
 // Collector's schema would refuse, and one that vexplain can't use: a role, scope, moment or answer to a change that
 // this version doesn't know, a name that isn't printable, more than the status holds, a settings schema that doesn't
 // compile, or more permissions than the deployer checks. Nothing of such an answer is recorded.
-func capabilitiesOf(answer *collectorv1alpha2.GetCapabilitiesResponse, namespace string) (
+func capabilitiesOf(answer *collectorv1beta1.GetCapabilitiesResponse, namespace string) (
 	collector.Capabilities, *configv1alpha1.CollectorCapabilities, *declarations, error) {
 	declared, err := collector.CapabilitiesOf(answer)
 	if err != nil {

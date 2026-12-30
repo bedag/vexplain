@@ -54,7 +54,7 @@ import (
 	"github.com/bedag/vexplain/internal/ctrlutil"
 	"github.com/bedag/vexplain/internal/evidenceschema"
 	"github.com/bedag/vexplain/internal/text"
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	sdkcollector "github.com/bedag/vexplain/sdk/collector"
 )
 
@@ -450,7 +450,7 @@ func (r *CollectorReconciler) deploy(ctx context.Context, obj *configv1alpha1.Co
 func (r *CollectorReconciler) ask(ctx context.Context, obj *configv1alpha1.Collector, account string,
 	policy permissionPolicy) (finding, error) {
 	name := obj.Name
-	info, err := ctrlutil.Within(ctx, func(ctx context.Context) (*collectorv1alpha2.GetInfoResponse, error) {
+	info, err := ctrlutil.Within(ctx, func(ctx context.Context) (*collectorv1beta1.GetInfoResponse, error) {
 		return r.Pool.Info(ctx, name)
 	})
 	if err != nil {
@@ -464,7 +464,7 @@ func (r *CollectorReconciler) ask(ctx context.Context, obj *configv1alpha1.Colle
 	if refused != nil {
 		return refused.of(finding{}), nil
 	}
-	answer, err := ctrlutil.Within(ctx, func(ctx context.Context) (*collectorv1alpha2.GetCapabilitiesResponse, error) {
+	answer, err := ctrlutil.Within(ctx, func(ctx context.Context) (*collectorv1beta1.GetCapabilitiesResponse, error) {
 		return r.Pool.Capabilities(ctx, name)
 	})
 	if err != nil {

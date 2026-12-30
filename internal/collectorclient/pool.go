@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package collectorclient is the operator's side of the collector API, vexplain.collector.v1alpha2: it calls the
+// Package collectorclient is the operator's side of the collector API, vexplain.collector.v1beta1: it calls the
 // collectors over mutual TLS.
 //
 // A Pool holds one connection to each collector, which the deployer and its scheduler share. What a collector answers
@@ -42,7 +42,7 @@ import (
 	"google.golang.org/grpc/encoding/gzip"
 
 	"github.com/bedag/vexplain/internal/collector/certs"
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	sdkcollector "github.com/bedag/vexplain/sdk/collector"
 )
 
@@ -141,12 +141,12 @@ func (p *Pool) Forget(collector string) {
 }
 
 // Info calls the collector's GetInfo: its name, its version, and the versions of the collector API that it speaks.
-func (p *Pool) Info(ctx context.Context, collector string) (*collectorv1alpha2.GetInfoResponse, error) {
+func (p *Pool) Info(ctx context.Context, collector string) (*collectorv1beta1.GetInfoResponse, error) {
 	conn, err := p.conn(collector)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := collectorv1alpha2.NewIdentityClient(conn).GetInfo(ctx, &collectorv1alpha2.GetInfoRequest{})
+	resp, err := collectorv1beta1.NewIdentityClient(conn).GetInfo(ctx, &collectorv1beta1.GetInfoRequest{})
 	if err != nil {
 		return nil, callError("GetInfo", collector, err)
 	}
@@ -155,13 +155,13 @@ func (p *Pool) Info(ctx context.Context, collector string) (*collectorv1alpha2.G
 
 // Capabilities calls the collector's GetCapabilities: its roles, the evidence that it produces and consumes, whether
 // it watches, its operations, the schema of its settings, and the permissions that it needs.
-func (p *Pool) Capabilities(ctx context.Context, collector string) (*collectorv1alpha2.GetCapabilitiesResponse, error) {
+func (p *Pool) Capabilities(ctx context.Context, collector string) (*collectorv1beta1.GetCapabilitiesResponse, error) {
 	conn, err := p.conn(collector)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := collectorv1alpha2.NewIdentityClient(conn).GetCapabilities(ctx,
-		&collectorv1alpha2.GetCapabilitiesRequest{})
+	resp, err := collectorv1beta1.NewIdentityClient(conn).GetCapabilities(ctx,
+		&collectorv1beta1.GetCapabilitiesRequest{})
 	if err != nil {
 		return nil, callError("GetCapabilities", collector, err)
 	}
@@ -175,8 +175,8 @@ func (p *Pool) ValidateSettings(ctx context.Context, collector string, settings 
 	if err != nil {
 		return nil, err
 	}
-	resp, err := collectorv1alpha2.NewIdentityClient(conn).ValidateSettings(ctx,
-		&collectorv1alpha2.ValidateSettingsRequest{Settings: settings})
+	resp, err := collectorv1beta1.NewIdentityClient(conn).ValidateSettings(ctx,
+		&collectorv1beta1.ValidateSettingsRequest{Settings: settings})
 	if err != nil {
 		return nil, callError("ValidateSettings", collector, err)
 	}
@@ -185,13 +185,13 @@ func (p *Pool) ValidateSettings(ctx context.Context, collector string, settings 
 
 // Watch opens a stream of the collector's records, as the collector's Watch serves it. The caller reads the stream
 // until it ends or ctx does, and cancels ctx to close it. The messages of the stream are the collector's text.
-func (p *Pool) Watch(ctx context.Context, collector string, req *collectorv1alpha2.WatchRequest) (
-	grpc.ServerStreamingClient[collectorv1alpha2.WatchResponse], error) {
+func (p *Pool) Watch(ctx context.Context, collector string, req *collectorv1beta1.WatchRequest) (
+	grpc.ServerStreamingClient[collectorv1beta1.WatchResponse], error) {
 	conn, err := p.conn(collector)
 	if err != nil {
 		return nil, err
 	}
-	stream, err := collectorv1alpha2.NewEvidenceClient(conn).Watch(ctx, req)
+	stream, err := collectorv1beta1.NewEvidenceClient(conn).Watch(ctx, req)
 	if err != nil {
 		return nil, callError("Watch", collector, err)
 	}
@@ -200,13 +200,13 @@ func (p *Pool) Watch(ctx context.Context, collector string, req *collectorv1alph
 
 // Invoke asks the collector to run an operation, and returns the stream of its answers. The caller reads the stream
 // until it ends or ctx does, and sets the operation's timeout as ctx's deadline.
-func (p *Pool) Invoke(ctx context.Context, collector string, req *collectorv1alpha2.InvokeRequest) (
-	grpc.ServerStreamingClient[collectorv1alpha2.InvokeResponse], error) {
+func (p *Pool) Invoke(ctx context.Context, collector string, req *collectorv1beta1.InvokeRequest) (
+	grpc.ServerStreamingClient[collectorv1beta1.InvokeResponse], error) {
 	conn, err := p.conn(collector)
 	if err != nil {
 		return nil, err
 	}
-	stream, err := collectorv1alpha2.NewEvidenceClient(conn).Invoke(ctx, req)
+	stream, err := collectorv1beta1.NewEvidenceClient(conn).Invoke(ctx, req)
 	if err != nil {
 		return nil, callError("Invoke", collector, err)
 	}
