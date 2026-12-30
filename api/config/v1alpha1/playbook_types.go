@@ -89,8 +89,7 @@ type PlaybookRule struct {
 // PlaybookMatch says where a playbook applies: in the clusters and the namespaces whose labels its
 // selectors select. An absent selector selects everything.
 type PlaybookMatch struct {
-	// clusters selects clusters by the labels of their Spokes. The hub's own cluster has no labels, so only an empty
-	// selector, or one whose requirements a cluster without labels meets, selects it.
+	// clusters selects clusters by the labels of their Spokes. The hub's own cluster has a Spoke like any other.
 	// +optional
 	Clusters *metav1.LabelSelector `json:"clusters,omitempty"`
 	// namespaces selects namespaces by their labels.
@@ -126,6 +125,7 @@ type PlaybookSpec struct {
 	// +optional
 	Match *PlaybookMatch `json:"match,omitempty"`
 	// triage lets an agent investigate the findings that the rules leave open. Without it, the playbook has no cases.
+	// It is a preview, which may change with any release.
 	// +optional
 	Triage *PlaybookTriage `json:"triage,omitempty"`
 }

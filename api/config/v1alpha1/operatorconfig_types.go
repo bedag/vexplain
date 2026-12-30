@@ -187,6 +187,7 @@ type OperatorConfigSpec struct {
 	// +optional
 	Collectors *CollectorPolicy `json:"collectors,omitempty"`
 	// agent holds the switch of the agent. When it is absent, the agent is enabled.
+	// It is a preview, which may change with any release.
 	// +optional
 	Agent *AgentSettings `json:"agent,omitempty"`
 }

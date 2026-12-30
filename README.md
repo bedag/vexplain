@@ -13,6 +13,9 @@ playbook. The [architecture](docs/design/architecture.md) has the whole picture.
 
 ## Status
 
+The kinds that work without the agent are beta, `v1beta1`. The agent and its kinds are a preview, `v1alpha1`
+([what vexplain promises](docs/design/api-versions.md#4-what-vexplain-promises)).
+
 V1 is built layer by layer. Phase 1 laid the contracts: the `config` kinds, the Go types of the `cluster` and `fleet`
 API groups, the storage contract of the API servers, and an end-to-end harness on kind. Phase 2 added the aggregated API
 servers: the spoke's serves `cluster.vexplain.bedag.ch` in every cluster, and the hub's `fleet.vexplain.bedag.ch`. Both

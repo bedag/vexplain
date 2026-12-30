@@ -51,8 +51,9 @@ spec:
             description: spec defines the desired state of OperatorConfig
             properties:
               agent:
-                description: agent holds the switch of the agent. When it is absent,
-                  the agent is enabled.
+                description: |-
+                  agent holds the switch of the agent. When it is absent, the agent is enabled.
+                  It is a preview, which may change with any release.
                 properties:
                   state:
                     default: Enabled

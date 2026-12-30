@@ -101,9 +101,8 @@ spec:
                   the playbook covers.
                 properties:
                   clusters:
-                    description: |-
-                      clusters selects clusters by the labels of their Spokes. The hub's own cluster has no labels, so only an empty
-                      selector, or one whose requirements a cluster without labels meets, selects it.
+                    description: clusters selects clusters by the labels of their
+                      Spokes. The hub's own cluster has a Spoke like any other.
                     properties:
                       matchExpressions:
                         description: matchExpressions is a list of label selector
@@ -282,8 +281,9 @@ spec:
                     again'
                   rule: self == oldSelf
               triage:
-                description: triage lets an agent investigate the findings that the
-                  rules leave open. Without it, the playbook has no cases.
+                description: |-
+                  triage lets an agent investigate the findings that the rules leave open. Without it, the playbook has no cases.
+                  It is a preview, which may change with any release.
                 properties:
                   agentProfileRef:
                     description: 'agentProfileRef names the AgentProfile that investigates

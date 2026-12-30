@@ -22,7 +22,6 @@ import (
 )
 
 // RuleOutcome is what a rule says about the finding it judges, in the words of OpenReports' result.
-// Open enum; more values may follow.
 // +kubebuilder:validation:Enum=Pass;Fail;Skip;Warn
 type RuleOutcome string
 
@@ -150,7 +149,7 @@ type RuleSpec struct {
 	// +kubebuilder:validation:MaxLength=4096
 	Condition string `json:"condition,omitempty"`
 	// outcome is replaced by outcomeExpression. A rule that sets it doesn't compile, and its playbooks turn not
-	// Ready.
+	// Ready. The promise of a beta version leaves it out, and it goes with the next one.
 	//
 	// Deprecated: use outcomeExpression.
 	// +optional
@@ -168,7 +167,7 @@ type RuleSpec struct {
 	// +kubebuilder:validation:MaxLength=4096
 	MessageExpression *string `json:"messageExpression,omitempty"`
 	// properties is replaced by propertiesExpression. A rule that sets it doesn't compile, and its playbooks turn not
-	// Ready.
+	// Ready. The promise of a beta version leaves it out, and it goes with the next one.
 	//
 	// Deprecated: use propertiesExpression.
 	// +optional
