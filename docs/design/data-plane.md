@@ -210,7 +210,9 @@ spec:
   Records that point at a resource instead, such as the RoleBindings of a Role, are a second way to pick records,
   left until a use case needs it.
 - **A rule never sees a missing input.** When a record is missing or older than its type's maximum age, the rule
-  isn't evaluated (section 6.4).
+  isn't evaluated (section 6.4). A record of a type with a maximum age that is dated more than 5 minutes ahead of the
+  hub's clock counts as missing too, until that clock is within 5 minutes of its time: its cluster's clock is wrong,
+  and the record would stay current past its age.
 - **A rule that fails while it runs,** such as on a field a record lacks, settles the finding as error and names the
   rule. A field that a record lacks fails the rule unless the rest of the expression decides without it, as CEL's
   `&&` and `||` do: `true || role.noSuchField` holds. A limit never decides that way: a rule that hits one, in any of

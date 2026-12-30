@@ -154,6 +154,9 @@ them:
 
 - **The name** of the stored record derives from type, subject and source, and on the hub the cluster it came from,
   as the data plane says. Nobody chooses it.
+- **A time in the future is refused** as `Malformed`: one more than 5 minutes ahead, by the clock of the manager that
+  takes the record from the collector. A record is judged by its time and its type's maximum age, so one that is dated
+  ahead would count for longer than it should, and a pass could stand on it.
 - **Coverage** is the share of its subject that the collector could look at, as the type defines it: for the scanner,
   the share of an image's executable files that packages account for; for the secrets collector, the share of a
   ConfigMap's keys it could read. It matters wherever "nothing found" depends on how much was looked at. A type that
@@ -387,7 +390,7 @@ sequenceDiagram
 | **Who said it** | `source` is the Collector that vexplain dialed over mutual TLS. No collector can set it, or speak for another. |
 | **Only what was declared** | A record of a type that its collector didn't declare, or about a kind that the type doesn't name, is refused. |
 | **The declared shape** | `data` must validate against the type's schema, or the record is refused **[call]**. Rules are type-checked against the same schema, so a misspelt field keeps a rule from compiling. |
-| **Current** | A record past its maximum age, or from a stream out of reach longer than its grace, counts as missing. An answer being asked again stays current until replaced, never past its maximum age. |
+| **Current** | A record past its maximum age, or from a stream out of reach longer than its grace, counts as missing. So does one of a type with a maximum age that is dated more than 5 minutes ahead of the hub's clock, until that clock is within 5 minutes of its time. A renewal of a stream that is dated ahead counts from when the hub hears of it. An answer being asked again stays current until replaced, never past its maximum age. |
 | **How much was looked at** | `coveragePercent`. A findings source that doesn't state it counts as 0. |
 | **"No" was looked for** | A negative answer is a record. A missing record is never "no". |
 | **Whole or nothing** | A record over a limit is refused, never cut. An operation's answer counts only when it is complete. |

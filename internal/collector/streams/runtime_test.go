@@ -547,6 +547,7 @@ func TestAReconnectWritesNothingThatDidntChange(t *testing.T) {
 	e.waitRetry()
 	e.clock.Step(time.Second)
 	second := e.watcher.stream(t, 1)
+	e.clock.Step(time.Hour)
 	// A later time, as a restarted collector sends: an update of an unchanged object is a no-op for the API server.
 	a, b := keys("a", 1), keys("b", 2)
 	a.Time, b.Time = t0.Add(time.Hour), t0.Add(time.Hour)
@@ -587,6 +588,27 @@ func TestARefusedRecordIsCountedAndItsOldRecordGoes(t *testing.T) {
 	require.Equal(t, collector.ReasonSchemaViolation, refused[0].LastReason)
 	require.Contains(t, refused[0].LastMessage, "/keys")
 	require.True(t, refused[0].LastTime.Time.Equal(t0))
+}
+
+// A record that is dated more than 5 minutes ahead of the clock of the manager that takes it is refused, and the
+// store's earlier record of its type and subject goes. One that is dated less far ahead is written.
+func TestARecordFromTheFutureIsRefusedAndItsOldRecordGoes(t *testing.T) {
+	e := newEnv(t)
+	e.runtime.Sync(collectorNamed(scan), declared(true))
+	s := e.watcher.stream(t, 0)
+	s.send(t, added(t, keys("a", 1)), added(t, keys("b", 2)), synced())
+	anHour, fourMinutes := keys("a", 3), keys("b", 4)
+	anHour.Time, fourMinutes.Time = t0.Add(time.Hour), t0.Add(4*time.Minute)
+
+	s.send(t, modified(t, anHour), modified(t, fourMinutes))
+
+	require.Equal(t, map[string]string{e.nameOf(keys("b", 0)): string(fourMinutes.Data)}, e.data())
+	refused := e.runtime.Refused(scan)
+	require.Len(t, refused, 1)
+	require.Equal(t, keysType, refused[0].Type)
+	require.Equal(t, int64(1), refused[0].Count)
+	require.Equal(t, collector.ReasonMalformed, refused[0].LastReason)
+	require.Contains(t, refused[0].LastMessage, "future")
 }
 
 // A record that is larger than the spoke API server takes, once stored, is refused whole, never cut, and the subject's

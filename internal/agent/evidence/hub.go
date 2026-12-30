@@ -330,7 +330,7 @@ func (h *Hub) Records(ctx context.Context, evidenceType string, subject fleetv1a
 // staleSince returns when a record of evidenceType from source and cluster, made at made, went stale, decided as the
 // engine decides it; nil while it is current. It went stale at the earlier of the two ends that the catalog knows of, of
 // its collector's heartbeat and of its maximum age, which the catalog's declaration of its source gives; now when
-// neither has passed, as for a source without any heartbeat.
+// neither has passed, as for a source without any heartbeat, or a record that is dated ahead.
 func (h *Hub) staleSince(evidenceType, source, cluster string, made time.Time, now time.Time) *time.Time {
 	current, _ := playbook.Current(evidenceType, playbook.Record{Source: source, Cluster: cluster, Time: made}, now,
 		h.catalog.MaxAge, func(source, cluster string) bool { return h.catalog.Fresh(source, cluster, now) })

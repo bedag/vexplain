@@ -50,8 +50,9 @@ type Collector struct{ Source, Cluster string }
 type Heartbeat struct {
 	Name string
 	Collector
-	Time        time.Time
+	Time        time.Time // of the renewal; Put moves one that is dated ahead to when it hears of it
 	Declaration records.Declaration
+	told        time.Time // the renewal's date as the collector's cluster gave it, which Put keeps
 }
 
 // expiry is when h goes stale: its declaration's grace after its renewal.
@@ -181,9 +182,20 @@ func New() *Catalog {
 
 // Put holds h in place of the heartbeat of its name, and returns what changed in the catalog as of now. It notes a
 // collector that h makes fresh again, which the next Tick names.
+//
+// A renewal is dated by its cluster's clock, and now is the hub's. One that is dated ahead counts from now, or a
+// collector that is gone would seem alive for as long as that clock runs ahead. The same renewal told again, as an
+// informer tells every heartbeat once it lists anew, counts from when it was first heard of: that is asked before the
+// clock is, which may have passed the renewal's date by then.
 func (c *Catalog) Put(h Heartbeat, now time.Time) Changes {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	h.told = h.Time
+	if held, ok := c.heartbeats[h.Name]; ok && held.told.Equal(h.told) {
+		h.Time = held.Time
+	} else if h.Time.After(now) {
+		h.Time = now
+	}
 	was := c.expiries[h.Collector].After(now)
 	c.heartbeats[h.Name] = h
 	changes := c.rebuild(now)
@@ -373,6 +385,19 @@ func (c *Catalog) Expiry(source, cluster string) (time.Time, bool) {
 	defer c.mu.Unlock()
 	expiry, ok := c.expiries[Collector{Source: source, Cluster: cluster}]
 	return expiry, ok
+}
+
+// NextExpiry returns when the first of the heartbeats that are fresh at now goes stale; zero when none is fresh.
+func (c *Catalog) NextExpiry(now time.Time) time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var next time.Time
+	for _, h := range c.heartbeats {
+		if expiry := h.expiry(); expiry.After(now) && (next.IsZero() || expiry.Before(next)) {
+			next = expiry
+		}
+	}
+	return next
 }
 
 // Conflict says what of source's declarations, of those that Type and Introduced answer from, conflicts with another's,

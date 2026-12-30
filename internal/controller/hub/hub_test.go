@@ -934,9 +934,10 @@ func TestTheEngineAsksTheOperationThatAnswersAKey(t *testing.T) {
 // The renewal of an answer whose data didn't change moves its time and runs no rule: the guard's answer, asked by key
 // and read by the run of the image, is asked again at two thirds of its maximum age while that run reads it, and the
 // hub writes it with its new time alone. The index puts it without queuing a run, and the result stays as it was: the
-// run that the first answer's expiry queued is an hour away, and no run starts before.
+// run that the first answer's expiry queued is 20 minutes away, and no run starts before. The operations' clock starts
+// 40 minutes behind the hub's, which is the real one, so that the renewal isn't dated ahead.
 func TestARenewalOfAnUnchangedAnswerRunsNoRule(t *testing.T) {
-	clk := clocktesting.NewFakeClock(time.Now().Truncate(time.Second))
+	clk := clocktesting.NewFakeClock(time.Now().Add(-40 * time.Minute).Truncate(time.Second))
 	invoker := &notExploited{clock: clk}
 	invoker.answer()
 	h, c := startGuarded(t, invoker, clk)
@@ -1451,7 +1452,7 @@ func TestTheIndexTakesTheVersionThatTheHubHolds(t *testing.T) {
 // A change that only renews a fresh record, to a later time or the same, with the same digest, its version and an
 // answer's stamps aside, queues no run: a rule reads it as before, and the run that its earlier expiry queued runs
 // once. Any other change queues the runs, a renewal of a record that is stale too, which a run reads as missing until
-// then.
+// then, and one to a time so far ahead that a run reads the record as missing from now on.
 func TestARenewalQueuesNoRun(t *testing.T) {
 	config, _ := serveHub(t)
 	// The grants' collector declares them current for an hour.
@@ -1491,6 +1492,10 @@ func TestARenewalQueuesNoRun(t *testing.T) {
 		{"a later time of a record past its maximum age", func(r *playbook.Record) {
 			r.Time = now.Add(-2 * time.Hour)
 		}, later, true},
+		{"a later time of a record from the future", func(r *playbook.Record) {
+			r.Time = now.Add(time.Hour)
+		}, later, true},
+		{"a time in the future", nil, func(r *playbook.Record) { r.Time = now.Add(time.Hour) }, true},
 		{"a later time of a record whose collector is out of reach", func(r *playbook.Record) {
 			r.Source = "retired"
 		}, later, true},

@@ -17,6 +17,7 @@ limitations under the License.
 package streams
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -198,7 +199,8 @@ func (s *session) put(ctx context.Context, p *collectorv1beta1.Record) error {
 	delete(s.leftOut, name)
 	r, err := collector.RecordOf(p)
 	if err == nil {
-		err = s.checker.Check(r)
+		// By the clock of the manager that takes the record: the collector's may be the one that is wrong.
+		err = cmp.Or(s.checker.Check(r), collector.CheckTime(r, s.runtime.opts.Clock.Now()))
 	}
 	if err == nil {
 		var digest string

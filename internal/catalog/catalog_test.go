@@ -213,6 +213,31 @@ func TestAStaleHeartbeatKeepsItsDeclaration(t *testing.T) {
 	})
 }
 
+// A renewal that is dated ahead counts from when the catalog first hears of it, so that a clock that runs ahead keeps
+// no collector alive that is gone. An informer tells every heartbeat again once it lists anew, which renews nothing,
+// also once the clock has passed the renewal's date.
+func TestARenewalDatedAheadCountsFromNow(t *testing.T) {
+	const day = 24 * time.Hour
+	c := catalog.New()
+	fresh := func(at time.Time) bool { return c.Fresh(workloadsName, local, at) }
+	c.Put(workloads(t0.Add(day)), t0)
+	require.True(t, fresh(t0.Add(grace-time.Second)))
+	require.False(t, fresh(t0.Add(grace)))
+	require.Equal(t, t0.Add(grace), c.NextExpiry(t0))
+
+	for _, later := range []time.Duration{time.Second, day + time.Second} {
+		c.Put(workloads(t0.Add(day)), t0.Add(later))
+		expiry, ok := c.Expiry(workloadsName, local)
+		require.True(t, ok)
+		require.Equal(t, t0.Add(grace), expiry, "the same renewal, told again after %s", later)
+	}
+
+	next := t0.Add(day + time.Minute)
+	c.Put(workloads(next.Add(day)), next)
+	require.True(t, fresh(next.Add(grace-time.Second)), "the next renewal")
+	require.False(t, fresh(next.Add(grace)))
+}
+
 func TestTheGenerationMovesWithADeclarationNeverWithARenewal(t *testing.T) {
 	c := catalog.New()
 	down := workloads(t0.Add(2 * time.Minute))

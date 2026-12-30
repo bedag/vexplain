@@ -239,6 +239,17 @@ func (c *Checker) Check(r Record) error {
 	return nil
 }
 
+// CheckTime returns a *Refusal of a record that is dated more than evidence.MaxAhead after now, the time by the clock
+// of whoever takes the record from its collector, and else nil. It stands apart from Checker.Check, by which the SDK's
+// server ends the collector's stream: a clock that is wrong costs the record alone.
+func CheckTime(r Record, now time.Time) error {
+	if !r.Time.After(now.Add(evidence.MaxAhead)) {
+		return nil
+	}
+	return &Refusal{Reason: ReasonMalformed,
+		Message: fmt.Sprintf("the record's time is more than %s in the future", evidence.MaxAhead)}
+}
+
 // pointers names the first violations of a validation by the JSON pointer of the data that broke
 // and the schema keyword that it broke, in the order of the pointers, and never by a value.
 func pointers(err error) string {

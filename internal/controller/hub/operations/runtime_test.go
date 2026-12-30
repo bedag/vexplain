@@ -1017,6 +1017,8 @@ func TestARefusedRecordRefusesTheWholeAnswer(t *testing.T) {
 		{"that breaks its type's schema", brokenSBOM, "SchemaViolation: the data breaks the schema at /packages (type)"},
 		{"the second of its type", licensesOf(image, "Apache-2.0"),
 			"Malformed: the record is the answer's second of its type"},
+		{"from the future", at(sbomOf(image, "openssl"), t0.Add(time.Hour)),
+			"Malformed: the record's time is more than 5m0s in the future"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t, collectorOf(scanner, licensing(scannerDeclared())))
@@ -1145,6 +1147,29 @@ func TestAnInputThatWentIsWaitedFor(t *testing.T) {
 
 	e.waitWhy(t, sbom, image, "scan of scanner waits for "+presence)
 	require.Zero(t, e.invoker.count())
+}
+
+// An input of a type with a maximum age that is dated ahead, as a cluster whose clock runs ahead gives it, counts as
+// missing until the hub's clock is within 5 minutes of its time: the operation is asked at the next heartbeat then.
+func TestAnInputFromTheFutureIsWaitedFor(t *testing.T) {
+	d := workloadsDeclared()
+	d.Capabilities.Produces[0].MaxAge = 24 * time.Hour
+	e := newEnv(t, collectorOf(scanner, scannerDeclared()))
+	ahead := beatOf(collectorOf(workloads, d), local)
+	ahead.Declaration.GraceSeconds = 7200
+	e.catalog.Put(ahead, t0)
+	copied, err := records.FleetEvidence(at(presenceOf(image), t0.Add(time.Hour)), workloads, local)
+	require.NoError(t, err)
+	require.NoError(t, e.api.Create(t.Context(), copied))
+	require.Never(t, func() bool { return e.invoker.count() > 0 }, quiet, poll, "asked with an input from the future")
+	e.waitWhy(t, sbom, image, "scan of scanner waits for "+presence)
+
+	e.clock.Step(55 * time.Minute)
+	scans := beatOf(collectorOf(scanner, scannerDeclared()), "")
+	scans.Time = e.clock.Now()
+	e.catalog.Put(scans, e.clock.Now())
+	e.runtime.Beat(scanner, "", e.clock.Now())
+	require.Equal(t, image, e.invoker.call(t, 0).subject())
 }
 
 // An answer that leaves out a type deletes the earlier record of it before it writes its own: a write that fails after

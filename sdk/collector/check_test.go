@@ -206,6 +206,20 @@ func TestCheckRefuses(t *testing.T) {
 	}
 }
 
+// A record may be dated a little ahead, since no two clocks agree: 5 minutes, and not a second more.
+func TestARecordFromTheFutureIsRefused(t *testing.T) {
+	now := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	record := recordOfTypeHello()
+	record.Time = now.Add(5 * time.Minute)
+	require.NoError(t, collector.CheckTime(record, now))
+
+	record.Time = record.Time.Add(time.Second)
+	var refusal *collector.Refusal
+	require.ErrorAs(t, collector.CheckTime(record, now), &refusal)
+	require.Equal(t, collector.ReasonMalformed, refusal.Reason)
+	require.Contains(t, refusal.Message, "future")
+}
+
 func TestCheckNamesTheFirstThreeViolationsByPointer(t *testing.T) {
 	checker, err := collector.NewChecker([]collector.EvidenceType{{
 		Type: typeHello, Subjects: []schema.GroupKind{deployment},

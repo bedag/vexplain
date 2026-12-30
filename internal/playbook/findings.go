@@ -29,6 +29,7 @@ import (
 	"k8s.io/utils/ptr"
 
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	"github.com/bedag/vexplain/sdk/evidence"
 )
 
 // cautious lists the outcomes from the most cautious: of the verdicts on the entries that deliver one finding, the most
@@ -218,11 +219,15 @@ func (j *judgement) listedInFull(findings int, coverage int32, known bool, stale
 	return own
 }
 
-// staleness says that the findings source named is stale, by r, its newest record: the record is past its maximum age,
-// or its collector is unavailable on the record's cluster since its heartbeat there expired. A collector without a
-// heartbeat there has no such time.
+// staleness says that the findings source named is stale, by r, its newest record: the record is dated ahead of the
+// hub's clock, or past its maximum age, or its collector is unavailable on the record's cluster since its heartbeat
+// there expired. A collector without a heartbeat there has no such time.
 func (j *judgement) staleness(named string, r *Record) string {
 	if j.in.Fresh(r.Source, r.Cluster) {
+		if r.Time.After(j.in.Now.Add(evidence.MaxAhead)) {
+			return fmt.Sprintf("the findings source %s is stale: its newest record is dated ahead, at %s",
+				named, r.Time.UTC().Format(time.RFC3339))
+		}
 		return fmt.Sprintf("the findings source %s is stale: its newest record is from %s, past its maximum age of %s",
 			named, r.Time.UTC().Format(time.RFC3339), j.in.MaxAge(j.plan.findings.Type, r.Source))
 	}

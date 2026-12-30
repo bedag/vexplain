@@ -126,8 +126,9 @@ func (r *Runtime) invoke(ctx context.Context, k askKey, q question, req *collect
 }
 
 // check returns p, a record of the answer to k after answer, the records before it, once it passes collector.RecordOf
-// and the collector's Checker, is of a type that the operation produces and that answer doesn't hold, is about the
-// subject, and fits the hub; else a *collector.Refusal, which it counts under p's type.
+// and the collector's Checker, isn't dated ahead by the hub's clock, is of a type that the operation produces and that
+// answer doesn't hold, is about the subject, and fits the hub; else a *collector.Refusal, which it counts under p's
+// type.
 func (r *Runtime) check(k askKey, q question, answer []collector.Record, p *collectorv1beta1.Record) (
 	collector.Record, error) {
 	rec, err := collector.RecordOf(p)
@@ -142,7 +143,7 @@ func (r *Runtime) check(k askKey, q question, answer []collector.Record, p *coll
 	case slices.ContainsFunc(answer, func(before collector.Record) bool { return before.Type == rec.Type }):
 		err = &collector.Refusal{Reason: collector.ReasonMalformed, Message: "the record is the answer's second of its type"}
 	default:
-		if err = q.checker.Check(rec); err == nil {
+		if err = cmp.Or(q.checker.Check(rec), collector.CheckTime(rec, r.opts.Clock.Now())); err == nil {
 			err = streams.CheckSize(rec, r.opts.Store.Limit())
 		}
 	}
