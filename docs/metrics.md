@@ -368,8 +368,11 @@ it. Search for its ID:
 kubectl logs -n vexplain-hub deployment/vexplain-hub-controller-manager | grep "no longer reported" | grep CVE-2026-1234
 ```
 
-- `finding` and `properties` say what it was, and `newForSameKey` what is new in the same package. If that is empty,
-  the hub found nothing new there.
+- `finding` and `properties` say what it was. `newForSameKey` says what came in the same run and shares a part of its
+  key: another vulnerability in the same package, or the same vulnerability under a new package ID. If it is empty,
+  the hub found nothing like that.
+- If a finding has several lines close together, read the first. A run that failed writes its lines again, and by then
+  what was new can be stored already.
 - `subject` names the image by its digest. On the workload's cluster, this shows the digests that its pods run:
 
   ```sh
