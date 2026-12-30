@@ -17,7 +17,11 @@ limitations under the License.
 package triage_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -363,10 +367,90 @@ func TestASettledCaseLeavesTheQueue(t *testing.T) {
 	}
 }
 
+// rescan is a world whose Once Investigation queued the case of the finding cve1 of the image d, which its playbook
+// lists: found is the finding's result, a warn, and own the image's own, a pass.
+type rescan struct {
+	*world
+	own, found *fleetv1alpha1.Result
+}
+
+func newRescan(t *testing.T, profile *configv1alpha1.AgentProfile, funcs interceptor.Funcs) *rescan {
+	t.Helper()
+	w := newWorld(t, investigationWith(10, nil), funcs, func(pb *configv1alpha1.Playbook) {
+		pb.Spec.Findings = &configv1alpha1.PlaybookFindings{Type: findingsType, Each: vulnerabilities,
+			Key: []string{idField}}
+		pb.Spec.Triage.MatchConditions = []configv1alpha1.MatchCondition{{Name: "findings",
+			Expression: `case.finding.vulnerabilityID != ""`}}
+	})
+	require.NoError(t, w.c.Create(t.Context(), profile))
+	w.evidence.Serve(findingsType, evidence.Type{Subjects: []schema.GroupKind{{Group: subjectGroup, Kind: subjectKind}}})
+	w.evidence.Put(findingsRecord(imageRef("d"), map[string]any{idField: cve1}))
+	create := func(key map[string]string, outcome fleetv1alpha1.Outcome) *fleetv1alpha1.Result {
+		res := resultOf(reservedPlaybook, imageRef("d"), key, workload("d"), outcome)
+		res.Name, res.Labels = fleetv1alpha1.ResultName(res.Playbook, res.Subject, res.Finding, res.Resource),
+			res.DerivedLabels()
+		require.NoError(t, w.c.Create(t.Context(), &res))
+		return &res
+	}
+	r := &rescan{world: w, own: create(nil, fleetv1alpha1.OutcomePass),
+		found: create(map[string]string{idField: cve1}, warn)}
+	require.NoError(t, r.reconcile(t))
+	r.requireQueued(t, 1, 1)
+	return r
+}
+
+// begin takes the finding's result away and makes the image's own an error, as when the image is scanned again.
+func (r *rescan) begin(t *testing.T) {
+	t.Helper()
+	r.own.Outcome = fleetv1alpha1.OutcomeError
+	r.own.Properties = map[string]string{fleetv1alpha1.PropertyReason: fleetv1alpha1.ReasonFindingsMissing}
+	require.NoError(t, r.c.Update(t.Context(), r.own))
+	require.NoError(t, r.c.Delete(t.Context(), r.found))
+}
+
+// requireQueued checks that the Investigation's queued cases wait in the queue, queued of them, of which the last pass
+// matched the number matched, that the Investigation counts them all and says how many it didn't match, and that it
+// isn't complete.
+func (w *world) requireQueued(t *testing.T, matched, queued int32) {
+	t.Helper()
+	var list triagev1alpha1.AssessmentList
+	require.NoError(t, w.c.List(t.Context(), &list))
+	require.Len(t, list.Items, int(queued))
+	for i := range list.Items {
+		require.Nil(t, list.Items[i].DeletionTimestamp, "a case leaves the queue")
+		require.Equal(t, triagev1alpha1.ReasonQueued, readyOf(&list.Items[i]).Reason)
+	}
+	inv := w.investigation(t)
+	require.Nil(t, inv.Status.CompletionTime, "the Investigation is complete")
+	require.Equal(t, matched, ptr.Deref(inv.Status.Cases.Matched, -1), "matched")
+	require.Equal(t, queued, ptr.Deref(inv.Status.Cases.Queued, -1), "queued")
+	message := meta.FindStatusCondition(inv.Status.Conditions, configv1alpha1.ConditionReady).Message
+	require.Contains(t, message, fmt.Sprintf("%d cases matched: %d queued", matched, matched))
+	if queued > matched {
+		require.Contains(t, message, fmt.Sprintf("; %d more queued, but not matched now", queued-matched))
+	} else {
+		require.NotContains(t, message, "not matched now")
+	}
+}
+
+// requireDone checks that no case is left in the queue, and that the Investigation is complete.
+func (w *world) requireDone(t *testing.T) {
+	t.Helper()
+	var list triagev1alpha1.AssessmentList
+	require.NoError(t, w.c.List(t.Context(), &list))
+	for i := range list.Items { // it goes once the controller has deleted its ledger
+		require.NotNil(t, list.Items[i].DeletionTimestamp, "a settled case stays in the queue")
+	}
+	inv := w.investigation(t)
+	require.NotNil(t, inv.Status.CompletionTime, "the Investigation isn't complete")
+	require.Equal(t, ptr.To[int32](0), inv.Status.Cases.Queued)
+}
+
 // A queued case whose finding has no result any more waits while the image's own result is an error, as while the image
 // is scanned again: nothing then says that the finding is gone, and the Once Investigation that queued the case isn't
-// complete. Once the findings are listed without it, or no result is left of the image, a case of people's agents
-// leaves the queue, and the Investigation completes. A model's runner finds out by itself that its case is settled.
+// complete, and counts it. Once the findings are listed without it, or no result is left of the image, a case of
+// people's agents leaves the queue, and the Investigation completes. A model's runner finds out by itself that its case
+// is settled.
 func TestAQueuedCaseWaitsWhileItsFindingsCantBeListed(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -382,63 +466,84 @@ func TestAQueuedCaseWaitsWhileItsFindingsCantBeListed(t *testing.T) {
 		{name: "a model's runner", profile: agentProfile("default", 2, 60), then: fleetv1alpha1.OutcomePass},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			w := newWorld(t, investigationWith(10, nil), interceptor.Funcs{}, func(pb *configv1alpha1.Playbook) {
-				pb.Spec.Findings = &configv1alpha1.PlaybookFindings{Type: findingsType, Each: vulnerabilities,
-					Key: []string{idField}}
-				pb.Spec.Triage.MatchConditions = []configv1alpha1.MatchCondition{{Name: "findings",
-					Expression: `case.finding.vulnerabilityID != ""`}}
-			})
-			require.NoError(t, w.c.Create(t.Context(), tc.profile))
-			w.evidence.Serve(findingsType, evidence.Type{Subjects: []schema.GroupKind{{Group: subjectGroup,
-				Kind: subjectKind}}})
-			w.evidence.Put(findingsRecord(imageRef("d"), map[string]any{idField: cve1}))
-			create := func(key map[string]string, outcome fleetv1alpha1.Outcome) *fleetv1alpha1.Result {
-				res := resultOf(reservedPlaybook, imageRef("d"), key, workload("d"), outcome)
-				res.Name, res.Labels = fleetv1alpha1.ResultName(res.Playbook, res.Subject, res.Finding, res.Resource),
-					res.DerivedLabels()
-				require.NoError(t, w.c.Create(t.Context(), &res))
-				return &res
-			}
-			own, found := create(nil, fleetv1alpha1.OutcomePass), create(map[string]string{idField: cve1}, warn)
-			requireQueued := func() {
-				t.Helper()
-				var list triagev1alpha1.AssessmentList
-				require.NoError(t, w.c.List(t.Context(), &list))
-				require.Len(t, list.Items, 1)
-				require.Equal(t, map[string]string{idField: cve1}, list.Items[0].Spec.FindingKey)
-				require.Nil(t, list.Items[0].DeletionTimestamp, "the case leaves the queue")
-				require.Equal(t, triagev1alpha1.ReasonQueued, readyOf(&list.Items[0]).Reason)
-				require.Nil(t, w.investigation(t).Status.CompletionTime, "the Investigation is complete")
-			}
-			require.NoError(t, w.reconcile(t))
-			requireQueued()
-
-			require.NoError(t, w.c.Delete(t.Context(), found))
-			own.Outcome = fleetv1alpha1.OutcomeError
-			own.Properties = map[string]string{fleetv1alpha1.PropertyReason: fleetv1alpha1.ReasonFindingsMissing}
-			require.NoError(t, w.c.Update(t.Context(), own))
-			require.NoError(t, w.reconcile(t))
-			requireQueued()
+			r := newRescan(t, tc.profile, interceptor.Funcs{})
+			r.begin(t)
+			require.NoError(t, r.reconcile(t))
+			r.requireQueued(t, 0, 1)
 
 			if tc.then == "" {
-				require.NoError(t, w.c.Delete(t.Context(), own))
+				require.NoError(t, r.c.Delete(t.Context(), r.own))
 			} else {
-				own.Outcome, own.Properties = tc.then, nil
-				require.NoError(t, w.c.Update(t.Context(), own))
+				r.own.Outcome, r.own.Properties = tc.then, nil
+				require.NoError(t, r.c.Update(t.Context(), r.own))
 			}
-			require.NoError(t, w.reconcile(t))
-			if !tc.leaves {
-				requireQueued()
-				return
+			require.NoError(t, r.reconcile(t))
+			if tc.leaves {
+				r.requireDone(t)
+			} else {
+				r.requireQueued(t, 0, 1)
 			}
-			var list triagev1alpha1.AssessmentList
-			require.NoError(t, w.c.List(t.Context(), &list))
-			for i := range list.Items { // it goes once the controller has deleted its ledger
-				require.NotNil(t, list.Items[i].DeletionTimestamp, "a settled case stays in the queue")
-			}
-			require.NotNil(t, w.investigation(t).Status.CompletionTime, "the Investigation isn't complete")
 		})
 	}
+}
+
+// The scan of an image can end while a pass looks at its queued case: the results are written after the pass listed
+// none of the finding, and before it reads the image's own, which is then a pass. The finding is still a warn, so the
+// case stays, and the next pass matches it and charges nothing.
+func TestAQueuedCaseStaysWhenItsScanEndsDuringAPass(t *testing.T) {
+	var r *rescan
+	ends := false // the scan ends after the next list of the finding's results
+	r = newRescan(t, interactiveProfile("default"), interceptor.Funcs{
+		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+			if err := c.List(ctx, list, opts...); err != nil {
+				return err
+			}
+			selector := (&client.ListOptions{}).ApplyOptions(opts).LabelSelector
+			if _, results := list.(*fleetv1alpha1.ResultList); !ends || !results ||
+				!strings.Contains(selector.String(), cve1) {
+				return nil
+			}
+			ends = false
+			r.found.ResourceVersion = ""
+			r.own.Outcome, r.own.Properties = fleetv1alpha1.OutcomePass, nil
+			return errors.Join(c.Create(ctx, r.found), c.Update(ctx, r.own))
+		},
+	})
+	r.begin(t)
+	ends = true
+
+	require.NoError(t, r.reconcile(t))
+	require.False(t, ends, "the scan didn't end during the pass")
+	r.requireQueued(t, 0, 1)
+
+	require.NoError(t, r.reconcile(t))
+	r.requireQueued(t, 1, 1)
+	require.Equal(t, ptr.To[int32](1), r.investigation(t).Status.Cases.Charged)
+}
+
+// A queued case about the subject itself, under a playbook without findings, waits while the subject's result is an
+// error, as while the playbook isn't Ready, and leaves once the result is a pass.
+func TestAQueuedCaseOfASubjectWaitsWhileItsResultIsAnError(t *testing.T) {
+	w := newWorld(t, investigationWith(10, nil), interceptor.Funcs{})
+	require.NoError(t, w.c.Create(t.Context(), interactiveProfile("default")))
+	require.NoError(t, w.reconcile(t))
+	w.requireQueued(t, 3, 3)
+	become := func(outcome fleetv1alpha1.Outcome) {
+		var list fleetv1alpha1.ResultList
+		require.NoError(t, w.c.List(t.Context(), &list))
+		for i := range list.Items {
+			list.Items[i].Outcome = outcome
+			require.NoError(t, w.c.Update(t.Context(), &list.Items[i]))
+		}
+	}
+
+	become(fleetv1alpha1.OutcomeError)
+	require.NoError(t, w.reconcile(t))
+	w.requireQueued(t, 0, 3)
+
+	become(fleetv1alpha1.OutcomePass)
+	require.NoError(t, w.reconcile(t))
+	w.requireDone(t)
 }
 
 // Only a person's agent gives a case back: a runner's submission that says so is no decision, whatever it proposes,

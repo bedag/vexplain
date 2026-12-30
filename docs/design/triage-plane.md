@@ -947,8 +947,9 @@ submits, gives it back or runs out of the profile's time. As built:
   While the case is queued, nothing of it counts anyway, which errs towards caution.
 - **The end of waiting.** When the controller looks at an Investigation of such a profile, it withdraws each queued case
   that the Investigation neither selects nor counts as waiting, once none of the case's results is a warn any more. A
-  case whose finding's record is gone keeps its warn, and stays. One without any result stays while the subject's own
-  result is an error, as while its image is scanned again, since nothing then says that the finding is gone.
+  case whose finding's record is gone keeps its warn, and stays. While the subject's own result is an error, a case
+  whose finding has no result stays too, as while an image is scanned again, since nothing then says that the finding is
+  gone, and so does the case of the subject itself. The Investigation counts such cases as queued.
 - **Quoting.** For a person's run, the case tools quote what others wrote, as `{"quoted": …}`: the finding, the records'
   data, search matches, the Investigation's note and what the MCP servers' tools return, since a person's agent may run
   commands. The ledger keeps the outputs as they are, so the hash of a case's input doesn't change.
