@@ -47,7 +47,7 @@ CronJob's Jobs count for the CronJob.
 ## 4. What the workloads collector keeps
 
 A CronJob's object names its images by tag. Only a pod says which digest ran. So the collector keeps one pod for each
-CronJob, cut down to the fields that it reads of any pod:
+CronJob, cut down to the fields that it reads of any pod, in `/state/cronjobs.json`:
 
 ```json
 {
@@ -84,6 +84,7 @@ CronJob, cut down to the fields that it reads of any pod:
   there.
 - **It is read once, when the collector starts** and before it serves. If that hangs, the collector doesn't become Ready,
   which shows.
+- **The file is for CronJobs alone.** Another use gets a file of its own beside it, and another collector its own volume.
 - **The file holds** names, labels, image references and digests: what presence says too. It holds no environment
   variables and no commands.
 
