@@ -155,9 +155,10 @@ them:
 
 - **The name** of the stored record derives from type, subject and source, and on the hub the cluster it came from,
   as the data plane says. Nobody chooses it.
-- **A time in the future is refused** as `Malformed`: one more than 5 minutes ahead, by the clock of the manager that
-  takes the record from the collector. A record is judged by its time and its type's maximum age, so one that is dated
-  ahead would count for longer than it should, and a pass could stand on it.
+- **A time in the future is refused** as `Malformed` where the collector declares a maximum age of the type: one more
+  than 5 minutes ahead, by the clock of the manager that takes the record from the collector. Such a record is judged by
+  its time and that age, so one that is dated ahead would count for longer than it should, and a pass could stand on it.
+  Without a maximum age, a record is taken whatever its time, which plays no part in a judgement.
 - **Coverage** is the share of its subject that the collector could look at, as the type defines it: for the scanner,
   the share of an image's executable files that packages account for; for the secrets collector, the share of a
   ConfigMap's keys it could read. It matters wherever "nothing found" depends on how much was looked at. A type that

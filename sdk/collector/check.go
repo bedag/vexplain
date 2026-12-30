@@ -184,6 +184,7 @@ const (
 type checked struct {
 	subjects, resources []schema.GroupKind
 	schema              *jsonschema.Schema // nil: untyped
+	maxAge              time.Duration      // 0: none
 }
 
 // Checker checks records against the types that a collector produces.
@@ -197,7 +198,7 @@ func NewChecker(produces []EvidenceType) (*Checker, error) {
 		if err != nil {
 			return nil, err
 		}
-		c.types[t.Type] = checked{subjects: t.Subjects, resources: t.Resources, schema: compiled}
+		c.types[t.Type] = checked{subjects: t.Subjects, resources: t.Resources, schema: compiled, maxAge: t.MaxAge}
 	}
 	return c, nil
 }
@@ -245,11 +246,12 @@ func (c *Checker) Check(r Record) error {
 	return nil
 }
 
-// CheckTime returns a *Refusal of a record that is dated more than evidence.MaxAhead after now, the time by the clock
-// of whoever takes the record from its collector, and else nil. It stands apart from Checker.Check, by which the SDK's
-// server ends the collector's stream: a clock that is wrong costs the record alone.
-func CheckTime(r Record, now time.Time) error {
-	if !r.Time.After(now.Add(evidence.MaxAhead)) {
+// CheckTime returns a *Refusal of a record of a type with a maximum age that is dated more than evidence.MaxAhead after
+// now, the time by the clock of whoever takes the record from its collector, and else nil. Without a maximum age, the
+// date plays no part in a judgement, and refusing the record would only take good evidence away. It stands apart from
+// Check, by which the SDK's server ends the collector's stream: a clock that is wrong costs the record alone.
+func (c *Checker) CheckTime(r Record, now time.Time) error {
+	if c.types[r.Type].maxAge == 0 || !r.Time.After(now.Add(evidence.MaxAhead)) {
 		return nil
 	}
 	return &Refusal{Reason: ReasonMalformed,

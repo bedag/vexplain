@@ -1021,7 +1021,9 @@ func TestARefusedRecordRefusesTheWholeAnswer(t *testing.T) {
 			"Malformed: the record's time is more than 5 minutes in the future"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newEnv(t, collectorOf(scanner, licensing(scannerDeclared())))
+			d := licensing(scannerDeclared())
+			d.Capabilities.Produces[0].MaxAge = 24 * time.Hour // the SBOM's, without which any date is taken
+			e := newEnv(t, collectorOf(scanner, d))
 			e.runs(t, image)
 
 			e.invoker.call(t, 0).answer(t, licensesOf(image, "MIT"), tc.record)
@@ -1036,6 +1038,26 @@ func TestARefusedRecordRefusesTheWholeAnswer(t *testing.T) {
 			require.Empty(t, e.from(t, scanner), "a record of the answer is stored")
 		})
 	}
+}
+
+// An admin gives the SBOM a maximum age, where the scanner declares none. The scanner's Checker knows only what the
+// scanner declares, so an answer that is dated ahead is taken and stored. The hub knows the age: the answer doesn't
+// count, nothing that waits for the SBOM goes on, and the ask fails and is asked again after its backoff.
+func TestAnAnswerFromTheFutureDoesntCountUnderAnAdminsMaximumAge(t *testing.T) {
+	c := collectorOf(scanner, scannerDeclared())
+	c.Spec.Produces = []configv1alpha1.ProducedTypeOverride{{Type: sbom, MaxAgeSeconds: 86400}}
+	e := newEnv(t, c, collectorOf(vulnerabilities, vulnerabilitiesDeclared()))
+	e.runtime.Ask(sbom, image)
+	e.runs(t, image)
+
+	e.invoker.call(t, 0).answer(t, at(sbomOf(image, "openssl"), t0.Add(time.Hour)))
+
+	e.waitWhy(t, sbom, image, "scan of scanner failed: Internal: the answer is stale on arrival: it holds no fresh "+
+		"record of "+sbom)
+	e.stored(t, e.nameOf(scanner, sbom, image))
+	require.Empty(t, e.runtime.Refused(scanner))
+	e.requireCalls(t, 1)
+	e.waitRetry(t, time.Minute)
 }
 
 // An ask that fails is asked again after a minute, twice as long after each failure that follows, and an hour at most.

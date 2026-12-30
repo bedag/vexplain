@@ -31,10 +31,10 @@ import (
 // types.
 const TypePattern = `^[a-z0-9-]+(\.[a-z0-9-]+)+\.v[0-9]+((alpha|beta)[0-9]+)?$`
 
-// MaxAhead is how far ahead of a reader's clock a record may be dated, since no two clocks agree. A record that is
-// dated further ahead would stay current past its type's maximum age: vexplain refuses it from the collector, and the
-// hub reads one that it holds as out of date until its own clock is this close. It is what Kerberos allows two clocks
-// to differ by default.
+// MaxAhead is how far ahead of a reader's clock a record of a type with a maximum age may be dated, since no two clocks
+// agree. A record that is dated further ahead would stay current past that age: vexplain refuses it from the collector,
+// and the hub reads one that it holds as out of date until its own clock is this close. Without a maximum age, a record
+// may have any date. It is what Kerberos allows two clocks to differ by default.
 const MaxAhead = 5 * time.Minute
 
 var typePattern = regexp.MustCompile(TypePattern)

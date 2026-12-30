@@ -186,7 +186,7 @@ type, subject and source replaces it. Its fields keep the names of the standards
 | `type` | The type, reverse-DNS and versioned, one that the collector declares, such as `ch.bedag.vexplain.presence.v1alpha1`. |
 | `subject` | What the record is about, of one of the type's subject kinds: `group`, `kind`, `namespace` and `name`. |
 | `resources` | The Kubernetes objects that the fact concerns, of the type's resource kinds, in the same shape: at most 4096. They are how a subject's results reach reports: an image's reach the workloads that run it. |
-| `time` | When the collector observed the fact. Required, and at most 5 minutes ahead of the clock of the vexplain that takes the record. |
+| `time` | When the collector observed the fact. Required, and where the type declares a maximum age, at most 5 minutes ahead of the clock of the vexplain that takes the record. |
 | `coveragePercent` | How much of the subject the collector looked at, from 0 to 100, as the type defines it. |
 | `data` | JSON, as the type's schema describes. |
 | `dataContentEncoding` | `gzip` for compressed data, else absent. |
@@ -215,7 +215,7 @@ Kubernetes object in `subject` and `resources`, and a cluster's collector names 
   | `UndeclaredSubjectKind` | is about a kind that isn't one of its type's subject kinds |
   | `UndeclaredResourceKind` | names a resource of a kind that isn't one of its type's resource kinds |
   | `SchemaViolation` | holds data that breaks its type's schema |
-  | `Malformed` | has a subject without a kind or a name, no time, a time more than 5 minutes in the future, a coverage outside 0 to 100, more than 4096 resources, data that isn't a JSON object or doesn't decode, or, from a cluster's collector, a cluster |
+  | `Malformed` | has a subject without a kind or a name, no time, a time more than 5 minutes in the future where its type declares a maximum age, a coverage outside 0 to 100, more than 4096 resources, data that isn't a JSON object or doesn't decode, or, from a cluster's collector, a cluster |
   | `TooLarge` | is past one of the [limits](#limits) |
   | `SourceSet` | sets its source |
 
@@ -792,13 +792,13 @@ uses. The template's test serves its collector in the test's process, and dials 
 | `BookmarkWithin` | How long the kit waits for a bookmark after the initial events: 45 seconds when it is 0. |
 
 **It checks** that `GetInfo` has a name, a version and `v1beta1`, and every feed a name and a version; that
-`collector.CapabilitiesOf` accepts the capabilities and the settings schema compiles; that the settings are accepted
-and the invalid ones refused; that each `Watch`, for each role, starts with `ADDED` events, and changes of the records
-that they carried, until `initial_events_end`, which comes within a minute, that every record passes the checker and
-is dated at most 5 minutes ahead of the kit's clock, that a bookmark follows in time, with no item before it that
-vexplain doesn't know, and that a second `Watch` starts over; that each invocation answers with records that pass the
-same checks, about its subject and of the operation's types, or with a status other than OK; and that `Fire` answers for
-each schedule within 10 seconds and refuses an undeclared one.
+`collector.CapabilitiesOf` accepts the capabilities and the settings schema compiles; that the settings are accepted and
+the invalid ones refused; that each `Watch`, for each role, starts with `ADDED` events, and changes of the records that
+they carried, until `initial_events_end`, which comes within a minute, that every record passes the checker and, where
+its type declares a maximum age, is dated at most 5 minutes ahead of the kit's clock, that a bookmark follows in time,
+with no item before it that vexplain doesn't know, and that a second `Watch` starts over; that each invocation answers
+with records that pass the same checks, about its subject and of the operation's types, or with a status other than OK;
+and that `Fire` answers for each schedule within 10 seconds and refuses an undeclared one.
 
 **The presence check.** A collector that produces presence must apply the scope and leave out vexplain's own pods,
 and give the node and the platform of each pod that it lists, with the pod's workload among the record's resources.

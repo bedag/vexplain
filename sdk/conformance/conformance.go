@@ -36,9 +36,9 @@ limitations under the License.
 //     don't.
 //   - A collector that watches starts each Watch, for each of its roles, with ADDED events (and MODIFIED and
 //     DELETED ones of the records that it carried), and reaches a BOOKMARK with initial_events_end within a
-//     minute. Every record passes the Checker and collector.CheckTime, a bookmark follows within
-//     Target.BookmarkWithin, and a second Watch starts over from the current records. No item up to that bookmark
-//     is one that vexplain doesn't know, since it ends the stream there.
+//     minute. Every record passes the Checker's Check and its CheckTime, which refuses a date ahead where the type
+//     has a maximum age, a bookmark follows within Target.BookmarkWithin, and a second Watch starts over from the
+//     current records. No item up to that bookmark is one that vexplain doesn't know, since it ends the stream there.
 //   - Each of the Target's Invocations answers with records that pass both checks too, are about its subject and are
 //     of types that the operation produces, or with a status other than OK.
 //   - A collector with schedules answers Fire for each of them within 10 seconds, and refuses a schedule that it
@@ -472,12 +472,12 @@ func (e received) String() string {
 		subject.Group+"/"+subject.Kind+"/"+subject.Namespace+"/"+subject.Name, "/"))
 }
 
-// refusal says why vexplain would refuse a record: its decoding fails, the Checker refuses it, or it is dated ahead, by
-// the clock of the machine that runs the suite. nil for a valid one.
+// refusal says why vexplain would refuse a record: its decoding fails, the Checker refuses it, or its type has a
+// maximum age and it is dated ahead, by the clock of the machine that runs the suite. nil for a valid one.
 func (s *session) refusal(e received) *collector.Refusal {
 	err := e.err
 	if err == nil {
-		err = cmp.Or(s.checker.Check(e.record), collector.CheckTime(e.record, time.Now()))
+		err = cmp.Or(s.checker.Check(e.record), s.checker.CheckTime(e.record, time.Now()))
 	}
 	var refused *collector.Refusal
 	switch {

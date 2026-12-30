@@ -220,18 +220,27 @@ func TestCheckRefuses(t *testing.T) {
 	}
 }
 
-// A record may be dated a little ahead, since no two clocks agree: 5 minutes, and not a second more.
+// A record may be dated a little ahead, since no two clocks agree: 5 minutes, and not a second more. Without a maximum
+// age of its type, its date plays no part in a judgement, and it is taken whatever its date.
 func TestARecordFromTheFutureIsRefused(t *testing.T) {
 	now := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	checker, err := collector.NewChecker([]collector.EvidenceType{
+		{Type: typeHello, Subjects: []schema.GroupKind{deployment}, MaxAge: time.Hour},
+		{Type: typeInput, Subjects: []schema.GroupKind{deployment}},
+	})
+	require.NoError(t, err)
 	record := recordOfTypeHello()
 	record.Time = now.Add(5 * time.Minute)
-	require.NoError(t, collector.CheckTime(record, now))
+	require.NoError(t, checker.CheckTime(record, now))
 
 	record.Time = record.Time.Add(time.Second)
 	var refusal *collector.Refusal
-	require.ErrorAs(t, collector.CheckTime(record, now), &refusal)
+	require.ErrorAs(t, checker.CheckTime(record, now), &refusal)
 	require.Equal(t, collector.ReasonMalformed, refusal.Reason)
 	require.Contains(t, refusal.Message, "future")
+
+	record.Type, record.Time = typeInput, now.Add(time.Hour)
+	require.NoError(t, checker.CheckTime(record, now), "a type without a maximum age")
 }
 
 func TestCheckNamesTheFirstThreeViolationsByPointer(t *testing.T) {
