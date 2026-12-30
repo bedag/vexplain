@@ -84,9 +84,9 @@ type Options struct {
 //
 // It asks once the hub has loaded its records, so that an answer that the hub holds isn't asked again, and only a
 // Collector that is Ready, about one subject at a time:
-//   - an operation of every subject about each subject of its kind that a stream record is about, one of a type that no
-//     operation of its source produces, while it has no whole answer about it: a record of the collector of a type
-//     that the operation produces, with each other record of its answer;
+//   - an operation of every subject about each subject of its kind that a stream record is about, one that is no answer,
+//     of a type that no operation of its source produces, while it has no whole answer about it: a record of the
+//     collector of a type that the operation produces, with each other record of its answer;
 //   - the operation that answers a type for a subject's kind about the subject that Ask names, while the runtime holds
 //     no fresh record of the type about it from the operation's collector;
 //   - an operation on request about a subject of which the runtime holds a fresh part of an answer, as after someone
