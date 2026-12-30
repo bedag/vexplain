@@ -137,8 +137,9 @@ spec:
 - **When a node dies,** its volume stays attached to it until the node is back, its Node object is deleted, or someone
   sets the taint `node.kubernetes.io/out-of-service`. Until then the collector doesn't start on another node, and past
   the grace what rests on presence can't pass. The spoke API server has the same problem today. The guide says so, and
-  names the way out: take the volume out of the runtime config `workloads`, and the collector starts on another node
-  without its file.
+  names the way out: take `runtimeConfigRef` out of the Collector `workloads`. It then uses the runtime config
+  `default`, and starts on another node without its file. Taking only the volume out isn't enough: tried on kind, a
+  Deployment that is still `Recreate` waits for the pod on the dead node to end, and starts none.
 - **With volumes that are local to a node,** as on kind, the claim ties the collector to its node, and a drain keeps it
   away until the node takes pods again. The same way out helps.
 

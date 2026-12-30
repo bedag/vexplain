@@ -33,8 +33,8 @@ what it stores, while the [architecture](../design/architecture.md) has the stor
   presence. So a cluster without a default storage class names one before the update.
 - If the volume is lost, a CronJob without a pod has no results until its next run. Everything else comes back at once.
 - The `workloads` collector is replaced by stopping the old pod first. When its node dies, it waits until the volume is
-  free, which can take until someone removes the node, or takes the volume out of its runtime config. Past the
-  Collector's grace, what rests on presence can't pass until it is back. The spoke API server stands on the same.
+  free, which can take until someone removes the node, or has the Collector use another runtime config meanwhile. Past
+  the Collector's grace, what rests on presence can't pass until it is back. The spoke API server stands on the same.
 - A CronJob that never ran has no results. The collector counts such CronJobs.
 
 **Considered:** vexplain handing the collector its last records; memory alone; a ConfigMap; looking up the tag in the
