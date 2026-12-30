@@ -160,7 +160,7 @@ func TestUnchangedComparesAllButTheTime(t *testing.T) {
 		{"another playbook", func(_, w *fleetv1alpha1.Result) { w.Playbook = roleReview }, false},
 		{"another subject", func(_, w *fleetv1alpha1.Result) { w.Subject = otherImage.ObjectRef() }, false},
 		{"another finding", func(_, w *fleetv1alpha1.Result) { w.Finding["vulnerabilityID"] = cve2 }, false},
-		{"another resource", func(_, w *fleetv1alpha1.Result) { w.Resource.Name = "shop-canary" }, false},
+		{"another resource", func(_, w *fleetv1alpha1.Result) { w.Resource.Name = canaryName }, false},
 		{"another outcome", func(_, w *fleetv1alpha1.Result) { w.Outcome = pass }, false},
 		{"another rule", func(_, w *fleetv1alpha1.Result) { w.Rule = ptr.To("mitigated-by-config") }, false},
 		{"another message", func(_, w *fleetv1alpha1.Result) { w.Message = ptr.To("the vulnerable feature is turned off") }, false},
