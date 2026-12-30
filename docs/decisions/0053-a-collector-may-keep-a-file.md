@@ -16,8 +16,8 @@ what it stores, while the [architecture](../design/architecture.md) has the stor
 
 - **The `workloads` collector keeps the last pod of each CronJob in a small file on a volume.** It makes its records
   from the cluster and that file.
-- **Of a CronJob's pods, the newest that has its images counts, and those that haven't ended.** Its other ended pods,
-  which Kubernetes keeps for some runs, no longer do, so a replaced image goes with the first run of the new one.
+- **Of a CronJob's pods, those that ended and are older than the kept one no longer count.** Kubernetes keeps them for
+  some runs, so without this a replaced image would stay for that long.
 - **Any collector may do so,** for what the cluster no longer shows. It sends all its records when a stream opens, as
   every collector does, and it also starts with an empty volume and fills it again from the cluster.
 - **The records never wait for the file.** A volume that hangs must not stop a stream whose heartbeat goes on.

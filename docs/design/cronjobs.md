@@ -56,8 +56,8 @@ CronJob, cut down to the fields that it reads of any pod, in `/state/cronjobs.js
     "cronJob": {"namespace": "team-a", "name": "backup", "uid": "6f1c..."},
     "platform": "linux/amd64",
     "pod": {
-      "metadata": {"name": "backup-29384-x7k2p", "creationTimestamp": "2026-12-01T02:00:03Z",
-        "labels": {"app": "backup", "job-name": "backup-29384"}},
+      "metadata": {"namespace": "team-a", "name": "backup-29384-x7k2p", "uid": "a41e...",
+        "creationTimestamp": "2026-12-01T02:00:03Z", "labels": {"app": "backup", "job-name": "backup-29384"}},
       "spec": {"nodeName": "node-7", "containers": [{"name": "app", "image": "registry.example/team-a/backup:2.3"}]},
       "status": {"containerStatuses": [{"name": "app", "imageID": "registry.example/team-a/backup@sha256:9b2e..."}]}
     }
@@ -67,13 +67,14 @@ CronJob, cut down to the fields that it reads of any pod, in `/state/cronjobs.js
 
 - **Which pod:** the newest whose every container has an image ID, whether its run succeeded or failed. A run that never
   gets that far replaces nothing.
-- **Which pods count:** of a CronJob, this one and every pod that hasn't ended. Its other ended pods no longer count.
+- **Which pods count:** of a CronJob, this one and every other pod, but not those that ended and are older than it.
   Today every pod counts, and Kubernetes keeps the pods of the last three successful runs and of the last failed one by
   default. So an old image would keep its findings for three more runs after it was replaced, and for a monthly CronJob
   that is three months. For any other workload every pod counts, as today.
-- **How it is used:** once the pod is gone from the cluster, the collector adds it to those that it reads there, and
-  builds presence from all of them as today. The scope, the owner attribution and the labels apply to it as to any pod.
-  So the record is the same with the pod and without it, and no result and no date changes when it goes.
+- **How it is used:** once the pod is gone from the cluster, or its status no longer has all its image IDs, as after a
+  crash of its node, what was kept counts in its place. The collector builds presence from all of them as today. The
+  scope, the owner attribution and the labels apply to it as to any pod. So the record is the same with the pod and
+  without it, and no result and no date changes when it goes.
 - **How long:** until a newer pod replaces it, or its CronJob is deleted. One of the same name with another UID is
   another CronJob. A suspended CronJob stays. The file has at most one pod for each CronJob, about 1 KiB each, so it
   needs no time limit.
@@ -85,8 +86,8 @@ CronJob, cut down to the fields that it reads of any pod, in `/state/cronjobs.js
 - **It is read once, when the collector starts** and before it serves. If that hangs, the collector doesn't become Ready,
   which shows.
 - **The file is for CronJobs alone.** Another use gets a file of its own beside it, and another collector its own volume.
-- **The file holds** names, labels, image references and digests: what presence says too. It holds no environment
-  variables and no commands.
+- **The file holds** names, labels, image references and digests. The labels are all of the pod's, since the scope can
+  select by any of them. It holds no environment variables and no commands.
 
 **The file is lost, empty or unreadable,** or has a `version` that the collector doesn't know, as after going back to an
 older release: the collector says so in its log, starts with an empty one, and fills it from the pods in the cluster at
@@ -171,6 +172,8 @@ counts at once.
 - **After the image of a CronJob changes,** the old image stays until a pod of the new one ran. Dropping it at once
   would leave the CronJob without findings, which reads as clean. An earlier run that is still going keeps its image
   until it ends.
+- **A run that never gets all its images,** such as one whose sidecar can't be pulled, counts only while its pod
+  exists. The run before it stays kept.
 - **One pod is kept,** so a CronJob that runs on several platforms at once keeps the platform of the last pod.
 - **A run that starts and is deleted within about a second,** or while the collector or its stream is down, can be
   missed. The run before it stays.
@@ -230,6 +233,8 @@ a claim for its working directory, which a `DeploymentRuntimeConfig` mounts
 with the pod, without the pod and its Job, and after a restart with the node gone too; a new image replaces the old one
 once its pod is complete, and not before, also while the pods of older runs, a failed one among them, are still there; an
 old pod that still runs counts; an unreadable file starts empty and fills again; a deleted CronJob goes.
+What happens after a crash of the node, and with a newer run that never got all its images, was reasoned from the code
+and not tried.
 
 **Not tried:** a real cluster, the volume, and everything about `network-reach`.
 
