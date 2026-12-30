@@ -12,7 +12,8 @@ fall as if somebody had patched, and nothing says where the finding went.
 ## Decision
 
 - **The hub logs each finding that goes while its subject is still judged,** once for each finding and subject: what it
-  was, how many resources lost it, and what is new that shares a value of its key.
+  was, how many resources lost it, and what they got in its place that shares a value of its key.
+- **It logs before it changes a result,** since the retry of a run that failed no longer sees what was new.
 - **It names at most 20 findings of a subject in one run,** the most urgent first, and counts the others in one
   more line.
 - **It logs nothing when the findings can't be read,** since the finding isn't known to be gone then.

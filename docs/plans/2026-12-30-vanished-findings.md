@@ -6,7 +6,7 @@
 **Goal:** whoever asks where a finding went, although its image still runs, finds the answer in the log of the hub's
 manager.
 
-**Architecture:** `results.Replace` knows a run's old and new results. Just before it deletes, it hands both to a new
+**Architecture:** `results.Replace` knows a run's old and new results. Before it writes, it hands both to a new
 file, `vanished.go`, which works out the findings that went from resources that are still judged, and logs them. Nothing
 is stored, and no API, role, setting or metric changes.
 
@@ -22,15 +22,20 @@ the record and this plan along. An upgrade costs nothing: no result changes.
 ## Where the plan is more exact than the design
 
 - **"Still judged"** means that the run gives the resource the subject's own result, the one without a finding, with
-  another outcome than error. A playbook without a `findings` section has no results with a finding, so it logs nothing.
-- **"New"** is a finding that no resource of the subject had before, those that wait left aside.
+  another outcome than error. So a playbook that loses its `findings` section writes lines in its next run, and none
+  after that.
+- **"New"** is counted for each resource: a result with a finding whose name isn't stored, on a resource that lost the
+  finding. So what another resource had before, while this one waited, is new for this one.
+- **"The same value"** is one of the same field: `packageID` is compared with `packageID`.
+- **A result that passes or is skipped ranks as one without an urgency,** since a note can leave an urgency on a pass.
 - **`newForSameKey` leaves out a new finding in which nothing differs,** as when the playbook's key lost a field, since
   it would be an empty text. Several fields that differ are joined with a space, in the order of the fields' names.
 - **The order of the lines:** by the urgency, and within one by the finding's JSON.
 - **The report builder's ranks are used,** `urgencyRank` in `reports/build.go`, which becomes `UrgencyRank`. The hub's
   package may import `reports`; the depguard rule is about the other direction.
-- **The code was tried** on 2026-12-30 in a throwaway copy of `main`: the tests of task 1 pass, and each of six faults
-  that were put in on purpose fails one of them.
+- **The code was tried** on 2026-12-30 in a throwaway copy of `main`: the tests of task 1 pass, with those of the two
+  packages, and each fault that was put in on purpose fails one of them: errors that count as judged, a pass that counts
+  as urgent, an empty text, what is new on another resource, and the call after the writes.
 
 ## Global constraints
 
@@ -58,9 +63,9 @@ What the design doesn't spell out, most likely first, and the test that holds it
    (`TestReplaceLogsTheFindingsThatVanish`, the row "another key").
 2. **A workload that goes while another keeps the image:** only what the other lost is told (the rows "no longer named"
    and "only what is judged").
-3. **An empty `newForSameKey`** reads `[]` and not `null`, so that a search can rely on it (every row without a new
-   finding).
-4. **A run that fails at its delete** has told the finding before it (`TestAFailedDeleteHasToldTheFinding`).
+3. **A resource that waited** while the others got what is new names it once it is judged
+   (`TestAResourceThatWaitedNamesWhatIsNewForIt`).
+4. **A run that fails** has told the finding and what is new before it (`TestAFailedRunHasToldTheFinding`).
 5. **A subject with thousands of findings that all go** costs no comparison of each with each: only the 20 that are
    named look for what is new. The reviewer checks it in the code; no test measures it.
 
@@ -91,6 +96,7 @@ What the design doesn't spell out, most likely first, and the test that holds it
   |---|---|---|
   | all lost it | both own results | one line: `Immediate`, `resources` 2, `newForSameKey` `[]` |
   | a successor | besides, CVE-2026-2222 in `pkg-brotli` on both, and CVE-2026-3333 in `pkg-perl` on `shop` | the same line with `["CVE-2026-2222"]` |
+  | only the other one | both own results, and on `shop` its old finding and CVE-2026-2222 in `pkg-brotli` | one line: `Immediate`, `resources` 1, `newForSameKey` `[]` |
   | another key | both own results, and the finding `{vulnerabilityID: CVE-2026-1111}` on `shop` | the line of the first row |
   | low coverage | both own results as warn | the line of the first row |
   | no longer named | `shop` as before, nothing about `shop-canary` | nothing |
@@ -112,20 +118,30 @@ What the design doesn't spell out, most likely first, and the test that holds it
   }
   ```
 
-  Three more:
+  Five more:
 
   - `TestReplaceNamesTwentyVanishedFindingsAndCountsTheOthers`, with 20 and with 23 findings of `shop` that go, all
-    `Scheduled` but the last by name, which is `Immediate`. The first line is that one, the second the first by name.
-    With 20 there are 20 lines. With 23 there are 21, the last with `more` 3 and only `msg`, `playbook` and `subject`
-    beside it.
-  - `TestAVanishedFindingNamesTenNewOnes`: 12 new vulnerabilities in the same package; the line names the first 10 by
-    name.
-  - `TestAFailedDeleteHasToldTheFinding`: a client whose `Delete` fails (`interceptor.Funcs`) makes `Replace` fail, with
-    one line logged. The next `Replace`, with a client that works, logs the same line again and succeeds.
+    `Scheduled` but the one with the last vulnerability ID, which is `Immediate`. The first line is that one, the second
+    the one with the first ID. With 20 there are 20 lines. With 23 there are 21, the last with `more` 3 and only `msg`,
+    `playbook` and `subject` beside it.
+  - `TestAVanishedFindingNamesTenNewOnes`: 12 new vulnerabilities in the same package; the line names the 10 with the
+    first IDs.
+  - `TestAFailedRunHasToldTheFinding`, once with a client whose `Create` fails and once with one whose `Delete` fails
+    (`interceptor.Funcs`): `shop` loses CVE-2026-1111 and gets CVE-2026-2222 in the same package. `Replace` fails with
+    one line logged, whose `newForSameKey` is `["CVE-2026-2222"]`. The next `Replace`, with a client that works,
+    succeeds and logs a second line.
+  - `TestAResourceThatWaitedNamesWhatIsNewForIt`: both have CVE-2026-1111. A run gives `shop` CVE-2026-2222 in its place
+    while `shop-canary` waits, the next one gives it to `shop-canary` too. Each logs one line, with `resources` 1 and
+    `["CVE-2026-2222"]`.
+  - `TestAPassIsNotTheMostUrgent`: `shop-canary` passes the finding with the urgency `Immediate`, `shop` fails it with
+    `Scheduled`. Both lose it, and the line says `fail` and `Scheduled`, with `resources` 2. The labels of the passed
+    result are derived after its outcome is set, or the hub refuses it.
+
+  The linter wants the name `shop-canary` as a constant, since `results_test.go` has it too.
 
 - [ ] **Step 2: Run them to see them fail**
 
-  Run: `go test ./internal/controller/hub -run 'Vanish|FailedDelete'`
+  Run: `go test ./internal/controller/hub -run 'Vanish|Told|Waited|NotTheMost'`
   Expected: FAIL. The rows that expect a line get none.
 
 - [ ] **Step 3: Rename `urgencyRank` to `UrgencyRank`** in `internal/controller/hub/reports`, with its comment and its
@@ -133,17 +149,18 @@ What the design doesn't spell out, most likely first, and the test that holds it
 
 - [ ] **Step 4: Write `logVanished` in `vanished.go`**
   - The lost results are those of `stored` that have a finding, whose name is not in `want`, and whose resource is still
-    judged, as above. They are grouped by the finding's JSON. Of a group, the result with the lowest `UrgencyRank` of
-    its property `urgency` gives `outcome` and `properties`, on a tie the first by name.
+    judged, as above. They are grouped by the finding's JSON. Of a group, the result with the lowest rank gives
+    `outcome` and `properties`, on a tie the first by the result's name. The rank is the `UrgencyRank` of the property
+    `urgency`, and that of no urgency for a pass or a skip.
   - Without a lost result it returns before it looks at what is new.
-  - What is new is worked out once for the subject, and compared only with the 20 findings that are named.
+  - The new findings are gathered once, by their resource, and only the 20 findings that are named are compared with
+    those of the resources that lost them.
   - The bounds are the constants `maxVanished = 20` and `maxNewForSameKey = 10`, with the reason in the comment: a
     change of the playbook or a collector can take nearly every finding at once, and somebody pays for the lines.
 
-- [ ] **Step 5: Call it in `Replace`:** clone `stored` after the loop over `keep`, since the writes take names out of
-  it, and call `logVanished` after the writes, right before the loop that deletes. The comment there says why it comes
-  before: a run that fails in between comes again, and would find nothing left to tell. The comment of `Replace` names
-  the log.
+- [ ] **Step 5: Call it in `Replace`,** after the loop over `keep` and before the first write. The comment there says
+  why it comes first: a run that fails comes again, and would no longer see what this one found new. The comment of
+  `Replace` names the log.
 
 - [ ] **Step 6: Run the tests**
 

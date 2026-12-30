@@ -1,7 +1,8 @@
 # vexplain: a finding that vanishes leaves a line in the log
 
 - **Status:** approved by the owner on 2026-12-30. Statements marked **[call]** were the designer's proposals. The owner
-  approved them with the design, so they stand, and they are the first candidates to revisit.
+  approved them with the design, so they stand, and they are the first candidates to revisit. The plan's review
+  corrected when the line is written, what counts as new, and which result is the most urgent, the same day.
 - **Part of:** the [data plane](data-plane.md); it adds to section 6.5, and changes no result and no report.
 - **Covers:** what the hub says when a finding goes although the image that had it still runs.
 - **Decision:** [0054](../decisions/0054-a-vanished-finding-is-logged.md).
@@ -38,9 +39,9 @@ One line for each finding and subject, at the level info, for at most 20 finding
 | Field | What it says |
 |---|---|
 | `playbook`, `subject`, `finding` | Which finding of what. The subject is written as in a report |
-| `outcome`, `properties` | Those of the result that goes. Where several resources had the finding, those of the most urgent one |
+| `outcome`, `properties` | Those of the result that goes. Where several resources had the finding, those of the most urgent one. A result that passes or is skipped counts as not urgent |
 | `resources` | How many resources lost the finding and are still judged |
-| `newForSameKey` | What is new at the same subject and shares a value with the finding's key, such as another vulnerability in the same package: the values that differ, sorted, 10 at most **[call]** |
+| `newForSameKey` | What the resources that lost the finding got in the same run, with the same value in a field of its key, such as another vulnerability in the same package: the values that differ, sorted, 10 at most **[call]** |
 
 Where more than 20 findings of a subject went, the lines name the 20 most urgent, and one more line says how many others
 there were:
@@ -59,8 +60,8 @@ there were:
 
 ## 4. When it is written
 
-A run compares the results that it stored last time with its new ones. It writes the line just before it deletes a
-result that has a finding, for the resources that the same run still judges.
+A run compares the stored results with its new ones. It writes the lines before it changes anything, for each finding
+whose results it is about to delete at resources that it still judges.
 
 | What happened | Line |
 |---|---|
@@ -73,8 +74,8 @@ result that has a finding, for the resources that the same run still judges.
 | The findings are out of date | no: they stay listed, held open |
 | The cluster is out of reach | no: that alone deletes nothing |
 
-A run that fails after its line comes again, and can write the line twice **[call]**. The other order could delete a
-result and never say so.
+A run that fails comes again, and writes its lines again each time until one succeeds **[call]**. In the other order,
+the retry would find the new results stored already, and say that nothing took the finding's place.
 
 ## 5. Limits
 
@@ -82,6 +83,10 @@ result and never say so.
 - **What goes while the findings can't be read** isn't told once they can be again.
 - **Past the bound,** only the number is told, not which findings went.
 - **With several sources of findings,** one that is removed takes its findings along, and each gets a line.
+- **With a key of a single field,** such as the vulnerability's ID alone, a new ID shares nothing with the old one, so
+  `newForSameKey` is always empty.
+- **The subject is written without its cluster,** as in a report. An image has none. Two clusters' lines look alike only
+  for a playbook with findings about the clusters' own objects.
 - **The log is as old as its pod,** unless a log platform keeps it.
 
 ## 6. The guide
@@ -97,7 +102,7 @@ result and never say so.
 > ```
 >
 > - `finding` and `properties` say what it was, and `newForSameKey` what is new in the same package. If that is empty,
->   nothing took its place.
+>   the hub found nothing new there.
 > - `subject` names the image by its digest. On the workload's cluster, this shows the digests that its pods run:
 >
 >   ```sh
@@ -131,6 +136,6 @@ One small pull request: the comparison in `internal/controller/hub/results.go` w
 
 - **The tests:** each row of the table in section 4; two resources that had different urgencies; a finding with a
   successor, one without, and one with more than 10; 20 findings of a subject that go, and 21, of which the least urgent
-  is only counted; a failed delete, whose retry writes the line again.
+  is only counted; a run that fails, whose retry writes the line again; a resource that waited; a pass with an urgency.
 - `docs/design/data-plane.md`, section 6.5: a bullet that says it. `docs/metrics.md`: the section above.
 - `docs/design/architecture.md`: this design in its list.
