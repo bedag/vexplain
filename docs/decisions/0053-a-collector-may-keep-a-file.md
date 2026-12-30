@@ -20,6 +20,8 @@ what it stores, while the [architecture](../design/architecture.md) has the stor
   which Kubernetes keeps for some runs, no longer do, so a replaced image goes with the first run of the new one.
 - **Any collector may do so,** for what the cluster no longer shows. It sends all its records when a stream opens, as
   every collector does, and it also starts with an empty volume and fills it again from the cluster.
+- **The records never wait for the file.** A volume that hangs must not stop a stream whose heartbeat goes on.
+- **The file holds nothing that a record may not hold,** so never the value of a Secret or of an environment variable.
 - **The volume comes from the `CollectorRuntimeConfig`,** as the vulnerability database's does. The collector API and
   vexplain don't know of it.
 - **A workload counts for as long as its object exists.** For a CronJob that is from its first run until it is deleted.
@@ -30,8 +32,9 @@ what it stores, while the [architecture](../design/architecture.md) has the stor
 - A claim that can't be bound keeps the `workloads` collector away, and with it everything in that cluster that rests on
   presence. So a cluster without a default storage class names one before the update.
 - If the volume is lost, a CronJob without a pod has no results until its next run. Everything else comes back at once.
-- The `workloads` collector is replaced by stopping the old pod first, and waits for its volume when a node dies. Past
-  the Collector's grace, what rests on presence can't pass until it is back.
+- The `workloads` collector is replaced by stopping the old pod first. When its node dies, it waits until the volume is
+  free, which can take until someone removes the node, or takes the volume out of its runtime config. Past the
+  Collector's grace, what rests on presence can't pass until it is back. The spoke API server stands on the same.
 - A CronJob that never ran has no results. The collector counts such CronJobs.
 
 **Considered:** vexplain handing the collector its last records; memory alone; a ConfigMap; looking up the tag in the

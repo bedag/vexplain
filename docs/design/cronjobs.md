@@ -77,17 +77,23 @@ CronJob, cut down to the fields that it reads of any pod:
 - **How long:** until a newer pod replaces it, or its CronJob is deleted. One of the same name with another UID is
   another CronJob. A suspended CronJob stays. The file has at most one pod for each CronJob, about 1 KiB each, so it
   needs no time limit.
-- **When it is written:** before the records of a change are sent, and only when it differs. The collector writes a new
-  file and renames it over the old one, so a crash never leaves half a file.
+- **The records never wait for the file.** It is written beside the stream, always with the newest state, and only when
+  that differs. If they waited, a volume that hangs would stop presence for every workload of the cluster, while the
+  stream's heartbeat went on and old passes stood. The collector writes a new file and renames it over the old one, so a
+  crash never leaves half a file. A crash just before a write loses at most the newest run, whose pod is usually still
+  there.
+- **It is read once, when the collector starts** and before it serves. If that hangs, the collector doesn't become Ready,
+  which shows.
 - **The file holds** names, labels, image references and digests: what presence says too. It holds no environment
   variables and no commands.
 
-**The file is lost, empty or unreadable:** the collector says so in its log, starts with an empty one, and fills it from
-the pods in the cluster at once and from every later run. A CronJob without a pod then has no results until its next
-run. Nothing else is lost, so the volume needs no backup.
+**The file is lost, empty or unreadable,** or has a `version` that the collector doesn't know, as after going back to an
+older release: the collector says so in its log, starts with an empty one, and fills it from the pods in the cluster at
+once and from every later run. A CronJob without a pod then has no results until its next run. Nothing else is lost, so
+the volume needs no backup.
 
-**The file can't be written:** the collector goes on from its memory, logs the error, and tries again at the next
-change.
+**The file can't be written,** or a write hasn't finished after a minute: the collector goes on from its memory, says so
+in its log, and tries again at the next change.
 
 **No volume is mounted** **[call]**: the same, and it says so once when it starts. A site without storage can leave the
 volume out, and CronJobs without a pod then go at each restart of the collector.
@@ -127,9 +133,13 @@ spec:
   or a proxy in `default` sets it in `workloads` too.
 - **An update of the collector has a gap** of the seconds that its pod takes to start, since the old pod stops first.
   The records stay during a gap, and count as out of date only after the Collector's grace, 5 minutes by default.
-- **When a node dies,** the claim can keep the new pod waiting for some minutes until the volume is free. Past the
-  grace, what rests on presence can't pass until the collector is back. The spoke API server waits in the same way
-  today.
+- **When a node dies,** its volume stays attached to it until the node is back, its Node object is deleted, or someone
+  sets the taint `node.kubernetes.io/out-of-service`. Until then the collector doesn't start on another node, and past
+  the grace what rests on presence can't pass. The spoke API server has the same problem today. The guide says so, and
+  names the way out: take the volume out of the runtime config `workloads`, and the collector starts on another node
+  without its file.
+- **With volumes that are local to a node,** as on kind, the claim ties the collector to its node, and a drain keeps it
+  away until the node takes pods again. The same way out helps.
 
 ## 6. Reachability: the pod template
 
@@ -165,7 +175,8 @@ counts at once.
 - **A first scan after the pod is gone** can't use the pod's pull secret. The logins that the admin gives the scanner
   still work. An image that was scanned stays scanned until something has every image scanned again, as the new names of
   the evidence types do in the same release. An image that needs the pod's pull secret then fails while no pod exists,
-  and reads as not judged until the next run.
+  and reads as not judged until the next run. Whether the scanner goes on using the pods' pull secrets is a decision of
+  its own, which the plan of this build looks at again.
 
 ## 8. What people see
 
@@ -183,6 +194,9 @@ counts at once.
 - **No alert's rule changes.**
 
 ## 9. The order of an update
+
+These steps stand on `docs/upgrading.md`, which comes with the versions of the APIs. That page has an admin apply the
+release's playbooks with the hub's update, so it says that the CronJob line waits for step 3.
 
 1. In every cluster, before the update: name the storage class for the new claim where there is no default, or leave the
    volume out, and carry what the site sets in the runtime config `default` over to `workloads`.
@@ -222,7 +236,9 @@ old pod that still runs counts; an unreadable file starts empty and fills again;
 - A CronJob with `ttlSecondsAfterFinished: 0`, and one with 60: results and dates stay over several runs.
 - The default history limits and a new image: after one run, the results of the old image are gone, also with an older
   failed Job still there.
-- The node of the last pod is drained and removed.
+- A write of the file that never returns: the records go on.
+- The node of the last pod is drained and removed. On kind the claim is local to its node, so the collector runs on
+  another node than that pod.
 - The collector restarts between two runs, with its volume and with an empty one.
 - An update with a claim that can't be bound: what the Collector's status and the alerts say, and how it recovers once
   the class is named.
@@ -239,12 +255,16 @@ the second.
 
   > **A collector may keep a small file of its own** on a volume that its runtime config mounts, for what the cluster no
   > longer shows. It makes all its records from the cluster and that file, and sends them all when a stream opens, as
-  > any collector does. It also starts with an empty volume, and fills it again from the cluster. What is lost with the
-  > volume is only what the cluster no longer shows.
+  > any collector does. The records never wait for the file. The collector also starts with an empty volume, and fills it
+  > again from the cluster: what is lost is only what the cluster no longer shows. The file holds nothing that a record
+  > may not hold, so never the value of a Secret or of an environment variable.
 
 - `docs/design/architecture.md`, section 6: a row for the file, rebuilt from the cluster's pods as they run.
 - `docs/design/data-plane.md`: the sample playbook in section 4, a workload without a pod in 6.5, and in 8.2 that this
   volume needs no backup either.
+- The schema of presence says under `pods`, in the text that comes with the versions of the APIs, that finished pods count
+  too. It gets: of a CronJob, only the newest finished one counts.
+- `docs/upgrading.md`: section 9.
 - `docs/metrics.md`: the gauge. `README.md`: the claim, under Development.
 - `docs/design/casework-after-trial.md` says that the playbook doesn't report on CronJobs.
 - `config/hub/part` and `config/spoke/part` list the collectors' parts by name: a hub without the `workloads` collector
