@@ -611,24 +611,23 @@ func queuedBy(a *triagev1alpha1.Assessment, inv *triagev1alpha1.Investigation) b
 	return ref != nil && ref.UID == string(inv.UID) && phaseOf(a) == queuedPhase
 }
 
-// closed says whether the results say that the case of the Assessment is no longer open. One that still has a warn
-// isn't closed: its evidence may only be missing, or a condition can't tell for now, as while the record of its finding
-// is gone. While the subject's own result is an error, neither the subject's own case nor that of a finding without any
-// result is closed: the subject isn't judged, or its findings can't be listed in full, as while an image is scanned
-// again, so nothing says that the finding is gone.
+// closed says whether the results say that the case of the Assessment is no longer open. One with a warn or an error
+// among its results isn't closed: the warn's evidence may only be missing, or a condition can't tell for now, as while
+// the record of its finding is gone, and an error settles nothing. The case of a finding isn't closed either while the
+// subject's own result is an error: its findings can't be listed in full, as while an image is scanned again, or the
+// playbook isn't Ready, so the finding may be a warn where it has no result now.
 //
-// The results are written while they are read here, a subject's own after those of its findings. So a finding without
-// any is looked up once more after the own result was read: an own result that is no error may be newer than the first
-// look, and the finding's results are then there.
+// The results are written while they are read here, a subject's own after those of its findings. So those of a finding
+// are read once more after the own result: an own result that is no error may be newer than the first look, and the
+// finding's results are then there.
 func (r *reconciler) closed(ctx context.Context, a *triagev1alpha1.Assessment) (bool, error) {
 	key := a.Spec.FindingKey
+	holds := func(found cases.Results) bool { return found.Warn > 0 || found.Error > 0 }
 	found, err := r.resultsOf(ctx, a, key)
-	switch {
-	case err != nil || found.Warn > 0:
+	if err != nil || holds(found) {
 		return false, err
-	case len(key) == 0:
-		return found.Error == 0, nil
-	case found.Resources > 0:
+	}
+	if len(key) == 0 {
 		return true, nil
 	}
 	own, err := r.resultsOf(ctx, a, nil)
@@ -636,7 +635,7 @@ func (r *reconciler) closed(ctx context.Context, a *triagev1alpha1.Assessment) (
 		return false, err
 	}
 	found, err = r.resultsOf(ctx, a, key)
-	return err == nil && found.Resources == 0, err
+	return err == nil && !holds(found), err
 }
 
 // resultsOf counts the results of the Assessment's playbook about its subject and the finding of the key, or the

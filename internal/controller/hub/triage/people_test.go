@@ -385,18 +385,29 @@ func newRescan(t *testing.T, profile *configv1alpha1.AgentProfile, funcs interce
 	require.NoError(t, w.c.Create(t.Context(), profile))
 	w.evidence.Serve(findingsType, evidence.Type{Subjects: []schema.GroupKind{{Group: subjectGroup, Kind: subjectKind}}})
 	w.evidence.Put(findingsRecord(imageRef("d"), map[string]any{idField: cve1}))
-	create := func(key map[string]string, outcome fleetv1alpha1.Outcome) *fleetv1alpha1.Result {
-		res := resultOf(reservedPlaybook, imageRef("d"), key, workload("d"), outcome)
-		res.Name, res.Labels = fleetv1alpha1.ResultName(res.Playbook, res.Subject, res.Finding, res.Resource),
-			res.DerivedLabels()
-		require.NoError(t, w.c.Create(t.Context(), &res))
-		return &res
-	}
-	r := &rescan{world: w, own: create(nil, fleetv1alpha1.OutcomePass),
-		found: create(map[string]string{idField: cve1}, warn)}
+	r := &rescan{world: w}
+	r.own = r.create(t, nil, "d", fleetv1alpha1.OutcomePass)
+	r.found = r.create(t, map[string]string{idField: cve1}, "d", warn)
 	require.NoError(t, r.reconcile(t))
 	r.requireQueued(t, 1, 1)
 	return r
+}
+
+// create stores the result of the image d and the finding of the key, or the image's own for a nil key, on a workload.
+func (r *rescan) create(t *testing.T, key map[string]string, on string, outcome fleetv1alpha1.Outcome) *fleetv1alpha1.Result {
+	t.Helper()
+	res := resultOf(reservedPlaybook, imageRef("d"), key, workload(on), outcome)
+	res.Name, res.Labels = fleetv1alpha1.ResultName(res.Playbook, res.Subject, res.Finding, res.Resource),
+		res.DerivedLabels()
+	require.NoError(t, r.c.Create(t.Context(), &res))
+	return &res
+}
+
+// become gives the stored result the outcome.
+func (r *rescan) become(t *testing.T, res *fleetv1alpha1.Result, outcome fleetv1alpha1.Outcome) {
+	t.Helper()
+	res.Outcome, res.Properties = outcome, nil
+	require.NoError(t, r.c.Update(t.Context(), res))
 }
 
 // begin takes the finding's result away and makes the image's own an error, as when the image is scanned again.
@@ -474,8 +485,7 @@ func TestAQueuedCaseWaitsWhileItsFindingsCantBeListed(t *testing.T) {
 			if tc.then == "" {
 				require.NoError(t, r.c.Delete(t.Context(), r.own))
 			} else {
-				r.own.Outcome, r.own.Properties = tc.then, nil
-				require.NoError(t, r.c.Update(t.Context(), r.own))
+				r.become(t, r.own, tc.then)
 			}
 			require.NoError(t, r.reconcile(t))
 			if tc.leaves {
@@ -487,10 +497,62 @@ func TestAQueuedCaseWaitsWhileItsFindingsCantBeListed(t *testing.T) {
 	}
 }
 
+// A finding's results on other workloads don't close its queued case while the image's own result is an error, whether
+// they are new ones, written before the rest, or stored ones of a workload that isn't judged for now: the finding may
+// still be a warn elsewhere. Once the findings are listed and none of its results is a warn, the case leaves.
+func TestAQueuedCaseWaitsForTheResultsOnEveryWorkload(t *testing.T) {
+	for _, tc := range []struct{ other, then fleetv1alpha1.Outcome }{
+		{other: fleetv1alpha1.OutcomePass, then: fleetv1alpha1.OutcomePass},
+		{other: fleetv1alpha1.OutcomeFail, then: warn}, // the image's own warn, for a low coverage
+	} {
+		t.Run(string(tc.other)+" elsewhere", func(t *testing.T) {
+			r := newRescan(t, interactiveProfile("default"), interceptor.Funcs{})
+			r.begin(t)
+			r.create(t, r.found.Finding, "e", tc.other)
+			require.NoError(t, r.reconcile(t))
+			r.requireQueued(t, 0, 1)
+
+			r.become(t, r.own, tc.then)
+			require.NoError(t, r.reconcile(t))
+			r.requireDone(t)
+		})
+	}
+}
+
+// A queued case whose finding's result is an error, as when its rule fails or hits a limit, waits, though the image's
+// own result is a pass: an error settles nothing. It leaves once the rule answers.
+func TestAQueuedCaseWaitsWhileTheResultOfItsFindingIsAnError(t *testing.T) {
+	r := newRescan(t, interactiveProfile("default"), interceptor.Funcs{})
+	r.become(t, r.found, fleetv1alpha1.OutcomeError)
+	require.NoError(t, r.reconcile(t))
+	r.requireQueued(t, 0, 1)
+
+	r.become(t, r.found, fleetv1alpha1.OutcomeFail)
+	require.NoError(t, r.reconcile(t))
+	r.requireDone(t)
+}
+
 // The scan of an image can end while a pass looks at its queued case: the results are written after the pass listed
-// none of the finding, and before it reads the image's own, which is then a pass. The finding is still a warn, so the
-// case stays, and the next pass matches it and charges nothing.
+// those of the finding, none or a pass on another workload, and before it reads the image's own, which is then a pass.
+// The finding is still a warn, so the case stays, and the next pass matches it and charges nothing. It stays as well
+// when the finding's new result is an error.
 func TestAQueuedCaseStaysWhenItsScanEndsDuringAPass(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		elsewhere bool // the finding has a pass on another workload already
+		found     fleetv1alpha1.Outcome
+		matched   int32
+	}{
+		{name: "with a warn", found: warn, matched: 1},
+		{name: "with a warn beside a pass", elsewhere: true, found: warn, matched: 1},
+		{name: "with an error", found: fleetv1alpha1.OutcomeError},
+	} {
+		t.Run(tc.name, func(t *testing.T) { requireStaysWhenTheScanEnds(t, tc.elsewhere, tc.found, tc.matched) })
+	}
+}
+
+func requireStaysWhenTheScanEnds(t *testing.T, elsewhere bool, found fleetv1alpha1.Outcome, matched int32) {
+	t.Helper()
 	var r *rescan
 	ends := false // the scan ends after the next list of the finding's results
 	r = newRescan(t, interactiveProfile("default"), interceptor.Funcs{
@@ -504,12 +566,15 @@ func TestAQueuedCaseStaysWhenItsScanEndsDuringAPass(t *testing.T) {
 				return nil
 			}
 			ends = false
-			r.found.ResourceVersion = ""
+			r.found.ResourceVersion, r.found.Outcome = "", found
 			r.own.Outcome, r.own.Properties = fleetv1alpha1.OutcomePass, nil
 			return errors.Join(c.Create(ctx, r.found), c.Update(ctx, r.own))
 		},
 	})
 	r.begin(t)
+	if elsewhere {
+		r.create(t, r.found.Finding, "e", fleetv1alpha1.OutcomePass)
+	}
 	ends = true
 
 	require.NoError(t, r.reconcile(t))
@@ -517,7 +582,7 @@ func TestAQueuedCaseStaysWhenItsScanEndsDuringAPass(t *testing.T) {
 	r.requireQueued(t, 0, 1)
 
 	require.NoError(t, r.reconcile(t))
-	r.requireQueued(t, 1, 1)
+	r.requireQueued(t, matched, 1)
 	require.Equal(t, ptr.To[int32](1), r.investigation(t).Status.Cases.Charged)
 }
 
