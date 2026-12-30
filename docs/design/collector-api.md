@@ -432,11 +432,12 @@ open finding or an error, never as a false pass.
   type that Collectors of two names declare is in conflict, alike or not: each reports `TypeConflict`, and no rule
   that reads it compiles until the conflict ends **[call]**. One name's Collectors may declare it differently while a
   new version rolls out across clusters: the type then has the union of their subjects and resources and the smallest
-  maximum age, and the schema that holds all that the others do, whatever their `$id` and texts. That is the newest
-  one, since a version only adds to a type ([the versions of the APIs](api-versions.md), section 6). Without such a
-  schema it reads untyped. A record that lacks a field a rule reads makes that rule error for it, never pass. A change
-  that breaks a type's readers takes a new type version, as Kubernetes serves a new API version beside the old. An
-  introduced kind declared differently is in conflict as before.
+  maximum age, and the schema that holds all that the others do, as the rules read them: with their refs inlined, and
+  whatever their `$id` and texts. That is the newest one, since a version only adds to a type ([the versions of the
+  APIs](api-versions.md), section 6). Without such a schema it reads untyped. A record that lacks a field a rule reads
+  makes that rule error for it, never pass, unless the rule asks with `has()` or an optional field, and so says itself
+  what a missing field means. A change that breaks a type's readers takes a new type version, as Kubernetes serves a
+  new API version beside the old. An introduced kind declared differently is in conflict as before.
 - **Who reads it:**
   - the Playbook controller type-checks rules against the schemas, and a playbook is Ready once its findings type has
     a producer, available or not (data plane, section 6.4);

@@ -159,9 +159,10 @@ type entry struct {
 	playbook.Type
 	schema  string                   // the JSON of its declarations' widest schema, Type.Schema's; "": none
 	maxAges map[string]time.Duration // by source, the shortest that its declarations give; absent: none
+	schemas [][]byte                 // its declarations' schemas, which schema is the widest of
 }
 
-// same says whether e and other answer alike.
+// same says whether e and other answer alike, whatever schemas the answer was chosen from.
 func (e entry) same(other entry) bool {
 	return slices.Equal(e.Subjects, other.Subjects) && e.schema == other.schema && e.Conflict == other.Conflict &&
 		slices.Equal(e.Withheld, other.Withheld) && maps.Equal(e.maxAges, other.maxAges)
@@ -516,7 +517,7 @@ func (c *Catalog) viewOf(fresh, stale []Heartbeat) view {
 		slices.SortFunc(feeds, func(a, b collector.Feed) int { return cmp.Compare(a.Name, b.Name) })
 	}
 	for evidenceType, decls := range types {
-		e := c.entryOf(decls)
+		e := c.entryOf(evidenceType, decls)
 		e.Withheld = c.withheldOf(evidenceType, slices.Concat(decls, staleTypes[evidenceType]), v.withheld)
 		v.types[evidenceType] = e
 		if e.Conflict != "" {
@@ -563,8 +564,9 @@ func declarationsOf(heartbeats []Heartbeat) (map[string][]declared[records.Decla
 
 // entryOf returns what the catalog answers for a type from its declarations, in their order: in conflict when
 // Collectors of two names declare it; typed by the widest of one name's schemas; and untyped without one. Its subjects
-// are the union of theirs. c.mu is held.
-func (c *Catalog) entryOf(decls []declared[records.DeclaredType]) entry {
+// are the union of theirs. The widest is the view's, while evidenceType there has the same schemas, since to compare
+// them takes a while, and heartbeats are renewed every minute. c.mu is held.
+func (c *Catalog) entryOf(evidenceType string, decls []declared[records.DeclaredType]) entry {
 	e := entry{maxAges: map[string]time.Duration{}}
 	var subjects []configv1alpha1.GroupKind
 	for _, d := range decls {
@@ -577,34 +579,46 @@ func (c *Catalog) entryOf(decls []declared[records.DeclaredType]) entry {
 	e.Subjects = kindSet(subjects)
 	if sources := sourcesOf(decls); len(sources) > 1 {
 		e.Conflict = "produced by " + and(sources) + ", and a type has one producer"
-	} else if e.schema = widest(decls); e.schema != "" {
+		return e
+	}
+	e.schemas = schemasOf(decls)
+	if was := c.view.types[evidenceType]; slices.EqualFunc(e.schemas, was.schemas, bytes.Equal) {
+		e.schema, e.Schema = was.schema, was.Schema
+	} else if e.schema = widest(e.schemas); e.schema != "" {
 		e.Schema = c.schemaOf(e.schema)
 	}
 	return e
 }
 
-// widest returns the schema of decls that holds all that each other one does: the newest one, since a version only adds
-// to a type. Of those that hold each other, it is the first in the order of their bytes, so that the answer doesn't go
-// by which cluster declares which. "": none does, or a declaration has no schema.
-func widest(decls []declared[records.DeclaredType]) string {
+// schemasOf returns the schemas of decls, sorted by their bytes, each once; an absent one is empty.
+func schemasOf(decls []declared[records.DeclaredType]) [][]byte {
 	var schemas [][]byte
 	for _, d := range decls {
 		if !slices.ContainsFunc(schemas, func(s []byte) bool { return bytes.Equal(s, d.of.Schema) }) {
 			schemas = append(schemas, d.of.Schema)
 		}
 	}
-	if len(schemas) == 1 { // as at nearly every renewal, which then parses nothing
+	slices.SortFunc(schemas, bytes.Compare)
+	return schemas
+}
+
+// widest returns the one of schemas, as schemasOf gives them, that holds all that each other one does as the rules read
+// them: the newest one, since a version only adds to a type. Of those that hold each other, it is the first, so that
+// the answer doesn't go by which cluster declares which. "": none does, or one is absent or can't be read.
+func widest(schemas [][]byte) string {
+	if len(schemas) == 1 {
 		return string(schemas[0])
 	}
-	slices.SortFunc(schemas, bytes.Compare)
 	docs := make([]any, len(schemas))
 	for i, raw := range schemas {
-		if json.Unmarshal(raw, &docs[i]) != nil {
+		var ok bool
+		if docs[i], ok = standalone(raw); !ok {
 			return ""
 		}
 	}
 	for i, wide := range docs {
-		if !slices.ContainsFunc(docs, func(narrow any) bool { return !holds(wide, narrow) }) {
+		others := slices.Concat(docs[:i], docs[i+1:])
+		if !slices.ContainsFunc(others, func(narrow any) bool { return !holds(wide, narrow) }) {
 			return string(schemas[i])
 		}
 	}
@@ -612,8 +626,8 @@ func widest(decls []declared[records.DeclaredType]) string {
 }
 
 // holds says whether the JSON value wide has all that narrow has: an object each member, a list each value in any
-// order, and anything else the same value. A schema's name and its texts don't count. They are strings, while a type's
-// own field of such a name is an object, which counts.
+// order, and anything else the same value. A schema's texts don't count. They are strings, while a type's own field of
+// such a name is an object, which counts.
 func holds(wide, narrow any) bool {
 	switch narrow := narrow.(type) {
 	case map[string]any:
@@ -623,7 +637,7 @@ func holds(wide, narrow any) bool {
 		}
 		for key, value := range narrow {
 			switch key {
-			case "$id", "$comment", "title", "description":
+			case "$comment", "title", "description":
 				if _, text := value.(string); text {
 					continue
 				}

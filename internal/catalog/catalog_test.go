@@ -402,6 +402,28 @@ func TestATypeStaysTypedWhileAClusterIsBehind(t *testing.T) {
 	}
 }
 
+// TestATypeStaysTypedWhenADefinitionMoves declares a field through a definition that has another name in the newer
+// schema, with a title and a mark more. A rule sees the same field.
+func TestATypeStaysTypedWhenADefinitionMoves(t *testing.T) {
+	const (
+		former = `{"type": "object", "properties": {"role": {"$ref": "#/$defs/ref"}, "parent": {"$ref": "#/$defs/ref"}}, ` +
+			`"$defs": {"ref": {"type": "object", "properties": {"name": {"type": "string"}}}}}`
+		newer = `{"type": "object", "properties": {"role": {"$ref": "#/$defs/ref"}, "parent": {"$ref": "#/$defs/parent"}}, ` +
+			`"$defs": {"ref": {"type": "object", "properties": {"name": {"type": "string"}}}, "parent": {"type": "object", ` +
+			`"properties": {"name": {"title": "Parent", "type": "string", "x-vexplain-wide": true}}}}}`
+	)
+	for behind, ahead := range map[string]string{clusterA: clusterB, clusterB: clusterA} {
+		t.Run(behind+" is behind", func(t *testing.T) {
+			c := catalog.New()
+			c.Put(declaring("grants-a", behind, t0, former, 0, role), t0)
+			c.Put(declaring("grants-a", ahead, t0, newer, 0, role), t0)
+			got, ok := c.Type(grants)
+			require.True(t, ok)
+			require.Equal(t, playbook.Type{Subjects: []schema.GroupKind{role}, Schema: catalog.Schema([]byte(newer))}, got)
+		})
+	}
+}
+
 // Two schemas that differ in their texts alone hold each other. Which one types the type doesn't go by which cluster
 // declares it, nor by which was heard last.
 func TestSchemasOfOtherTextsTypeAlikeFromAnyCluster(t *testing.T) {
@@ -434,6 +456,8 @@ func TestATypeOfDifferentSchemasReadsUntyped(t *testing.T) {
 			fmt.Sprintf(of, `"y": {"type": "string"}, "rules": {"type": "string"}`)},
 		"another type of one field": {fmt.Sprintf(of, `"rules": {"type": "string"}`),
 			fmt.Sprintf(of, `"rules": {"type": "integer"}`)},
+		"a schema that refers outside itself, beside one that it extends": {fmt.Sprintf(of, `"rules": {"type": "string"}`),
+			fmt.Sprintf(of, `"rules": {"type": "string"}, "a": {"$ref": "https://schemas.example/a.json"}`)},
 		"a cluster without a schema": {grantsSchema, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -476,6 +500,25 @@ func TestARuleOutlivesAClusterBehind(t *testing.T) {
 	require.NoError(t, compile("{'reach': exposure.internalReach, 'policy': 'not-exposed'}"))
 	require.ErrorContains(t, compile("{'reach': exposure.internalReech, 'policy': 'not-exposed'}"),
 		"undefined field 'internalReech'")
+}
+
+// TestARuleFailsOverARecordOfTheClusterBehind evaluates a rule that the newer schema types, over a record of the
+// cluster that is behind, which lacks the field that the newer one adds.
+func TestARuleFailsOverARecordOfTheClusterBehind(t *testing.T) {
+	const input = "role"
+	c := catalog.New()
+	c.Put(declaring("grants-a", clusterA, t0, grantsSchema, 0, role), t0)
+	c.Put(declaring("grants-a", clusterB, t0, `{"type": "object", "properties": {"advisory": {"type": "string"}, `+
+		`"rules": {"type": "array", "items": {"type": "string"}}}}`, 0, role), t0)
+	got, ok := c.Type(grants)
+	require.True(t, ok)
+	rule, err := rules.Compile(configv1alpha1.RuleSpec{
+		Inputs:    []configv1alpha1.RuleInput{{Name: input, Type: grants}},
+		Condition: "role.advisory == ''",
+	}, rules.Declarations{Schemas: map[string]common.Schema{input: got.Schema}})
+	require.NoError(t, err)
+	_, err = rule.Evaluate(t.Context(), nil, map[string]rules.Value{input: {Data: map[string]any{"rules": []any{}}}})
+	require.ErrorContains(t, err, "no such key: advisory")
 }
 
 // TestATypeWithholdsWhatAnyDeclarationMarks declares the grants from two clusters, of which one marks a field, and a

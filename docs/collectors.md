@@ -611,10 +611,12 @@ more than nine columns.
   them goes.
 - **One name's Collectors may declare a type differently** while a new version rolls out across clusters. The type has
   the union of their subject kinds and the shortest maximum age, and the schema that holds all that the others do types
-  the rules: the newest one, as long as a version only adds to a type. `$id`, `$comment`, `title` and `description`
-  don't count. While no schema holds the others, or one Collector declares none, the type reads untyped, and a rule
-  that writes one of its values into a property may not compile. A record that lacks a field that a rule reads makes
-  that rule error for it, never pass.
+  the rules: the newest one, as long as a version only adds to a type. The schemas are compared as the rules read them,
+  with each `$ref` replaced by its definition, whatever the definition's name. `$schema`, `$id`, `$comment`, `title` and
+  `description` don't count. While no schema holds the others, or one Collector declares none, the type reads untyped,
+  and a rule that writes one of its values into a property may not compile. A record that lacks a field that a rule
+  reads makes that rule error for it, never pass, unless the rule asks with `has()` or an optional field, and so says
+  itself what a missing field means.
 
 ### Writing rules over a type
 
