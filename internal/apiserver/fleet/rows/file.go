@@ -64,6 +64,10 @@ const pageSize = 4096
 // logSize is what the write-ahead log is cut back to each time it starts again from its beginning.
 const logSize = 64 << 20
 
+// closeWait is how long close waits for the file's last connection, so that a snapshot that is never rolled back can't
+// hold the server's end up for ever.
+const closeWait = 10 * time.Second
+
 // file is the rows' SQLite file. The objects that records name, their subjects and resources, are a table of their
 // own, which the records and their resources refer to, and an object goes with the last record that names it.
 //
@@ -637,9 +641,21 @@ func (f *file) snapshot(ctx context.Context) (*sql.Tx, error) {
 	return tx, nil
 }
 
-// close closes the file. Its log goes with the last connection, once SQLite has written it into the file.
+// close closes the file, and returns once its last connection has closed: that one writes the log into the file and then
+// deletes the log by its name, which would take away the log of a file opened at the path meanwhile. database/sql's
+// Close leaves out a connection in use, such as a snapshot's, or that of a change whose context ended, which it rolls
+// back in a goroutine of its own. After closeWait, its error says that one is still open, and the path isn't free.
 func (f *file) close() error {
-	return errors.Join(f.read.Close(), f.write.Close())
+	err := errors.Join(f.read.Close(), f.write.Close())
+	for deadline := time.Now().Add(closeWait); ; time.Sleep(10 * time.Millisecond) {
+		n := f.read.Stats().OpenConnections + f.write.Stats().OpenConnections
+		if n == 0 {
+			return err
+		}
+		if !time.Now().Before(deadline) {
+			return errors.Join(err, fmt.Errorf("%d connections to the rows' file are still open", n))
+		}
+	}
 }
 
 // discard closes the file, and deletes it with its log.

@@ -216,20 +216,15 @@ func (f *follower) shut(ctx context.Context, discard bool) {
 	f.closing, f.listed = true, false
 	f.signal()
 	f.mu.Unlock()
-	// The file's last connection deletes its log by the file's path, so the file goes before another takes the path.
-	// A snapshot that is never rolled back would hold it for ever: once ctx ends, it goes all the same, and the path
-	// stays free while this follower lives.
-	for idle := false; !idle; {
+	// Once ctx ends, the file closes under the snapshots that are left, and close waits for them, but not for ever.
+	for ctx.Err() == nil {
 		f.mu.Lock()
-		idle = f.using == 0 && fl.read.Stats().InUse == 0
+		idle := f.using == 0 && fl.read.Stats().InUse == 0
 		f.mu.Unlock()
-		if !idle && ctx.Err() != nil {
-			klog.FromContext(ctx).Info("Closing the rows' file while a snapshot is still open")
+		if idle {
 			break
 		}
-		if !idle {
-			sleep(ctx, 10*time.Millisecond)
-		}
+		sleep(ctx, 10*time.Millisecond)
 	}
 	f.mu.Lock()
 	f.file = nil

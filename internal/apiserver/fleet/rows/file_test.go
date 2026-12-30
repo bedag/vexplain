@@ -25,6 +25,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -345,4 +346,68 @@ func TestTheFileSortsOnDisk(t *testing.T) {
 		require.NoError(t, db.QueryRowContext(t.Context(), `PRAGMA temp_store`).Scan(&store))
 		require.Equal(t, 1, store, "FILE")
 	}
+}
+
+// SQLite's last connection to a file writes the log into it, and then deletes the log by its name. A file that takes the
+// path before that loses its own log: its writer goes on in a log that has no name, and its readers find an empty one.
+func TestAClosedFilesPathIsFree(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rows.db")
+	old, err := openFile(t.Context(), path, 1<<30, testMadeBy)
+	require.NoError(t, err)
+	last, err := old.snapshot(t.Context()) // it holds the log back, so that its connection has much to write at its end
+	require.NoError(t, err)
+	require.NoError(t, old.change(t.Context(), func(b *batch) error {
+		_, err := b.tx.ExecContext(b.ctx, `CREATE TABLE large AS WITH RECURSIVE n (i) AS
+			(SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 16) SELECT zeroblob(1 << 20) FROM n`)
+		return err
+	}))
+	before, err := os.Stat(path)
+	require.NoError(t, err)
+
+	closed, rolledBack := make(chan error, 1), make(chan error, 1)
+	go func() { closed <- old.close() }()
+	require.Eventually(t, func() bool { return old.write.Stats().OpenConnections == 0 }, testPatience, time.Millisecond)
+	go func() { rolledBack <- last.Rollback() }()
+	require.Eventually(t, func() bool {
+		now, err := os.Stat(path)
+		return err == nil && now.Size() > before.Size()
+	}, testPatience, time.Millisecond, "the last connection writes the log into the file")
+	require.NoError(t, <-closed)
+
+	require.NoError(t, remove(path))
+	f := openTestFile(t, path, 1<<30, testMadeBy)
+	put(t, f, sbom("a", 1, image("aa11")))
+	require.NoError(t, <-rolledBack)
+	require.Len(t, heldNow(t, f), 1)
+}
+
+// database/sql rolls a transaction back in a goroutine of its own once its context ends, and change doesn't wait for it.
+func TestAFileClosesAfterAnInterruptedChange(t *testing.T) {
+	for range 20 {
+		f, err := openFile(t.Context(), filepath.Join(t.TempDir(), "rows.db"), 1<<30, testMadeBy)
+		require.NoError(t, err)
+		ctx, cancel := context.WithCancel(t.Context())
+		require.Error(t, f.change(ctx, func(b *batch) error {
+			time.AfterFunc(time.Millisecond, cancel)
+			_, err := b.tx.ExecContext(ctx, `CREATE TABLE endless AS WITH RECURSIVE n (i) AS
+				(SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT i FROM n`)
+			return err
+		}))
+		require.NoError(t, f.close())
+		require.Zero(t, f.write.Stats().OpenConnections+f.read.Stats().OpenConnections)
+	}
+}
+
+func TestASnapshotHoldsACloseUpForAWhileOnly(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rows.db")
+	synctest.Test(t, func(t *testing.T) {
+		f, err := openFile(t.Context(), path, 1<<30, testMadeBy)
+		require.NoError(t, err)
+		snapshot, err := f.snapshot(t.Context())
+		require.NoError(t, err)
+		began := time.Now()
+		require.ErrorContains(t, f.close(), "still open")
+		require.Equal(t, closeWait, time.Since(began))
+		require.NoError(t, snapshot.Rollback())
+	})
 }
