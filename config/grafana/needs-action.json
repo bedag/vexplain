@@ -247,7 +247,7 @@
      "root_selector": "items",
      "source": "url",
      "type": "json",
-     "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/results",
+     "url": "/apis/fleet.vexplain.bedag.ch/v1beta1/results",
      "url_options": {
       "method": "GET",
       "params": [
@@ -919,7 +919,7 @@
      "root_selector": "$exists($.items) ? $append([], $.items.$merge([$, {\"Key\": resource.cluster & \"/\" & resource.namespace & \"/\" & resource.kind & \"/\" & resource.name & \"/\" & subject.name}]))",
      "source": "url",
      "type": "json",
-     "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/results",
+     "url": "/apis/fleet.vexplain.bedag.ch/v1beta1/results",
      "url_options": {
       "method": "GET",
       "params": [
@@ -958,7 +958,7 @@
      "root_selector": "$exists($.items) ? $append([], $.items.{\"Key\": cluster & \"/\" & data.workloads.namespace & \"/\" & data.workloads.kind & \"/\" & data.workloads.name & \"/\" & subject.name, \"Image\": subjectName, \"Owner\": [data.workloads.labels[key = \"${owner}\"].value, data.workloads.namespaceLabels[key = \"${owner}\"].value, data.workloads.namespaceAnnotations[key = \"${owner}\"].value][0]})",
      "source": "url",
      "type": "json",
-     "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows",
+     "url": "/apis/fleet.vexplain.bedag.ch/v1beta1/evidencerows",
      "url_options": {
       "method": "GET",
       "params": [
@@ -1338,7 +1338,7 @@
      "root_selector": "$exists($.items) ? $append([], $.items.$merge([$, {\"Key\": resource.cluster & \"/\" & resource.namespace & \"/\" & resource.kind & \"/\" & resource.name & \"/\" & subject.name}]))",
      "source": "url",
      "type": "json",
-     "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/results",
+     "url": "/apis/fleet.vexplain.bedag.ch/v1beta1/results",
      "url_options": {
       "method": "GET",
       "params": [
@@ -1377,7 +1377,7 @@
      "root_selector": "$exists($.items) ? $append([], $.items.{\"Key\": cluster & \"/\" & data.workloads.namespace & \"/\" & data.workloads.kind & \"/\" & data.workloads.name & \"/\" & subject.name, \"Image\": subjectName, \"Owner\": [data.workloads.labels[key = \"${owner}\"].value, data.workloads.namespaceLabels[key = \"${owner}\"].value, data.workloads.namespaceAnnotations[key = \"${owner}\"].value][0]})",
      "source": "url",
      "type": "json",
-     "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows",
+     "url": "/apis/fleet.vexplain.bedag.ch/v1beta1/evidencerows",
      "url_options": {
       "method": "GET",
       "params": [
@@ -2165,7 +2165,7 @@
       "root_selector": "items",
       "source": "url",
       "type": "json",
-      "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows",
+      "url": "/apis/fleet.vexplain.bedag.ch/v1beta1/evidencerows",
       "url_options": {
        "method": "GET",
        "params": [

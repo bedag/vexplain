@@ -117,8 +117,8 @@ const (
 	recordVerdict  = "record_verdict"
 	// The sample rules and playbook of container CVEs, as an admin applies them, the playbook's triage rule, and the
 	// label of the namespaces that the playbook matches.
-	sampleRules    = "config/samples/config_v1alpha1_rule.yaml"
-	samplePlaybook = "config/samples/config_v1alpha1_playbook.yaml"
+	sampleRules    = "config/samples/config_v1beta1_rule.yaml"
+	samplePlaybook = "config/samples/config_v1beta1_playbook.yaml"
 	sampleCVEs     = "container-cves"
 	sampleTriage   = "container-cves-triage"
 	scanLabel      = "vexplain.bedag.ch/scan"

@@ -13,7 +13,7 @@ patches:
     kind: Collector
     name: vulnerabilities
   patch: |-
-    apiVersion: config.vexplain.bedag.ch/v1alpha1
+    apiVersion: config.vexplain.bedag.ch/v1beta1
     kind: Collector
     metadata:
       name: vulnerabilities
@@ -30,7 +30,7 @@ patches:
     kind: Collector
     name: scanner
   patch: |-
-    apiVersion: config.vexplain.bedag.ch/v1alpha1
+    apiVersion: config.vexplain.bedag.ch/v1beta1
     kind: Collector
     metadata:
       name: scanner

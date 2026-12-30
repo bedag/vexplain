@@ -38,8 +38,8 @@ cluster.
 Every record has the same envelope. vexplain reads `subject` and `resources`; rules read `data`.
 
 ```yaml
-apiVersion: cluster.vexplain.bedag.ch/v1alpha1
-kind: SpokeEvidence                 # on the hub: fleet.vexplain.bedag.ch/v1alpha1, HubEvidence
+apiVersion: cluster.vexplain.bedag.ch/v1beta1
+kind: SpokeEvidence                 # on the hub: fleet.vexplain.bedag.ch/v1beta1, HubEvidence
 metadata:
   name: workloads-f6b60776fd36d890cd03b29706df08f82a3fcfbf   # the source, and a hash of type, subject and source
 type: ch.bedag.vexplain.presence.v1alpha1
@@ -116,7 +116,7 @@ properties ([decision 0027](../decisions/0027-rules-are-expressions.md)) and how
 ([decision 0039](../decisions/0039-a-rule-says-how-soon-to-act.md)).
 
 ```yaml
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Rule
 metadata:
   name: package-removed
@@ -129,7 +129,7 @@ spec:
   messageExpression: "'the vulnerable package ' + finding.packageName + ' is removed in a later layer'"
   propertiesExpression: "{'vex.status': 'not_affected', 'vex.justification': 'component_not_present'}"
 ---
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Rule
 metadata:
   name: urgency-not-exposed                # a note: no outcome, it settles nothing
@@ -139,7 +139,7 @@ spec:
   condition: "!exposure.external.exposed"
   urgencyExpression: "finding.knownExploited ? 'OutOfCycle' : 'Scheduled'"
 ---
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Rule
 metadata:
   name: read-only
@@ -231,7 +231,7 @@ spec:
 A playbook is a use case. It names what is judged, where the outcome is reported, and the rules in order.
 
 ```yaml
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Playbook
 metadata:
   name: container-cves
@@ -258,7 +258,7 @@ spec:
   match:
     namespaces: {matchLabels: {vexplain.bedag.ch/scan: enabled}}
 ---
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Playbook
 metadata:
   name: role-review
@@ -550,7 +550,7 @@ that it can move to OpenReports once that API leaves alpha. Its kinds are vexpla
 ([decision 0023](../decisions/0023-names-say-whose-server.md)).
 
 ```yaml
-apiVersion: cluster.vexplain.bedag.ch/v1alpha1
+apiVersion: cluster.vexplain.bedag.ch/v1beta1
 kind: ResourceReport
 metadata:
   name: deployment-shop-821af51496

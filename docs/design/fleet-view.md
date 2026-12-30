@@ -102,7 +102,7 @@ for. The short name is `er` **[call]**.
 ### 3.2 What a row holds
 
 ```yaml
-apiVersion: fleet.vexplain.bedag.ch/v1alpha1
+apiVersion: fleet.vexplain.bedag.ch/v1beta1
 kind: EvidenceRow
 metadata:
   name: scanner-b9ea17a00a6c2c04fdbdaba1612df703bcc0dfe3-86     # the record's name, and the entry's number in it

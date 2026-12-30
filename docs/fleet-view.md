@@ -342,7 +342,7 @@ The first stops working after its duration (which the kube-apiserver's `--servic
 cap), so use it where something renews it for the script. The Secret's token never expires, and whoever may read Secrets
 in `monitoring` holds the role: keep it in a namespace that only the platform reads, and rotate it by deleting the
 Secret. The script sends it as `Authorization: Bearer <token>` to the hub's cluster, at
-`/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows`.
+`/apis/fleet.vexplain.bedag.ch/v1beta1/evidencerows`.
 
 Check what the account may read before the script does:
 

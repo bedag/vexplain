@@ -174,7 +174,7 @@ func TestADeletedRuleNeedsNoWork(t *testing.T) {
 // or properties doesn't, and turns its playbooks not Ready.
 func TestTheShippedRulesAreReady(t *testing.T) {
 	for _, file := range []string{
-		filepath.Join("..", "..", "..", "..", "config", "samples", "config_v1alpha1_rule.yaml"),
+		filepath.Join("..", "..", "..", "..", "config", "samples", "config_v1beta1_rule.yaml"),
 		filepath.Join("..", "..", "..", "..", "collectors", "config-secrets", "use-case", "rules.yaml"),
 	} {
 		data, err := os.ReadFile(file)

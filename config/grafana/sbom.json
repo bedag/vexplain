@@ -189,7 +189,7 @@
      "root_selector": "summary",
      "source": "url",
      "type": "json",
-     "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows",
+     "url": "/apis/fleet.vexplain.bedag.ch/v1beta1/evidencerows",
      "url_options": {
       "method": "GET",
       "params": [
@@ -256,7 +256,7 @@
      "root_selector": "$exists($.items) ? $append([], $.items[resourceCount > 0].{\"distro\": $exists(data.platforms.distro.id) ? data.platforms.distro.id : \"none\", \"image\": subject.name})",
      "source": "url",
      "type": "json",
-     "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows",
+     "url": "/apis/fleet.vexplain.bedag.ch/v1beta1/evidencerows",
      "url_options": {
       "method": "GET",
       "params": [
@@ -421,7 +421,7 @@
      "root_selector": "items",
      "source": "url",
      "type": "json",
-     "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows",
+     "url": "/apis/fleet.vexplain.bedag.ch/v1beta1/evidencerows",
      "url_options": {
       "method": "GET",
       "params": [
@@ -561,7 +561,7 @@
      "root_selector": "items",
      "source": "url",
      "type": "json",
-     "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows",
+     "url": "/apis/fleet.vexplain.bedag.ch/v1beta1/evidencerows",
      "url_options": {
       "method": "GET",
       "params": [
@@ -754,7 +754,7 @@
      "root_selector": "$exists($.items) ? $append([], $.items[resourceCount > 0])",
      "source": "url",
      "type": "json",
-     "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows",
+     "url": "/apis/fleet.vexplain.bedag.ch/v1beta1/evidencerows",
      "url_options": {
       "method": "GET",
       "params": [
@@ -1039,7 +1039,7 @@
      "root_selector": "$exists($.items) ? $append([], $.items)",
      "source": "url",
      "type": "json",
-     "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows",
+     "url": "/apis/fleet.vexplain.bedag.ch/v1beta1/evidencerows",
      "url_options": {
       "method": "GET",
       "params": [
@@ -1194,7 +1194,7 @@
      "root_selector": "items",
      "source": "url",
      "type": "json",
-     "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows",
+     "url": "/apis/fleet.vexplain.bedag.ch/v1beta1/evidencerows",
      "url_options": {
       "method": "GET",
       "params": [
@@ -1388,7 +1388,7 @@
       "root_selector": "$exists($.items) ? $append([], $.items.{\"__text\": subjectName & \" (\" & $substring(subject.name, 7, 7) & \")\", \"__value\": subject.name})",
       "source": "url",
       "type": "json",
-      "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows",
+      "url": "/apis/fleet.vexplain.bedag.ch/v1beta1/evidencerows",
       "url_options": {
        "method": "GET",
        "params": [
@@ -1532,7 +1532,7 @@
       "root_selector": "items",
       "source": "url",
       "type": "json",
-      "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows",
+      "url": "/apis/fleet.vexplain.bedag.ch/v1beta1/evidencerows",
       "url_options": {
        "method": "GET",
        "params": [

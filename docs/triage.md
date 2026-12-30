@@ -56,7 +56,7 @@ audit log of the API server says who did, and each Investigation and Verdict nam
 ## Enable a playbook
 
 A playbook sends its open findings to the agent only with a `triage` section. The sample
-[`container-cves`](../config/samples/config_v1alpha1_playbook.yaml) has one:
+[`container-cves`](../config/samples/config_v1beta1_playbook.yaml) has one:
 
 ```yaml
 spec:
@@ -82,7 +82,7 @@ spec:
 
 - **`agentProfileRef`** names the AgentProfile: the runner, its model, its MCP servers and its limits.
 - **`instructions`** are the use case's procedure, inline up to 16 KiB or from a ConfigMap in the hub's namespace. The
-  sample's [instructions](../config/samples/config_v1alpha1_playbook_instructions.yaml) are a ConfigMap, and a profile's
+  sample's [instructions](../config/samples/config_v1beta1_playbook_instructions.yaml) are a ConfigMap, and a profile's
   take the same form. The agent reads vexplain's contract first, then the playbook's, then the profile's, and the
   Investigation's note last: the later ones can't change the contract.
 - **`evidence` is all the evidence that the agent gets.** `include` lists the types that are in the case from the
@@ -674,11 +674,11 @@ Verdict nor the agent's proposal can write another `triage.decided-by`, or a `tr
 
 ### The triage rule
 
-The sample rules in [`config_v1alpha1_rule.yaml`](../config/samples/config_v1alpha1_rule.yaml) have the triage rule of
+The sample rules in [`config_v1beta1_rule.yaml`](../config/samples/config_v1beta1_rule.yaml) have the triage rule of
 the sample playbook `container-cves`:
 
 ```yaml
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Rule
 metadata:
   name: container-cves-triage

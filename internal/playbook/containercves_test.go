@@ -53,7 +53,7 @@ const (
 // urgency rules, over a catalog with the schemas that the collectors ship.
 func containerCVEs(t *testing.T, inFront ...*configv1alpha1.Rule) fixtures {
 	t.Helper()
-	const samples = "../../config/samples/config_v1alpha1_"
+	const samples = "../../config/samples/config_v1beta1_"
 	f := fixtures{rules: map[string]*configv1alpha1.Rule{}, catalog: playbooktest.NewCatalog()}
 	for _, rule := range append(documents[configv1alpha1.Rule](t, samples+"rule.yaml"), inFront...) {
 		f.rules[rule.Name] = rule

@@ -80,11 +80,11 @@ the reason `UnsupportedAPIVersion`, rather than records that fail one by one.
 
 ## The Collector resource
 
-A `Collector` (`config.vexplain.bedag.ch/v1alpha1`, cluster-scoped) installs one collector, as a Crossplane `Provider`
+A `Collector` (`config.vexplain.bedag.ch/v1beta1`, cluster-scoped) installs one collector, as a Crossplane `Provider`
 installs a provider ([the design's section 5](design/collector-api.md#5-the-package-and-the-collector-resource)).
 
 ```yaml
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Collector
 metadata:
   name: hello
@@ -912,7 +912,7 @@ maximum age.
   of presence's pods, with a rule such as this one, ahead of the rules that would pass:
 
   ```yaml
-  apiVersion: config.vexplain.bedag.ch/v1alpha1
+  apiVersion: config.vexplain.bedag.ch/v1beta1
   kind: Rule
   metadata:
     name: platform-not-scanned

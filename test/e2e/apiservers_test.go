@@ -406,7 +406,7 @@ var _ = Describe("Phase 2: the API servers", Label("storage"), Ordered, func() {
 // about the Deployment shop there.
 func report(ns string) string {
 	return fmt.Sprintf(`---
-apiVersion: cluster.vexplain.bedag.ch/v1alpha1
+apiVersion: cluster.vexplain.bedag.ch/v1beta1
 kind: ResourceReport
 metadata:
   name: deployment-shop

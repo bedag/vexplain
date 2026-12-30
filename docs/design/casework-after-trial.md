@@ -432,7 +432,7 @@ counts on it, since a site's rule there "names the rule, whose description says 
 - **The sample's descriptions say what the steps mean** **[call]:**
 
 ```yaml
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Rule
 metadata:
   name: urgency-not-exposed
@@ -442,7 +442,7 @@ spec:
     else Scheduled.
   # as today
 ---
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Rule
 metadata:
   name: urgency
@@ -689,7 +689,7 @@ before a write. They are hints, which a client believes of a server that it trus
   - `cmd/mcp`: `--owner-link`. Its role gets `get` and `list` on `evidencerows`, by a marker.
   - `internal/agent/prompt`: `core.md` says what the case's messages and properties are, and that no claim rests on
     them; `guidance.md` names them beside the counts.
-- **Samples:** in `config/samples/config_v1alpha1_rule.yaml`, every rule has a `description`, those of the urgency rules
+- **Samples:** in `config/samples/config_v1beta1_rule.yaml`, every rule has a `description`, those of the urgency rules
   say what the steps mean, and `vulnerability-facts` writes `package`; `rbac_v1_soc_bindings.yaml` is new, and
   `kustomization.yaml` says why it isn't listed.
 - **Docs:**

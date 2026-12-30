@@ -1584,7 +1584,7 @@ func TestAScanWithMaxConcurrentScansOfZeroIsRefused(t *testing.T) {
 
 // The sample of the scanner's Collector, which the documentation shows, holds settings that the scanner accepts.
 func TestTheSettingsOfTheSampleCollectorAreValid(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "config", "samples", "config_v1alpha1_collector_scanner.yaml"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "config", "samples", "config_v1beta1_collector_scanner.yaml"))
 	require.NoError(t, err)
 	var sample struct {
 		Spec struct {

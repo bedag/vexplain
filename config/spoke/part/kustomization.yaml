@@ -21,7 +21,7 @@ components:
 patches:
 - patch: |-
     $patch: delete
-    apiVersion: config.vexplain.bedag.ch/v1alpha1
+    apiVersion: config.vexplain.bedag.ch/v1beta1
     kind: Collector
     metadata:
       name: removed
@@ -30,7 +30,7 @@ patches:
     name: scanner
 - patch: |-
     $patch: delete
-    apiVersion: config.vexplain.bedag.ch/v1alpha1
+    apiVersion: config.vexplain.bedag.ch/v1beta1
     kind: Collector
     metadata:
       name: removed
@@ -39,7 +39,7 @@ patches:
     name: triage
 - patch: |-
     $patch: delete
-    apiVersion: config.vexplain.bedag.ch/v1alpha1
+    apiVersion: config.vexplain.bedag.ch/v1beta1
     kind: Collector
     metadata:
       name: removed
@@ -48,7 +48,7 @@ patches:
     name: vulnerabilities
 - patch: |-
     $patch: delete
-    apiVersion: config.vexplain.bedag.ch/v1alpha1
+    apiVersion: config.vexplain.bedag.ch/v1beta1
     kind: CollectorRuntimeConfig
     metadata:
       name: removed

@@ -87,7 +87,7 @@ var _ = Describe("CollectorRuntimeConfig API", func() {
 
 	It("accepts the sample", func() {
 		data, err := os.ReadFile(filepath.Join("..", "..", "..", "config", "samples",
-			"config_v1alpha1_collectorruntimeconfig.yaml"))
+			"config_v1beta1_collectorruntimeconfig.yaml"))
 		Expect(err).NotTo(HaveOccurred())
 		sample := &configv1alpha1.CollectorRuntimeConfig{}
 		Expect(yaml.UnmarshalStrict(data, sample)).To(Succeed())

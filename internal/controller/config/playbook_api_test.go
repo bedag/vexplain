@@ -42,7 +42,7 @@ var _ = Describe("Playbook API", func() {
 	}
 
 	It("accepts the sample playbook, as config/samples holds it", func() {
-		samples := samplesOf[configv1alpha1.Playbook]("config_v1alpha1_playbook.yaml")
+		samples := samplesOf[configv1alpha1.Playbook]("config_v1beta1_playbook.yaml")
 		Expect(samples).To(HaveLen(1))
 		for _, sample := range samples {
 			createObject(sample.DeepCopy())
@@ -63,13 +63,13 @@ var _ = Describe("Playbook API", func() {
 	// The sample playbook sends its open findings to the agent, with the procedure of its use case in a ConfigMap of the
 	// operator's namespace, which the sample of the instructions is.
 	It("names, in its triage section, the ConfigMap of the instructions that the samples hold", func() {
-		triage := samplesOf[configv1alpha1.Playbook]("config_v1alpha1_playbook.yaml")[0].Spec.Triage
+		triage := samplesOf[configv1alpha1.Playbook]("config_v1beta1_playbook.yaml")[0].Spec.Triage
 		Expect(triage).NotTo(BeNil())
 		Expect(triage.Instructions).NotTo(BeNil())
 		ref := triage.Instructions.ConfigMapKeyRef
 		Expect(ref).NotTo(BeNil())
 
-		configMaps := samplesOf[corev1.ConfigMap]("config_v1alpha1_playbook_instructions.yaml")
+		configMaps := samplesOf[corev1.ConfigMap]("config_v1beta1_playbook_instructions.yaml")
 		Expect(configMaps).To(HaveLen(1))
 		Expect(configMaps[0].Name).To(Equal(ref.Name))
 		Expect(configMaps[0].Namespace).To(Equal("vexplain-system"), "the operator's namespace, where the agent reads it")

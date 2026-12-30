@@ -11,7 +11,7 @@ patches:
     kind: Collector
     name: workloads
   patch: |-
-    apiVersion: config.vexplain.bedag.ch/v1alpha1
+    apiVersion: config.vexplain.bedag.ch/v1beta1
     kind: Collector
     metadata:
       name: workloads

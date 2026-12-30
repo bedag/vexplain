@@ -190,7 +190,7 @@ sequenceDiagram
 ## 6. The playbook's triage section
 
 ```yaml
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Playbook
 metadata:
   name: container-cves
@@ -584,7 +584,7 @@ data:
 ### 10.4 The triage rule
 
 ```yaml
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Rule
 metadata:
   name: container-cves-triage
@@ -602,7 +602,7 @@ spec:
   messageExpression: variables.mine[0].message
   propertiesExpression: variables.mine[0].properties
 ---
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Playbook
 metadata:
   name: container-cves

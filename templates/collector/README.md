@@ -68,7 +68,7 @@ stream, whose initial events replace what the old one streamed, and asks no oper
 A `Collector` installs the image, and installed means enabled:
 
 ```yaml
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Collector
 metadata:
   name: hello

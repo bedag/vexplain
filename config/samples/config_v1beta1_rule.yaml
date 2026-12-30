@@ -10,7 +10,7 @@
 # first. A rule sees neither its playbook nor its finding's key, so this one names both and matches the key whole. A
 # second playbook with a triage section copies the rule with its own name, playbook and key, and lists it: a copy that
 # keeps 'container-cves', while both playbooks judge images by the same key, would read this playbook's cases.
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Rule
 metadata:
   name: container-cves-triage
@@ -28,7 +28,7 @@ spec:
   messageExpression: variables.mine[0].message
   propertiesExpression: variables.mine[0].properties
 ---
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Rule
 metadata:
   name: known-exploited
@@ -38,7 +38,7 @@ spec:
   outcomeExpression: "'Warn'"
   messageExpression: "finding.vulnerabilityID + ' is known to be exploited'"
 ---
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Rule
 metadata:
   name: fix-available
@@ -52,7 +52,7 @@ spec:
     {'vex.status': 'affected',
      'vex.action': 'update ' + finding.packageName + (has(finding.fixTarget) ? ' to ' + finding.fixTarget : '')}
 ---
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Rule
 metadata:
   name: vulnerability-facts
@@ -69,7 +69,7 @@ spec:
      'known-exploited': has(finding.knownExploited) ? (finding.knownExploited ? 'true' : 'false') : 'unknown',
      ?'known-exploited-since': dyn(finding).?knownExploitedSince.optMap(day, string(day))}
 ---
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Rule
 metadata:
   name: low-severity-no-fix
@@ -83,7 +83,7 @@ spec:
   messageExpression: "finding.severity + ', no fix (' + finding.fixState + '): accepted by policy'"
   propertiesExpression: "{'policy': 'low-severity-no-fix'}"
 ---
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Rule
 metadata:
   name: urgency-not-exposed                # a note: no outcome, it settles nothing
@@ -96,7 +96,7 @@ spec:
   condition: "!exposure.external.exposed"
   urgencyExpression: "finding.knownExploited ? 'OutOfCycle' : 'Scheduled'"
 ---
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Rule
 metadata:
   name: urgency                            # a note: needs no evidence but the finding, and assumes the worst

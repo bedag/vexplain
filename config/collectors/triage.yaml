@@ -1,4 +1,4 @@
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Collector
 metadata:
   # This collector answers, for each subject, the triage cases that its Assessments and the Playbooks make.

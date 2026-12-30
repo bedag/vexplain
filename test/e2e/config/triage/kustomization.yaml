@@ -11,7 +11,7 @@ patches:
     kind: Playbook
     name: config-secrets
   patch: |-
-    apiVersion: config.vexplain.bedag.ch/v1alpha1
+    apiVersion: config.vexplain.bedag.ch/v1beta1
     kind: Playbook
     metadata:
       name: config-secrets

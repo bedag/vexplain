@@ -30,7 +30,7 @@ The results' owner is the sample playbook. Fill the hub from a dump of a fleet's
 repository; `hack/seed` invents every name in it:
 
 ```bash
-kubectl apply -f config/samples/config_v1alpha1_playbook.yaml
+kubectl apply -f config/samples/config_v1beta1_playbook.yaml
 go run ./hack/seed -results <results.tsv> -messages <messages.tsv> \
   -salt <a secret of your own, kept with the dump>
 ```
@@ -41,7 +41,7 @@ Measure as many answers at once as the server reads, 16 on the hub, each at the 
 ```bash
 kubectl -n vexplain-hub rollout restart deployment/vexplain-hub-apiserver
 kubectl -n vexplain-hub rollout status deployment/vexplain-hub-apiserver
-for i in $(seq 16); do kubectl get --raw '/apis/fleet.vexplain.bedag.ch/v1alpha1/results?limit=2890' >/dev/null & done; wait
+for i in $(seq 16); do kubectl get --raw '/apis/fleet.vexplain.bedag.ch/v1beta1/results?limit=2890' >/dev/null & done; wait
 docker exec list-bound-control-plane sh -c 'cg=$(echo /sys/fs/cgroup/kubelet.slice/kubelet-kubepods.slice/*/*/cri-containerd-$(\
   crictl ps --label io.kubernetes.container.name=apiserver --label io.kubernetes.pod.namespace=vexplain-hub -q).scope)
   cat $cg/memory.peak; grep "^anon " $cg/memory.stat'

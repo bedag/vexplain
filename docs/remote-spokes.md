@@ -202,7 +202,7 @@ The hub's manager must reach the cluster's kube-apiserver at its address, direct
    that the playbooks' cluster match reads:
 
    ```yaml
-   apiVersion: config.vexplain.bedag.ch/v1alpha1
+   apiVersion: config.vexplain.bedag.ch/v1beta1
    kind: Spoke
    metadata:
      name: cluster-b
@@ -254,7 +254,7 @@ Name it in your overlay's patches, so that applying the install again keeps it:
 
 ```yaml
 - patch: |-
-    apiVersion: config.vexplain.bedag.ch/v1alpha1
+    apiVersion: config.vexplain.bedag.ch/v1beta1
     kind: Collector
     metadata:
       name: scanner
