@@ -26,6 +26,7 @@ import (
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apiserver/pkg/cel/common"
 	"k8s.io/utils/ptr"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
@@ -35,7 +36,9 @@ import (
 	"github.com/bedag/vexplain/internal/evidenceschema"
 	"github.com/bedag/vexplain/internal/playbook"
 	"github.com/bedag/vexplain/internal/playbook/playbooktest"
+	"github.com/bedag/vexplain/internal/rules"
 	"github.com/bedag/vexplain/sdk/collector"
+	"github.com/bedag/vexplain/sdk/evidence"
 )
 
 // The types of the fixtures.
@@ -368,33 +371,111 @@ func TestATypeHasOneProducer(t *testing.T) {
 	})
 }
 
-// A producer's clusters can declare a type differently while a new version rolls out: the type reads untyped, with the
-// union of their subjects and their shortest maximum age, until they agree again.
-func TestAProducersVersionSkewReadsUntyped(t *testing.T) {
-	v2 := `{"type": "object", "properties": {"rules": {"type": "array", "items": {"type": "string"}}, ` +
-		`"advisory": {"type": "string"}}}`
-	c := catalog.New()
-	c.Put(declaring("grants-a", clusterA, t0, grantsSchema, 2*time.Hour, role), t0)
+// TestATypeStaysTypedWhileAClusterIsBehind declares two versions of a schema from two clusters. The newer one has
+// another $id, other texts, a list in another order and one more field, so it holds all that the former one does.
+func TestATypeStaysTypedWhileAClusterIsBehind(t *testing.T) {
+	const (
+		former = `{"$id": "urn:example:grants:1", "description": "What a role grants.", "type": "object", ` +
+			`"required": ["rules", "role"], "properties": {"role": {"type": "string"}, ` +
+			`"rules": {"type": "array", "items": {"type": "string"}}}}`
+		newer = `{"$id": "urn:example:grants:2", "title": "Grants", "description": "What a role allows.", ` +
+			`"type": "object", "required": ["role", "rules"], "properties": {"advisory": {"type": "string"}, ` +
+			`"role": {"type": "string", "$comment": "its name"}, "rules": {"type": "array", "items": {"type": "string"}}}}`
+	)
+	for behind, ahead := range map[string]string{clusterA: clusterB, clusterB: clusterA} {
+		t.Run(behind+" is behind", func(t *testing.T) {
+			c := catalog.New()
+			c.Put(declaring("grants-a", behind, t0, former, 2*time.Hour, role), t0)
+			c.Put(declaring("grants-a", ahead, t0, newer, time.Hour, role, clusterRole), t0)
+			got, ok := c.Type(grants)
+			require.True(t, ok)
+			require.Equal(t, playbook.Type{Subjects: []schema.GroupKind{clusterRole, role},
+				Schema: catalog.Schema([]byte(newer))}, got, "both clusters' subjects, and the newer schema")
+			require.Equal(t, time.Hour, c.MaxAge(grants, "grants-a"), "the shorter")
+			require.Empty(t, c.Conflict("grants-a"))
 
-	generation := c.Generation()
-	require.Equal(t, catalog.Changes{Types: []string{grants}},
-		c.Put(declaring("grants-a", clusterB, t0, v2, time.Hour, role, clusterRole), t0))
-	require.NotEqual(t, generation, c.Generation())
-	got, ok := c.Type(grants)
+			generation, later := c.Generation(), t0.Add(time.Minute)
+			require.Zero(t, c.Put(declaring("grants-a", behind, later, newer, time.Hour, role, clusterRole), later),
+				"the cluster follows")
+			require.Equal(t, generation, c.Generation())
+		})
+	}
+}
+
+// Two schemas that differ in their texts alone hold each other. Which one types the type doesn't go by which cluster
+// declares it, nor by which was heard last.
+func TestSchemasOfOtherTextsTypeAlikeFromAnyCluster(t *testing.T) {
+	const described = `{"description": "%s", "type": "object", "properties": {"rules": {"type": "string"}}}`
+	one, other := fmt.Sprintf(described, "What a role grants."), fmt.Sprintf(described, "What a role allows.")
+	types := make([]playbook.Type, 0, 2)
+	for _, schemas := range [][2]string{{one, other}, {other, one}} {
+		c := catalog.New()
+		c.Put(declaring("grants-a", clusterA, t0, schemas[0], 0, role), t0)
+		c.Put(declaring("grants-a", clusterB, t0, schemas[1], 0, role), t0)
+		later := t0.Add(time.Minute)
+		require.Zero(t, c.Put(declaring("grants-a", clusterA, later, schemas[0], 0, role), later), "a renewal")
+		got, _ := c.Type(grants)
+		require.NotNil(t, got.Schema)
+		types = append(types, got)
+	}
+	require.Equal(t, types[0], types[1])
+}
+
+// TestATypeOfDifferentSchemasReadsUntyped declares schemas of which none holds all that the others do.
+func TestATypeOfDifferentSchemasReadsUntyped(t *testing.T) {
+	const of = `{"type": "object", "properties": {%s}}`
+	for name, schemas := range map[string][]string{
+		"a field of each": {fmt.Sprintf(of, `"rules": {"type": "string"}, "a": {"type": "string"}`),
+			fmt.Sprintf(of, `"rules": {"type": "string"}, "b": {"type": "string"}`)},
+		"a field of each, named as a schema's texts are": {fmt.Sprintf(of, `"title": {"type": "string"}`),
+			fmt.Sprintf(of, `"description": {"type": "string"}`)},
+		"a field of each, beside a schema that both hold": {fmt.Sprintf(of, `"rules": {"type": "string"}`),
+			fmt.Sprintf(of, `"x": {"type": "string"}, "rules": {"type": "string"}`),
+			fmt.Sprintf(of, `"y": {"type": "string"}, "rules": {"type": "string"}`)},
+		"another type of one field": {fmt.Sprintf(of, `"rules": {"type": "string"}`),
+			fmt.Sprintf(of, `"rules": {"type": "integer"}`)},
+		"a cluster without a schema": {grantsSchema, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := catalog.New()
+			for i, s := range schemas {
+				c.Put(declaring("grants-a", fmt.Sprintf("cluster-%d", i), t0, s, 0, role), t0)
+			}
+			got, ok := c.Type(grants)
+			require.True(t, ok)
+			require.Equal(t, playbook.Type{Subjects: []schema.GroupKind{role}}, got, "untyped, and no conflict")
+		})
+	}
+}
+
+// TestARuleOutlivesAClusterBehind compiles rules over the exposure, whose schema has another name in one cluster. An
+// untyped value can't be written into a property, which takes texts alone.
+func TestARuleOutlivesAClusterBehind(t *testing.T) {
+	raw, ok := evidence.Schema(evidence.TypeExposure)
 	require.True(t, ok)
-	require.Equal(t, playbook.Type{Subjects: []schema.GroupKind{clusterRole, role}}, got,
-		"both clusters' subjects, untyped, and no conflict")
-	require.Equal(t, time.Hour, c.MaxAge(grants, "grants-a"), "the shorter")
-	require.Empty(t, c.Conflict("grants-a"))
-
-	generation = c.Generation()
-	upgraded := t0.Add(time.Minute)
-	require.Equal(t, catalog.Changes{Types: []string{grants}},
-		c.Put(declaring("grants-a", clusterA, upgraded, v2, time.Hour, role, clusterRole), upgraded))
-	require.NotEqual(t, generation, c.Generation())
-	got, _ = c.Type(grants)
-	require.Equal(t, []schema.GroupKind{clusterRole, role}, got.Subjects)
-	require.Contains(t, got.Schema.Properties(), "advisory", "typed again, by the new version")
+	var former map[string]any
+	require.NoError(t, json.Unmarshal(raw, &former))
+	former["$id"] = "urn:example:schema:exposure"
+	behind, err := json.Marshal(former)
+	require.NoError(t, err)
+	c := catalog.New()
+	for cluster, s := range map[string][]byte{clusterA: raw, clusterB: behind} {
+		c.Put(beat("network-reach", cluster, t0, collector.Capabilities{Produces: []collector.EvidenceType{
+			{Type: evidence.TypeExposure, Subjects: []schema.GroupKind{deployment}, Schema: s}}}), t0)
+	}
+	exposure, ok := c.Type(evidence.TypeExposure)
+	require.True(t, ok)
+	compile := func(properties string) error {
+		_, err := rules.Compile(configv1alpha1.RuleSpec{
+			Inputs:               []configv1alpha1.RuleInput{{Name: "exposure", Type: evidence.TypeExposure}},
+			Condition:            "true",
+			PropertiesExpression: &properties,
+		}, rules.Declarations{Schemas: map[string]common.Schema{"exposure": exposure.Schema}})
+		return err
+	}
+	require.NoError(t, compile("{'reach': exposure.internalReach, 'policy': 'not-exposed'}"))
+	require.ErrorContains(t, compile("{'reach': exposure.internalReech, 'policy': 'not-exposed'}"),
+		"undefined field 'internalReech'")
 }
 
 // TestATypeWithholdsWhatAnyDeclarationMarks declares the grants from two clusters, of which one marks a field, and a
@@ -414,7 +495,7 @@ func TestATypeWithholdsWhatAnyDeclarationMarks(t *testing.T) {
 
 	c.Put(declaring("grants-a", clusterB, later, marking, 0, role), later)
 	got, _ = c.Type(grants)
-	require.Nil(t, got.Schema, "untyped, as the two differ")
+	require.Contains(t, got.Schema.Properties(), "owner", "typed by the schema with the mark, which holds the other")
 	require.Equal(t, []string{"/owner"}, got.Withheld)
 	require.NotEqual(t, generation, c.Generation())
 
@@ -435,13 +516,13 @@ func TestAHeartbeatTurnsNoPlaybook(t *testing.T) {
 		`"owner": {"type": "string"%s}}}`
 	pb := playbooktest.RoleReview()
 	pb.Spec.Rules = []configv1alpha1.PlaybookRule{{Rule: playbooktest.ReadOnly}}
-	rules := playbooktest.Rules()
-	rules[playbooktest.ReadOnly].Spec.Condition = "true"
-	rules[playbooktest.ReadOnly].Spec.MessageExpression = ptr.To("'ask ' + role.owner")
+	pool := playbooktest.Rules()
+	pool[playbooktest.ReadOnly].Spec.Condition = "true"
+	pool[playbooktest.ReadOnly].Spec.MessageExpression = ptr.To("'ask ' + role.owner")
 	c := catalog.New()
 	refused := func(when string) {
 		t.Helper()
-		plan, err := playbook.Compile(pb, rules, c, c.Generation(), playbooktest.NewKinds())
+		plan, err := playbook.Compile(pb, pool, c, c.Generation(), playbooktest.NewKinds())
 		require.NoError(t, err)
 		require.Equal(t, configv1alpha1.ReasonRuleInvalid, plan.Readiness().Reason, when)
 		require.Contains(t, plan.Readiness().Message, "reads role.owner, which its type withholds", when)

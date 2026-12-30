@@ -187,7 +187,9 @@ spec:
   ecosystem, such as comparing Debian package versions, is the collector's work, and arrives as a field of its
   evidence. So vexplain works the same with no built-in collectors at all.
 - **Rules are type-checked** against the schema that each producing collector declares for an input's type, so a
-  misspelt field keeps the rule from compiling. A type without a schema is read untyped **[call]**.
+  misspelt field keeps the rule from compiling. A type without a schema is read untyped **[call]**. While clusters
+  declare different schemas of a type, the one that holds all that the others do counts, and without such a one the
+  type is read untyped ([collector API](collector-api.md), section 11).
 - **Which record an input gets** follows from its type's subject kinds: the subject's record, the resource's record,
   or the record of the resource's namespace (section 6.2). For evidence about any other kind, the input says where
   its key comes from, in `key` for one record or `keys` for a list, from the finding and the inputs bound before it:

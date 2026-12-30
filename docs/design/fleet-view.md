@@ -806,8 +806,8 @@ cluster-a   Deployment/registry/calendar-sync   pass      container-cves-triage 
 4. **The kind:** `EvidenceRow` in `fleet.vexplain.bedag.ch`, its selectors, pages, columns and warnings, the check of
    the type, and the two roles.
 5. **The built-in types:** titles and `x-vexplain-wide` in their schemas; `references` in presence and in the workloads
-   collector; the namespace of each reader in config-secrets, so that a reader stands for itself. The new texts count as
-   another schema, so until every cluster runs them, rules read these types untyped, as with any change of a schema
+   collector; the namespace of each reader in config-secrets, so that a reader stands for itself. While a cluster
+   still declares the former schemas, the new ones type the rules, since they hold all that the former ones do
    ([collector API](collector-api.md), section 11). The upgrade costs, for the release notes:
    - every presence record gets new data, so each cluster writes every image again and the engine judges it once more;
    - every config-secrets record that lists a reader is written again and judged once more, as each reader now carries

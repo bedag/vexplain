@@ -609,9 +609,12 @@ more than nine columns.
   apart. A type that Collectors of two names declare is in conflict, alike or not: each reports `Conflicted` with
   `TypeConflict`, and no rule that reads the type compiles, nor any playbook whose findings type it is, until one of
   them goes.
-- **One name's Collectors may declare a type differently** while a new version rolls out across clusters: the type
-  then reads untyped, with the union of their subject kinds and the shortest maximum age, until they agree again. A
-  record that lacks a field that a rule reads makes that rule error for it, never pass.
+- **One name's Collectors may declare a type differently** while a new version rolls out across clusters. The type has
+  the union of their subject kinds and the shortest maximum age, and the schema that holds all that the others do types
+  the rules: the newest one, as long as a version only adds to a type. `$id`, `$comment`, `title` and `description`
+  don't count. While no schema holds the others, or one Collector declares none, the type reads untyped, and a rule
+  that writes one of its values into a property may not compile. A record that lacks a field that a rule reads makes
+  that rule error for it, never pass.
 
 ### Writing rules over a type
 

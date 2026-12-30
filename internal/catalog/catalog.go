@@ -22,7 +22,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -158,7 +157,7 @@ type view struct {
 // entry is what the catalog answers for a type.
 type entry struct {
 	playbook.Type
-	schema  string                   // the JSON of the schema that its declarations agree on, Type.Schema's; "": none
+	schema  string                   // the JSON of its declarations' widest schema, Type.Schema's; "": none
 	maxAges map[string]time.Duration // by source, the shortest that its declarations give; absent: none
 }
 
@@ -271,10 +270,11 @@ func (c *Catalog) Generation() uint64 {
 	return c.generation
 }
 
-// Type returns what the declarations of evidenceType say: those of its one producer, the Collectors of one name, typed
-// while each of their clusters declares it alike, and else untyped with the union of their subjects, until they agree
-// again, as while a new version rolls out. A type that Collectors of two names declare is in conflict, alike or not.
-// The fresh declarations alone count while one has it. False: no heartbeat declares it.
+// Type returns what the declarations of evidenceType say: those of its one producer, the Collectors of one name, with
+// the union of their subjects. Where their clusters declare different schemas, as while a new version rolls out, the
+// one that holds all that the others do types it, and without such a one it is untyped. A type that Collectors of two
+// names declare is in conflict, alike or not. The fresh declarations alone count while one has it. False: no heartbeat
+// declares it.
 func (c *Catalog) Type(evidenceType string) (playbook.Type, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -562,29 +562,84 @@ func declarationsOf(heartbeats []Heartbeat) (map[string][]declared[records.Decla
 }
 
 // entryOf returns what the catalog answers for a type from its declarations, in their order: in conflict when
-// Collectors of two names declare it; typed when one name's declarations agree, as each of its clusters declares it
-// alike; and else untyped. Its subjects are the union of theirs. c.mu is held.
+// Collectors of two names declare it; typed by the widest of one name's schemas; and untyped without one. Its subjects
+// are the union of theirs. c.mu is held.
 func (c *Catalog) entryOf(decls []declared[records.DeclaredType]) entry {
 	e := entry{maxAges: map[string]time.Duration{}}
 	var subjects []configv1alpha1.GroupKind
-	alike := true
 	for _, d := range decls {
 		subjects = append(subjects, d.of.Subjects...)
 		if maxAge := time.Duration(ptr.Deref(d.of.MaxAgeSeconds, 0)) * time.Second; maxAge > 0 &&
 			(e.maxAges[d.source] == 0 || maxAge < e.maxAges[d.source]) {
 			e.maxAges[d.source] = maxAge
 		}
-		alike = alike && same(decls[0].of, d.of)
 	}
 	e.Subjects = kindSet(subjects)
-	switch sources := sourcesOf(decls); {
-	case len(sources) > 1:
+	if sources := sourcesOf(decls); len(sources) > 1 {
 		e.Conflict = "produced by " + and(sources) + ", and a type has one producer"
-	case alike && len(decls[0].of.Schema) > 0:
-		e.schema = string(decls[0].of.Schema)
+	} else if e.schema = widest(decls); e.schema != "" {
 		e.Schema = c.schemaOf(e.schema)
 	}
 	return e
+}
+
+// widest returns the schema of decls that holds all that each other one does: the newest one, since a version only adds
+// to a type. Of those that hold each other, it is the first in the order of their bytes, so that the answer doesn't go
+// by which cluster declares which. "": none does, or a declaration has no schema.
+func widest(decls []declared[records.DeclaredType]) string {
+	var schemas [][]byte
+	for _, d := range decls {
+		if !slices.ContainsFunc(schemas, func(s []byte) bool { return bytes.Equal(s, d.of.Schema) }) {
+			schemas = append(schemas, d.of.Schema)
+		}
+	}
+	if len(schemas) == 1 { // as at nearly every renewal, which then parses nothing
+		return string(schemas[0])
+	}
+	slices.SortFunc(schemas, bytes.Compare)
+	docs := make([]any, len(schemas))
+	for i, raw := range schemas {
+		if json.Unmarshal(raw, &docs[i]) != nil {
+			return ""
+		}
+	}
+	for i, wide := range docs {
+		if !slices.ContainsFunc(docs, func(narrow any) bool { return !holds(wide, narrow) }) {
+			return string(schemas[i])
+		}
+	}
+	return ""
+}
+
+// holds says whether the JSON value wide has all that narrow has: an object each member, a list each value in any
+// order, and anything else the same value. A schema's name and its texts don't count. They are strings, while a type's
+// own field of such a name is an object, which counts.
+func holds(wide, narrow any) bool {
+	switch narrow := narrow.(type) {
+	case map[string]any:
+		object, ok := wide.(map[string]any)
+		if !ok {
+			return false
+		}
+		for key, value := range narrow {
+			switch key {
+			case "$id", "$comment", "title", "description":
+				if _, text := value.(string); text {
+					continue
+				}
+			}
+			if held, has := object[key]; !has || !holds(held, value) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		list, ok := wide.([]any)
+		return ok && !slices.ContainsFunc(narrow, func(value any) bool {
+			return !slices.ContainsFunc(list, func(held any) bool { return holds(held, value) })
+		})
+	}
+	return wide == narrow
 }
 
 // withheldOf returns the pointers of the fields that any of the declarations of evidenceType withholds from models, or
@@ -624,22 +679,6 @@ func (c *Catalog) schemaOf(raw string) common.Schema {
 		}
 	}
 	return Schema([]byte(raw))
-}
-
-// same says whether a and b declare a type alike: the same subjects and resources, whatever their order, and the same
-// schema, whatever the order of its keys and its white space.
-func same(a, b records.DeclaredType) bool {
-	return slices.Equal(kindSet(a.Subjects), kindSet(b.Subjects)) &&
-		slices.Equal(kindSet(a.Resources), kindSet(b.Resources)) && sameJSON(a.Schema, b.Schema)
-}
-
-// sameJSON says whether a and b hold the same JSON; two absent ones do.
-func sameJSON(a, b json.RawMessage) bool {
-	if bytes.Equal(a, b) {
-		return true
-	}
-	var x, y any
-	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && reflect.DeepEqual(x, y)
 }
 
 // kindSet returns kinds sorted, each once.
