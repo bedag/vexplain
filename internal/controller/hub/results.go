@@ -63,6 +63,10 @@ func newResults(reader client.Reader, writer client.Writer, counts *counts) engi
 // is gone by its update ends the run, which lists again when it is requeued. Once it has written want and deleted the
 // rest, it counts what it left stored, a refused result as the server kept it; a Replace that ends otherwise leaves the
 // count, since the run comes again.
+//
+// The subject's own results, those without a finding, are written after the results of the findings, each group in name
+// order: an own result that no longer says that the findings can't be listed tells a reader, such as the triage
+// controller, that a finding without a result is gone, so it must not stand before the findings' results do.
 func (r results) Replace(ctx context.Context, name string, subject playbook.Ref, want []fleetv1alpha1.Result,
 	keep []engine.Kept, now time.Time) error {
 	stored, err := r.list(ctx, name, subject)
@@ -102,7 +106,10 @@ func (r results) Replace(ctx context.Context, name string, subject playbook.Ref,
 		}
 	}
 	byName := func(a, b fleetv1alpha1.Result) int { return cmp.Compare(a.Name, b.Name) }
-	for _, w := range slices.SortedFunc(slices.Values(want), byName) {
+	ownLast := func(a, b fleetv1alpha1.Result) int {
+		return cmp.Or(cmp.Compare(min(len(b.Finding), 1), min(len(a.Finding), 1)), byName(a, b))
+	}
+	for _, w := range slices.SortedFunc(slices.Values(want), ownLast) {
 		if err := r.write(ctx, stored[w.Name], &w); err != nil {
 			return err
 		}

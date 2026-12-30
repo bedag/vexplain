@@ -17,10 +17,12 @@ limitations under the License.
 package hub
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -147,6 +149,47 @@ func TestReplaceAdoptsAResultThatItsListMissed(t *testing.T) {
 			require.Equal(t, said(want), said(held(t, c)...))
 		})
 	}
+}
+
+// The subject's own results, those without a finding, are written after the results of its findings, each group in name
+// order, and before the deletes: an own result that says that the findings are listed never stands before they do.
+func TestReplaceWritesTheSubjectsOwnResultsLast(t *testing.T) {
+	ownOn := func(resource string) fleetv1alpha1.Result {
+		r := result(cves, image, cve1, pass)
+		r.Finding, r.Resource.Name = nil, resource
+		r.Name, r.Labels = fleetv1alpha1.ResultName(cves, r.Subject, nil, r.Resource), r.DerivedLabels()
+		return r
+	}
+	byName := func(rs ...fleetv1alpha1.Result) []fleetv1alpha1.Result {
+		slices.SortFunc(rs, func(a, b fleetv1alpha1.Result) int { return cmp.Compare(a.Name, b.Name) })
+		return rs
+	}
+	own := byName(ownOn("shop"), ownOn("shop-canary"))
+	found := byName(result(cves, image, cve1, warn), result(cves, image, cve2, warn), result(cves, image, cve3, warn))
+	gone := result(cves, image, cve4, warn)
+	require.Less(t, own[0].Name, found[len(found)-1].Name, "in name order, an own result would come before a finding's")
+	c := newHub(t)
+	require.NoError(t, newResults(c, c, &counts{}).Replace(t.Context(), cves, image, []fleetv1alpha1.Result{gone}, nil, made))
+	var written []string
+	writes := interceptor.NewClient(c, interceptor.Funcs{
+		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			written = append(written, "create "+obj.GetName())
+			return c.Create(ctx, obj, opts...)
+		},
+		Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+			written = append(written, "delete "+obj.GetName())
+			return c.Delete(ctx, obj, opts...)
+		},
+	})
+
+	require.NoError(t, newResults(c, writes, &counts{}).Replace(t.Context(), cves, image,
+		slices.Concat(own, found), nil, made))
+
+	want := make([]string, 0, len(found)+len(own)+1)
+	for _, r := range slices.Concat(found, own) {
+		want = append(want, "create "+r.Name)
+	}
+	require.Equal(t, append(want, "delete "+gone.Name), written)
 }
 
 // unchanged decides which results a run writes: what the engine says counts, its time and the server's metadata don't.

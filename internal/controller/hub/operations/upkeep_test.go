@@ -460,6 +460,31 @@ func TestAFormerAnswerKeepsNoAnswer(t *testing.T) {
 	e.requireCalls(t, 2)
 }
 
+// An answer isn't a stream record while its collector is away either, though the catalog then leaves its operations
+// out: match's answer about an image that stopped running goes after a day, beside the SBOM of a scanner that went away
+// meanwhile. The SBOM stays until the scanner is back.
+func TestAnAnswerOfACollectorThatIsAwayKeepsNoAnswer(t *testing.T) {
+	scanning, matching := collectorOf(scanner, scannerDeclared()), collectorOf(vulnerabilities, vulnerabilitiesDeclared())
+	scanning.Spec.GraceSeconds = ptr.To[int32](300)
+	e := newEnv(t, scanning, matching)
+	ran := e.runs(t, image)
+	e.answerCalls(t, 0, 2)
+	e.stored(t, e.nameOf(vulnerabilities, vulnerablePackages, image))
+	require.NoError(t, e.api.Delete(t.Context(), ran))
+	e.waitWhy(t, sbom, image, "scan of scanner waits for "+presence)
+
+	e.clock.Step(6 * time.Minute)
+	e.catalog.Tick(e.clock.Now())
+	e.renews(matching) // every subject is considered again, without the scanner's operations
+	e.waitDeadline(t)
+	e.clock.Step(24 * time.Hour)
+
+	require.Eventually(t, func() bool { return len(e.from(t, vulnerabilities)) == 0 }, wait, poll,
+		"the answer about the image that stopped stays after a day")
+	require.Equal(t, []string{e.nameOf(scanner, sbom, image)}, e.from(t, scanner))
+	e.requireCalls(t, 2)
+}
+
 // An answer of an operation of every subject isn't asked again at two thirds of its maximum age once no stream record
 // is about its subject, also when a heartbeat considers every subject again: match's answer about an image that
 // stopped running, whose SBOM stays.
