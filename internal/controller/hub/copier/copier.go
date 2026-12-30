@@ -45,6 +45,7 @@ import (
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/collector/streams"
 	"github.com/bedag/vexplain/internal/ctrlutil"
+	"github.com/bedag/vexplain/internal/evidenceschema"
 	"github.com/bedag/vexplain/internal/fleetclient"
 	"github.com/bedag/vexplain/sdk/collector"
 )
@@ -273,6 +274,12 @@ func spokeList() *metav1.PartialObjectMetadataList {
 	return l
 }
 
+func hubMetadata() *metav1.PartialObjectMetadata {
+	m := &metav1.PartialObjectMetadata{}
+	m.SetGroupVersionKind(fleetv1alpha1.SchemeGroupVersion.WithKind("HubEvidence"))
+	return m
+}
+
 func hubList() *metav1.PartialObjectMetadataList {
 	l := &metav1.PartialObjectMetadataList{}
 	l.SetGroupVersionKind(fleetv1alpha1.SchemeGroupVersion.WithKind("HubEvidenceList"))
@@ -329,7 +336,8 @@ func (c *Copier) work(ctx context.Context) {
 }
 
 // reconcile makes the hub's copy of the spoke's record name equal to it: written when its digest differs, and deleted
-// when the record is gone. It leaves the copies of a record whose collector has no heartbeat, and returns errHeldBack.
+// when the record is gone, unless another record has the fact now. It leaves the copies of a record whose collector has
+// no heartbeat, and returns errHeldBack.
 func (c *Copier) reconcile(ctx context.Context, name string) error {
 	if name == "" { // a copy that names no record
 		return c.drop(ctx, name, "")
@@ -337,6 +345,14 @@ func (c *Copier) reconcile(ctx context.Context, name string) error {
 	var e clusterv1alpha1.SpokeEvidence
 	switch err := c.opts.Spoke.Get(ctx, client.ObjectKey{Name: name}, &e); {
 	case apierrors.IsNotFound(err):
+		if _, inStore, _ := c.store.GetByKey(name); inStore {
+			// The informer is behind, and may not know yet of the record that has the fact now. It queues this one again
+			// when it hears that it is gone, and has heard by then of what the cluster wrote before.
+			return nil
+		}
+		if err := c.handOver(ctx, name); err != nil {
+			return err
+		}
 		return c.drop(ctx, name, "")
 	case err != nil:
 		return err
@@ -378,7 +394,59 @@ func (c *Copier) reconcile(ctx context.Context, name string) error {
 	return c.drop(ctx, name, cp.Name)
 }
 
-// drop deletes the copies of the spoke's record name, but keep, and forgets them.
+// handOver gives each copy of the spoke's record name, which is gone, to the record that has the same fact under the
+// other name of its type, if the cluster holds one, and queues that record: it writes the copy anew, or has it deleted
+// when the hub refuses it. So a copy stays while the cluster changes from a type's former name to the one of now, or
+// back. The copy itself says whose it is, so that a restart in between loses nothing.
+func (c *Copier) handOver(ctx context.Context, name string) error {
+	c.mu.Lock()
+	old := maps.Clone(c.held[name])
+	c.mu.Unlock()
+	for copyName, digest := range old {
+		var cp fleetv1alpha1.HubEvidence
+		switch err := c.opts.Hub.Get(ctx, client.ObjectKey{Name: copyName}, &cp); {
+		case apierrors.IsNotFound(err):
+			continue
+		case err != nil:
+			return err
+		}
+		other := c.otherRecord(&cp, name)
+		if other == "" || cp.Annotations[AnnotationCopyOf] != name {
+			continue
+		}
+		cp.Annotations[AnnotationCopyOf] = other
+		// With the resourceVersion that was read: when the other record wrote the copy meanwhile, this one tries again.
+		if err := c.opts.Hub.Update(ctx, &cp); err != nil {
+			return err
+		}
+		c.mu.Lock()
+		delete(c.held[name], copyName)
+		if c.held[other] == nil {
+			c.held[other] = map[string]string{}
+		}
+		c.held[other][copyName] = digest // of what the copy says still, so that the other record writes its own
+		c.mu.Unlock()
+		c.queue.Add(other)
+	}
+	return nil
+}
+
+// otherRecord returns the name of the record, other than name, that the cluster holds of cp's fact, under the type's
+// name of now or its former one; "" for none.
+func (c *Copier) otherRecord(cp *fleetv1alpha1.HubEvidence, name string) string {
+	subject := clusterv1alpha1.ObjectRef{Group: cp.Subject.Group, Kind: cp.Subject.Kind, Namespace: cp.Subject.Namespace,
+		Name: cp.Subject.Name}
+	for _, evidenceType := range []string{cp.Type, evidenceschema.FormerType(cp.Type)} {
+		other := clusterv1alpha1.EvidenceName(evidenceType, subject, cp.Source)
+		if _, inStore, _ := c.store.GetByKey(other); inStore && other != name {
+			return other
+		}
+	}
+	return ""
+}
+
+// drop deletes the copies of the spoke's record name, but keep, and forgets them. A copy that another record wrote
+// since, the same fact's under the other name of its type, stays.
 func (c *Copier) drop(ctx context.Context, name, keep string) error {
 	c.mu.Lock()
 	old := maps.Clone(c.held[name])
@@ -387,8 +455,12 @@ func (c *Copier) drop(ctx context.Context, name, keep string) error {
 		if copyName == keep {
 			continue
 		}
-		err := client.IgnoreNotFound(c.opts.Hub.Delete(ctx, &fleetv1alpha1.HubEvidence{ObjectMeta: metav1.ObjectMeta{Name: copyName}}))
-		if err != nil {
+		cp := hubMetadata()
+		err := c.opts.Hub.Get(ctx, client.ObjectKey{Name: copyName}, cp)
+		if err == nil && cp.Annotations[AnnotationCopyOf] == name {
+			err = c.opts.Hub.Delete(ctx, cp, client.Preconditions{ResourceVersion: &cp.ResourceVersion})
+		}
+		if client.IgnoreNotFound(err) != nil {
 			return err
 		}
 		c.mu.Lock()
@@ -461,16 +533,16 @@ func (c *Copier) refused(e *clusterv1alpha1.SpokeEvidence) {
 	}
 }
 
-// copyOf returns the hub's copy of e: its fields as they are, with the cluster, and with its subject's cluster unless
-// the subject is of a kind in fleet.
+// copyOf returns the hub's copy of e: its fields as they are, but a type's former name as the name of now, with the
+// cluster, and with its subject's cluster unless the subject is of a kind in fleet.
 func (c *Copier) copyOf(e *clusterv1alpha1.SpokeEvidence, digest string, fleet map[kindKey]bool) *fleetv1alpha1.HubEvidence {
 	cluster := c.opts.Cluster
 	ref := func(r clusterv1alpha1.ObjectRef) fleetv1alpha1.ObjectRef {
 		return fleetv1alpha1.ObjectRef{Cluster: &cluster, Group: r.Group, Kind: r.Kind, Namespace: r.Namespace, Name: r.Name}
 	}
 	cp := &fleetv1alpha1.HubEvidence{
-		Cluster: &cluster, Type: e.Type, Source: e.Source, Time: e.Time, CoveragePercent: e.CoveragePercent,
-		Subject: ref(e.Subject), Data: e.Data, BinaryData: e.BinaryData,
+		Cluster: &cluster, Type: evidenceschema.CurrentType(e.Type), Source: e.Source, Time: e.Time,
+		CoveragePercent: e.CoveragePercent, Subject: ref(e.Subject), Data: e.Data, BinaryData: e.BinaryData,
 	}
 	if fleet[kindKey{ptr.Deref(e.Subject.Group, ""), e.Subject.Kind}] {
 		cp.Subject.Cluster = nil

@@ -72,6 +72,24 @@ type spokeSpy struct {
 	client.WithWatch
 	gets   atomic.Int64
 	getErr error // what a get answers instead of the record, when set before the copier runs
+	// hangWatch has the watches tell nothing more until it closes, when set.
+	hangWatch atomic.Pointer[chan struct{}]
+}
+
+func (s *spokeSpy) Watch(ctx context.Context, list client.ObjectList, opts ...client.ListOption) (watch.Interface, error) {
+	w, err := s.WithWatch.Watch(ctx, list, opts...)
+	if err != nil {
+		return w, err
+	}
+	return watch.Filter(w, func(e watch.Event) (watch.Event, bool) {
+		if hang := s.hangWatch.Load(); hang != nil {
+			select {
+			case <-*hang:
+			case <-ctx.Done():
+			}
+		}
+		return e, true
+	}), nil
 }
 
 func (s *spokeSpy) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
@@ -92,6 +110,11 @@ type hubSpy struct {
 	hang    chan struct{} // while set, a create waits until it closes
 	// hangList is hang for a list, which has read what it answers by then.
 	hangList chan struct{}
+	// hangGet is hang for a get of the copies' metadata alone, or of whole copies, as hangMetadata says. gets counts those
+	// that hang.
+	hangGet      chan struct{}
+	hangMetadata bool
+	gets         atomic.Int64
 	// missesDeletes has the watches tell no delete, as one that broke before it and lists again after a new create.
 	missesDeletes bool
 }
@@ -111,6 +134,25 @@ func (h *hubSpy) List(ctx context.Context, list client.ObjectList, opts ...clien
 	err := h.WithWatch.List(ctx, list, opts...)
 	h.lists.Add(1)
 	if hang != nil {
+		select {
+		case <-hang:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return err
+}
+
+func (h *hubSpy) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	err := h.WithWatch.Get(ctx, key, obj, opts...)
+	h.mu.Lock()
+	hang := h.hangGet
+	if _, metadata := obj.(*metav1.PartialObjectMetadata); metadata != h.hangMetadata {
+		hang = nil
+	}
+	h.mu.Unlock()
+	if hang != nil {
+		h.gets.Add(1)
 		select {
 		case <-hang:
 		case <-ctx.Done():

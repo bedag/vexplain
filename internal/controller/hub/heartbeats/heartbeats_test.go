@@ -56,6 +56,7 @@ const (
 	workloadsHeartbeat = "cluster-a.workloads"
 	clusterA           = "cluster-a"
 	presenceType       = "ch.bedag.vexplain.presence.v1"
+	otherType          = "ch.bedag.vexplain.other.v1alpha1"
 )
 
 // env is a reconciler of the Collectors of a fake cluster, writing a hub API server.
@@ -96,8 +97,8 @@ func (e *env) collector(name string, renew time.Time) *configv1alpha1.Collector 
 		ObjectMeta: metav1.ObjectMeta{Name: name},
 		Spec: configv1alpha1.CollectorSpec{
 			Produces: []configv1alpha1.ProducedTypeOverride{
-				{Type: presenceType, MaxAgeSeconds: 600},                      // longer than declared
-				{Type: "ch.bedag.vexplain.other.v1alpha1", MaxAgeSeconds: 70}, // shorter
+				{Type: presenceType, MaxAgeSeconds: 600}, // longer than declared
+				{Type: otherType, MaxAgeSeconds: 70},     // shorter
 				{Type: "ch.bedag.vexplain.unaged.v1alpha1", MaxAgeSeconds: 600},
 			},
 		},
@@ -116,7 +117,7 @@ func (e *env) setStatus(c *configv1alpha1.Collector, renew time.Time) {
 		Watch: configv1alpha1.CollectorWatchSupported,
 		Produces: []configv1alpha1.ProducedType{
 			{Type: presenceType, Subjects: subjects, Schema: ptr.To("{}"), MaxAgeSeconds: ptr.To[int64](60)},
-			{Type: "ch.bedag.vexplain.other.v1alpha1", Subjects: subjects, MaxAgeSeconds: ptr.To[int64](90)},
+			{Type: otherType, Subjects: subjects, MaxAgeSeconds: ptr.To[int64](90)},
 			{Type: "ch.bedag.vexplain.unaged.v1alpha1", Subjects: subjects},
 		},
 	}
