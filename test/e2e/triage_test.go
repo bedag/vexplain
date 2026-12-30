@@ -1086,7 +1086,7 @@ spec:
 		By("starting the hub API server again on its kept store alone")
 		out, err = kubectl("", "scale", hub, "-n", hubNamespace, "--replicas=1")
 		Expect(err).NotTo(HaveOccurred(), out)
-		waitForTheAPIService(hubServer.apiService, hubServer.evidences)
+		waitForTheAPIServices(hubServer.apiServices, hubServer.evidences)
 		Expect(firstRunOf(ctx, a.Name)).To(HaveLen(len(before)))
 		for i, e := range firstRunOf(ctx, a.Name) {
 			Expect(e.Name).To(Equal(before[i].Name))

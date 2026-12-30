@@ -18,6 +18,6 @@ limitations under the License.
 // heartbeats, reads each record with Get, and stores results, all through the hub API server.
 package hub
 
-// The hub's manager gets and patches the hub's APIService alone, so that the right lands in manager-hub and a spoke's
-// manager holds none on it. internal/setup sets its caBundle.
-// +kubebuilder:rbac:groups=apiregistration.k8s.io,resources=apiservices,verbs=get;patch,resourceNames=v1alpha1.fleet.vexplain.bedag.ch
+// The hub's manager gets and patches the hub's two APIServices alone, so that the right lands in manager-hub and a
+// spoke's manager holds none on them. internal/setup sets their caBundle.
+// +kubebuilder:rbac:groups=apiregistration.k8s.io,resources=apiservices,verbs=get;patch,resourceNames=v1alpha1.fleet.vexplain.bedag.ch;v1beta1.fleet.vexplain.bedag.ch

@@ -12,7 +12,7 @@ docker build --target apiserver -t vexplain-apiserver:list-bound .
 kind load docker-image vexplain-apiserver:list-bound --name list-bound
 ```
 
-No manager issues the server's certificate here, so make one, and give its authority to the APIService:
+No manager issues the server's certificate here, so make one, and give its authority to both APIServices:
 
 ```bash
 openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=vexplain-hub-apiserver \
@@ -20,9 +20,10 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=vexplain-hub-apiser
 kubectl apply -k config/crd
 kubectl apply -k hack/list-bound
 kubectl -n vexplain-hub create secret tls vexplain-hub-apiserver-tls --cert tls.crt --key tls.key
-kubectl patch apiservice v1alpha1.fleet.vexplain.bedag.ch --type merge \
+kubectl patch apiservice v1alpha1.fleet.vexplain.bedag.ch v1beta1.fleet.vexplain.bedag.ch --type merge \
   -p "{\"spec\":{\"caBundle\":\"$(base64 < tls.crt | tr -d '\n')\"}}"
-kubectl wait --for=condition=Available apiservice/v1alpha1.fleet.vexplain.bedag.ch --timeout=120s
+kubectl wait --for=condition=Available --timeout=120s \
+  apiservice/v1alpha1.fleet.vexplain.bedag.ch apiservice/v1beta1.fleet.vexplain.bedag.ch
 ```
 
 The results' owner is the sample playbook. Fill the hub from a dump of a fleet's results, which stays outside the
