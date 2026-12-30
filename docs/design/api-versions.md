@@ -142,9 +142,9 @@ has version numbers of its own.
   minutes ahead of the hub's clock is out of date. This covers a cluster whose clock runs ahead, which passes its own
   check, and one that isn't upgraded yet. The hub still copies such a record, since refusing it there would take away
   all evidence of a cluster whose clock is wrong.
-- **Without a maximum age, a record is taken whatever its date.** The built-in types have none, so their date plays no
-  part in a judgement. Refusing them would take away every image of a cluster, with its open findings, because one clock
-  is wrong.
+- **Without a maximum age, a record is taken whatever its date.** The built-in types have none, so vexplain
+  doesn't judge them by their date. Refusing them would take away every image of a cluster, with its open findings,
+  because one clock is wrong.
 - **The clocks still have to agree.** Once the hub's clock has reached such a date, the record counts by it, so it stays
   current too long by as much as the cluster's clock is wrong. The guide for remote clusters says so.
 - **A collector's sign of life that is dated ahead counts from when the hub hears of it.** The built-in types have no

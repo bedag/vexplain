@@ -221,7 +221,7 @@ func TestCheckRefuses(t *testing.T) {
 }
 
 // A record may be dated a little ahead, since no two clocks agree: 5 minutes, and not a second more. Without a maximum
-// age of its type, its date plays no part in a judgement, and it is taken whatever its date.
+// age of its type, vexplain doesn't judge it by its date, and it is taken whatever its date.
 func TestARecordFromTheFutureIsRefused(t *testing.T) {
 	now := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
 	checker, err := collector.NewChecker([]collector.EvidenceType{

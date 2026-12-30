@@ -158,7 +158,7 @@ them:
 - **A time in the future is refused** as `Malformed` where the collector declares a maximum age of the type: one more
   than 5 minutes ahead, by the clock of the manager that takes the record from the collector. Such a record is judged by
   its time and that age, so one that is dated ahead would count for longer than it should, and a pass could stand on it.
-  Without a maximum age, a record is taken whatever its time, which plays no part in a judgement.
+  Without a maximum age, a record is taken whatever its time, since vexplain doesn't judge it by that.
 - **Coverage** is the share of its subject that the collector could look at, as the type defines it: for the scanner,
   the share of an image's executable files that packages account for; for the secrets collector, the share of a
   ConfigMap's keys it could read. It matters wherever "nothing found" depends on how much was looked at. A type that

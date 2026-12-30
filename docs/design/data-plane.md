@@ -178,7 +178,8 @@ spec:
   - each input by its name, standing for its record's `data`;
   - `meta.<input>`, the record's envelope: `source`, `time`, `coveragePercent`, `subject`, `resources` **[call]**. A
     renewal of an unchanged answer runs no rule, so a rule that reads `meta.<input>.time` sees the renewed time only at
-    its next run, at most a third of the maximum age later;
+    its next run, at most a third of the maximum age later. A rule that judges by the time needs a type with a maximum
+    age, since without one a record can be dated far ahead;
   - `finding`, the entry being judged, when the playbook has a findings line (section 4.2);
   - `variables.<name>`, the rule's own named expressions, as in ValidatingAdmissionPolicy;
   - standard CEL and Kubernetes' CEL libraries: lists, strings, regular expressions, IP addresses and CIDRs, URLs,
