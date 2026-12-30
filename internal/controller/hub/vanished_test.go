@@ -61,7 +61,8 @@ func found(resource playbook.Ref, id, pkg string, outcome fleetv1alpha1.Outcome,
 }
 
 // replaced runs Replace of want over c, and returns the lines that it logged, without their level and logger.
-func replaced(t *testing.T, c client.Client, want []fleetv1alpha1.Result, keep ...engine.Kept) ([]map[string]any, error) {
+func replaced(t *testing.T, c client.Client, want []fleetv1alpha1.Result,
+	keep ...engine.Kept) ([]map[string]any, error) {
 	t.Helper()
 	lines := []map[string]any{}
 	log := funcr.NewJSON(func(s string) {
@@ -174,6 +175,22 @@ func TestAVanishedFindingNamesTenNewOnes(t *testing.T) {
 		want, ids = append(want, found(shop, id, brotli, fail, scheduled)), append(ids, id)
 	}
 	require.Equal(t, []map[string]any{vanished(scheduled, 1, ids[:10]...)}, logged(t, c, want))
+}
+
+// The values that differ are joined in the order of their fields' names, path before vulnerabilityID.
+func TestAVanishedFindingJoinsTheValuesThatDiffer(t *testing.T) {
+	keyed := func(resource playbook.Ref, id, path string) fleetv1alpha1.Result {
+		r := found(resource, id, brotli, fail, scheduled)
+		r.Finding["path"] = path
+		return at(r, resource)
+	}
+	c := newHub(t)
+	logged(t, c, []fleetv1alpha1.Result{own(shop, pass), own(canary, pass),
+		keyed(shop, cve1, "/old"), keyed(canary, cve1, "/old")})
+	line := vanished(scheduled, 2, "/new CVE-2026-2222")
+	line["finding"].(map[string]any)["path"] = "/old"
+	require.Equal(t, []map[string]any{line}, logged(t, c, []fleetv1alpha1.Result{own(shop, pass), own(canary, pass),
+		keyed(shop, cve2, "/new"), keyed(canary, cve2, "/new")}))
 }
 
 // A run that fails comes again, and by then what it found new may be stored, so it has to log before it writes.

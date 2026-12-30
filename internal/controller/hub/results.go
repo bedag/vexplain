@@ -102,7 +102,7 @@ func (r results) Replace(ctx context.Context, name string, subject playbook.Ref,
 			}
 		}
 	}
-	// Before the first write: a run that fails comes again, and would no longer see what this one found new.
+	// Before want is written: a run that fails comes again, and would no longer see what this one found new.
 	logVanished(ctx, name, subject, stored, want)
 	byName := func(a, b fleetv1alpha1.Result) int { return cmp.Compare(a.Name, b.Name) }
 	for _, w := range slices.SortedFunc(slices.Values(want), byName) {
