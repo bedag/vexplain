@@ -501,6 +501,11 @@ func (h *Hub) observe(name string, r *playbook.Record) {
 // beat takes the heartbeat b into the catalog, an entry per stream, in place of the entries that it gave before: one of
 // a role that b no longer has goes. Beat hears of each entry's renewal once the catalog holds it. The version is held
 // last, so that the load, which waits for it, ends with the catalog and Beat's hearer holding b.
+//
+// Options.Beat gets each renewal's date as the heartbeat gives it, not the one from which the catalog counts it, which
+// is earlier for one dated ahead. Runtime.beat, which takes the dates of the hub's own collectors alone, so measures
+// the gap between two renewals as the clock that dated both had it, and passes over one that isn't dated after the
+// last, as after that clock was set back.
 func (h *Hub) beat(ctx context.Context, b *fleetv1alpha1.CollectorHeartbeat) {
 	now := time.Now()
 	entries := catalog.HeartbeatsOf(b)

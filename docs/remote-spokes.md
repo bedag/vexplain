@@ -150,7 +150,8 @@ A cluster needs:
 - **Clocks in step,** as NTP keeps them. A cluster dates its evidence and its collectors' signs of life with its own
   clock, and the hub reads them by its own. With a clock that is behind, evidence reads as out of date. With one that is
   ahead, evidence that has a maximum age counts for longer than it should, by as much as the clock is wrong. For as
-  long, the Spoke shows a collector that is gone as available, and `VexplainOutOfDate` waits.
+  long, the Spoke shows a collector that is gone as available, and `VexplainOutOfDate` waits. Evidence with a maximum
+  age from a clock more than 5 minutes ahead reads as out of date at first, and counts too long only afterwards.
 
 To add it:
 

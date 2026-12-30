@@ -1018,7 +1018,7 @@ func TestARefusedRecordRefusesTheWholeAnswer(t *testing.T) {
 		{"the second of its type", licensesOf(image, "Apache-2.0"),
 			"Malformed: the record is the answer's second of its type"},
 		{"from the future", at(sbomOf(image, "openssl"), t0.Add(time.Hour)),
-			"Malformed: the record's time is more than 5m0s in the future"},
+			"Malformed: the record's time is more than 5 minutes in the future"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t, collectorOf(scanner, licensing(scannerDeclared())))

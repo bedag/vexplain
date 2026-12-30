@@ -238,6 +238,31 @@ func TestARenewalDatedAheadCountsFromNow(t *testing.T) {
 	require.False(t, fresh(next.Add(grace)))
 }
 
+// The hub's clock can be set back after the catalog took a renewal, which then lies ahead of it. Told again, it counts
+// from now, or a collector that is gone would count for as long as the clock was set back.
+func TestARenewalToldAgainCountsNoLaterThanNow(t *testing.T) {
+	c := catalog.New()
+	c.Put(workloads(t0), t0)
+	back := t0.Add(-time.Hour)
+	c.Put(workloads(t0), back)
+	expiry, ok := c.Expiry(workloadsName, local)
+	require.True(t, ok)
+	require.Equal(t, back.Add(grace), expiry)
+}
+
+// A declaration can change while the renewal that is dated ahead stays the same, as a collector's new grace does: it
+// renews nothing.
+func TestAChangedDeclarationRenewsNothing(t *testing.T) {
+	c := catalog.New()
+	h := workloads(t0.Add(24 * time.Hour))
+	c.Put(h, t0)
+	h.Declaration.GraceSeconds = 600
+	c.Put(h, t0.Add(time.Minute))
+	expiry, ok := c.Expiry(workloadsName, local)
+	require.True(t, ok)
+	require.Equal(t, t0.Add(600*time.Second), expiry)
+}
+
 func TestTheGenerationMovesWithADeclarationNeverWithARenewal(t *testing.T) {
 	c := catalog.New()
 	down := workloads(t0.Add(2 * time.Minute))

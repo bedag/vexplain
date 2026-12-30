@@ -185,15 +185,16 @@ func New() *Catalog {
 //
 // A renewal is dated by its cluster's clock, and now is the hub's. One that is dated ahead counts from now, or a
 // collector that is gone would seem alive for as long as that clock runs ahead. The same renewal told again, as an
-// informer tells every heartbeat once it lists anew, counts from when it was first heard of: that is asked before the
-// clock is, which may have passed the renewal's date by then.
+// informer tells every heartbeat once it lists anew, counts from when it was first heard of, also once now has passed
+// the date that it gives. It still counts no later than now, as the hub's clock can be set back after it was taken.
 func (c *Catalog) Put(h Heartbeat, now time.Time) Changes {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	h.told = h.Time
 	if held, ok := c.heartbeats[h.Name]; ok && held.told.Equal(h.told) {
 		h.Time = held.Time
-	} else if h.Time.After(now) {
+	}
+	if h.Time.After(now) {
 		h.Time = now
 	}
 	was := c.expiries[h.Collector].After(now)

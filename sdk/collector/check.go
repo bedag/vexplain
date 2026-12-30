@@ -247,7 +247,7 @@ func CheckTime(r Record, now time.Time) error {
 		return nil
 	}
 	return &Refusal{Reason: ReasonMalformed,
-		Message: fmt.Sprintf("the record's time is more than %s in the future", evidence.MaxAhead)}
+		Message: fmt.Sprintf("the record's time is more than %d minutes in the future", int(evidence.MaxAhead.Minutes()))}
 }
 
 // pointers names the first violations of a validation by the JSON pointer of the data that broke

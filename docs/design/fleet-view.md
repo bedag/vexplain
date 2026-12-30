@@ -206,7 +206,7 @@ So `resource.namespace=team-a` asks "what runs in team-a?" and "which SBOMs matt
 |---|---|
 | `Current` | is one that the engine relies on: its collector's heartbeat is fresh, and it is within its maximum age |
 | `Partial` | is as well, but covers less than all of its subject: its `coveragePercent` is below 100 |
-| `Stale` | settles nothing for the engine: its collector or its cluster is out of reach, or it is past its maximum age |
+| `Stale` | settles nothing for the engine: its collector or its cluster is out of reach, it is past its maximum age, or its type has a maximum age and it is dated more than 5 minutes ahead of the hub's clock |
 | `Missing` | doesn't exist, though a stream's record is about the subject, or names it among its resources |
 
 - **The engine's own code decides between current and stale,** when somebody asks, so a row and a result never
