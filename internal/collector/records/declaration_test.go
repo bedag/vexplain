@@ -33,7 +33,12 @@ func TestADeclarationHoldsWhatTheCollectorDeclaresAndTheSpecOverrides(t *testing
 	c.Name = "workloads"
 	grace := int32(600)
 	c.Spec.GraceSeconds = &grace
-	c.Spec.Produces = []configv1alpha1.ProducedTypeOverride{{Type: presenceType, MaxAgeSeconds: 7200}}
+	const agedType = "com.example.aged.v1alpha1"
+	c.Spec.Produces = []configv1alpha1.ProducedTypeOverride{
+		{Type: presenceType, MaxAgeSeconds: 7200}, // longer than declared
+		{Type: agedType, MaxAgeSeconds: 1800},     // shorter
+		{Type: plainType, MaxAgeSeconds: 900},     // none declared
+	}
 	d := &records.Declared{
 		Version: "1.2.3",
 		Feeds:   []collector.Feed{{Name: "db", Version: "v1", BuiltTime: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)}},
@@ -48,6 +53,7 @@ func TestADeclarationHoldsWhatTheCollectorDeclaresAndTheSpecOverrides(t *testing
 					Schema: []byte(`{"type":"object"}`),
 				},
 				{Type: plainType, Subjects: []schema.GroupKind{{Kind: "Namespace"}}},
+				{Type: agedType, Subjects: []schema.GroupKind{{Kind: "Namespace"}}, MaxAge: time.Hour},
 			},
 			Operations: []collector.Operation{{
 				Name: "scan", Subject: schema.GroupKind{Group: exampleGroup, Kind: imageKind},
@@ -60,8 +66,15 @@ func TestADeclarationHoldsWhatTheCollectorDeclaresAndTheSpecOverrides(t *testing
 	stream := records.Stream{State: "Live", Since: now.Add(-time.Hour)}
 	decl := records.DeclarationOf(c, d, stream)
 	require.Equal(t, int32(600), decl.GraceSeconds)
-	require.Equal(t, int64(7200), *decl.Types[1].MaxAgeSeconds, "spec.produces overrides the declared age")
-	require.Nil(t, decl.Types[0].MaxAgeSeconds)
+	ages := map[string]int64{}
+	for _, declared := range decl.Types {
+		ages[declared.Type] = *declared.MaxAgeSeconds
+	}
+	require.Equal(t, map[string]int64{
+		presenceType: 3600, // a longer one leaves the declared age
+		agedType:     1800,
+		plainType:    900,
+	}, ages)
 	require.Equal(t, int64(600), decl.Operations[0].TimeoutSeconds)
 
 }

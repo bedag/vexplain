@@ -100,7 +100,8 @@ func (r *Runtime) arrived(k askKey, answer []collector.Record) error {
 // whole answer: its refusal is the error.
 func (r *Runtime) invoke(ctx context.Context, k askKey, q question, req *collectorv1beta1.InvokeRequest) (
 	[]collector.Record, error) {
-	ctx, cancel := context.WithTimeout(ctx, cmp.Or(time.Duration(q.op.TimeoutSeconds)*time.Second, collector.DefaultTimeout))
+	timeout := cmp.Or(time.Duration(q.op.TimeoutSeconds)*time.Second, collector.DefaultTimeout)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	stream, err := r.opts.Pool.Invoke(ctx, k.collector, req)
 	if err != nil {

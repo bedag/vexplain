@@ -128,7 +128,8 @@ func deref(s *string) string {
 }
 
 // DeclarationOf returns what the Collector c declares, as d says it was last read, with its stream in state s. Each
-// type has the maximum age of spec.produces where that sets one, and the grace is spec.graceSeconds, else 300.
+// type has the maximum age of spec.produces where that is shorter than the declared one, or none is declared, and the
+// grace is spec.graceSeconds, else 300.
 func DeclarationOf(c *configv1alpha1.Collector, d *Declared, s Stream) Declaration {
 	out := Declaration{
 		Version: d.Version, GraceSeconds: DefaultGraceSeconds, Stream: s,
@@ -148,7 +149,7 @@ func DeclarationOf(c *configv1alpha1.Collector, d *Declared, s Stream) Declarati
 			t.MaxAgeSeconds = &seconds
 		}
 		for _, o := range c.Spec.Produces {
-			if o.Type == p.Type {
+			if o.Type == p.Type && (t.MaxAgeSeconds == nil || o.MaxAgeSeconds < *t.MaxAgeSeconds) {
 				seconds := o.MaxAgeSeconds
 				t.MaxAgeSeconds = &seconds
 			}

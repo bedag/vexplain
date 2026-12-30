@@ -41,9 +41,9 @@ import (
 //   - an operation without a name, of a name declared twice, producing a type that the collector
 //     doesn't produce, of a subject kind that isn't a subject kind of each type it produces,
 //     OnRequest and producing a type without a maximum age (its answers would never go), with a
-//     timeout beyond MaxTimeout or not in whole seconds, or one, DefaultTimeout without one, of more
-//     than two thirds of the maximum age of a type that it produces (its answer could be out of date
-//     when it arrives), or with an unset When;
+//     timeout beyond MaxTimeout or not in whole seconds, with a timeout (DefaultTimeout when it sets
+//     none) of more than two thirds of the maximum age of a type that it produces (its answer could be
+//     out of date when it arrives), or with an unset When;
 //   - a schedule without a name or a cron expression, or two of one name.
 //
 // The errors name the part, and repeat the capabilities' own names: they go to the collector's
