@@ -1,7 +1,7 @@
 # vexplain: a finding that vanishes leaves a line in the log
 
-- **Status:** draft of 2026-12-30, waits for the owner's approval. The owner chose the log line that day, and saw a
-  sample of it. Statements marked **[call]** are the designer's proposals.
+- **Status:** approved by the owner on 2026-12-30. Statements marked **[call]** were the designer's proposals. The owner
+  approved them with the design, so they stand, and they are the first candidates to revisit.
 - **Part of:** the [data plane](data-plane.md); it adds to section 6.5, and changes no result and no report.
 - **Covers:** what the hub says when a finding goes although the image that had it still runs.
 - **Decision:** [0054](../decisions/0054-a-vanished-finding-is-logged.md).

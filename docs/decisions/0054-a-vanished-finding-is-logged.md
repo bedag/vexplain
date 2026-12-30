@@ -1,6 +1,6 @@
 # 0054 A finding that vanishes leaves a line in the hub's log
 
-- **Status:** Proposed on 2026-12-30. The owner chose the log line that day, and hasn't approved the design yet.
+- **Status:** Accepted on 2026-12-30.
 - **Design:** [a finding that vanishes leaves a line in the log](../design/vanished-findings.md).
 
 ## Context
