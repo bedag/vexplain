@@ -7,10 +7,12 @@ resources:
 - config_v1beta1_rule.yaml
 - config_v1beta1_playbook.yaml
 - config_v1beta1_playbook_instructions.yaml
-- config_v1alpha1_modelconfig_secret.yaml
 # triage_v1alpha1_investigation.yaml is disabled, so applying it hands no case to the agent and spends no tokens. Its
 # status still counts what it matches, which previews the cost of enabling it. The file says how.
 - triage_v1alpha1_investigation.yaml
+# config_v1alpha1_modelconfig_secret.yaml is not listed on purpose. It has the name and the namespace of the Secret that
+# docs/triage.md has people create, so applying it would replace their model's key with a placeholder. The file stays as
+# documentation of the shape.
 # config_v1alpha1_agentprofile.yaml is not listed on purpose. It shows the profile named default, which the
 # operator creates at start, so applying it would change the operator's. The file stays as documentation of the
 # shape.

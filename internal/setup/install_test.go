@@ -1065,6 +1065,15 @@ func TestTheSampleOfTheSOCsBindingsBindsTheInstallsRoles(t *testing.T) {
 	require.NotContains(t, samples.Resources, "rbac_v1_soc_bindings.yaml")
 }
 
+// A sample Secret under the name that the guide has people create would replace their model's key with a placeholder.
+func TestNoApplyOfTheSamplesWritesASecret(t *testing.T) {
+	objects := render(t, "samples")
+	require.NotEmpty(t, objects)
+	for key := range objects {
+		require.False(t, strings.HasPrefix(key, "Secret/"), "the samples apply %s", key)
+	}
+}
+
 // actsForPeopleFile is the component's ClusterRole, relative to config/rbac as rolesIn reads it.
 const actsForPeopleFile = "../components/mcp-acts-for-people/clusterrole.yaml"
 
