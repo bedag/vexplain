@@ -308,3 +308,4 @@ SQLite embedded first, PostgreSQL later through the same SQL, tested on both fro
 | [The bound on a list](list-bound.md) | How the API servers answer a list, a page or one without a limit, so that no client takes a server past its memory |
 | [The SOC's dashboards](dashboards.md) | What the SOC looks up in Grafana, and how Grafana reads the hub with each person's own token |
 | [The view for namespace users](namespace-view.md) | How a team finds what needs action in its reports with kubectl, the label and the columns that say how urgent a report is, and the namespace label on results that the SOC's dashboards narrow by |
+| [A finding that vanishes](vanished-findings.md) | The line in the hub's log when a finding goes although its image still runs |

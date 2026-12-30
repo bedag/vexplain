@@ -358,6 +358,31 @@ Only VexplainOutOfDate is held back by the Spoke that isn't Ready. VexplainNotJu
 quiet because the hub leaves out the count of what needs action while the Spoke isn't Ready. A night refuses no
 records, and the Collectors' series go with their stopped workers. So the mute only needs to cover `VexplainNotReady`.
 
+## Where did a finding go?
+
+A finding goes when its image is replaced. It can also go while the image still runs, since the vulnerability data
+changed: it is no longer listed, or it has another ID now, with another severity. Then the hub's log has a line for
+it. Search for its ID:
+
+```sh
+kubectl logs -n vexplain-hub deployment/vexplain-hub-controller-manager | grep "no longer reported" | grep CVE-2026-1234
+```
+
+- `finding` and `properties` say what it was, and `newForSameKey` what is new in the same package. If that is empty,
+  the hub found nothing new there.
+- `subject` names the image by its digest. On the workload's cluster, this shows the digests that its pods run:
+
+  ```sh
+  kubectl get pods -n <namespace> \
+    -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status..imageID}{"\n"}{end}'
+  ```
+
+- A line that starts with "More findings no longer reported" counts those that the log doesn't name: it names at most
+  20 for each image and run. So where the search finds nothing, look for such a line with the image's digest.
+- The log starts with the hub's pod. Look for older lines where your cluster's logs are kept.
+
+Without the CVE's ID, the same command shows why a count fell although nobody patched.
+
 ## What the counts can't say
 
 - **A missing series is not 0.** It means that the hub can't tell, and an alert that reads it stays quiet rather than
