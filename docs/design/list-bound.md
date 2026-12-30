@@ -381,8 +381,8 @@ A dashboard lists results with the token of the person who opened it, so whoever
    rows' 410 and the setting, and what the role reads.
 7. **`hack/seed`**, which fills a hub with results from a dump on disk, every name invented.
 
-**The upgrade** needs no order. Every client of a spoke's server pages already, the hub's copier and report writer and
-the collectors, so hub and spokes go in either order. While a hub's install rolls out, an old manager or vexplain-mcp
+**The upgrade** needs no order for the bound's sake: every client of a spoke's server pages already, the hub's copier
+and report writer and the collectors. While a hub's install rolls out, an old manager or vexplain-mcp
 beside a new server still sends its lists of the ledger and the heartbeats without a limit: one that passes 4 MiB fails
 until the new one runs, and is tried again. kubectl, client-go and Grafana need nothing new, and a site that sets
 nothing gets the defaults. A script that lists a large kind without a limit gets the 410 and has to page.

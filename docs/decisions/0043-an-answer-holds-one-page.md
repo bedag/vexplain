@@ -48,7 +48,7 @@ flight 429 at once. No HTTP status says that an answer would be too large.
   kind at once. It gets the 410, never a part that it would take for the whole. A person reads "Expired" beside the
   message; Grafana shows the status alone.
 - A list without a limit that only a field selector narrows can be refused although its answer would be small.
-- Hub and spokes upgrade in either order, since every client of a spoke pages already.
+- The bound sets no order for an upgrade, since every client of a spoke pages already.
 - A few reads of the largest objects at once, gets or pages of one, can still pass a server's memory: the bound weighs
   the objects of a list, not one object.
 - Whoever raises the bound or the reads in flight, or lowers a server's memory, measures again.

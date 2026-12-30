@@ -6,7 +6,9 @@
   2026-12-11, from the owner's remote-spokes design session, were approved by the owner that day: sections 4,
   5, 6 and 11. Those of 2026-12-17, from the owner's session on the [fleet view](fleet-view.md), were
   approved by the owner that day: what the hub API server serves, in sections 4, 6, 8 and 12. So were those of the same
-  day from the owner's session on [the SOC's casework](soc-casework.md): the triage plane's parts in section 4.
+  day from the owner's session on [the SOC's casework](soc-casework.md): the triage plane's parts in section 4. Those of
+  2026-12-30 are from the [versions of the APIs](api-versions.md): the versions in section 8, and the order of an
+  upgrade in section 11.
 - **Covers:** what vexplain is, its two planes, its parts, where they run and where their data lives. The
   [data plane](data-plane.md) designs the core in detail, and the [collector API](collector-api.md) the contract
   between collectors and vexplain. The triage plane and metrics follow as designs of their own.
@@ -235,6 +237,9 @@ All under `vexplain.bedag.ch`:
   `clusterresourcereports` (`crr`). A bare `kubectl get evidence` or `kubectl get report` finds nothing of vexplain's.
 - **The groups stay** as they are: they say whose data it is, and the hub's own cluster serves the `cluster` group
   too.
+- **What works without the agent is beta,** `v1beta1`, served beside `v1alpha1`, and what exists only for the agent and
+  for decisions is a preview, `v1alpha1` ([decision 0049](../decisions/0049-beta-is-what-works-without-the-agent.md)).
+  The [versions of the APIs](api-versions.md) say which kind is which, and what vexplain promises.
 
 The API rules of the earlier designs stand: kubebuilder markers for CRDs, the generated schema as the contract,
 kube-api-linter, open enums instead of booleans, units in field names, `metav1.Condition` with the conditions
@@ -288,6 +293,8 @@ SQLite embedded first, PostgreSQL later through the same SQL, tested on both fro
   the OperatorConfig and the Spoke alike; `config/spoke` on
   every other cluster; `config/hub` alone for a hub that doesn't watch its own cluster. Each install's namespace is its
   admin's to choose. Uninstalling deletes the Spokes before the managers, since a Spoke's finalizer needs the hub's.
+- **The hub is upgraded first,** and a cluster may follow later: the hub reads what a cluster of the release before
+  delivers ([the versions of the APIs](api-versions.md), sections 5 and 6).
 - **Every sample rule and playbook turns Ready on a plain install:** they read only evidence that the built-in
   collectors make. The other samples, such as a Spoke or a ModelConfig, are examples to fill in with an admin's own
   endpoints and keys.
@@ -307,4 +314,5 @@ SQLite embedded first, PostgreSQL later through the same SQL, tested on both fro
 | [Casework after the analyst trial](casework-after-trial.md) | What an analyst's agent may read, what `vexplain-mcp`'s lookups answer, and the check that keeps a withheld field out of what rules write |
 | [The bound on a list](list-bound.md) | How the API servers answer a list, a page or one without a limit, so that no client takes a server past its memory |
 | [The SOC's dashboards](dashboards.md) | What the SOC looks up in Grafana, and how Grafana reads the hub with each person's own token |
+| [The versions of the APIs](api-versions.md) | Which kinds are beta and what vexplain promises for them, how two versions are served side by side, the names of the evidence types, and the order of an upgrade |
 | [The view for namespace users](namespace-view.md) | How a team finds what needs action in its reports with kubectl, the label and the columns that say how urgent a report is, and the namespace label on results that the SOC's dashboards narrow by |

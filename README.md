@@ -225,6 +225,7 @@ with `-b`. Run `make help` for every target.
 ## Documentation
 
 - [Architecture](docs/design/architecture.md) and the [data plane](docs/design/data-plane.md)
+- [The versions of the APIs](docs/design/api-versions.md): what you may rely on
 - [How to write a collector](docs/collectors.md), on the [collector API](docs/design/collector-api.md)
 - [Running the triage plane](docs/triage.md), on its [design](docs/design/triage-plane.md)
 - [Remote spokes](docs/remote-spokes.md), for admins who add clusters, on its [design](docs/design/remote-spokes.md)
