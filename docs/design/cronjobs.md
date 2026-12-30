@@ -42,7 +42,7 @@ report:
 ```
 
 The rules, the engine and the reports don't change. Presence and exposure know the kind already, and the pods of a
-CronJob's Jobs count for the CronJob, finished ones too.
+CronJob's Jobs count for the CronJob.
 
 ## 4. What the workloads collector keeps
 
@@ -56,15 +56,21 @@ CronJob, cut down to the fields that it reads of any pod:
     "cronJob": {"namespace": "team-a", "name": "backup", "uid": "6f1c..."},
     "platform": "linux/amd64",
     "pod": {
-      "metadata": {"name": "backup-29384-x7k2p", "creationTimestamp": "2026-12-01T02:00:03Z"},
-      "spec": {"containers": [{"name": "app", "image": "registry.example/team-a/backup:2.3"}]},
+      "metadata": {"name": "backup-29384-x7k2p", "creationTimestamp": "2026-12-01T02:00:03Z",
+        "labels": {"app": "backup", "job-name": "backup-29384"}},
+      "spec": {"nodeName": "node-7", "containers": [{"name": "app", "image": "registry.example/team-a/backup:2.3"}]},
       "status": {"containerStatuses": [{"name": "app", "imageID": "registry.example/team-a/backup@sha256:9b2e..."}]}
     }
   }]
 }
 ```
 
-- **Which pod:** the newest whose every container has an image ID. A run that never gets that far replaces nothing.
+- **Which pod:** the newest whose every container has an image ID, whether its run succeeded or failed. A run that never
+  gets that far replaces nothing.
+- **Which pods count:** of a CronJob, this one and every pod that hasn't ended. Its other ended pods no longer count.
+  Today every pod counts, and Kubernetes keeps the pods of the last three successful runs and of the last failed one by
+  default. So an old image would keep its findings for three more runs after it was replaced, and for a monthly CronJob
+  that is three months. For any other workload every pod counts, as today.
 - **How it is used:** once the pod is gone from the cluster, the collector adds it to those that it reads there, and
   builds presence from all of them as today. The scope, the owner attribution and the labels apply to it as to any pod.
   So the record is the same with the pod and without it, and no result and no date changes when it goes.
@@ -116,8 +122,7 @@ spec:
   the claim stays `Pending`, and `Recreate` has stopped the old pod by then. `workloads` doesn't come back, and past the
   grace nothing in that cluster that rests on presence can pass, of any workload.
 - **Such a collector shows** in `kubectl get collectors` as not Ready, first `Progressing` and then `CollectorFailing`,
-  and the claim's own events say why. After 15
-  minutes, the hub's alert `VexplainNotReady` names it.
+  and the claim's own events say why. After 15 minutes, the hub's alert `VexplainNotReady` names it.
 - **The collector no longer uses the runtime config `default`,** since it names its own. A site that sets its node pool
   or a proxy in `default` sets it in `workloads` too.
 - **An update of the collector has a gap** of the seconds that its pod takes to start, since the old pod stops first.
@@ -129,8 +134,8 @@ spec:
 ## 6. Reachability: the pod template
 
 `network-reach` builds a workload's exposure from its pods. Without a pod, a CronJob would have none, would count as
-reached from outside ([0040](../decisions/0040-a-vulnerability-follows-ssvc.md)), and its known exploited findings would
-read `Immediate` for that reason alone.
+reached from outside ([0040](../decisions/0040-a-vulnerability-follows-ssvc.md)), and its known exploited findings whose
+attack can be automated would read `Immediate` for that reason alone.
 
 All that it reads of a pod is also in the CronJob's pod template: labels, service account, host network and host ports.
 So it judges the template as one more pod, always, beside those that exist. Nothing is kept, and a changed template
@@ -152,7 +157,8 @@ counts at once.
   goes by the namespaces of the scope: the collector doesn't read the template's labels, which the scope can also ask
   for **[call]**. The SDK's scope gets a method for that.
 - **After the image of a CronJob changes,** the old image stays until a pod of the new one ran. Dropping it at once
-  would leave the CronJob without findings, which reads as clean.
+  would leave the CronJob without findings, which reads as clean. An earlier run that is still going keeps its image
+  until it ends.
 - **One pod is kept,** so a CronJob that runs on several platforms at once keeps the platform of the last pod.
 - **A run that starts and is deleted within about a second,** or while the collector or its stream is down, can be
   missed. The run before it stays.
@@ -181,8 +187,10 @@ counts at once.
 1. In every cluster, before the update: name the storage class for the new claim where there is no default, or leave the
    volume out, and carry what the site sets in the runtime config `default` over to `workloads`.
 2. The new collectors, in every cluster. Each `workloads` collector is Ready and its claim `Bound` before the next step.
-3. Then the playbook's line on the hub. A cluster whose collector is older loses and regains the results of its CronJobs
-   with their pods, each time with a new date.
+   That holds for `network-reach` too: without it, a CronJob without a pod has no exposure (section 6).
+3. Then the playbook's line on the hub, as a step of its own and not with the hub's update: the hub is updated first, and
+   other clusters may follow at any time. The release note and the sample playbook say so. A cluster whose collector is
+   older loses and regains the results of its CronJobs with their pods, each time with a new date.
 
 ## 10. Approaches
 
@@ -204,13 +212,16 @@ a claim for its working directory, which a `DeploymentRuntimeConfig` mounts
 
 **Tried** on 2026-12-30, in a throwaway copy of the `workloads` collector with a fake cluster: the record is the same
 with the pod, without the pod and its Job, and after a restart with the node gone too; a new image replaces the old one
-once its pod is complete, and not before; an unreadable file starts empty and fills again; a deleted CronJob goes.
+once its pod is complete, and not before, also while the pods of older runs, a failed one among them, are still there; an
+old pod that still runs counts; an unreadable file starts empty and fills again; a deleted CronJob goes.
 
 **Not tried:** a real cluster, the volume, and everything about `network-reach`.
 
 **The build tests, on kind:**
 
 - A CronJob with `ttlSecondsAfterFinished: 0`, and one with 60: results and dates stay over several runs.
+- The default history limits and a new image: after one run, the results of the old image are gone, also with an older
+  failed Job still there.
 - The node of the last pod is drained and removed.
 - The collector restarts between two runs, with its volume and with an empty one.
 - An update with a claim that can't be bound: what the Collector's status and the alerts say, and how it recovers once
