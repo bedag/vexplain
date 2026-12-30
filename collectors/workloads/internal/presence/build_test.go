@@ -320,6 +320,29 @@ func TestTheLabelsOfAnotherObjectOfTheWorkloadsNameAreNotCopied(t *testing.T) {
 	require.Empty(t, got.Workloads[0].Labels)
 }
 
+// A Job's labels are its object's, as a CronJob's are, and not those of its pods, which its pod template labels.
+func TestAJobsLabelsAreItsOwnObjects(t *testing.T) {
+	c, _ := startAPI(t)
+	ns := newNamespace(t, nil, nil).Name
+	job := &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "migrate", Labels: map[string]string{partOf: shop}},
+		Spec: batchv1.JobSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
+			RestartPolicy: corev1.RestartPolicyNever,
+			Containers:    []corev1.Container{{Name: appContainer, Image: repository + ":1.0"}},
+		}}},
+	}
+	require.NoError(t, c.Create(t.Context(), job))
+	cached(t, job)
+	digest := newDigest()
+	pod{namespace: ns, name: "migrate-x2k4p", node: nodeAMD64, owner: controlledBy(job, "batch/v1", "Job"),
+		labels: map[string]string{partOf: "template", costCenter: costCenterA}}.run(t, digest)
+
+	got := buildFor(t, contextFor("vexplain-system", everything, workloadAttribution)).images[digest]
+
+	require.Len(t, got.Workloads, 1)
+	require.Equal(t, []evidence.KeyValue{{Key: partOf, Value: shop}}, got.Workloads[0].Labels)
+}
+
 // containerPod creates a pod with the init containers and the containers, and writes the statuses that a kubelet
 // would: the image ID of each container that has one in imageIDs, by container name. It returns the pod once the cache
 // holds its status.
