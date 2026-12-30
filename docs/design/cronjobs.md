@@ -263,14 +263,15 @@ the second.
   > **A collector may keep a small file of its own** on a volume that its runtime config mounts, for what the cluster no
   > longer shows. It makes all its records from the cluster and that file, and sends them all when a stream opens, as
   > any collector does. The records never wait for the file. The collector also starts with an empty volume, and fills it
-  > again from the cluster: what is lost is only what the cluster no longer shows. The file holds nothing that a record
-  > may not hold, so never the value of a Secret or of an environment variable.
+  > again from the cluster: what is lost is only what the cluster no longer shows. Beside the pod's labels, which the
+  > scope selects by, the file holds nothing that a record may not hold, so never the value of a Secret or of an
+  > environment variable.
 
 - `docs/design/architecture.md`, section 6: a row for the file, rebuilt from the cluster's pods as they run.
 - `docs/design/data-plane.md`: the sample playbook in section 4, a workload without a pod in 6.5, and in 8.2 that this
   volume needs no backup either.
-- The schema of presence says under `pods`, in the text that comes with the versions of the APIs, that finished pods count
-  too. It gets: of a CronJob, only the newest finished one counts.
+- The schema of presence says under `pods`, in the text that comes with the versions of the APIs, that finished pods
+  count too. It gets: of a CronJob, a finished pod that is older than the last one with all its images doesn't count.
 - `docs/upgrading.md`: section 9.
 - `docs/metrics.md`: the gauge. `README.md`: the claim, under Development.
 - `docs/design/casework-after-trial.md` says that the playbook doesn't report on CronJobs.

@@ -21,7 +21,8 @@ what it stores, while the [architecture](../design/architecture.md) has the stor
 - **Any collector may do so,** for what the cluster no longer shows. It sends all its records when a stream opens, as
   every collector does, and it also starts with an empty volume and fills it again from the cluster.
 - **The records never wait for the file.** A volume that hangs must not stop a stream whose heartbeat goes on.
-- **The file holds nothing that a record may not hold,** so never the value of a Secret or of an environment variable.
+- **The file holds nothing that a record may not hold,** beside the pod's labels, which the scope selects by. So it never
+  holds the value of a Secret or of an environment variable.
 - **The volume comes from the `CollectorRuntimeConfig`,** as the vulnerability database's does. The collector API and
   vexplain don't know of it.
 - **A workload counts for as long as its object exists.** For a CronJob that is from its first run until it is deleted.
