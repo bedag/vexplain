@@ -448,7 +448,8 @@ func (r *CollectorReconciler) deploy(ctx context.Context, obj *configv1alpha1.Co
 // declares, and its settings, grants account, its service account, the permissions that it declares as policy allows,
 // checks that the service account holds them, and runs its health check, in that order: the first thing that keeps
 // the collector from being used makes the finding. A grant that changes ends the check, to be reviewed by the next. A
-// call that fails is the collector failing, or nothing yet within the grace.
+// call that fails is the collector failing, or nothing yet within the grace, but for Unimplemented from GetInfo, which
+// is a refusal.
 func (r *CollectorReconciler) ask(ctx context.Context, obj *configv1alpha1.Collector, account string,
 	policy permissionPolicy) (finding, error) {
 	name := obj.Name
@@ -460,7 +461,7 @@ func (r *CollectorReconciler) ask(ctx context.Context, obj *configv1alpha1.Colle
 	if status.Code(err) == codes.Unimplemented {
 		return refuse(configv1alpha1.ReasonUnsupportedAPIVersion,
 			"The collector doesn't speak %s of the collector API, which this operator speaks. "+
-				"Build it with an SDK of that version.", sdkcollector.APIVersion).of(finding{}), nil
+				"Build it with an SDK of that version. Its answer: %v", sdkcollector.APIVersion, err).of(finding{}), nil
 	}
 	if err != nil {
 		return r.unreachable(name, err), nil

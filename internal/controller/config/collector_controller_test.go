@@ -211,7 +211,8 @@ var _ = Describe("Checking a collector", func() {
 		makeAvailable(name, runningDigest)
 
 		got, ready := expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonUnsupportedAPIVersion)
-		Expect(ready.Message).To(ContainSubstring("doesn't speak v1beta1 of the collector API"))
+		Expect(ready.Message).To(And(ContainSubstring("doesn't speak v1beta1 of the collector API"),
+			ContainSubstring("unknown service")))
 		Expect(meta.IsStatusConditionTrue(got.Status.Conditions, configv1alpha1.ConditionStalled)).To(BeTrue())
 		Expect(got.Status.Capabilities).To(BeNil())
 	})

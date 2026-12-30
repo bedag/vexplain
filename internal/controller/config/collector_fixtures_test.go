@@ -196,8 +196,8 @@ type fakeCollector struct {
 	collectorv1beta1.UnimplementedIdentityServer
 	collectorv1beta1.UnimplementedEvidenceServer
 	health *health.Server
-	// unknown makes the collector register no service, as one that knows the API under another version's name alone
-	// answers every call of the operator. It is set before start.
+	// unknown makes the collector register no service of the collector API, as one that knows it under another version's
+	// name alone. It is set before start.
 	unknown bool
 
 	mu           sync.Mutex
@@ -341,8 +341,8 @@ func (f *fakeCollector) start(t fixtureT, dir string) string {
 	if !f.unknown {
 		collectorv1beta1.RegisterIdentityServer(server, f)
 		collectorv1beta1.RegisterEvidenceServer(server, f)
-		healthpb.RegisterHealthServer(server, f.health)
 	}
+	healthpb.RegisterHealthServer(server, f.health)
 	listener := listen(t)
 	done := make(chan struct{})
 	go func() {
