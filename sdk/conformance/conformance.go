@@ -37,7 +37,8 @@ limitations under the License.
 //   - A collector that watches starts each Watch, for each of its roles, with ADDED events (and MODIFIED and
 //     DELETED ones of the records that it carried), and reaches a BOOKMARK with initial_events_end within a
 //     minute. Every record passes the Checker, a bookmark follows within Target.BookmarkWithin, and a second Watch
-//     starts over from the current records.
+//     starts over from the current records. No item up to that bookmark is one that vexplain doesn't know, since it
+//     ends the stream there.
 //   - Each of the Target's Invocations answers with records that pass the Checker, are about its subject and are of
 //     types that the operation produces, or with a status other than OK.
 //   - A collector with schedules answers Fire for each of them within 10 seconds, and refuses a schedule that it
@@ -656,7 +657,12 @@ func (s *session) openWith(role collector.Role, c collector.Context, settings js
 		}
 		event := item.GetEvent()
 		if event == nil {
-			w.order = append(w.order, "a feed change came before initial_events_end, and it comes after")
+			problem := "a feed change came before initial_events_end, and it comes after"
+			if item.GetFeedChange() == nil {
+				problem = "an item that is neither an event nor a feed change came before initial_events_end, and " +
+					"vexplain doesn't know it"
+			}
+			w.order = append(w.order, problem)
 			continue
 		}
 		switch event.GetType() {
@@ -688,7 +694,8 @@ func (s *session) openWith(role collector.Role, c collector.Context, settings js
 	}
 }
 
-// awaitBookmark reads the stream until a bookmark comes, and says why none did within the time.
+// awaitBookmark reads the stream until a bookmark comes, and says why none did within the time, or which item that
+// vexplain doesn't know came first: vexplain ends the stream there.
 func (w *watching) awaitBookmark(within time.Duration) string {
 	w.timer.Reset(within)
 	for {
@@ -701,8 +708,21 @@ func (w *watching) awaitBookmark(within time.Duration) string {
 				"%s", within, collector.BookmarkInterval)
 		case err != nil:
 			return "the stream failed before a BOOKMARK came: " + describe(err)
-		case item.GetEvent().GetType() == collectorv1beta1.EventType_EVENT_TYPE_BOOKMARK:
+		case item.GetFeedChange() != nil:
+			continue
+		case item.GetEvent() == nil:
+			return "an item that is neither an event nor a feed change came, and vexplain ends the stream there"
+		}
+		switch kind := item.GetEvent().GetType(); kind {
+		case collectorv1beta1.EventType_EVENT_TYPE_BOOKMARK:
 			return ""
+		case collectorv1beta1.EventType_EVENT_TYPE_ADDED, collectorv1beta1.EventType_EVENT_TYPE_MODIFIED,
+			collectorv1beta1.EventType_EVENT_TYPE_DELETED:
+		case collectorv1beta1.EventType_EVENT_TYPE_UNSPECIFIED:
+			return "an event without a type came, and vexplain ends the stream there"
+		default:
+			return fmt.Sprintf("an event of the type %s came, which vexplain doesn't know, and it ends the stream there",
+				kind)
 		}
 	}
 }

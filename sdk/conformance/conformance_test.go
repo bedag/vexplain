@@ -824,6 +824,38 @@ func TestEachBreakOfTheContractFailsOneNamedCheck(t *testing.T) {
 			why:   "BOOKMARK",
 		},
 		{
+			name: "an item that is neither an event nor a feed change inside the initial events",
+			change: func(f *fake, _ *conformance.Target) {
+				f.watch = plan(&collectorv1beta1.WatchResponse{}, initialEnd(), bookmarks())
+			},
+			check: checkOrder,
+			why:   "neither an event nor a feed change",
+		},
+		{
+			name: "an event of an unknown type after the initial events",
+			change: func(f *fake, _ *conformance.Target) {
+				f.watch = plan(initialEnd(), eventOf(99, nil, false), bookmarks())
+			},
+			check: checkBookmark,
+			why:   "of the type 99",
+		},
+		{
+			name: "an event without a type after the initial events",
+			change: func(f *fake, _ *conformance.Target) {
+				f.watch = plan(initialEnd(), eventOf(0, nil, false), bookmarks())
+			},
+			check: checkBookmark,
+			why:   "without a type",
+		},
+		{
+			name: "an item that is neither an event nor a feed change after the initial events",
+			change: func(f *fake, _ *conformance.Target) {
+				f.watch = plan(initialEnd(), &collectorv1beta1.WatchResponse{}, bookmarks())
+			},
+			check: checkBookmark,
+			why:   "neither an event nor a feed change",
+		},
+		{
 			name: "a second Watch that doesn't start over",
 			change: func(f *fake, _ *conformance.Target) {
 				first := plan(added(newRecord(typeHello, web)), initialEnd(), bookmarks())

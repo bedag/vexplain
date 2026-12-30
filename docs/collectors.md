@@ -788,7 +788,8 @@ uses. The template's test serves its collector in the test's process, and dials 
 `collector.CapabilitiesOf` accepts the capabilities and the settings schema compiles; that the settings are accepted
 and the invalid ones refused; that each `Watch`, for each role, starts with `ADDED` events, and changes of the records
 that they carried, until `initial_events_end`, which comes within a minute, that every record passes the checker,
-that a bookmark follows in time, and that a second `Watch` starts over; that each invocation answers with records
+that a bookmark follows in time, with no item before it that vexplain doesn't know, and that a second `Watch` starts
+over; that each invocation answers with records
 that pass the checker, about its subject and of the operation's types, or with a status other than OK; and that
 `Fire` answers for each schedule within 10 seconds and refuses an undeclared one.
 
