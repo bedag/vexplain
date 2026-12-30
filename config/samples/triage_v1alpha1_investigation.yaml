@@ -7,7 +7,7 @@ metadata:
   name: cve-2026-0001
   # An Investigation is namespaced, so that RBAC on Investigations decides who may spend tokens: put yours in a
   # namespace of your own, and grant who may create them there.
-  namespace: vexplain-system
+  namespace: vexplain-hub
 spec:
   # playbookRef names the playbook whose open cases the Investigation selects. The playbook needs a triage section,
   # as the sample playbook container-cves has. It is immutable.
@@ -23,7 +23,7 @@ spec:
   # state is Disabled here, so that applying the samples hands no case to the agent and spends no tokens. A disabled
   # Investigation still counts what it matches: status.cases.matched and status.impact, the resources, namespaces and
   # clusters behind the matched cases, preview what enabling it costs. To enable it, once you have read them:
-  #   kubectl patch investigation cve-2026-0001 -n vexplain-system --type merge -p '{"spec":{"state":"Enabled"}}'
+  #   kubectl patch investigation cve-2026-0001 -n vexplain-hub --type merge -p '{"spec":{"state":"Enabled"}}'
   state: Disabled
   # maxCases caps the cases that it hands out: in all for Once and Continuous, per run for Schedule.
   maxCases: 50

@@ -229,10 +229,11 @@ var _ = Describe("ModelConfig", func() {
 			Expect(sample.Spec.Model).To(Equal("model-a"))
 			Expect(sample.Spec.APIKeySecretRef.Name).To(Equal(secret.Name))
 			Expect(secret.StringData).To(HaveKey(sample.Spec.APIKeySecretRef.Key))
-			Expect(secret.Namespace).To(Equal(operatorNamespace))
+			Expect(secret.Namespace).To(Equal(hubNamespace))
 			Expect(secret.Labels).To(HaveKeyWithValue(configv1alpha1.LLMAPIKeyLabel, "true"))
 
 			// A dry run: the sample's endpoint is not one to probe.
+			secret.Namespace = operatorNamespace
 			Expect(k8sClient.Create(ctx, secret, client.DryRunAll)).To(Succeed())
 			Expect(k8sClient.Create(ctx, sample, client.DryRunAll)).To(Succeed())
 		})

@@ -61,7 +61,7 @@ var _ = Describe("Playbook API", func() {
 	})
 
 	// The sample playbook sends its open findings to the agent, with the procedure of its use case in a ConfigMap of the
-	// operator's namespace, which the sample of the instructions is.
+	// hub's namespace, which the sample of the instructions is.
 	It("names, in its triage section, the ConfigMap of the instructions that the samples hold", func() {
 		triage := samplesOf[configv1alpha1.Playbook]("config_v1beta1_playbook.yaml")[0].Spec.Triage
 		Expect(triage).NotTo(BeNil())
@@ -72,7 +72,7 @@ var _ = Describe("Playbook API", func() {
 		configMaps := samplesOf[corev1.ConfigMap]("config_v1beta1_playbook_instructions.yaml")
 		Expect(configMaps).To(HaveLen(1))
 		Expect(configMaps[0].Name).To(Equal(ref.Name))
-		Expect(configMaps[0].Namespace).To(Equal("vexplain-system"), "the operator's namespace, where the agent reads it")
+		Expect(configMaps[0].Namespace).To(Equal(hubNamespace), "the hub's namespace, where the agent reads it")
 		Expect(configMaps[0].Data).To(HaveKey(ref.Key))
 		Expect(configMaps[0].Data[ref.Key]).NotTo(BeEmpty())
 
