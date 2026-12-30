@@ -203,6 +203,19 @@ var _ = Describe("Checking a collector", func() {
 		Consistently(unhealthyEvents(name), 3*time.Second, 500*time.Millisecond).Should(HaveLen(1))
 	})
 
+	It("is UnsupportedAPIVersion for a collector that serves the API under another version's name alone", func() {
+		f := newFakeCollector()
+		f.unknown = true
+		name := newCollector(helloSpec(""))
+		serveFake(name, f)
+		makeAvailable(name, runningDigest)
+
+		got, ready := expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonUnsupportedAPIVersion)
+		Expect(ready.Message).To(ContainSubstring("doesn't speak v1beta1 of the collector API"))
+		Expect(meta.IsStatusConditionTrue(got.Status.Conditions, configv1alpha1.ConditionStalled)).To(BeTrue())
+		Expect(got.Status.Capabilities).To(BeNil())
+	})
+
 	It("is PackageInvalid for a collector that declares a type outside the pattern of types, and records none of its capabilities", func() {
 		f := newFakeCollector()
 		f.answer(func(_ *collectorv1beta1.GetInfoResponse, caps *collectorv1beta1.GetCapabilitiesResponse) {

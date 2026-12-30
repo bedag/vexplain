@@ -86,8 +86,8 @@ an answer without `v1alpha2`.
 Every `Watch`, `Invoke` and `Fire` carries the collector's settings and vexplain's **context** of the cluster, so that
 a collector keeps no configuration of its own: the cluster's name, the operator's namespace, the label of vexplain's
 own pods, which counts only in that namespace, and the OperatorConfig's `spec.scope` and `spec.ownerAttribution`, as
-JSON. A change in either opens a new stream. A collector that speaks no version of the API that vexplain knows gets
-the reason `UnsupportedAPIVersion`, rather than records that fail one by one.
+JSON. A change in either opens a new stream. A collector that doesn't speak `v1beta1` of the API gets the reason
+`UnsupportedAPIVersion`, rather than records that fail one by one: build it with an SDK of that version.
 
 ## The Collector resource
 

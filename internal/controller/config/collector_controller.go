@@ -25,6 +25,8 @@ import (
 	"sync"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
@@ -294,8 +296,8 @@ func (r *CollectorReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 // that another controller owns. A transient error that keeps coming back counts as one that stays once it has gone on
 // for longer than the grace (failingPastGrace).
 func transient(err error) bool {
-	var status apierrors.APIStatus
-	if !errors.As(err, &status) {
+	var apiStatus apierrors.APIStatus
+	if !errors.As(err, &apiStatus) {
 		var owned *controllerutil.AlreadyOwnedError
 		return !errors.As(err, &owned)
 	}
@@ -453,6 +455,13 @@ func (r *CollectorReconciler) ask(ctx context.Context, obj *configv1alpha1.Colle
 	info, err := ctrlutil.Within(ctx, func(ctx context.Context) (*collectorv1beta1.GetInfoResponse, error) {
 		return r.Pool.Info(ctx, name)
 	})
+	// gRPC finds a service by its full name, which holds the version, so a collector that knows only another version's
+	// name has no GetInfo to answer with. It did answer, so the grace has nothing to wait for.
+	if status.Code(err) == codes.Unimplemented {
+		return refuse(configv1alpha1.ReasonUnsupportedAPIVersion,
+			"The collector doesn't speak %s of the collector API, which this operator speaks. "+
+				"Build it with an SDK of that version.", sdkcollector.APIVersion).of(finding{}), nil
+	}
 	if err != nil {
 		return r.unreachable(name, err), nil
 	}
