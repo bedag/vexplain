@@ -103,7 +103,7 @@ const (
   "attempt": {"type": "integer", "minimum": 1, "maximum": 2147483647, "description": "The run: the Assessment's attempt."},
   "from": {"type": "string", "pattern": "^ev-[1-9][0-9]*$", "description": "The ID of the first entry to return, such as ev-41: the next of an answer that left entries out."}}}`
 	peopleGetEvidenceArg = `{"type": "object", "additionalProperties": false, "required": ["type", "subject"], "properties": {
-  "type": {"type": "string", "minLength": 1, "maxLength": 253, "description": "A type of evidence, such as ch.bedag.vexplain.sbom.v1alpha1."},
+  "type": {"type": "string", "minLength": 1, "maxLength": 253, "description": "A type of evidence, such as ch.bedag.vexplain.sbom.v1."},
   "subject": {"type": "object", "additionalProperties": false, "required": ["kind", "name"], "properties": {
     "cluster": {"type": "string", "minLength": 1, "maxLength": 63},
     "group": {"type": "string", "minLength": 1, "maxLength": 253, "description": "The API group; without it, the core group."},

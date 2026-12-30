@@ -19,11 +19,11 @@ package secrets
 import _ "embed"
 
 // Type is the type of the collector's records, about a ConfigMap: what it found in the ConfigMap's keys.
-const Type = "ch.bedag.vexplain.config-secrets.v1alpha1"
+const Type = "ch.bedag.vexplain.config-secrets.v1"
 
 // typeSchema is the JSON Schema of Type's data, which the collector declares.
 //
-//go:embed schema/ch.bedag.vexplain.config-secrets.v1alpha1.json
+//go:embed schema/ch.bedag.vexplain.config-secrets.v1.json
 var typeSchema []byte
 
 // How a workload's pods read a key of a ConfigMap.

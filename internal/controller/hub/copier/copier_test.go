@@ -55,10 +55,10 @@ const (
 	imageKind     = "Image"
 	imageA        = "sha256:aa11"
 	imageB        = "sha256:bb22"
-	imageAName    = "workloads-dcb1d4897f0dc1063f70dffdfab3ea157206eb15" // the copy of the presence of image A
+	imageAName    = "workloads-949776ef07a81b6f37e152f792c65c1d8af935f0" // the copy of the presence of image A
 	cluster       = "local"
-	presenceType  = "ch.bedag.vexplain.presence.v1alpha1"
-	secretsType   = "ch.bedag.vexplain.config-secrets.v1alpha1"
+	presenceType  = "ch.bedag.vexplain.presence.v1"
+	secretsType   = "ch.bedag.vexplain.config-secrets.v1"
 )
 
 var (
@@ -304,7 +304,7 @@ var fleetImage = configv1alpha1.IntroducedKind{Group: "vexplain.bedag.ch", Kind:
 var credentials = collector.Record{Type: secretsType, Time: made, Data: json.RawMessage(`{}`),
 	Subject: collector.Ref{Kind: configMapKind, Namespace: teamA, Name: appConfig}}
 
-const credentialsName = "config-secrets-ceebb900e6243f3027138167f9df14fc30904d15" // the copy of credentials
+const credentialsName = "config-secrets-f876abb2a32dc1134ca230813d2ca058aa48771f" // the copy of credentials
 
 // asCluster is the name of the copy of image A's presence about the image of the copier's cluster, which it has when
 // the heartbeats of the cluster don't introduce the images as fleet-wide.

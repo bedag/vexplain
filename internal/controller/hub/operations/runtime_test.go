@@ -91,9 +91,9 @@ const (
 
 // The types of the tests, and the schema of an SBOM: the packages that the image holds.
 const (
-	presence           = "ch.bedag.vexplain.presence.v1alpha1"
-	sbom               = "ch.bedag.vexplain.sbom.v1alpha1"
-	vulnerablePackages = "ch.bedag.vexplain.vulnerable-packages.v1alpha1"
+	presence           = "ch.bedag.vexplain.presence.v1"
+	sbom               = "ch.bedag.vexplain.sbom.v1"
+	vulnerablePackages = "ch.bedag.vexplain.vulnerable-packages.v1"
 	sbomSchema         = `{"type": "object", "required": ["packages"],
 		"properties": {"packages": {"type": "array", "items": {"type": "string"}}}}`
 )
@@ -1485,7 +1485,7 @@ func TestAFailureNamesItsStatusInTheFindings(t *testing.T) {
 
 	invoker.call(t, 0).end(status.Error(codes.NotFound, "manifest unknown"))
 
-	const why = "match of vulnerabilities waits for ch.bedag.vexplain.sbom.v1alpha1: scan of scanner failed: " +
+	const why = "match of vulnerabilities waits for ch.bedag.vexplain.sbom.v1: scan of scanner failed: " +
 		"NotFound: manifest unknown"
 	require.EventuallyWithT(t, func(collect *assert.CollectT) {
 		var list fleetv1alpha1.ResultList

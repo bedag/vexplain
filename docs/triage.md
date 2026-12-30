@@ -66,9 +66,9 @@ spec:
       configMapKeyRef: {name: container-cves-instructions, key: instructions.md}
     evidence:
       include:                                  # in the case from the start
-      - {type: ch.bedag.vexplain.sbom.v1alpha1}
+      - {type: ch.bedag.vexplain.sbom.v1}
       onDemand:                                 # the agent may ask for it
-      - {type: ch.bedag.vexplain.presence.v1alpha1}
+      - {type: ch.bedag.vexplain.presence.v1}
     matchConditions:
     - name: only-open
       expression: case.results.warn > 0
@@ -76,7 +76,7 @@ spec:
     - name: sbom-covers-the-image
       expression: >-
         ledger.exists(e, e.kind == "Evidence" && !e.stale &&
-          e.type == "ch.bedag.vexplain.sbom.v1alpha1" && e.coveragePercent >= 90)
+          e.type == "ch.bedag.vexplain.sbom.v1" && e.coveragePercent >= 90)
       message: The SBOM covers less than 90% of the image, so a pass or a skip can't be proposed.
 ```
 
@@ -312,8 +312,8 @@ holds groups of cases that stand alike, one group for each state:
   "playbooks": [{
     "playbook": "container-cves",
     "field": "vulnerabilityID",
-    "evidence": "ch.bedag.vexplain.vulnerable-packages.v1alpha1",
-    "evidenceTypes": ["ch.bedag.vexplain.exposure.v1alpha1", "ch.bedag.vexplain.triage.v1alpha1"],
+    "evidence": "ch.bedag.vexplain.vulnerable-packages.v1",
+    "evidenceTypes": ["ch.bedag.vexplain.exposure.v1", "ch.bedag.vexplain.triage.v1alpha1"],
     "groups": [{
       "state": "Decided", "outcome": "Pass", "verdict": "image-a-cve-2026-0001",
       "message": {"quoted": "Not reachable."},

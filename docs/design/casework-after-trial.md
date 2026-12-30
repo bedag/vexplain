@@ -234,7 +234,7 @@ An answer, with a part of the properties:
 {
   "playbooks": [{
     "playbook": "config-secrets",
-    "evidenceTypes": ["ch.bedag.vexplain.config-secrets.v1alpha1"],
+    "evidenceTypes": ["ch.bedag.vexplain.config-secrets.v1"],
     "ruleDescriptions": {"quoted": {"config-secret-known-format": "A value of the ConfigMap matches a known ..."}},
     "groups": [{
       "subject": {"cluster": "cluster-a", "kind": "ConfigMap", "namespace": "team-a", "name": "web-config"},
@@ -244,8 +244,8 @@ An answer, with a part of the properties:
     }]
   }, {
     "playbook": "container-cves", "field": "vulnerabilityID",
-    "evidence": "ch.bedag.vexplain.vulnerable-packages.v1alpha1",
-    "evidenceTypes": ["ch.bedag.vexplain.exposure.v1alpha1", "ch.bedag.vexplain.triage.v1alpha1"],
+    "evidence": "ch.bedag.vexplain.vulnerable-packages.v1",
+    "evidenceTypes": ["ch.bedag.vexplain.exposure.v1", "ch.bedag.vexplain.triage.v1alpha1"],
     "ruleDescriptions": {"quoted": {"urgency": "For a workload that something outside the cluster reaches, or ..."}},
     "groups": [{
       "value": {"quoted": "CVE-2026-0002"},
@@ -272,7 +272,7 @@ An answer, with a part of the properties:
 The owner decided that models read every message and every property of a result, the analyst's and vexplain's own
 alike. Section 5.3 of the casework design let through only the urgency's three, `urgency`, `urgencyRule` and
 `urgencyMissingEvidence`, which only the engine writes, since a rule's text could copy an owner's value. No rule that
-vexplain ships does: the only withheld fields are the owner fields of `ch.bedag.vexplain.presence.v1alpha1`, and no
+vexplain ships does: the only withheld fields are the owner fields of `ch.bedag.vexplain.presence.v1`, and no
 shipped rule writes them. Section 5.2 makes that a guarantee.
 
 - **`find_cases`** gives each group, of a value and of the overview, its `messages` and its `properties`, each property

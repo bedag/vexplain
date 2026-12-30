@@ -207,7 +207,7 @@ on the image opens where it runs, with each workload's owner.
 `${__searchFilter}`, and the dropdown's request is
 
 ```text
-type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,by=packages.name,contains.packages.name=${__searchFilter},resource.cluster!=
+type=ch.bedag.vexplain.sbom.v1,each=packages,by=packages.name,contains.packages.name=${__searchFilter},resource.cluster!=
 ```
 
 It offers up to 1,000 names, those in the most images first ([fleet view](fleet-view.md), section 3.7), and an entry

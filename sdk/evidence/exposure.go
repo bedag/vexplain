@@ -20,7 +20,7 @@ import "encoding/json"
 
 // TypeExposure is the type of the exposure of a workload: how far it can be reached. It is about a workload, of any
 // of WorkloadKinds, and names that workload as its one resource.
-const TypeExposure = "ch.bedag.vexplain.exposure.v1alpha1"
+const TypeExposure = "ch.bedag.vexplain.exposure.v1"
 
 // Exposure is the data of an exposure record (TypeExposure): how far a workload can be reached.
 type Exposure struct {

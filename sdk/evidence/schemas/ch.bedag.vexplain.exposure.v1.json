@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:vexplain:schema:ch.bedag.vexplain.exposure.v1alpha1",
+  "$id": "urn:vexplain:schema:ch.bedag.vexplain.exposure.v1",
   "title": "Exposure",
   "description": "How far a workload can be reached.",
   "type": "object",

@@ -100,7 +100,7 @@ spec:
                     type:
                       description: |-
                         type is the type of the evidence, named in reverse-DNS with a version, such as
-                        ch.bedag.vexplain.scanner.image-contents.v1alpha1.
+                        ch.bedag.vexplain.scanner.image-contents.v1.
                       maxLength: 253
                       minLength: 1
                       pattern: ^[a-z0-9-]+(\.[a-z0-9-]+)+\.v[0-9]+((alpha|beta)[0-9]+)?$

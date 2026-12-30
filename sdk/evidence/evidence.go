@@ -24,7 +24,7 @@ import (
 )
 
 // TypePattern is what the name of a type of evidence looks like, as a regular expression: reverse-DNS, and versioned,
-// such as ch.bedag.vexplain.presence.v1alpha1 or com.example.hello.v2beta1. The version is a v and a number, and
+// such as ch.bedag.vexplain.presence.v1 or com.example.hello.v2beta1. The version is a v and a number, and
 // may go on with alpha or beta and a number. It is the pattern of Go's regexp and of a CRD's validation alike, so
 // that the conformance suite, which checks the types that a collector produces, and whatever else checks the name
 // of a type, such as a CRD's validation, use one text. A change to it changes what every collector may name its

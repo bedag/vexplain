@@ -20,7 +20,7 @@ import "encoding/json"
 
 // TypeSBOM is the type of an image's package inventory: it is about an Image, and holds the union of what the
 // platforms that run it hold.
-const TypeSBOM = "ch.bedag.vexplain.sbom.v1alpha1"
+const TypeSBOM = "ch.bedag.vexplain.sbom.v1"
 
 // SBOM is the data of an sbom record (TypeSBOM): the packages of an image over every platform that ran it at the
 // scan. A vulnerability matcher reads it, and so do the rules that join a finding to its package by the package's ID.

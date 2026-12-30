@@ -42,7 +42,7 @@ apiVersion: cluster.vexplain.bedag.ch/v1beta1
 kind: SpokeEvidence                 # on the hub: fleet.vexplain.bedag.ch/v1beta1, HubEvidence
 metadata:
   name: workloads-f6b60776fd36d890cd03b29706df08f82a3fcfbf   # the source, and a hash of type, subject and source
-type: ch.bedag.vexplain.presence.v1alpha1
+type: ch.bedag.vexplain.presence.v1
 source: workloads                   # the Collector that delivered it
 time: "2026-11-27T10:00:00Z"
 coveragePercent: 100                # how much of the subject it covers
@@ -92,7 +92,7 @@ status:
       key: digest of the image that runs
       scope: Fleet
     produces:
-    - type: ch.bedag.vexplain.presence.v1alpha1
+    - type: ch.bedag.vexplain.presence.v1
       subjects: [vexplain.bedag.ch/Image]    # what its records are about, one kind or more
       resources: [apps/Deployment, apps/StatefulSet, apps/DaemonSet, batch/CronJob, batch/Job, Pod]
       maxAgeSeconds: 0                       # how long a record stays current; 0: until replaced
@@ -123,7 +123,7 @@ metadata:
 spec:
   description: The vulnerable package is removed in a later layer of the image.
   inputs:
-  - {name: contents, type: ch.bedag.vexplain.scanner.image-contents.v1alpha1}
+  - {name: contents, type: ch.bedag.vexplain.scanner.image-contents.v1}
   condition: contents.removedPackages.exists(p, p == finding.packageName)
   outcomeExpression: "'Pass'"
   messageExpression: "'the vulnerable package ' + finding.packageName + ' is removed in a later layer'"
@@ -135,7 +135,7 @@ metadata:
   name: urgency-not-exposed                # a note: no outcome, it settles nothing
 spec:
   inputs:
-  - {name: exposure, type: ch.bedag.vexplain.exposure.v1alpha1}
+  - {name: exposure, type: ch.bedag.vexplain.exposure.v1}
   condition: "!exposure.external.exposed"
   urgencyExpression: "finding.knownExploited ? 'OutOfCycle' : 'Scheduled'"
 ---
@@ -196,7 +196,7 @@ spec:
 
   ```yaml
   inputs:
-  - {name: exposure, type: ch.bedag.vexplain.exposure.v1alpha1}            # about the workload
+  - {name: exposure, type: ch.bedag.vexplain.exposure.v1}            # about the workload
   - name: answers
     type: example.reverse-proxy.answer.v1alpha1                            # about host names
     keys: exposure.external.entryPoints.map(e, e.addresses).flatten()      # the addresses this workload names
@@ -246,7 +246,7 @@ spec:
   - {group: apps, kind: StatefulSet}
   - {group: apps, kind: DaemonSet}
   findings:                                             # each vulnerable package is a finding
-    type: ch.bedag.vexplain.vulnerable-packages.v1alpha1
+    type: ch.bedag.vexplain.vulnerable-packages.v1
     each: vulnerabilities
     key: [vulnerabilityID, packageID]
     minCoveragePercent: 90                              # below it, the image reads as partly checked [call]

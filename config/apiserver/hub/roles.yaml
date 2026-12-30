@@ -65,12 +65,12 @@ rules:
   - evidencerows
   - evidencerows/withheld
   resourceNames:
-  - ch.bedag.vexplain.exposure.v1alpha1
-  - ch.bedag.vexplain.presence.v1alpha1
-  - ch.bedag.vexplain.sbom.v1alpha1
-  - ch.bedag.vexplain.scanner.image-contents.v1alpha1
+  - ch.bedag.vexplain.exposure.v1
+  - ch.bedag.vexplain.presence.v1
+  - ch.bedag.vexplain.sbom.v1
+  - ch.bedag.vexplain.scanner.image-contents.v1
   - ch.bedag.vexplain.triage.v1alpha1
-  - ch.bedag.vexplain.vulnerable-packages.v1alpha1
+  - ch.bedag.vexplain.vulnerable-packages.v1
   verbs:
   - get
 - apiGroups:

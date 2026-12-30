@@ -184,7 +184,7 @@
       "params": [
        {
         "key": "fieldSelector",
-        "value": "type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,data.packages.name${packageIs},resource.cluster!=${namespaceField}"
+        "value": "type=ch.bedag.vexplain.sbom.v1,each=packages,data.packages.name${packageIs},resource.cluster!=${namespaceField}"
        },
        {
         "key": "limit",
@@ -836,7 +836,7 @@
       "params": [
        {
         "key": "fieldSelector",
-        "value": "type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,data.packages.name${packageIs},resource.cluster!=${namespaceField}"
+        "value": "type=ch.bedag.vexplain.sbom.v1,each=packages,data.packages.name${packageIs},resource.cluster!=${namespaceField}"
        }
       ]
      }
@@ -927,7 +927,7 @@
        "params": [
         {
          "key": "fieldSelector",
-         "value": "type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,by=packages.name,contains.packages.name=${__searchFilter},resource.cluster!="
+         "value": "type=ch.bedag.vexplain.sbom.v1,each=packages,by=packages.name,contains.packages.name=${__searchFilter},resource.cluster!="
         },
         {
          "key": "limit",
@@ -983,7 +983,7 @@
        "params": [
         {
          "key": "fieldSelector",
-         "value": "type=ch.bedag.vexplain.presence.v1alpha1,each=workloads"
+         "value": "type=ch.bedag.vexplain.presence.v1,each=workloads"
         }
        ]
       }

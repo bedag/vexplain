@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:vexplain:schema:ch.bedag.vexplain.vulnerable-packages.v1alpha1",
+  "$id": "urn:vexplain:schema:ch.bedag.vexplain.vulnerable-packages.v1",
   "title": "Vulnerable packages",
   "description": "The vulnerabilities that an image's packages have, one entry for each vulnerability in each package, over every platform that the image's SBOM scanned.",
   "type": "object",

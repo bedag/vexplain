@@ -55,7 +55,7 @@ const (
 	vexplain           = "vexplain"
 	workloadsHeartbeat = "cluster-a.workloads"
 	clusterA           = "cluster-a"
-	presenceType       = "ch.bedag.vexplain.presence.v1alpha1"
+	presenceType       = "ch.bedag.vexplain.presence.v1"
 )
 
 // env is a reconciler of the Collectors of a fake cluster, writing a hub API server.

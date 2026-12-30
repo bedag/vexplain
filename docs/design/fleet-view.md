@@ -64,16 +64,16 @@ lists that it has, the number of subjects that it could be about, and how those 
 ```console
 $ kubectl get evidencerows
 NAME                                             EACH                                                 SUBJECTS   CURRENT   PARTIAL   STALE   MISSING
-ch.bedag.vexplain.presence.v1alpha1              workloads,workloads.pods,workloads.pods.containers   1000       1000      0         0       0
-ch.bedag.vexplain.sbom.v1alpha1                  packages,platforms,platforms.catalogerFailures       1000       969       11        0       20
-ch.bedag.vexplain.vulnerable-packages.v1alpha1   vulnerabilities,vulnerabilities.cvss                 1000       974       6         0       20
+ch.bedag.vexplain.presence.v1              workloads,workloads.pods,workloads.pods.containers   1000       1000      0         0       0
+ch.bedag.vexplain.sbom.v1                  packages,platforms,platforms.catalogerFailures       1000       969       11        0       20
+ch.bedag.vexplain.vulnerable-packages.v1   vulnerabilities,vulnerabilities.cvss                 1000       974       6         0       20
 ```
 
 **With `type`, it is a row per record. With `each` as well, it is a row per entry of that list:**
 
 ```console
 $ kubectl get evidencerows --field-selector \
-    type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,data.packages.name=log4j-core,data.packages.version=2.14.1
+    type=ch.bedag.vexplain.sbom.v1,each=packages,data.packages.name=log4j-core,data.packages.version=2.14.1
 Warning: this search can't speak for all 1000 Images: 20 have no such record (state=Missing lists them), 11 are covered only in part (state=Partial)
 SUBJECT                                                            RESOURCES                                         STATE     PACKAGE      VERSION
 artifacts.example/team-n/calendar-sync:3.1.2@sha256:29cab0fb78df   cluster-a/registry/Deployment/calendar-sync +1    Current   log4j-core   2.14.1
@@ -81,7 +81,7 @@ artifacts.example/logging/logstash:6.4.5@sha256:cb5976fd2d26       cluster-b/reg
 ```
 
 **`get` takes a type's name,** and shows which lists and fields it has, with the names that a selector takes.
-`kubectl get evidencerow ch.bedag.vexplain.sbom.v1alpha1 -o yaml` answers:
+`kubectl get evidencerow ch.bedag.vexplain.sbom.v1 -o yaml` answers:
 
 ```yaml
 title: SBOM                                       # the schema's own title [call]
@@ -106,7 +106,7 @@ apiVersion: fleet.vexplain.bedag.ch/v1beta1
 kind: EvidenceRow
 metadata:
   name: scanner-b9ea17a00a6c2c04fdbdaba1612df703bcc0dfe3-86     # the record's name, and the entry's number in it
-type: ch.bedag.vexplain.sbom.v1alpha1
+type: ch.bedag.vexplain.sbom.v1
 subject: {group: vexplain.bedag.ch, kind: Image, name: "sha256:29ca…"}
 subjectName: artifacts.example/team-n/calendar-sync:3.1.2       # what people call it (section 4.2)
 source: scanner                                                 # and the record's cluster, when it came from one
@@ -263,7 +263,7 @@ whose values belong together. The numbers here are invented, and the column NAME
 
 ```console
 $ kubectl get evidencerows --field-selector \
-    type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,by=packages.name,by=packages.type,contains.packages.name=log4j,resource.cluster!=
+    type=ch.bedag.vexplain.sbom.v1,each=packages,by=packages.name,by=packages.type,contains.packages.name=log4j,resource.cluster!=
 Warning: this search can't speak for all 1000 Images: 20 have no such record (state=Missing lists them), 11 are covered only in part (state=Partial)
 SUBJECTS   PACKAGE          TYPE           VALUES
 41         log4j-api        java-archive   packages.modularityLabel=0,packages.purl=4,packages.version=4
@@ -273,7 +273,7 @@ SUBJECTS   PACKAGE          TYPE           VALUES
 
 ```yaml
 metadata: {name: 34267c3b78b9df2a}                      # made from the values
-type: ch.bedag.vexplain.sbom.v1alpha1
+type: ch.bedag.vexplain.sbom.v1
 each: packages
 subjectCount: 38                                        # the images that hold it, each once
 valueCounts:                                            # how many different values the list's other fields have
@@ -284,7 +284,7 @@ data:
   packages: {name: log4j-core, type: java-archive}
 ```
 
-One request answers each of these, with `type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,resource.cluster!=` before
+One request answers each of these, with `type=ch.bedag.vexplain.sbom.v1,each=packages,resource.cluster!=` before
 it:
 
 | Asked | Selector |
@@ -419,11 +419,11 @@ rules:
 - apiGroups: [fleet.vexplain.bedag.ch]        # may read these two types
   resources: [evidencerows]
   verbs: [get]
-  resourceNames: [ch.bedag.vexplain.presence.v1alpha1, ch.bedag.vexplain.sbom.v1alpha1]
+  resourceNames: [ch.bedag.vexplain.presence.v1, ch.bedag.vexplain.sbom.v1]
 - apiGroups: [fleet.vexplain.bedag.ch]        # with the fields that presence keeps from models
   resources: [evidencerows/withheld]
   verbs: [get]
-  resourceNames: [ch.bedag.vexplain.presence.v1alpha1]
+  resourceNames: [ch.bedag.vexplain.presence.v1]
 ```
 
 - **The hub asks RBAC a second time,** since a list's address doesn't say which type it wants: before it reads a type's

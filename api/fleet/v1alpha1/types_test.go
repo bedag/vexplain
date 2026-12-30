@@ -69,7 +69,7 @@ kind: HubEvidence
 metadata:
   name: 3f9c
 cluster: cluster-a
-type: ch.bedag.vexplain.presence.v1alpha1
+type: ch.bedag.vexplain.presence.v1
 source: workloads
 time: "2026-11-27T10:00:00Z"
 subject: {cluster: cluster-a, group: apps, kind: Deployment, namespace: team-a, name: shop}
@@ -88,11 +88,11 @@ attempt: 1
 id: ev-1
 entryKind: Evidence
 tool: query_evidence
-arguments: '{"type":"ch.bedag.vexplain.presence.v1alpha1"}'
+arguments: '{"type":"ch.bedag.vexplain.presence.v1"}'
 callResult: Succeeded
 durationMilliseconds: 12
 record:
-  type: ch.bedag.vexplain.presence.v1alpha1
+  type: ch.bedag.vexplain.presence.v1
   source: workloads
   cluster: cluster-a
   subject: {cluster: cluster-a, group: apps, kind: Deployment, namespace: team-a, name: shop}
@@ -192,9 +192,9 @@ func TestAFindingsLabels(t *testing.T) {
 }
 
 func TestEvidenceNameIsAStableDigestOfItsIdentity(t *testing.T) {
-	const presence = "ch.bedag.vexplain.presence.v1alpha1"
-	require.Equal(t, "workloads-dcb1d4897f0dc1063f70dffdfab3ea157206eb15", v1alpha1.EvidenceName(presence, image, "workloads", ptr.To("local")))
-	require.Equal(t, "workloads-7781d24c42a83974ccf5de2dad6593fc271c92fb", v1alpha1.EvidenceName(presence, image, "workloads", ptr.To("cluster-b")))
+	const presence = "ch.bedag.vexplain.presence.v1"
+	require.Equal(t, "workloads-949776ef07a81b6f37e152f792c65c1d8af935f0", v1alpha1.EvidenceName(presence, image, "workloads", ptr.To("local")))
+	require.Equal(t, "workloads-a638634f0568eb8a6a5c4deabaf84048f64cf3ab", v1alpha1.EvidenceName(presence, image, "workloads", ptr.To("cluster-b")))
 	long := strings.Repeat("a", 63)
 	require.Empty(t, validation.IsDNS1123Subdomain(v1alpha1.EvidenceName(presence, image, long, ptr.To("local"))))
 	require.Empty(t, validation.IsDNS1123Subdomain(v1alpha1.EvidenceName(presence, image, long, nil)))
@@ -203,7 +203,7 @@ func TestEvidenceNameIsAStableDigestOfItsIdentity(t *testing.T) {
 func TestTheHubsLabelsNameSourceClusterSubjectAndType(t *testing.T) {
 	e := v1alpha1.HubEvidence{
 		Cluster: ptr.To("local"),
-		Type:    "ch.bedag.vexplain.presence.v1alpha1",
+		Type:    "ch.bedag.vexplain.presence.v1",
 		Source:  "workloads",
 		Subject: image,
 	}
@@ -212,7 +212,7 @@ func TestTheHubsLabelsNameSourceClusterSubjectAndType(t *testing.T) {
 		"fleet.vexplain.bedag.ch/source":  "workloads",
 		"fleet.vexplain.bedag.ch/cluster": "local",
 		"fleet.vexplain.bedag.ch/subject": "5284d4bcb9029d3664c1c7977a51496609b8725a",
-		"fleet.vexplain.bedag.ch/type":    "bb318cc7bf9dd0c3c21a98d3cddf86f806750c6d",
+		"fleet.vexplain.bedag.ch/type":    "1d74daba97981d44efbd9cd09784d37876a36d14",
 	}, e.Labels)
 	e.Cluster = nil
 	require.NotContains(t, e.DerivedLabels(), v1alpha1.LabelCluster)

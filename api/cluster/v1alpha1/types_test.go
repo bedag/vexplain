@@ -35,7 +35,7 @@ apiVersion: cluster.vexplain.bedag.ch/v1alpha1
 kind: SpokeEvidence
 metadata:
   name: 3f9c
-type: ch.bedag.vexplain.presence.v1alpha1
+type: ch.bedag.vexplain.presence.v1
 source: workloads
 time: "2026-11-27T10:00:00Z"
 coveragePercent: 100
@@ -122,14 +122,14 @@ func TestDeepCopySharesNothing(t *testing.T) {
 
 func TestEvidenceNameIsAStableDigestOfItsIdentity(t *testing.T) {
 	image := v1alpha1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"}
-	name := v1alpha1.EvidenceName("ch.bedag.vexplain.presence.v1alpha1", image, "workloads")
-	require.Equal(t, "workloads-fe72dfbdee4b4a63c548c1f8ba58bad2ba917ce1", name)
+	name := v1alpha1.EvidenceName("ch.bedag.vexplain.presence.v1", image, "workloads")
+	require.Equal(t, "workloads-57baf0bec82374ae60a943052bc2af00e8cd45f6", name)
 	long := strings.Repeat("a", 63)
-	require.Empty(t, validation.IsDNS1123Subdomain(v1alpha1.EvidenceName("ch.bedag.vexplain.presence.v1alpha1", image, long)))
+	require.Empty(t, validation.IsDNS1123Subdomain(v1alpha1.EvidenceName("ch.bedag.vexplain.presence.v1", image, long)))
 }
 
 func TestEvidenceIsLabelledWithItsSource(t *testing.T) {
-	e := v1alpha1.SpokeEvidence{Type: "ch.bedag.vexplain.presence.v1alpha1", Source: "workloads"}
+	e := v1alpha1.SpokeEvidence{Type: "ch.bedag.vexplain.presence.v1", Source: "workloads"}
 	e.Labels = map[string]string{"team": "kept"}
 	e.Identify()
 	require.Equal(t, map[string]string{v1alpha1.LabelSource: "workloads", "team": "kept"}, e.Labels)

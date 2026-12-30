@@ -20,7 +20,7 @@ import "encoding/json"
 
 // TypeVulnerablePackages is the type of an image's vulnerable packages: it is about an Image, and holds the
 // vulnerabilities of the packages of its SBOM, over every platform that the SBOM scanned.
-const TypeVulnerablePackages = "ch.bedag.vexplain.vulnerable-packages.v1alpha1"
+const TypeVulnerablePackages = "ch.bedag.vexplain.vulnerable-packages.v1"
 
 // VulnerablePackages is the data of a vulnerable-packages record (TypeVulnerablePackages). The record's coverage is
 // the SBOM's: how much of the image the vulnerabilities were looked up in.

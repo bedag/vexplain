@@ -39,7 +39,7 @@ import (
 const (
 	cluster1     = "cluster-a"
 	findingsType = "ch.bedag.vexplain.vulnerabilities.v1alpha1"
-	sbomType     = "ch.bedag.vexplain.sbom.v1alpha1"
+	sbomType     = "ch.bedag.vexplain.sbom.v1"
 	warn         = fleetv1alpha1.OutcomeWarn
 	// ledgerFinalizer is the finalizer that keeps an Assessment until its ledger entries are deleted.
 	ledgerFinalizer = "triage.vexplain.bedag.ch/ledger"

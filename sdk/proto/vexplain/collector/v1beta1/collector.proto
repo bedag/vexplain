@@ -142,7 +142,7 @@ message ObjectReference {
 // where they have one.
 message Record {
   // type is the CloudEvents type: reverse-DNS, with a version, such as
-  // ch.bedag.vexplain.presence.v1alpha1.
+  // ch.bedag.vexplain.presence.v1.
   string type = 1;
   // subject is what the record is about, of one of the type's subject kinds.
   ObjectReference subject = 2;
@@ -202,7 +202,7 @@ message IntroducedKind {
 
 // EvidenceType is a type of record that a collector produces.
 message EvidenceType {
-  // type is the record type, such as ch.bedag.vexplain.exposure.v1alpha1.
+  // type is the record type, such as ch.bedag.vexplain.exposure.v1.
   string type = 1;
   // subjects are the kinds that the records are about, one or more when they take one shape about
   // each.

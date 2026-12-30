@@ -16,9 +16,9 @@ limitations under the License.
 
 // Package scan is the scanner collector: its operation scan runs a throwaway Job for an image digest,
 // and answers with two records about the image, over every platform that the fleet runs it on: its SBOM, of the core
-// type ch.bedag.vexplain.sbom.v1alpha1, which holds the union of the platforms' packages and which the vulnerabilities
+// type ch.bedag.vexplain.sbom.v1, which holds the union of the platforms' packages and which the vulnerabilities
 // collector matches, and its image contents, of the scanner's own type
-// ch.bedag.vexplain.scanner.image-contents.v1alpha1, which the rules read.
+// ch.bedag.vexplain.scanner.image-contents.v1, which the rules read.
 //
 // The operation reads the image's presence records as its inputs: they name the repositories that the image was
 // pulled from, the pods that run it, and the platforms of their nodes. A scan Job runs the collector's own image, with

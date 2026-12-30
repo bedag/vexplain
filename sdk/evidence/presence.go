@@ -24,7 +24,7 @@ import (
 
 // TypePresence is the type of the presence of an image: it is about an Image, and its resources are the workloads
 // that run it.
-const TypePresence = "ch.bedag.vexplain.presence.v1alpha1"
+const TypePresence = "ch.bedag.vexplain.presence.v1"
 
 const groupApps = "apps"
 

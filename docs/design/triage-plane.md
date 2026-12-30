@@ -201,9 +201,9 @@ spec:
       configMapKeyRef: {name: container-cves-instructions, key: instructions.md}
     evidence:
       include:                                  # in the case from the start
-      - {type: ch.bedag.vexplain.sbom.v1alpha1}
+      - {type: ch.bedag.vexplain.sbom.v1}
       onDemand:                                 # the agent may ask for it
-      - {type: ch.bedag.vexplain.presence.v1alpha1}
+      - {type: ch.bedag.vexplain.presence.v1}
     matchConditions:
     - name: only-open
       expression: case.results.warn > 0
@@ -211,11 +211,11 @@ spec:
     - name: sbom-covers-the-image
       expression: >-
         ledger.exists(e, e.kind == "Evidence" && !e.stale &&
-          e.type == "ch.bedag.vexplain.sbom.v1alpha1" && e.coveragePercent >= 90)
+          e.type == "ch.bedag.vexplain.sbom.v1" && e.coveragePercent >= 90)
       message: The SBOM covers less than 90% of the image, so a pass or a skip can't be proposed.
     - name: pass-cites-the-sbom-and-an-advisory
       expression: >-
-        proposal.cited.exists(e, e.kind == "Evidence" && e.type == "ch.bedag.vexplain.sbom.v1alpha1") &&
+        proposal.cited.exists(e, e.kind == "Evidence" && e.type == "ch.bedag.vexplain.sbom.v1") &&
         proposal.cited.exists(e, e.kind == "ToolResult" && e.tool == "advisories__fetch")
       message: A pass must cite the SBOM and an advisory page.
 ```

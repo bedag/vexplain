@@ -113,7 +113,7 @@ func (c *Collector) Role() CollectorRole {
 // ProducedTypeOverride is what an admin changes of a type that a collector produces.
 type ProducedTypeOverride struct {
 	// type is the type of the evidence, named in reverse-DNS with a version, such as
-	// ch.bedag.vexplain.presence.v1alpha1.
+	// ch.bedag.vexplain.presence.v1.
 	// +required
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
@@ -243,7 +243,7 @@ type ConsumedType struct {
 // +k8s:openapi-gen=true
 type ProducedType struct {
 	// type is the type of the evidence, named in reverse-DNS with a version, such as
-	// ch.bedag.vexplain.presence.v1alpha1.
+	// ch.bedag.vexplain.presence.v1.
 	// +required
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253

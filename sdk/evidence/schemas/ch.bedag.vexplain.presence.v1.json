@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:vexplain:schema:ch.bedag.vexplain.presence.v1alpha1",
+  "$id": "urn:vexplain:schema:ch.bedag.vexplain.presence.v1",
   "title": "Presence",
   "description": "What runs where: one reported image digest, and every workload that runs it. The record's resources name the workloads, which are of the kinds that a pod's controller can be, and a pod itself where its controller is of another kind.",
   "type": "object",

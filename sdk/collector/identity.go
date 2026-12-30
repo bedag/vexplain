@@ -108,7 +108,7 @@ type Kind struct {
 
 // EvidenceType is a type of record that a collector produces.
 //
-// Type is reverse-DNS and versioned, such as ch.bedag.vexplain.exposure.v1alpha1. Subjects are the
+// Type is reverse-DNS and versioned, such as ch.bedag.vexplain.exposure.v1. Subjects are the
 // kinds that its records are about, one or more when they take one shape about each, and Resources
 // the kinds of Kubernetes objects that they name. Schema is the JSON Schema 2020-12 of the data,
 // and nil reads the type untyped.

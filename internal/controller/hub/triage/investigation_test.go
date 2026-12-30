@@ -345,7 +345,7 @@ var _ = Describe("The Investigation controller", func() {
 		// The engine holds the case's one warn open for a record that a rule reads and that is missing.
 		r := resultOf(s.playbook, imageRef("a"), nil, workload("shop"), fleetv1alpha1.OutcomeWarn)
 		r.Name, r.Labels = fleetv1alpha1.ResultName(r.Playbook, r.Subject, r.Finding, r.Resource), r.DerivedLabels()
-		r.Properties = map[string]string{fleetv1alpha1.PropertyMissingEvidence: "ch.bedag.vexplain.presence.v1alpha1"}
+		r.Properties = map[string]string{fleetv1alpha1.PropertyMissingEvidence: "ch.bedag.vexplain.presence.v1"}
 		Expect(hub.Create(ctx, &r)).To(Succeed())
 		inv := s.investigate(5)
 

@@ -67,7 +67,7 @@ type RuleInput struct {
 	// +kubebuilder:validation:XValidation:rule="!(self in ['finding', 'meta', 'variables'])",message="an input can't take the names finding, meta or variables"
 	Name string `json:"name,omitempty"`
 	// type is the type of the evidence, named in reverse-DNS with a version, such as
-	// ch.bedag.vexplain.scanner.image-contents.v1alpha1.
+	// ch.bedag.vexplain.scanner.image-contents.v1.
 	// +required
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253

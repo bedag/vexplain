@@ -183,7 +183,7 @@ type, subject and source replaces it. Its fields keep the names of the standards
 
 | Field | Is |
 |---|---|
-| `type` | The type, reverse-DNS and versioned, one that the collector declares, such as `ch.bedag.vexplain.presence.v1alpha1`. |
+| `type` | The type, reverse-DNS and versioned, one that the collector declares, such as `ch.bedag.vexplain.presence.v1`. |
 | `subject` | What the record is about, of one of the type's subject kinds: `group`, `kind`, `namespace` and `name`. |
 | `resources` | The Kubernetes objects that the fact concerns, of the type's resource kinds, in the same shape: at most 4096. They are how a subject's results reach reports: an image's reach the workloads that run it. |
 | `time` | When the collector observed the fact. Required, and where the type declares a maximum age, at most 5 minutes ahead of the clock of the vexplain that takes the record. |
@@ -842,11 +842,11 @@ vexplain ships six collectors, in `collectors/`, each with a `Dockerfile` of its
 
 | Collector | Role | Delivers | By |
 |---|---|---|---|
-| `workloads` | Spoke | `ch.bedag.vexplain.presence.v1alpha1` about each image that runs: its workloads | a stream |
-| `network-reach` | Spoke | `ch.bedag.vexplain.exposure.v1alpha1` about each workload: how far it can be reached | a stream |
-| `config-secrets` | Spoke | `ch.bedag.vexplain.config-secrets.v1alpha1` about each ConfigMap: the keys that look like credentials | a stream |
-| `scanner` | Hub | `ch.bedag.vexplain.sbom.v1alpha1` and `ch.bedag.vexplain.scanner.image-contents.v1alpha1` about each image | the operation `scan`, `EverySubject` |
-| `vulnerabilities` | Hub | `ch.bedag.vexplain.vulnerable-packages.v1alpha1` about each image | the operation `match`, `EverySubject` |
+| `workloads` | Spoke | `ch.bedag.vexplain.presence.v1` about each image that runs: its workloads | a stream |
+| `network-reach` | Spoke | `ch.bedag.vexplain.exposure.v1` about each workload: how far it can be reached | a stream |
+| `config-secrets` | Spoke | `ch.bedag.vexplain.config-secrets.v1` about each ConfigMap: the keys that look like credentials | a stream |
+| `scanner` | Hub | `ch.bedag.vexplain.sbom.v1` and `ch.bedag.vexplain.scanner.image-contents.v1` about each image | the operation `scan`, `EverySubject` |
+| `vulnerabilities` | Hub | `ch.bedag.vexplain.vulnerable-packages.v1` about each image | the operation `match`, `EverySubject` |
 | `triage` | Hub | `ch.bedag.vexplain.triage.v1alpha1` about each subject of a playbook with a triage section: its triage cases | an operation `cases-<kind>` per subject kind, `EverySubject` |
 
 `sdk/evidence` holds the data and the schemas of presence, sbom, vulnerable-packages and exposure; the types of
@@ -942,8 +942,8 @@ maximum age.
   spec:
     description: The image runs on a platform that its SBOM didn't scan.
     inputs:
-    - {name: sbom, type: ch.bedag.vexplain.sbom.v1alpha1}
-    - {name: presence, type: ch.bedag.vexplain.presence.v1alpha1}
+    - {name: sbom, type: ch.bedag.vexplain.sbom.v1}
+    - {name: presence, type: ch.bedag.vexplain.presence.v1}
     condition: >-
       presence.workloads.exists(w, has(w.pods) && w.pods.exists(p, has(p.platform) &&
       !sbom.platforms.exists(s, s.platform == p.platform)))

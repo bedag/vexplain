@@ -17,7 +17,7 @@ _Avoid_: Event, scan result, finding
 
 **Evidence type**:
 The reverse-DNS, versioned name of a kind of fact, with its data's schema, such as
-`ch.bedag.vexplain.presence.v1alpha1`.
+`ch.bedag.vexplain.presence.v1`.
 _Avoid_: Event type, schema name
 
 **Subject**:

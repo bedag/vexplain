@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:vexplain:schema:ch.bedag.vexplain.sbom.v1alpha1",
+  "$id": "urn:vexplain:schema:ch.bedag.vexplain.sbom.v1",
   "title": "SBOM",
   "description": "An image's package inventory: the union of the packages of every platform that ran it at the scan, each package with its ID, name, version, type, purl, CPEs and the platforms that it was found on, and what the scan found for each platform, scanned or not. The record's coverage is the lowest of the platforms'.",
   "type": "object",

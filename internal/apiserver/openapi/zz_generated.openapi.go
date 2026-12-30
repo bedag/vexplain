@@ -1206,7 +1206,7 @@ func schema_vexplain_api_config_v1alpha1_ProducedType(ref common.ReferenceCallba
 				Properties: map[string]spec.Schema{
 					"type": {
 						SchemaProps: spec.SchemaProps{
-							Description: "type is the type of the evidence, named in reverse-DNS with a version, such as ch.bedag.vexplain.presence.v1alpha1.",
+							Description: "type is the type of the evidence, named in reverse-DNS with a version, such as ch.bedag.vexplain.presence.v1.",
 							Type:        []string{"string"},
 							Format:      "",
 						},

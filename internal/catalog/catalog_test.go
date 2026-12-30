@@ -43,9 +43,9 @@ import (
 
 // The types of the fixtures.
 const (
-	presence           = "ch.bedag.vexplain.presence.v1alpha1"
-	sbom               = "ch.bedag.vexplain.sbom.v1alpha1"
-	vulnerablePackages = "ch.bedag.vexplain.vulnerable-packages.v1alpha1"
+	presence           = "ch.bedag.vexplain.presence.v1"
+	sbom               = "ch.bedag.vexplain.sbom.v1"
+	vulnerablePackages = "ch.bedag.vexplain.vulnerable-packages.v1"
 	grants             = "example.grants.v1alpha1"
 )
 

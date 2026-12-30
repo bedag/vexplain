@@ -102,7 +102,7 @@ func TestAListOfTextsReadsAsText(t *testing.T) {
 // The fields of the built-in types that list their texts without a type.
 func TestARuleReadsEveryListOfTextsOfTheBuiltInTypes(t *testing.T) {
 	secrets, err := os.ReadFile("../../collectors/config-secrets/internal/secrets/schema/" +
-		"ch.bedag.vexplain.config-secrets.v1alpha1.json")
+		"ch.bedag.vexplain.config-secrets.v1.json")
 	require.NoError(t, err)
 	of := func(evidenceType string) []byte {
 		raw, ok := evidence.Schema(evidenceType)
