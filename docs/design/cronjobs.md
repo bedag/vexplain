@@ -111,7 +111,15 @@ spec:
 
 - **Every cluster gets one more claim,** `vexplain-collector-workloads-state`, of 1 GiB **[call]**. The file is far
   smaller, and many storage classes give no less. The spoke API server has a claim in the same namespace already, so a
-  cluster needs nothing that it doesn't have. An install that names a storage class for that claim names it here too.
+  cluster needs nothing that it doesn't have.
+- **A cluster without a default storage class has to name one for this claim too,** or leave the volume out. Otherwise
+  the claim stays `Pending`, and `Recreate` has stopped the old pod by then. `workloads` doesn't come back, and past the
+  grace nothing in that cluster that rests on presence can pass, of any workload.
+- **Such a collector shows** in `kubectl get collectors` as not Ready, first `Progressing` and then `CollectorFailing`,
+  and the claim's own events say why. After 15
+  minutes, the hub's alert `VexplainNotReady` names it.
+- **The collector no longer uses the runtime config `default`,** since it names its own. A site that sets its node pool
+  or a proxy in `default` sets it in `workloads` too.
 - **An update of the collector has a gap** of the seconds that its pod takes to start, since the old pod stops first.
   The records stay during a gap, and count as out of date only after the Collector's grace, 5 minutes by default.
 - **When a node dies,** the claim can keep the new pod waiting for some minutes until the volume is free. Past the
@@ -149,7 +157,9 @@ counts at once.
 - **A run that starts and is deleted within about a second,** or while the collector or its stream is down, can be
   missed. The run before it stays.
 - **A first scan after the pod is gone** can't use the pod's pull secret. The logins that the admin gives the scanner
-  still work, and an image that was scanned stays scanned.
+  still work. An image that was scanned stays scanned until something has every image scanned again, as the new names of
+  the evidence types do in the same release. An image that needs the pod's pull secret then fails while no pod exists,
+  and reads as not judged until the next run.
 
 ## 8. What people see
 
@@ -157,16 +167,21 @@ counts at once.
 - **The start page** says in the description of "Immediate: vulnerabilities": "A fixed version (for a CronJob, after its
   next run), a Verdict (pass or skip) or a lower urgency removes it."
 - **The guide says how to finish after a fix** without waiting for the next run:
-  `kubectl create job --from=cronjob/<name> <name>-now`.
+  `kubectl create job --from=cronjob/<name> <name>-now`. It also says that this really runs the job, such as a backup, a
+  cleanup or a mailing, with all its effects, and that waiting for the next run is fine.
+- **The guide says how a suspended CronJob loses its findings:** by one run with a newer image, or when it is deleted.
 - **The release note:** "CronJobs are judged from this release on. Their findings are new on the day of the update, the
   counts go up once, and each CronJob gets a report in its namespace. An enabled Investigation that repeats can pick up
-  the new cases too, up to its `maxCases`."
-- **No alert changes.**
+  the new cases too, up to its `maxCases`. `VexplainActionNeeded` can tell of findings that were there before, and
+  `VexplainNotJudged` of a CronJob whose image can't be scanned." The first steps of section 9 stand in it as well.
+- **No alert's rule changes.**
 
 ## 9. The order of an update
 
-1. The new collectors, in every cluster.
-2. Then the playbook's line on the hub. A cluster whose collector is older loses and regains the results of its CronJobs
+1. In every cluster, before the update: name the storage class for the new claim where there is no default, or leave the
+   volume out, and carry what the site sets in the runtime config `default` over to `workloads`.
+2. The new collectors, in every cluster. Each `workloads` collector is Ready and its claim `Bound` before the next step.
+3. Then the playbook's line on the hub. A cluster whose collector is older loses and regains the results of its CronJobs
    with their pods, each time with a new date.
 
 ## 10. Approaches
@@ -198,6 +213,8 @@ once its pod is complete, and not before; an unreadable file starts empty and fi
 - A CronJob with `ttlSecondsAfterFinished: 0`, and one with 60: results and dates stay over several runs.
 - The node of the last pod is drained and removed.
 - The collector restarts between two runs, with its volume and with an empty one.
+- An update with a claim that can't be bound: what the Collector's status and the alerts say, and how it recovers once
+  the class is named.
 - `kubectl create job --from=cronjob/<name>`: its pods count for the CronJob.
 - A CronJob with a known exploited finding and no pod isn't `Immediate`.
 - A CronJob with a host port, or behind a Service, is exposed with a pod and without.
