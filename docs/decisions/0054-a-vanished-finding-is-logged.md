@@ -12,7 +12,9 @@ fall as if somebody had patched, and nothing says where the finding went.
 ## Decision
 
 - **The hub logs each finding that goes while its subject is still judged,** once for each finding and subject: what it
-  was, how many workloads lost it, and what is new that shares a value of its key.
+  was, how many resources lost it, and what is new that shares a value of its key.
+- **It names at most 20 findings of a subject in one run,** the most urgent first, and counts the others in one
+  more line.
 - **It logs nothing when the findings can't be read,** since the finding isn't known to be gone then.
 - **Results stay what is true now.** The hub keeps no result that is gone, and shows no number of them.
 
@@ -20,7 +22,7 @@ fall as if somebody had patched, and nothing says where the finding went.
 
 - The line says what went, not why, and not whether the new data is right.
 - It lasts as long as the log does.
-- A change of a playbook's `findings` section can write very many lines at once.
+- A change of a playbook's `findings` section writes up to 21 lines for each subject.
 
 **Considered:** a number on the start page beside it; keeping the result, marked as gone; a Kubernetes Event; nothing.
 The design says why not, in section 7.

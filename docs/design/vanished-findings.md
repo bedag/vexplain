@@ -29,19 +29,29 @@ it was and what came in its place.
 
 ## 3. The line
 
-One line for each finding and subject, at the level info:
+One line for each finding and subject, at the level info, for at most 20 findings of a subject in one run **[call]**:
 
 ```
-2026-12-30T13:02:11Z  INFO  engine  Finding no longer reported, though its subject is still judged  {"playbook": "container-cves", "subject": "Image.vexplain.bedag.ch/sha256:0123…", "finding": {"vulnerabilityID": "CVE-2026-1234", "packageID": "83fc53488fa93633"}, "outcome": "fail", "properties": {"package": "example.com/brotli v1.2.0", "severity": "Critical", "urgency": "Immediate", …}, "workloads": 3, "newForSameKey": ["GHSA-xxxx-xxxx-xxxx"]}
+2026-12-30T13:02:11Z  INFO  engine  Finding no longer reported, though its subject is still judged  {"playbook": "container-cves", "subject": "Image.vexplain.bedag.ch/sha256:0123…", "finding": {"vulnerabilityID": "CVE-2026-1234", "packageID": "83fc53488fa93633"}, "outcome": "fail", "properties": {"package": "example.com/brotli v1.2.0", "severity": "Critical", "urgency": "Immediate", …}, "resources": 3, "newForSameKey": ["GHSA-xxxx-xxxx-xxxx"]}
 ```
 
 | Field | What it says |
 |---|---|
 | `playbook`, `subject`, `finding` | Which finding of what. The subject is written as in a report |
-| `outcome`, `properties` | Those of the result that goes. Where several workloads had the finding, those of the most urgent one |
-| `workloads` | How many resources lost the finding and are still judged |
+| `outcome`, `properties` | Those of the result that goes. Where several resources had the finding, those of the most urgent one |
+| `resources` | How many resources lost the finding and are still judged |
 | `newForSameKey` | What is new at the same subject and shares a value with the finding's key, such as another vulnerability in the same package: the values that differ, sorted, 10 at most **[call]** |
 
+Where more than 20 findings of a subject went, the lines name the 20 most urgent, and one more line says how many others
+there were:
+
+```
+2026-12-30T13:02:11Z  INFO  engine  More findings no longer reported, though their subject is still judged  {"playbook": "container-cves", "subject": "Image.vexplain.bedag.ch/sha256:0123…", "more": 212}
+```
+
+- **The bound is for the log platform,** which somebody pays for. A change of the playbook's `findings` section or a new
+  version of the scanner can take nearly every finding of every image at once. An ordinary update of the vulnerability
+  data takes a few from an image.
 - **The properties come whole** **[call]**. The package's name and the urgency are among them, but the hub can't pick
   the name out: only the sample rules know that a finding has a package. A property holds at most 1,024 characters.
 - **Nothing withheld gets into the log,** since no rule may write it into a result
@@ -56,7 +66,7 @@ result that has a finding, for the resources that the same run still judges.
 |---|---|
 | The vulnerability data no longer lists the finding, or lists it under another ID | yes |
 | A new scan of the same image no longer finds the package | yes |
-| Somebody changed the `findings` section of the playbook | yes, and possibly very many |
+| Somebody changed the `findings` section of the playbook | yes, up to the bound for each subject |
 | The workload is gone, or runs another image | no: no record of this image names it |
 | The namespace lost its label, or the playbook was deleted | no: nothing judges the workload any more |
 | The findings can't be read, as when their record is missing | no: the subject's own result is an error, so the finding isn't known to be gone |
@@ -70,23 +80,36 @@ result and never say so.
 
 - **The line says what went, not why.** `newForSameKey` tells a new ID from a finding that is gone altogether.
 - **What goes while the findings can't be read** isn't told once they can be again.
+- **Past the bound,** only the number is told, not which findings went.
 - **With several sources of findings,** one that is removed takes its findings along, and each gets a line.
 - **The log is as old as its pod,** unless a log platform keeps it.
 
 ## 6. The guide
 
-`docs/metrics.md` gets a section, "When a count falls and nobody patched":
+`docs/metrics.md` gets a section, "Where did a finding go?":
 
-> A count can fall because the vulnerability data changed: a finding is no longer listed, or it has another ID now, with
-> another severity. The hub's log has a line for each finding that went while its image still runs:
+> A finding goes when its image is replaced. It can also go while the image still runs, since the vulnerability data
+> changed: it is no longer listed, or it has another ID now, with another severity. Then the hub's log has a line for
+> it. Search for its ID:
 >
 > ```sh
-> kubectl logs -n vexplain-hub deployment/vexplain-hub-controller-manager | grep "no longer reported"
+> kubectl logs -n vexplain-hub deployment/vexplain-hub-controller-manager | grep "no longer reported" | grep CVE-2026-1234
 > ```
 >
-> `finding` and `properties` say what it was, and `newForSameKey` what is new in the same package. An empty
-> `newForSameKey` means that nothing took its place. The log starts with the pod, so look for older lines where your
-> cluster's logs are kept.
+> - `finding` and `properties` say what it was, and `newForSameKey` what is new in the same package. If that is empty,
+>   nothing took its place.
+> - `subject` names the image by its digest. On the workload's cluster, this shows the digests that its pods run:
+>
+>   ```sh
+>   kubectl get pods -n <namespace> \
+>     -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status..imageID}{"\n"}{end}'
+>   ```
+>
+> - A line that starts with "More findings no longer reported" counts those that the log doesn't name: it names at most
+>   20 for each image and run. So where the search finds nothing, look for such a line with the image's digest.
+> - The log starts with the hub's pod. Look for older lines where your cluster's logs are kept.
+>
+> Without the CVE's ID, the same command shows why a count fell although nobody patched.
 
 ## 7. Approaches
 
@@ -106,7 +129,8 @@ finding inactive and can notify that it was retracted. DefectDojo closes it, and
 
 One small pull request: the comparison in `internal/controller/hub/results.go` with its unit tests, and the documents.
 
-- **The tests:** each row of the table in section 4; two workloads that had different urgencies; a finding with a
-  successor, one without, and one with more than 10; a failed delete, whose retry writes the line again.
+- **The tests:** each row of the table in section 4; two resources that had different urgencies; a finding with a
+  successor, one without, and one with more than 10; 20 findings of a subject that go, and 21, of which the least urgent
+  is only counted; a failed delete, whose retry writes the line again.
 - `docs/design/data-plane.md`, section 6.5: a bullet that says it. `docs/metrics.md`: the section above.
 - `docs/design/architecture.md`: this design in its list.
