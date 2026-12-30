@@ -16,16 +16,16 @@ dependency.
 **Spec:** [a finding that vanishes leaves a line in the log](../design/vanished-findings.md), approved by the owner on
 2026-12-30, and decision [0054](../decisions/0054-a-vanished-finding-is-logged.md).
 
-**One pull request,** `feat/vanished-findings`, branched from `docs/vanished-findings`, so that it brings the design, the
-record and this plan along. An upgrade costs nothing: no result changes.
+**One pull request,** `feat/vanished-findings`, branched from `docs/vanished-findings`, so that it brings the design,
+the record and this plan along. An upgrade costs nothing: no result changes.
 
 ## Where the plan is more exact than the design
 
 - **"Still judged"** means that the run gives the resource the subject's own result, the one without a finding, with
   another outcome than error. A playbook without a `findings` section has no results with a finding, so it logs nothing.
 - **"New"** is a finding that no resource of the subject had before, those that wait left aside.
-- **`newForSameKey` leaves out a new finding in which nothing differs,** as when the playbook's key lost a field, since it
-  would be an empty text. Several fields that differ are joined with a space, in the order of the fields' names.
+- **`newForSameKey` leaves out a new finding in which nothing differs,** as when the playbook's key lost a field, since
+  it would be an empty text. Several fields that differ are joined with a space, in the order of the fields' names.
 - **The order of the lines:** by the urgency, and within one by the finding's JSON.
 - **The report builder's ranks are used,** `urgencyRank` in `reports/build.go`, which becomes `UrgencyRank`. The hub's
   package may import `reports`; the depguard rule is about the other direction.
@@ -37,7 +37,11 @@ record and this plan along. An upgrade costs nothing: no result changes.
 - Never commit to `main`. Conventional Commits. No AI attribution and no `Co-authored-by` lines, in commits or the pull
   request. Its description is a few lines.
 - Run `make manifests generate && make proto-check && make lint && make test && make test-postgres` before every commit.
-- No live cluster. The log's line needs no end-to-end test of its own; CI runs the suite on the pull request.
+- Unit and envtest tests only: no live cluster, and no `make test-e2e`, since another build uses the kind clusters. The
+  log's line needs no end-to-end test of its own, and CI runs the suite on the pull request.
+- The names and versions of the APIs stay as they are on `main`. `docs/design/data-plane.md` and
+  `docs/design/architecture.md` get the one bullet and the one row of task 2 and nothing else, since another build
+  changes them too.
 - Go comments state their reason in their own words, with no decision numbers. Lines wrap at 120 columns.
 - No private data and no figure of a real platform.
 - Exact texts:
@@ -57,8 +61,8 @@ What the design doesn't spell out, most likely first, and the test that holds it
 3. **An empty `newForSameKey`** reads `[]` and not `null`, so that a search can rely on it (every row without a new
    finding).
 4. **A run that fails at its delete** has told the finding before it (`TestAFailedDeleteHasToldTheFinding`).
-5. **A subject with thousands of findings that all go** costs no comparison of each with each: only the 20 that are named
-   look for what is new. The reviewer checks it in the code; no test measures it.
+5. **A subject with thousands of findings that all go** costs no comparison of each with each: only the 20 that are
+   named look for what is new. The reviewer checks it in the code; no test measures it.
 
 ## Task 1: the hub logs what vanishes
 
@@ -74,9 +78,9 @@ What the design doesn't spell out, most likely first, and the test that holds it
   resources that wait.
 
 - [ ] **Step 1: Write the failing tests** in `vanished_test.go`, package `hub`, against the hub API server of `newHub`,
-  as those of `results_test.go`. The tests' helpers `result`, `at`, `image`, `shop`, `made` and `immediate` are there. The
-  log is read with `funcr.NewJSON` in the context (`logr.NewContext`), each line decoded into a map, without `level` and
-  `logger`.
+  as those of `results_test.go`. The tests' helpers `result`, `at`, `image`, `shop`, `made` and `immediate` are there.
+  The log is read with `funcr.NewJSON` in the context (`logr.NewContext`), each line decoded into a map, without `level`
+  and `logger`.
 
   `TestReplaceLogsTheFindingsThatVanish`: a first `Replace` stores, on `shop` and on `shop-canary`, the own result
   (pass) and the finding `{vulnerabilityID: CVE-2026-1111, packageID: pkg-brotli}` (fail), `Scheduled` on `shop` and
@@ -129,16 +133,17 @@ What the design doesn't spell out, most likely first, and the test that holds it
 
 - [ ] **Step 4: Write `logVanished` in `vanished.go`**
   - The lost results are those of `stored` that have a finding, whose name is not in `want`, and whose resource is still
-    judged, as above. They are grouped by the finding's JSON. Of a group, the result with the lowest `UrgencyRank` of its
-    property `urgency` gives `outcome` and `properties`, on a tie the first by name.
+    judged, as above. They are grouped by the finding's JSON. Of a group, the result with the lowest `UrgencyRank` of
+    its property `urgency` gives `outcome` and `properties`, on a tie the first by name.
   - Without a lost result it returns before it looks at what is new.
   - What is new is worked out once for the subject, and compared only with the 20 findings that are named.
-  - The bounds are the constants `maxVanished = 20` and `maxNewForSameKey = 10`, with the reason in the comment: a change
-    of the playbook or a collector can take nearly every finding at once, and somebody pays for the lines.
+  - The bounds are the constants `maxVanished = 20` and `maxNewForSameKey = 10`, with the reason in the comment: a
+    change of the playbook or a collector can take nearly every finding at once, and somebody pays for the lines.
 
-- [ ] **Step 5: Call it in `Replace`:** clone `stored` after the loop over `keep`, since the writes take names out of it,
-  and call `logVanished` after the writes, right before the loop that deletes. The comment there says why it comes before:
-  a run that fails in between comes again, and would find nothing left to tell. The comment of `Replace` names the log.
+- [ ] **Step 5: Call it in `Replace`:** clone `stored` after the loop over `keep`, since the writes take names out of
+  it, and call `logVanished` after the writes, right before the loop that deletes. The comment there says why it comes
+  before: a run that fails in between comes again, and would find nothing left to tell. The comment of `Replace` names
+  the log.
 
 - [ ] **Step 6: Run the tests**
 
@@ -175,14 +180,7 @@ What the design doesn't spell out, most likely first, and the test that holds it
 
   Other branches add rows there too, so a conflict is solved by keeping both.
 - [ ] **Step 4: The design's status** says that it is built, with the pull request.
-- [ ] **Step 5: Check the links and the guide's jsonpath.** Give the kind cluster a kubeconfig of its own, and see that
-  the command prints one line for each pod, with the image IDs of its init containers too:
-
-  ```bash
-  kubectl get pods -n kube-system -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status..imageID}{"\n"}{end}'
-  ```
-
-- [ ] **Step 6: Commit**
+- [ ] **Step 5: Check the links, and commit**
 
   ```bash
   git add docs
