@@ -26,12 +26,14 @@ e2e suite with Ginkgo on two kind clusters. No new dependency, kind, role, table
 | 1 | `docs/api-versions` | The design, both decisions and this plan | Nothing |
 | 2 | `feat/beta-kinds` | The beta kinds in both versions. The samples, the guides, the install's own manifests and the dashboards say `v1beta1` | The one-file install has to be applied twice, as at a first install. An overlay whose patches name the install's own objects says `v1beta1` too. Import the dashboards |
 | 3 | `feat/collector-api-v1beta1` | The collector API as `v1beta1`, and collectors that answer under both names | A collector of one's own is built with the new SDK and rolled out first |
-| 4 | `feat/stricter-checks` | The date of a record, the time of an operation, the maximum age that an admin sets, the labels of a Job | A `spec.produces` that is longer than the age that the collector declares makes the Collector not Ready. A label on a Job's pod template alone names no owner any more |
-| 5 | `feat/evidence-types-v1` | The names of the six types, the hub's reading of the former ones, the corrected descriptions, the upgrade notes | Rules, playbooks, roles and conditions name the new types. Every image is scanned again, and every result gets a new time |
+| 4 | `feat/stricter-checks` | The date of a record and of a sign of life, the time of an operation, the maximum age that an admin sets, a type's fields while a cluster is behind, the labels of a Job | A `spec.produces` that is longer than the age that the collector declares makes the Collector not Ready. A label on a Job's pod template alone names no owner any more |
+| 5 | `feat/evidence-types-v1` | The names of the six types, the hub's reading of the former ones, cases that wait while every image is scanned again, the corrected descriptions, the upgrade notes | Rules, playbooks, roles and conditions name the new types, and the new dashboards come with the hub. Every image is scanned again, and its findings are gone from the reports until then |
 | 6 | `test/version-skew` | The e2e suite against a cluster of an earlier checkout, and an upgrade tried on kind | Nothing |
 
-- **They come in this order,** each branched from the one before, which is its base until that one is merged. The owner
-  merges. After each of them, `main` is fit to install.
+- **They come in this order,** each branched from the one before, which is its base until that one is merged. After each
+  of them, `main` is fit to install.
+- **The owner is asked to merge 2 to 6 once the trial of task 17 has passed** on the last of them. What the trial finds
+  is corrected in the pull request that it belongs to. The first one can be merged before.
 - **Nothing else is built meanwhile.** The pull request that corrects the architecture documents starts from the `main`
   after this one.
 
@@ -39,10 +41,11 @@ e2e suite with Ginkgo on two kind clusters. No new dependency, kind, role, table
 
 - PR 1: `docs/design/` `api-versions.md` (new), `architecture.md`, `list-bound.md` and `fleet-view.md`; decisions 0043,
   0049, 0050 and their list; pointers in `README.md` and `AGENTS.md`.
-- PR 2 to 5: `docs/` `collectors.md`, `dashboards.md`, `fleet-view.md`, `remote-spokes.md` and `triage.md`;
-  `docs/design/` `casework-after-trial.md`, `collector-api.md`, `dashboards.md`, `data-plane.md`, `fleet-view.md`,
-  `needs-action.md`, `remote-spokes.md`, `soc-casework.md` and `triage-plane.md`; `README.md`, `AGENTS.md`,
-  `GLOSSARY.md`, `templates/collector/README.md`, `hack/list-bound/README.md`. In most of them only names change.
+- PR 2 to 5: `docs/` `upgrading.md` (new), `collectors.md`, `dashboards.md`, `fleet-view.md`, `remote-spokes.md` and
+  `triage.md`; `docs/design/` `casework-after-trial.md`, `collector-api.md`, `dashboards.md`, `data-plane.md`,
+  `fleet-view.md`, `needs-action.md`, `remote-spokes.md`, `soc-casework.md` and `triage-plane.md`; `README.md`,
+  `AGENTS.md`, `GLOSSARY.md`, `templates/collector/README.md`, `hack/list-bound/README.md`. In most of them only names
+  change.
 - Plans, measurements and `_parked` stay as they are.
 
 ## Where the plan is more exact than the design
@@ -51,8 +54,8 @@ e2e suite with Ginkgo on two kind clusters. No new dependency, kind, role, table
   kustomize patch that copies the first, and the API servers register the Go types of `v1alpha1` under both. Tests that
   read `config/crd/bases`, as envtest does, see `v1alpha1` alone. The e2e suite applies `config/crd`, with both.
 - **The install's own manifests say `v1beta1`** **[call]**, since people copy from them. `kubectl` can't create an
-  object in a version whose CRD the same file brings, so a one-file install reports `no matches for kind` at its first
-  run, and the second one succeeds. `make deploy` and the e2e suite apply the CRDs first.
+  object in a version whose CRD the same file brings, so a one-file install, `make deploy` too, reports `no matches for
+  kind` at its first run, and the second one succeeds. The e2e suite applies the CRDs first.
 - **The date of a record is checked beside `Checker.Check`,** in a function of its own **[call]**. The SDK's server ends
   the whole stream when its checker refuses a record, while vexplain refuses that record alone. The conformance kit
   checks the date too, so an author learns of it before an install does.
@@ -62,12 +65,17 @@ e2e suite with Ginkgo on two kind clusters. No new dependency, kind, role, table
   texts aside. Without one, or when a cluster declares none, the type reads untyped, as today.
 - **A playbook whose findings have a former name says which name it is now** **[call]**.
 - **In a heartbeat, only the types that a collector produces are read under their new names.** A collector of one's own
-  that takes one of the six types as an input names the new one, and goes together with the hub.
+  that takes one of the six types as an input, or answers with one on the hub, names the new one, and goes together with
+  the hub.
+- **What a Spoke shows of its collectors goes on by the cluster's clock** **[call]**. With a clock that is ahead, a
+  collector that is gone can read as available there while its evidence is already out of date.
 - **The hub's manager is stopped before the new rules come** **[call]**, or it would judge them with the old program and
   write every result twice. The upgrade notes say so.
-- **What was tried:** tasks 1 to 3 and 5 to 12 were written once in a throwaway copy of `main` (a33a0d01) on 2026-12-30.
-  The tests named there pass, and the two scripts are the ones that ran. The descriptions (tasks 4 and 13), the notes
-  (14), the e2e specs (15) and the upgrade of a running install (16) weren't tried.
+- **What was tried:** tasks 1 to 3, 5 to 13 and 16 were written once in a throwaway copy of `main` (a33a0d01) on
+  2026-12-30. The tests named there pass, and the two scripts are the ones that ran. The spec of task 16 passes against
+  `main`'s own cluster: it is what led to the hand-over of task 12. The commands of the notes (task 15) ran against test
+  API servers. The descriptions (tasks 4 and 14), the edits by hand and the samples' namespace of task 3, and the
+  upgrade of a hub with data (17) weren't tried.
 
 ## Global constraints
 
@@ -81,6 +89,9 @@ e2e suite with Ginkgo on two kind clusters. No new dependency, kind, role, table
 - kind only, with a kubeconfig of its own; never another cluster, and no live access.
 - Go comments state their reason in their own words, with no decision numbers. Lines wrap at 120 columns.
 - No private data: no name or figure of a real platform goes into a commit, a guide or a pull request.
+- Syft stays at v1.55.0 in these pull requests, in the scanner's image and in the modules. A decision counts while the
+  hash over its case's records stands, and an SBOM names the Syft that made it: with another one, every decision would
+  have to be made again.
 - Nothing may move an outcome towards a pass: a record, a type or a collector that the hub can't place holds findings
   open.
 - What stays `v1alpha1`: AgentProfile, ModelConfig, MCPServer, LedgerEntry, CollectorHeartbeat, Investigation,
@@ -92,8 +103,8 @@ e2e suite with Ginkgo on two kind clusters. No new dependency, kind, role, table
 What people will do that the design doesn't spell out, most likely first, and the test that holds it:
 
 1. **A cluster stays behind for weeks.** Its evidence goes on being judged, no rule stops compiling, and nothing is lost
-   on the day it follows: `TestAClusterBehindTheHub` and `TestACopyUnderTheFormerNameIsReplaced` (task 12),
-   `TestATypeStaysTypedWhileAClusterIsBehind` (task 10), and the e2e spec of task 15.
+   on the day it follows: `TestAClusterBehindTheHub`, `TestACopyUnderTheFormerNameIsReplaced` and the three tests
+   of a change of names (task 12), `TestATypeStaysTypedWhileAClusterIsBehind` (task 9), and the e2e spec of task 16.
 2. **A rule, a playbook or a role in somebody's Git still names a former type.** The playbook isn't Ready and names the
    new type, and nothing passes: the case `a findings type by its former name` (task 12), and the existing tests of
    `unfedRules`.
@@ -101,8 +112,8 @@ What people will do that the design doesn't spell out, most likely first, and th
    `TestAKindOfBothVersionsIsOneObject` and `TestAReportIsAppliedInEitherVersion` (task 1).
 4. **A collector of one's own isn't rebuilt.** Its Collector says what to do, and not that the collector is failing: the
    spec on `UnsupportedAPIVersion` (task 6).
-5. **A clock is wrong,** the collector's or the whole cluster's: `TestARecordFromTheFutureIsRefusedAndItsOldRecordGoes`
-   and `TestARecordFromTheFutureIsNotCurrent` (task 7).
+5. **A clock is wrong,** the collector's or the whole cluster's: `TestARecordFromTheFutureIsRefusedAndItsOldRecordGoes`,
+   `TestARecordFromTheFutureIsNotCurrent` and `TestARenewalDatedAheadCountsFromNow` (task 7).
 
 ## The files
 
@@ -118,11 +129,13 @@ What people will do that the design doesn't spell out, most likely first, and th
 | `internal/controller/config/collector_controller.go`, `collector_answers.go` | What a Collector says of an old collector and of a longer age | 6, 8 |
 | `sdk/evidence/evidence.go`, `sdk/collector/check.go` | How far ahead a record may be dated; the two thirds | 7, 8 |
 | `internal/playbook/judge.go` | When a record is current, for every reader of the hub's records | 7 |
-| `collectors/workloads/internal/presence/build.go` | Whose labels a Job has | 9 |
-| `internal/catalog/catalog.go` | Which declared schema types a rule's inputs | 10 |
+| `internal/catalog/catalog.go` | Until when a sign of life counts; which declared schema types a rule's inputs | 7, 9 |
+| `collectors/workloads/internal/presence/build.go` | Whose labels a Job has | 10 |
 | `internal/evidenceschema/former.go`, new | The former and the new names of the six types | 11, 12 |
 | `internal/controller/hub/copier/copier.go`, `internal/controller/hub/heartbeats/heartbeats.go` | Reading a cluster under the new names | 12 |
-| `test/e2e/remote_test.go`, `Makefile` | The suite against an earlier checkout | 15 |
+| `internal/controller/hub/operations/ask.go`, `upkeep.go` | Which answers count | 13 |
+| `internal/controller/hub/triage/investigation.go` | When a queued case is settled, and an Investigation complete | 13 |
+| `test/e2e/remote_test.go`, `Makefile` | The suite against an earlier checkout | 16 |
 
 ---
 
@@ -250,8 +263,18 @@ What people will do that the design doesn't spell out, most likely first, and th
   `git grep -nE 'vexplain\.bedag\.ch/v1alpha1' -- config docs templates test`. Expected: only the kinds that stay
   `v1alpha1`, and the design that speaks of both.
 - [ ] **Step 5:** `go test ./hack/ ./internal/playbook/ ./internal/setup/ ./internal/engine/ ./internal/agent/check/`.
-  Expected: PASS.
+  Expected: PASS. Then `bin/kustomize build` of `config/default`, `config/hub`, `config/spoke`, `config/samples`,
+  `test/e2e/config`, `test/e2e/config/triage` and `test/e2e/config-b`. Expected: each renders. A patch that names an
+  object of the install in another version fails with "no matches for Id".
 - [ ] **Step 6: commit** `docs: write v1beta1 in the samples, the manifests, the guides and the dashboards`.
+- [ ] **Step 7: correct a fault of the samples,** as a commit of its own. The playbook's instructions, the model's
+  Secret and the Investigation name `vexplain-system`, while the default hub reads the first two in `vexplain-hub`
+  alone. Change the three samples, the command in the Investigation's comment too. Two specs of
+  `internal/controller/config` expect `vexplain-hub` first, and fail:
+  `accepts the sample and its Secret, which go together` and
+  `names, in its triage section, the ConfigMap of the instructions that the samples hold`. The first one then sets the
+  suite's own namespace before its dry run, as the second one does.
+- [ ] **Step 8: commit** `fix: put the agent's samples where the default hub reads them`.
 
 ### Task 4: what the kinds' descriptions promise
 
@@ -295,7 +318,9 @@ texts `README.md`, `docs/collectors.md`, `docs/design/collector-api.md`, `sdk/co
 alias `collectorv1alpha2` becomes `collectorv1beta1`.
 
 - [ ] **Step 1: move and rename,** then `make proto`. In Go files, `collectorv1alpha2`, `collector/v1alpha2` and
-  `vexplain.collector.v1alpha2` become their `v1beta1`. The Gateway API's own `v1alpha2` in
+  `vexplain.collector.v1alpha2` become their `v1beta1`. The plain `v1alpha2` changes too in `sdk/collector`,
+  `sdk/conformance`, `sdk/cmd`, `internal/controller/config` and `internal/collectorclient`: `GetInfo` gives two
+  versions now, and `pool_test.go` asks for one. The Gateway API's own `v1alpha2` in
   `collectors/network-reach/internal/exposure` stays, and so does the version of a record's type in
   `templates/collector/collector.go`.
 - [ ] **Step 2: write the test** `TestACollectorAnswersUnderTheFormerNamesToo`: a collector that the SDK serves answers
@@ -340,9 +365,10 @@ alias `collectorv1alpha2` becomes `collectorv1beta1`.
 
 **Files:** modify `sdk/evidence/evidence.go`, `sdk/collector/check.go`, `sdk/conformance/conformance.go` (`refusal`),
 `internal/collector/streams/stream.go` (`put`), `internal/controller/hub/operations/answer.go` (`check`) and `ask.go`
-(`fresh`), `internal/playbook/judge.go` (`Current`), `internal/controller/hub/hub.go` (`renews`); test beside each;
-texts `docs/collectors.md` (`time`, and `Malformed` in the table of refusals), `docs/design/collector-api.md` sections 6
-and 10 ("Current"), `docs/design/data-plane.md` section 3 (what counts as missing), `docs/remote-spokes.md`.
+(`fresh`), `internal/playbook/judge.go` (`Current`, `fresh`) and `findings.go` (`staleness`),
+`internal/controller/hub/hub.go` (`renews`), `internal/catalog/catalog.go` (`Put`); test beside each; texts
+`docs/collectors.md` (`time`, and `Malformed` in the table of refusals), `docs/design/collector-api.md` sections 6 and
+10 ("Current"), `docs/design/data-plane.md` section 3 (what counts as missing), `docs/remote-spokes.md`.
 
 **Interfaces:** produces `evidence.MaxAhead = 5 * time.Minute` and `func CheckTime(r Record, now time.Time) error` in
 `sdk/collector`, whose error is a `*Refusal` with `ReasonMalformed`.
@@ -356,19 +382,31 @@ and 10 ("Current"), `docs/design/data-plane.md` section 3 (what counts as missin
     table of breaks the case `a record from the future`.
   - `TestARecordFromTheFutureIsNotCurrent` (`internal/playbook`): with a maximum age, an hour ahead isn't current and 4
     minutes are; without a maximum age, an hour ahead is.
+  - `TestAFindingsSourceDatedAhead` (`internal/playbook`): the findings' record is an hour ahead. The subject's own
+    result is an error, "the findings source … is stale: its newest record is dated ahead, at <its time>", and the
+    judgement comes again after 55 minutes.
+  - `TestARenewalDatedAheadCountsFromNow` (`internal/catalog`): a heartbeat that is dated a day ahead is fresh for the
+    grace from when `Put` gets it, not a second longer. The same renewal once more changes nothing, neither a second
+    later nor when the clock has passed its date. The next renewal makes it fresh again.
   - `TestARenewalQueuesNoRun` (`internal/controller/hub`) gets the case `a later time of a record from the future`,
     which queues a run.
 - [ ] **Step 2:** `go test` those packages. Expected: FAIL.
 - [ ] **Step 3: write the code.** `put` and `check` refuse by `cmp.Or(checker.Check(r), collector.CheckTime(r, now))`,
-  with the clock of their options. `Current` returns `false` and the zero time for a record of a type with a maximum age
-  whose time lies after `now.Add(evidence.MaxAhead)`. `fresh` and `renews` work the age out by themselves today: both
-  call `playbook.Current`, as the other readers do, so that a record is out of date for all of them alike.
+  with the clock of their options. For a record of a type with a maximum age whose time lies after
+  `now.Add(evidence.MaxAhead)`, `Current` returns `false` and the time from which it counts, which is the judgement's
+  next expiry. `fresh` in `ask.go` and `renews` work the age out by themselves today: both call `playbook.Current`, as
+  the other readers do, so that a record is out of date for all of them alike.
+  `Put` counts a renewal that is dated ahead from when it first hears of it, and keeps the date that it gave: an
+  informer tells every heartbeat again once it lists anew, and a collector that is gone must not come back by that. It
+  compares with the kept date before it looks at the clock, which may have passed that date by then. The built-in types
+  have no maximum age, so their evidence counts by this alone.
 - [ ] **Step 4:** `TestAReconnectWritesNothingThatDidntChange` steps its clock by an hour, since it reconnects with
   records of an hour later.
 - [ ] **Step 5: write the texts.** `docs/remote-spokes.md`, among what a cluster needs: "**Clocks in step,** as NTP
   keeps them. A cluster dates its evidence and its collectors' signs of life with its own clock, and the hub reads them
-  by its own. With a clock that is behind, evidence reads as out of date. With one that is ahead, it counts for longer
-  than it should, by as much as the clock is wrong."
+  by its own. With a clock that is behind, evidence reads as out of date. With one that is ahead, evidence that has a
+  maximum age counts for longer than it should, by as much as the clock is wrong. For as long, the Spoke shows a
+  collector that is gone as available, and `VexplainOutOfDate` waits."
 - [ ] **Step 6: run them again.** Expected: PASS.
 - [ ] **Step 7: commit** `feat: refuse evidence that is dated ahead`.
 
@@ -393,7 +431,38 @@ and 10 ("Current"), `docs/design/data-plane.md` section 3 (what counts as missin
 - [ ] **Step 4:** `make manifests generate`, and both packages. Expected: PASS.
 - [ ] **Step 5: commit** `feat: let nobody lengthen how long evidence counts`.
 
-### Task 9: a Job's labels are its own
+### Task 9: a type stays typed while a cluster is behind
+
+**Files:** modify `internal/catalog/catalog.go` (`entryOf`; `same` and `sameJSON` go); test
+`internal/catalog/catalog_test.go`; texts `docs/collectors.md` ("One name's Collectors may declare a type differently"),
+`docs/design/collector-api.md` section 11, `docs/design/fleet-view.md` section 9 (item 5), `docs/design/data-plane.md`
+section 3 (what types a rule), `docs/design/casework-after-trial.md` (the reason beside `updateTarget`).
+
+**Interfaces:** produces, unexported, `func widest(decls []declared[records.DeclaredType]) string`, the schema that
+holds all that each other one does, and `func holds(wide, narrow any) bool`.
+
+- [ ] **Step 1: write the tests.**
+  - `TestATypeStaysTypedWhileAClusterIsBehind`, with either of the two clusters behind: the newer schema has another
+    `$id`, another description, a title and one more field. The type has the newer schema, the union of the subjects and
+    the shorter age. When the cluster follows, `Put` returns no change and the generation stays.
+  - `TestATypeOfDifferentSchemasReadsUntyped`: a field of each; another type of one field; a cluster without a schema.
+    These two take the place of `TestAProducersVersionSkewReadsUntyped`, which asks for the opposite.
+  - `TestARuleOutlivesAClusterBehind`: exposure's schema from one cluster, and from the other the same with another
+    `$id`. A rule with
+    `propertiesExpression: "{'reach': exposure.internalReach, 'policy': 'not-exposed'}"` compiles, and one that says
+    `internalReech` doesn't.
+  - `TestATypeWithholdsWhatAnyDeclarationMarks`: the type is now typed by the schema with the mark.
+- [ ] **Step 2:** `go test ./internal/catalog/`. Expected: FAIL. The rule gives
+  `expected type 'dyn' but found 'string'`, as it would on a hub that is upgraded before its clusters. So this comes
+  before task 10, which changes a text in presence's schema.
+- [ ] **Step 3: write the code.** `holds`: an object holds another when it has each of its members and holds their
+  values, a list when it holds each of the other's values in any order, and anything else when both are equal. A string
+  under `$id`, `$comment`, `title` or `description` doesn't count. `entryOf` types by `widest(decls)`, and leaves the
+  type untyped when it gives none or one declaration has no schema.
+- [ ] **Step 4:** `go test ./internal/catalog/ ./internal/playbook/ ./internal/controller/hub/...`. Expected: PASS.
+- [ ] **Step 5: commit** `feat: keep a type's fields for the rules while a cluster is behind`.
+
+### Task 10: a Job's labels are its own
 
 **Files:** modify `collectors/workloads/internal/presence/build.go` (`labelledKinds`); test `build_test.go`; texts: the
 descriptions of `labels` in presence's schema and in `sdk/evidence/presence.go`, and of `workloadLabels` in
@@ -409,34 +478,6 @@ descriptions of `labels` in presence's schema and in `sdk/evidence/presence.go`,
 ---
 
 ## PR 5: `feat/evidence-types-v1`
-
-### Task 10: a type stays typed while a cluster is behind
-
-**Files:** modify `internal/catalog/catalog.go` (`entryOf`; `same` and `sameJSON` go); test
-`internal/catalog/catalog_test.go`; texts `docs/collectors.md` ("One name's Collectors may declare a type differently"),
-`docs/design/collector-api.md` section 11, `docs/design/fleet-view.md` section 9 (item 5), `docs/design/data-plane.md`
-section 3 (what types a rule), `docs/design/casework-after-trial.md` (the reason beside `updateTarget`).
-
-**Interfaces:** produces, unexported, `func widest(decls []declared[records.DeclaredType]) string`, the schema that
-holds all that each other one does, and `func holds(wide, narrow any) bool`.
-
-- [ ] **Step 1: write the tests.**
-  - `TestATypeStaysTypedWhileAClusterIsBehind`, with either of the two clusters behind: the newer schema has another
-    `$id`, another description, a title and one more field. The type has the newer schema, the union of the subjects and
-    the shorter age. When the cluster follows, `Put` returns no change and the generation stays.
-  - `TestATypeOfDifferentSchemasReadsUntyped`: a field of each; another type of one field; a cluster without a schema.
-  - `TestARuleOutlivesAClusterBehind`: exposure's schema from one cluster, and from the other the same with its former
-    name. A rule with `propertiesExpression: "{'reach': exposure.internalReach, 'policy': 'not-exposed'}"` compiles, and
-    one that says `internalReech` doesn't.
-  - `TestATypeWithholdsWhatAnyDeclarationMarks`: the type is now typed by the schema with the mark.
-- [ ] **Step 2:** `go test ./internal/catalog/`. Expected: FAIL. The rule gives
-  `expected type 'dyn' but found 'string'`, as it would on a hub that is upgraded before its clusters.
-- [ ] **Step 3: write the code.** `holds`: an object holds another when it has each of its members and holds their
-  values, a list when it holds each of the other's values in any order, and anything else when both are equal. A string
-  under `$id`, `$comment`, `title` or `description` doesn't count. `entryOf` types by `widest(decls)`, and leaves the
-  type untyped when it gives none or one declaration has no schema.
-- [ ] **Step 4:** `go test ./internal/catalog/ ./internal/playbook/ ./internal/controller/hub/...`. Expected: PASS.
-- [ ] **Step 5: commit** `feat: keep a type's fields for the rules while a cluster is behind`.
 
 ### Task 11: the new names
 
@@ -503,17 +544,28 @@ holds all that each other one does, and `func holds(wide, narrow any) bool`.
 
 ### Task 12: the hub understands the former names
 
-**Files:** modify `internal/controller/hub/copier/copier.go` (`copyOf`, `drop`),
+**Files:** modify `internal/controller/hub/copier/copier.go` (`copyOf`, `reconcile`, `drop`),
 `internal/controller/hub/heartbeats/heartbeats.go` (`heartbeatOf`), `internal/agent/mcpserver/shown.go`,
 `internal/playbook/compile.go` (`findingsType`); test `former_test.go` in each of the first three packages and
 `compile_test.go`.
 
-**Interfaces:** consumes `evidenceschema.CurrentType`.
+**Interfaces:** consumes `evidenceschema.CurrentType` and `FormerType`.
+
+While a cluster is upgraded it holds a fact under both names for a while, and the hub has one copy of it. A page shows
+when a result was made as "First seen", so the copy must never go and come back meanwhile.
 
 - [ ] **Step 1: write the tests.**
   - `TestAClusterBehindTheHub` (`copier`): a cluster's record under a former name becomes a copy under the new one, with
     the name that a record under the new name gives. When the cluster then delivers the same fact under the new name and
     deletes the former record, the copy keeps its uid.
+  - `TestASweepWhileAClusterHoldsBothNames` (`copier`): the copier starts while the cluster holds both, so that its
+    first sweep has both records write the copy. The record that the copy names is deleted: the copy never goes, and
+    names the other one, with no later sweep.
+  - `TestAChangeOfNamesThatTheHubMissed` (`copier`): the copier stops, the cluster replaces the former record by the new
+    one, and the copier starts again, as after a broken watch. The new record's write waits until the former one was
+    looked at. The copy keeps its uid.
+  - `TestAChangeOfNamesToARecordThatTheHubRefuses` (`copier`): the same, but the new record doesn't decode. The copy
+    goes, and doesn't stay as if the cluster still held what it says.
   - `TestACopyUnderTheFormerNameIsReplaced` (`copier`): a copy that the hub made under the former name, before its own
     upgrade, goes, and the one under the new name comes.
   - `TestTheHeartbeatOfAClusterBehindTheHub` (`heartbeats`): a Collector that declares a former name, with a maximum age
@@ -526,25 +578,58 @@ holds all that each other one does, and `func holds(wide, narrow any) bool`.
 - [ ] **Step 2:** run them. Expected: FAIL.
 - [ ] **Step 3: write the code.** `copyOf` and `heartbeatOf` take the type by `CurrentType`, the heartbeat after the
   maximum ages of `spec.produces` were matched, since an older cluster's Collector names the former type there.
-  `shown.go` asks for the type by `CurrentType`. `drop` deletes only a copy that is still the record's:
+  `shown.go` asks for the type by `CurrentType`.
+- [ ] **Step 4: hand a copy over.** `drop` reads a copy before it deletes it, and deletes it only while its annotation
+  `AnnotationCopyOf` still names the record, with the `resourceVersion` that it read. When a record is gone, `reconcile`
+  calls `func (c *Copier) handOver(ctx context.Context, name string) error` before `drop`. For each copy that `c.held`
+  has of the record:
+  - It works out the names that `clusterv1alpha1.EvidenceName` gives the copy's subject, without the cluster, and its
+    source, with the copy's type and with `evidenceschema.FormerType` of it. Another of them than the gone record's that
+    `c.store` holds is the record that has the fact now.
+  - It writes that name into the copy's annotation, again with the `resourceVersion` that it read, moves the entry in
+    `c.held` with its digest, and queues that record. This one then writes the copy anew if it differs, and has it
+    deleted if the hub refuses it.
 
-  ```go
-  // The copy can be another record's by now: once the cluster is upgraded, it delivers the same fact under the type's
-  // new name, and the record under the former name goes after that.
-  var held fleetv1alpha1.HubEvidence
-  err := c.opts.HubReader.Get(ctx, client.ObjectKey{Name: copyName}, &held)
-  if err == nil && held.Annotations[AnnotationCopyOf] == name {
-  	err = c.opts.Hub.Delete(ctx, &held, client.Preconditions{ResourceVersion: &held.ResourceVersion})
-  }
-  if client.IgnoreNotFound(err) != nil {
-  	return err
-  }
-  ```
+  The annotation says on the hub whose copy it is. A note in memory would be lost at a restart, and a copy that waits
+  for a record that the hub refuses would stay for good.
+- [ ] **Step 5:** the four packages, the copier's with `-race -count=3` for the names above, and
+  `go test ./internal/controller/hub/...`. Expected: PASS.
+- [ ] **Step 6: commit** `feat: read a cluster that still has the former type names`.
 
-- [ ] **Step 4:** the four packages, and `go test ./internal/controller/hub/...`. Expected: PASS.
-- [ ] **Step 5: commit** `feat: read a cluster that still has the former type names`.
+### Task 13: while everything is scanned again
 
-### Task 13: what the types' descriptions say
+After the hub's upgrade the answers under the former names lie beside the new ones until an admin deletes them, and an
+image has no findings until it is scanned. Two things go wrong meanwhile.
+
+**Files:** modify `internal/controller/hub/operations/ask.go` (`streamed`), `upkeep.go` (`Built`),
+`internal/controller/hub/triage/investigation.go` (`plan`, `settled`); test `upkeep_test.go`, `people_test.go`.
+
+- [ ] **Step 1: write the tests of the answers** (`operations`).
+  - `TestAFormerAnswerKeepsNoAnswer`: an image has its answers, and one more under a type's former name. A day after the
+    image's presence went, its answers go.
+  - `TestTheOldestDatabaseInUseCounts` gets the case `under a former name`: an answer with an older database doesn't
+    count once the image's own answer rests on the newer one. Otherwise `VexplainVulnerabilitiesOld` fires until the
+    former answers are deleted.
+- [ ] **Step 2:** `go test ./internal/controller/hub/operations/ -run 'FormerAnswer|OldestDatabase'`. Expected: FAIL.
+- [ ] **Step 3: write the code.** `streamed` counts no record that `isAnswer`. `Built` leaves out an answer whose
+  collector declares operations of which none produces its type. A collector that is away declares none, and its answers
+  count on.
+- [ ] **Step 4:** the package. Expected: PASS. **Commit** `fix: count no answer under a former name`.
+- [ ] **Step 5: write the test of the waiting cases,** `TestAQueuedCaseWaitsWhileItsFindingsCantBeListed` (`triage`),
+  for people's agents and for a model's runner: the finding's result is gone, and the subject's own is an error. The
+  case stays queued, and its `Once` Investigation isn't complete. Once the findings are listed without it, the case of
+  people's agents leaves the queue and the Investigation completes, whether the subject's own result is a pass or a warn
+  for a low coverage. A model's runner still finds that out by itself. The playbook matches findings alone, as the
+  sample does.
+- [ ] **Step 6:** `go test ./internal/controller/hub/triage/ -run QueuedCase`. Expected: FAIL: the case is deleted, and
+  the Investigation says that everything is judged.
+- [ ] **Step 7: write the code.** For a case without any result, `settled` reads the subject's own result, in
+  `cases.NewGroups` of its own, and leaves the case when that is an error: then nothing says that the finding is gone. A
+  warn of the subject's own doesn't hold the case. `plan` sets `inProgress` for every Assessment of the Investigation
+  that is queued or runs and isn't withdrawn, whether the selection holds its case or not.
+- [ ] **Step 8:** the package. Expected: PASS. **Commit** `fix: keep a case while its findings can't be listed`.
+
+### Task 14: what the types' descriptions say
 
 **Files:** modify the schemas of presence, exposure, vulnerable-packages, sbom and config-secrets with the Go comments
 beside them in `sdk/evidence`; the settings in `collectors/network-reach/internal/exposure/external.go` and
@@ -555,7 +640,7 @@ beside them in `sdk/evidence`; the settings in `collectors/network-reach/interna
   | Where | Its description after the change |
   |---|---|
   | presence, the type | Today's, and: They are the first 4096 by kind, namespace and name, while workloads lists all. |
-  | presence, `pods` | The pods of the workload that run the digest, finished ones too: at most 16, or one of each platform where the workload runs on more. |
+  | presence, `pods` | Pods of the workload that run or ran the digest. Finished ones count too, and one that is gone may still be listed. They are at most 16, or one of each platform where the workload runs on more. |
   | presence, `digestKind` and a container's `kind` | Today's, and: More values may follow. |
   | exposure, `internalReach`, `unseen`, `external.unchecked` | Today's, and: More values may follow. |
   | exposure, an entry point's `protocol` | The port's protocol. More values may follow. |
@@ -571,64 +656,109 @@ beside them in `sdk/evidence`; the settings in `collectors/network-reach/interna
   PASS, since only texts changed.
 - [ ] **Step 3: commit** `docs: say what the evidence types promise`.
 
-### Task 14: the guides and the upgrade notes
+### Task 15: the guides and the upgrade notes
 
-**Files:** modify `docs/collectors.md`, `GLOSSARY.md`, `sdk/evidence/evidence.go` (`TypePattern`'s comment), `README.md`
-("Installing", after "Dashboards").
+**Files:** create `docs/upgrading.md`; modify `README.md` ("Installing" and the list of guides), `docs/collectors.md`,
+`docs/remote-spokes.md`, `GLOSSARY.md`, `sdk/evidence/evidence.go` (`TypePattern`'s comment).
 
 - [ ] **Step 1: the guide for authors.** "Types": the number at the end of a type's name counts its schemas. It changes
   when a rule that reads the type would break, a new optional field or a text doesn't change it, and a type of one's own
   may start at `v1`. "Writing rules over a type": "vexplain may add properties of its own. It never uses a name with a
-  dot, so give yours one, such as `vex.status`." A collector that takes one of the six types as an input names the new
+  dot, so give yours one, such as `vex.status`." A collector that takes or delivers one of the six types names the new
   one, and goes together with the hub.
-- [ ] **Step 2: the upgrade notes.** In `README.md`, before "Upgrading from a release before the renamed kinds":
+- [ ] **Step 2: the upgrade notes** are the page `docs/upgrading.md`, which the documentation later extends. The README
+  names it among the guides, and in "Installing", before "Upgrading from a release before the renamed kinds":
+  "**Upgrading from a release before `v1beta1`.** Read [upgrading](docs/upgrading.md) first: six evidence types have new
+  names, and the hub goes before the other clusters." The page:
 
-  > **Upgrading from a release before `v1beta1`.** Six evidence types have new names, and some checks got stricter. The
-  > hub goes first, and each other cluster follows when it suits you.
+  > ## From a release before `v1beta1`
+  >
+  > Six evidence types have new names, and some checks got stricter. The hub goes first, and each other cluster follows
+  > when it suits you.
   >
   > 1. **Before:**
+  >    - Back up the ledger ([what to back up](triage.md#what-to-back-up)), and look at the free space of the hub's
+  >      volume: until point 5 it holds every SBOM twice.
   >    - Build collectors of your own with the SDK of this release and roll them out. They answer the old and the new
-  >      vexplain. One that takes a type of the table below as an input goes together with the hub.
+  >      vexplain. One that takes or delivers a type of the table below goes together with the hub, and on another
+  >      cluster after it.
+  >    - The conformance kit shows what is refused now: evidence that is dated more than 5 minutes ahead, and an
+  >      operation that may take longer than two thirds of the maximum age of what it returns.
   >    - A Collector whose `spec.produces` sets a longer maximum age than its collector declares won't be Ready: shorten
   >      it.
   >    - Where Jobs get their owner from a label, set it on the Job, and not on its pod template alone.
+  >    - If you use the agent, [switch it off](triage.md#switch-the-agent-off). Otherwise it takes cases whose findings
+  >      are gone in point 2, and they end without a verdict. Every case keeps its place.
   > 2. **The hub:**
-  >    - Stop its manager, or it judges your new rules with the old program:
+  >    - Write the new names into your manifests. The command below finds the former ones: in rules, in a playbook's
+  >      findings, evidence, conditions and validations, in the conditions of Investigations, in a Collector's
+  >      `spec.produces` and in roles. vexplain can't tell a former name inside a condition or a validation, which then
+  >      decides wrongly.
+  >    - If a GitOps tool applies your manifests, pause it, or it starts the hub's manager again.
+  >    - Stop that manager, or it judges your new rules with the old program:
   >      `kubectl scale -n vexplain-hub deployment/vexplain-hub-controller-manager --replicas=0`.
-  >    - Write the new names into your rules, playbooks, roles and match conditions, and apply them.
-  >    - Apply the release's `install.yaml` twice, since `kubectl` can't create an object in a version that the same
-  >      file brings. It starts the manager again. If a kustomization of yours patches vexplain's own objects of
-  >      `config.vexplain.bedag.ch/v1alpha1`, it has to say `v1beta1` there.
-  >    - Your rules, playbooks, Investigations, Assessments, Verdicts and the ledger stay. Every image is scanned again
-  >      and shows missing evidence until then, and every result gets a new time.
-  > 3. **Each other cluster:** apply the release.
-  > 4. **When it suits you:** write `v1beta1` in your own manifests of these kinds, and import the release's dashboards.
+  >    - Apply your manifests.
+  >    - Apply the release as you installed it, with your overlay if you have one, twice. The first run ends with `no
+  >      matches for kind`, since `kubectl` can't write an object in a version that the same files bring. The manager
+  >      starts again with it. Where your overlay names `config.vexplain.bedag.ch/v1alpha1` for one of vexplain's own
+  >      objects, it has to say `v1beta1`.
+  >    - Import the release's dashboards. The earlier ones ask for the former names.
+  >    - Your rules, playbooks, Investigations, Assessments, Verdicts and the ledger stay. Every image is scanned again.
+  >      Until then its findings are gone, a report counts it under `NOT CHECKED`, and what needs action is counted too
+  >      low. The findings come back as new results, so how long each has been there starts over, and for three days
+  >      nothing counts as overdue.
+  >    - The scans are done once `kubectl get resourcereports -A` shows no more `NOT CHECKED` than before the upgrade.
+  >      `vexplain_results{outcome="error"}` says the same for all clusters. Then switch the agent on again.
+  > 3. **Each other cluster:** apply the release there as you installed it, twice as well.
+  > 4. **When it suits you:** write `v1beta1` in your own manifests of these kinds.
   > 5. **At the end:** delete what was scanned under the former names, which nothing reads any more.
 
-  Then the table of the six names, the command of point 5, and the way back:
+  Then the table of the six names, the command that finds the former ones, the command of point 5, and the way back:
 
   ```sh
-  kubectl delete hubevidences.fleet.vexplain.bedag.ch -l 'fleet.vexplain.bedag.ch/type in (aa10ba8c0f5a2772ad9f17f568b5abef5de1d910,7ea06d1a0212f0a79f9e628db2bf913da170f5c6,0f4ec9a8c8c6329d8eaeb779d10c6e7d5343258b)'
+  grep -rnE 'ch\.bedag\.vexplain\.(config-secrets|exposure|presence|sbom|scanner\.image-contents|vulnerable-packages)\.v1alpha1' <folder>
   ```
-
-  > **The way back** goes like point 2, with the rules and the install of the release before. As long as point 5 waits,
-  > nothing is scanned again. Then delete the two entries that the earlier release doesn't serve, or Kubernetes counts
-  > them as broken and holds up the deletion of any namespace:
 
   ```sh
-  kubectl delete apiservices v1beta1.cluster.vexplain.bedag.ch v1beta1.fleet.vexplain.bedag.ch
+  kubectl get hubevidences.fleet.vexplain.bedag.ch -o name \
+    -l 'fleet.vexplain.bedag.ch/type in (aa10ba8c0f5a2772ad9f17f568b5abef5de1d910,7ea06d1a0212f0a79f9e628db2bf913da170f5c6,0f4ec9a8c8c6329d8eaeb779d10c6e7d5343258b)' |
+    xargs -n 100 kubectl delete
   ```
 
-  > An object that `kubectl apply --server-side`, or a tool that applies so, wrote as `v1beta1` refuses the next apply,
-  > until you clear what it remembers of that version:
+  `kubectl delete -l` asks for all of them in one answer, which the hub refuses above 4 MiB.
+
+  > **The way back** is the release of before with its dashboards, and your own manifests as they were: with the former
+  > names, and in `v1alpha1` where you did point 4. The other clusters that you upgraded go first, since the earlier hub
+  > doesn't know the new names, and then the hub as in point 2. As long as point 5 waits, nothing is scanned again. Then
+  > delete what was scanned under the new names, by the command of point 5 with the labels
+  > `0107eab22f44f76c041ad99bcb153ca66145a05c`, `6bc9f5ce4e890928678df559a2f225f420822c27` and
+  > `10999163db67a5a80dea59e188d27b1a0bbb7ac1`. Delete the two entries too that the earlier release doesn't serve, on
+  > each cluster that has them, or Kubernetes counts them as broken and holds up the deletion of any namespace:
 
   ```sh
-  kubectl patch rule <name> --type=merge -p '{"metadata":{"managedFields":[{}]}}'
+  kubectl delete apiservices --ignore-not-found v1beta1.cluster.vexplain.bedag.ch v1beta1.fleet.vexplain.bedag.ch
   ```
 
+  > An object that `kubectl apply --server-side`, or a tool that applies so, wrote as `v1beta1` refuses the earlier
+  > release with "request to convert CR to an invalid group/version", vexplain's own objects too. Clear what they
+  > remember of that version, and apply again with `--force-conflicts`, since nobody owns their fields any more:
+
+  ```sh
+  for kind in collectors collectorruntimeconfigs operatorconfigs playbooks rules spokes; do
+    kubectl patch $kind.v1alpha1.config.vexplain.bedag.ch --type=merge -p '{"metadata":{"managedFields":[{}]}}' \
+      $(kubectl get $kind.v1alpha1.config.vexplain.bedag.ch -o jsonpath='{.items[*].metadata.name}')
+  done
+  ```
+
+  The version stands in each command, since `kubectl` goes on asking for `v1beta1` for a while. A kind without an object
+  gives an error that doesn't matter.
+
+  `docs/remote-spokes.md` gets a section "Upgrading" before "Upgrading from before phase 6": the hub goes first, a
+  cluster may follow at any time while the hub serves both versions, and is judged like the others until then. It links
+  to the page.
 - [ ] **Step 3: test the labels of the command:** `TestTheUpgradeNotesNameTheFormerAnswers` in `hack/guide_test.go`,
-  which reads the README: the three values are `fleetv1alpha1.LabelValue` of the former names of sbom,
-  vulnerable-packages and scanner.image-contents.
+  which reads the page: the three values of point 5 are `fleetv1alpha1.TypeLabelValue` of the former names of sbom,
+  vulnerable-packages and scanner.image-contents, and the three of the way back that of the new ones.
 - [ ] **Step 4:** every check of the global constraints, and the whole e2e suite. Expected: PASS.
 - [ ] **Step 5: commit** `docs: tell how to upgrade to the beta`.
 
@@ -636,30 +766,33 @@ beside them in `sdk/evidence`; the settings in `collectors/network-reach/interna
 
 ## PR 6: `test/version-skew`
 
-### Task 15: the suite against a cluster of an earlier checkout
+### Task 16: the suite against a cluster of an earlier checkout
 
 **Files:** modify `Makefile` (beside `E2E_LABELS`, and `test-e2e`), `test/e2e/remote_test.go` (`joinClusterB`),
 `AGENTS.md` (the table of commands).
 
 **Interfaces:** the variable `E2E_SPOKE_CHECKOUT`: a checkout of an earlier version, whose spoke's part the specs of
-remote spokes install on the remote cluster. Empty is this checkout. In the suite, `func installSpoke(checkout string)`,
-taken out of `joinClusterB`.
+remote spokes install on the remote cluster. Empty is this checkout. In the suite, `func buildSpoke(checkout string)`
+and `func installSpoke(checkout string)`, the second one taken out of `joinClusterB`.
 
 - [ ] **Step 1: take `installSpoke` out.** It loads the five images of a spoke into cluster-b, applies
   `<checkout>/config/crd`, waits for the CRDs, applies `<checkout>/test/e2e/config-b` and waits for the APIService
-  `v1alpha1.cluster.vexplain.bedag.ch`, which every version has. For another checkout than this one it first builds the
-  five there, under the same names, by `make -C <checkout>` with the variables of `loadedImages` and the targets
-  `docker-build-manager`, `docker-build-apiserver`, `docker-build-workloads`, `docker-build-network-reach` and
-  `docker-build-config-secrets`. The hub's cluster holds its own images by then, and kind loads a name again when its
-  image is another.
+  `v1alpha1.cluster.vexplain.bedag.ch`, which every version has. `buildSpoke` builds the five in a checkout, under the
+  same names, by `make -C <checkout>` with the variables of `loadedImages` and the targets `docker-build-manager`,
+  `docker-build-apiserver`, `docker-build-workloads`, `docker-build-network-reach` and `docker-build-config-secrets`.
+  `joinClusterB` calls it first when the variable names a checkout. The hub's cluster holds its own images by then, and
+  kind loads a name again when its image is another.
 - [ ] **Step 2:** the suite with `E2E_LABELS=remote` and without the variable. Expected: PASS, as before.
 - [ ] **Step 3: write the spec** `It("keeps a cluster's evidence when the cluster is upgraded after the hub")`, before
   the one that deletes the Spoke, skipped without the variable:
-  - note the hub's copies of cluster-b with their uids, and the result and the report of `shop`;
-  - build the five images from this checkout again, `installSpoke` with it, and delete the pods of `vexplain-system` on
-    cluster-b, since the names of the images are the same;
+  - cluster-b's records have the former names, and the hub's copies of them the new ones. Note the copies' types and
+    uids by name, and what the results of the playbook `e2e-remote-running` say by their uids. Leave out what the suite
+    itself wrote as evidence;
+  - `buildSpoke(".")` and `installSpoke(".")`, then delete the pods of `vexplain-system` on cluster-b, since the names
+    of the images are the same;
   - wait until cluster-b holds no SpokeEvidence under a former name and has one of presence under the new one;
-  - the hub's copies have the same names and uids, and `shop`'s result and report are as they were.
+  - for 11 minutes, so past the copier's next sweep, the copies and the results are the same, uids included. The pod of
+    cluster-b's API server is replaced meanwhile, so the hub's watch breaks: this is how a real upgrade looks to it.
 - [ ] **Step 4: run it against the version before this work:**
 
   ```sh
@@ -671,20 +804,24 @@ taken out of `joinClusterB`.
   Expected: PASS, the new spec among them. CI has no earlier checkout and skips it.
 - [ ] **Step 5: commit** `test: run the specs of remote clusters against an earlier version`.
 
-### Task 16: an install with data is upgraded on kind
+### Task 17: an install with data is upgraded on kind
 
-By hand, on two kind clusters of its own, with the images and the steps of the suite. `<earlier>` is the checkout of
-task 15.
+By hand, on two kind clusters of its own, with the suite's images and overlays (`test/e2e/config`, `config-b` and
+`config/triage`), whose vulnerability database comes in an image and whose model is a script. `<earlier>` is the
+checkout of task 16.
 
 - [ ] **Step 1: the earlier version on both clusters,** cluster-b joined, with the sample rules and the sample playbook,
-  a Deployment with the planted image on each, and a Verdict that settles one finding of the hub's cluster. Wait for the
-  results and the reports.
+  a Deployment with the planted image on each, an Investigation that the scripted model works, and a Verdict on its
+  Assessment that settles one finding of the hub's cluster. One more case waits for a person's agent, in an
+  Investigation with the trigger `Once`. Wait for the results and the reports.
 - [ ] **Step 2: note** the uid and the spec of every object of the `config` and `triage` groups, the outcome of every
   result, and the names and uids of cluster-b's copies.
-- [ ] **Step 3: upgrade the hub** by the notes of task 14, word by word, `install.yaml` in one file and applied twice.
+- [ ] **Step 3: upgrade the hub** by the notes of task 15, word by word, with the overlay rendered into one file and
+  applied twice.
 - [ ] **Step 4: compare.** The same objects with the same uids and specs. Both APIServices of the hub's groups are
-  Available. Cluster-b's evidence stands under the new names, once each. After the scans every outcome is the same, and
-  the Verdict still counts. No pod restarted on its own.
+  Available. Cluster-b's evidence stands under the new names, once each. The waiting case is still queued while the
+  images are scanned, and its Investigation isn't complete. After the scans every outcome is the same, and the Verdict
+  still counts. The agent is on again: the waiting case can be taken, and is charged once. No pod restarted on its own.
 - [ ] **Step 5: go back** by the notes, with the rules of before. The outcomes are the same and no scan Job started.
   Then upgrade again.
 - [ ] **Step 6: the end.** Delete the former answers with the command of the notes: `kubectl get hubevidences` then

@@ -121,8 +121,8 @@ has version numbers of its own.
   the others do. That is the newest one, since a version only adds to a type. So the promise to rules holds for later
   releases too.
 - **When the cluster follows, the hub keeps its copy.** The cluster's record comes under the new name before the one
-  under the former name goes, and both are one record on the hub. So the hub deletes a copy only while it is still the
-  copy of the record that went.
+  under the former name goes, and both are one record on the hub. Once the former one is gone, the copy goes on as that
+  of the new one, so no finding is missing in between.
 - **What is kept from before stays readable:** `vexplain-mcp` shows a ledger entry whose record has a former name, and
   what a decision was based on has the same hash as before, so decisions go on counting.
 - **Rules, playbooks, roles and conditions name the new types.** A playbook whose findings have a former name turns not
@@ -144,6 +144,9 @@ has version numbers of its own.
   all evidence of a cluster whose clock is wrong.
 - **The clocks still have to agree.** Once the hub's clock has reached such a date, the record counts by it, so it stays
   current too long by as much as the cluster's clock is wrong. The guide for remote clusters says so.
+- **A collector's sign of life that is dated ahead counts from when the hub hears of it.** The built-in types have no
+  maximum age: their evidence counts while its collector is alive. Until now, a collector that was gone seemed alive
+  for a day longer where its cluster's clock was a day ahead, and a pass could stand on what it had said.
 - **5 minutes** are what Kerberos allows two clocks to differ by default.
 - **`spec.outcome` and `spec.properties` of a Rule stay in the schema,** though vexplain has refused both since rules
   became expressions. If they went from it, the API server would drop them without a word, and another rule could pass a
@@ -161,7 +164,7 @@ A description is what vexplain promises, so these get corrected before the promi
 | A report's `timestamp` | When the result last changed |
 | An EvidenceRow's `state`; the `reason` of a subject's own result | More values may follow. `outcome`, and `result` in a report, stay closed: they are OpenReports' five words |
 | OperatorConfig, `ownerAttribution.workloadLabels`; presence, `labels` | A Job's labels are those of its own object |
-| presence, `pods` | Finished pods count too, and at most 16 of a workload are listed, or one of each platform where it runs on more |
+| presence, `pods` | Finished pods count too, and one that is gone may still be listed. At most 16 of a workload are, or one of each platform where it runs on more |
 | presence, the type | A record's resources name the first 4096 workloads; `workloads` lists all |
 | exposure, `external.unchecked` | More values may follow |
 | vulnerable-packages, `cvss` | The vectors that the source gives; absent where it gives none |
@@ -176,30 +179,41 @@ A description is what vexplain promises, so these get corrected before the promi
 
 1. **Before:** build your own collectors with the new SDK, and roll them out. They answer to the old and the new
    vexplain. A collector that isn't rebuilt can't be used after the upgrade of its cluster, and its evidence goes out of
-   date. A collector that reads one of the six types as an input names it, so it goes together with the hub. Then look
-   through section 7.
-2. **The hub first,** with the new type names in its rules, its playbooks and the roles that name a type. Its manager
-   stands still until the new rules are there, or it would judge them with the old program and write every result twice.
-   Nothing is deleted or converted: rules, playbooks, Investigations, Assessments, Verdicts and the ledger stay. The
-   scanner looks at every image again under the new names, and until it has, those images show missing evidence. Every
-   result is written again, with a new time.
+   date. One that takes or delivers one of the six types names it, so it goes together with the hub, and on another
+   cluster after it. Switch the agent off, and on again after the scans: a case that it takes while the findings are
+   gone in step 2 can end without a verdict. Then look through section 7.
+2. **The hub first,** with the new type names in its rules, its playbooks, the `spec.produces` of its Collectors and the
+   roles that name a type, and with the new dashboards. Its manager stands still until the new rules are there, or it
+   would judge them with the old program and write every result twice. Rules, playbooks, Investigations, Assessments,
+   Verdicts and the ledger stay as they are. The scanner looks at every image again under the new names. Until it has, a
+   report shows an error for the image in place of its findings, and what needs action is counted too low. The findings
+   come back as new results, so how long each has been there starts over, and for three days nothing counts as overdue.
+   A case that waits for a person's agent keeps its place.
 3. **The other clusters,** at any time after it.
-4. **When it suits you:** write `v1beta1` in your own manifests of the beta kinds, and import the dashboards.
-5. **At the end,** delete what the hub's collectors stored under the former names, which nothing reads any more.
+4. **When it suits you:** write `v1beta1` in your own manifests of the beta kinds.
+5. **At the end,** delete what the hub's collectors stored under the former names, which nothing reads any more. There
+   can be more of it than the hub gives in one answer, so list the names first and delete them a hundred at a time.
 
-**The way back** is the files of the version before, with its rules. While step 5 waits, the earlier SBOMs are still
-there, so nothing is scanned again. Applying files deletes nothing, so the two new APIServices go by hand: the version
-before doesn't serve them, Kubernetes takes them for broken, and the deletion of a namespace waits for them:
+**The way back** is the files of the version before, with the rules and the dashboards of then. The clusters that are
+upgraded already go back first, since the earlier hub doesn't know the new names. While step 5 waits, the earlier SBOMs
+are still there, so nothing is scanned again. What was stored under the new names goes as in step 5. Applying files
+deletes nothing, so the two new APIServices go by hand: the version before doesn't serve them, Kubernetes takes them for
+broken, and the deletion of a namespace waits for them:
 
 ```sh
 kubectl delete apiservices v1beta1.cluster.vexplain.bedag.ch v1beta1.fleet.vexplain.bedag.ch
 ```
 
-An object that server-side apply has written as `v1beta1` refuses the next apply once an install no longer serves that
-version, until the record of it is cleared:
+An object that server-side apply has written as `v1beta1`, the install's own among them, refuses the next apply once an
+install no longer serves that version, until the record of it is cleared. The apply after that needs
+`--force-conflicts`, since nobody owns the fields any more. The commands name the version, since `kubectl` remembers the
+newer one for a while:
 
 ```sh
-kubectl patch rule <name> --type=merge -p '{"metadata":{"managedFields":[{}]}}'
+for kind in collectors collectorruntimeconfigs operatorconfigs playbooks rules spokes; do
+  kubectl patch $kind.v1alpha1.config.vexplain.bedag.ch --type=merge -p '{"metadata":{"managedFields":[{}]}}' \
+    $(kubectl get $kind.v1alpha1.config.vexplain.bedag.ch -o jsonpath='{.items[*].metadata.name}')
+done
 ```
 
 ## 10. A later release, before version 1
@@ -243,7 +257,8 @@ then:
 - **A cluster that stays behind:** its record arrives under the new name, and the hub's copy stays when the cluster
   follows. Its heartbeat has the new name, with the maximum age that is set there. A rule that relies on a field's type
   goes on compiling.
-- **What is kept:** a ledger entry under a former name is shown, and the hash of a decision is pinned to a fixed value.
+- **What is kept:** a ledger entry under a former name is shown, the hash of a decision is pinned to a fixed value, and
+  a case that waits stays in its queue while its image is scanned again.
 - **The specs of remote clusters run against a cluster of an earlier checkout** when the suite is told where it is, and
   one more upgrades that cluster while the hub reads it. So each release can be tried with the one before it.
 - **An install with data is upgraded once on kind,** the hub first and then the other cluster, with the way back in

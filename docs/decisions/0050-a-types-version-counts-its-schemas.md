@@ -18,6 +18,9 @@ its name is wrong, and to take it out later would change all of them.
 - **`ch.bedag.vexplain.triage.v1alpha1` keeps its name,** since it belongs to the preview.
 - **The hub knows the former names of what a cluster delivers,** in a record and in what a collector declares, and keeps
   both under the name of now. It is a list of the six names, so nobody else's type is ever renamed.
+- **A type keeps its fields for the rules while clusters declare different schemas of it:** the schema counts that holds
+  all that the others do. Until now such a type was read without one, and a rule could stop compiling
+  ([0022](0022-collector-status-and-hub-heartbeats.md)).
 - **What was kept before stays valid:** the ledger's entries under a former name are shown, and what a decision was
   based on has the same hash as before.
 - **Rules, playbooks, roles and conditions name the new types.** One that names a former one finds no evidence, which
@@ -27,9 +30,10 @@ its name is wrong, and to take it out later would change all of them.
 
 - Whoever wrote a rule, a playbook or a role for one of the six types changes its name once, at the hub's upgrade.
 - The scanner looks at every image again after the hub's upgrade, since the hub's own answers go by the type's name.
-  Until it has, those images show missing evidence. Every result is written again, with a new time.
+  Until it has, a report shows an error for the image in place of its findings. They come back as new results: how long
+  each has been there starts over, for a page as for the alert about overdue findings.
 - What the hub's collectors stored under the former names stays until an admin deletes it, and makes the way back quick.
-- A collector of one's own that reads one of the six types as an input is changed together with the hub.
+- A collector of one's own that takes or delivers one of the six types is changed together with the hub.
 - The list for what clusters deliver goes when no cluster delivers a former name any more. The one for the ledger and
   the hash stays.
 
