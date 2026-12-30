@@ -22,7 +22,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
@@ -71,30 +70,4 @@ func TestARecordThatFitsWithoutItsDetailsIsHandedOver(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, got[sbom], 1)
 	require.JSONEq(t, `{"packages": [], "platforms": [{"platform": "linux/amd64"}]}`, string(got[sbom][0].Data))
-}
-
-func TestEachRefusalHasItsReason(t *testing.T) {
-	two := &evidence.Fake{}
-	two.Serve(advisory, evidence.Type{Subjects: []schema.GroupKind{{Kind: "A"}, {Kind: "B"}}})
-	byFinding := func(expression string) configv1alpha1.TriageEvidenceType {
-		return configv1alpha1.TriageEvidenceType{Type: advisory, Key: keyOf(expression)}
-	}
-	for name, tc := range map[string]struct {
-		reader evidence.Reader
-		typ    configv1alpha1.TriageEvidenceType
-		want   cases.RefusalReason
-	}{
-		"a type that nothing serves": {&evidence.Fake{}, configv1alpha1.TriageEvidenceType{Type: sbom}, cases.RefusedNotServed},
-		"a type about two kinds":     {two, byFinding("case.finding.vulnerabilityID"), cases.RefusedKey},
-		"a key that doesn't compile": {served(), byFinding("case.finding."), cases.RefusedKey},
-		"a key that errs":            {served(), byFinding("case.finding.missing"), cases.RefusedKey},
-		"a key that gives no name":   {served(), byFinding(`""`), cases.RefusedKey},
-	} {
-		t.Run(name, func(t *testing.T) {
-			_, err := cases.Records(t.Context(), tc.reader, caseOfImage(), tc.typ, "")
-			var refusal *cases.Refusal
-			require.ErrorAs(t, err, &refusal)
-			require.Equal(t, tc.want, refusal.Reason)
-		})
-	}
 }

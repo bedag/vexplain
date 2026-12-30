@@ -51,13 +51,15 @@ Older material describes vexplain before V1. It is history, not the contract: th
 | `make proto` | Regenerate the Go code of the collector API (`sdk/api`) after changing `sdk/proto` |
 | `make proto-check` | Check that `sdk/api` is what `sdk/proto` generates, as CI does |
 | `make lint` | golangci-lint, including kube-api-linter, and the comment check (`hack/check-comments.sh`) |
-| `make test` | Unit and envtest tests |
+| `make test` | Unit and envtest tests: `make test-unit`, `test-race` and `test-modules`, which CI runs side by side |
 | `make test-postgres` | The SQL store's suite and the API server's tests against a throwaway PostgreSQL in docker |
-| `make test-e2e` | End-to-end tests on two kind clusters of their own, the hub's, `KIND_CLUSTER` (`vexplain-test-e2e`), and a remote one, `KIND_REMOTE_CLUSTER` (`$(KIND_CLUSTER)-b`), each with its own kubeconfig, `E2E_KUBECONFIG` (`bin/kind-e2e.kubeconfig`) and `E2E_REMOTE_KUBECONFIG` (`bin/kind-e2e-b.kubeconfig`, which follows `E2E_KUBECONFIG`), and a local registry, `vexplain-e2e-registry` on `127.0.0.1:5001`. Set `KIND_CLUSTER` and `E2E_KUBECONFIG` to run a second build's suite beside another |
+| `make test-e2e` | End-to-end tests on two kind clusters of their own, the hub's, `KIND_CLUSTER` (`vexplain-test-e2e`), and a remote one, `KIND_REMOTE_CLUSTER` (`$(KIND_CLUSTER)-b`), each with its own kubeconfig, `E2E_KUBECONFIG` (`bin/kind-e2e.kubeconfig`) and `E2E_REMOTE_KUBECONFIG` (`bin/kind-e2e-b.kubeconfig`, which follows `E2E_KUBECONFIG`), and a local registry, `vexplain-e2e-registry` on `127.0.0.1:5001`. Set `KIND_CLUSTER` and `E2E_KUBECONFIG` to run a second build's suite beside another; `E2E_LABELS=triage`, `remote` or `storage` runs one part |
 | `make cleanup-test-e2e` | Delete both kind clusters, their kubeconfigs and the registry (give it the same variables) |
 | `go run ./sdk/cmd/vexplain-conformance` | The conformance kit against a collector at an address, such as one in another language ([`docs/collectors.md`](docs/collectors.md#the-conformance-kit)) |
 
 Run `make manifests generate && make proto-check && make lint && make test && make test-postgres` before every commit.
+
+On a pull request, CI leaves out the tests of the SDK, the collectors and the advisories server when only `api/`, `cmd/`, `hack/`, `internal/`, `test/` or documentation changes, and runs the unit tests alone when only documentation does. On `main` it runs everything. A test in one of those modules that starts to read a file of a directory named here needs that directory taken off the list in `.github/workflows/test.yml`.
 
 `make install`, `make deploy` and `make run` act on the cluster of the current kubeconfig: run them only when the owner asks.
 

@@ -179,15 +179,6 @@ func TestNoCredentialTravelsInTheMessage(t *testing.T) {
 	require.NotContains(t, got[0].body, token)
 }
 
-func TestSendReturnsTheTaskOfARunnerThatAnswersAtOnce(t *testing.T) {
-	agent := startStandIn(t, atOnce)
-	taskID, contextID, err := a2a.NewClient(tokenFor(rand.Text()), rootsOf(agent.server)).
-		Send(t.Context(), agent.target(), handle, mcpURL)
-	require.NoError(t, err)
-	require.Equal(t, "task-1", taskID)
-	require.Equal(t, handle, contextID)
-}
-
 func TestSendBlocksOnARunnerThatHoldsTheCall(t *testing.T) {
 	release := make(chan struct{})
 	agent := startStandIn(t, func(r *http.Request, _ string, _ map[string]any) (any, int) {

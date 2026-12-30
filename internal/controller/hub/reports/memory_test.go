@@ -21,32 +21,71 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/apitest"
 )
 
-// peakOfComparison returns the most live heap that one comparison of a cluster with workloads held at once, each
-// workload with 250 results, and how many results it read. The cluster has no reports yet, and its spoke takes each
-// one without keeping it, so that the peak is the builder's alone.
+// lastResource serves the results of its FleetReader and, on their last page, one more of a kind of its own, whose
+// report comes last.
+type lastResource struct{ *apitest.FleetReader }
+
+func (l lastResource) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	if err := l.FleetReader.List(ctx, list, opts...); err != nil {
+		return err
+	}
+	if results := list.(*fleetv1alpha1.ResultList); results.Continue == "" {
+		last := l.Fleet.Result(0, 0)
+		last.Resource.Kind, last.Resource.Namespace = "StatefulSet", ptr.To("zz-last")
+		results.Items = append(results.Items, last)
+	}
+	return nil
+}
+
+// sampling answers as its RESTMapper does and takes a sample whenever it is asked for a kind.
+type sampling struct {
+	meta.RESTMapper
+	live *apitest.Live
+}
+
+func (s sampling) RESTMapping(gk schema.GroupKind, versions ...string) (*meta.RESTMapping, error) {
+	s.live.Sample()
+	return s.RESTMapper.RESTMapping(gk, versions...)
+}
+
+// peakOfComparison returns the most live heap that one comparison of a cluster with workloads held, each workload with
+// 250 results, and how many results it read. It samples before each page, as the plan asks discovery for the first
+// report's kind and for the last one's, when it has built every other report, and at the first and the last create. The
+// cluster has no reports yet, and its spoke takes each one without keeping it, so that the peak is the builder's alone.
 func peakOfComparison(t testing.TB, workloads int) (peak uint64, results int) {
 	t.Helper()
 	fleet := apitest.Fleet{Playbook: "container-cves", Images: 300, FindingsPerImage: 250,
 		Clusters: []apitest.FleetCluster{{Name: clusterA, Workloads: workloads}}}
 	scheme := runtime.NewScheme()
 	require.NoError(t, clusterv1alpha1.AddToScheme(scheme))
+	live := apitest.NewLive()
+	created := 0
 	spoke := interceptor.NewClient(fake.NewClientBuilder().WithScheme(scheme).WithRESTMapper(mapper()).Build(),
 		interceptor.Funcs{Create: func(context.Context, client.WithWatch, client.Object, ...client.CreateOption) error {
+			if created++; created == 1 || created == workloads+1 {
+				live.Sample()
+			}
 			return nil
 		}})
-	b := New(Options{Results: &apitest.FleetReader{Fleet: fleet}, Cluster: clusterA, Client: spoke})
+	b := New(Options{Results: lastResource{&apitest.FleetReader{Fleet: fleet, Live: live}}, Cluster: clusterA,
+		Client: mapped{Client: spoke, mapper: sampling{RESTMapper: mapper(), live: live}}})
 	defer b.queue.ShutDown()
-	peak = apitest.LivePeak(func() { require.NoError(t, b.compare(t.Context())) })
-	return peak, fleet.Results()
+	require.NoError(t, b.compare(t.Context()))
+	require.Equal(t, workloads+1, created)
+	return live.Peak(), fleet.Results()
 }
 
 // A comparison keeps of each result its report's row, made as the result's page comes, and never the result, whose

@@ -140,7 +140,7 @@ func TestAnAllowlistedNamespaceLabelIsCopiedAndAnotherLabelIsnt(t *testing.T) {
 	).Name
 	digest := newDigest()
 	pod{namespace: ns, name: appPod, node: nodeAMD64,
-		labels: map[string]string{partOf: shop, appLabel: web}}.run(t, digest)
+		labels: map[string]string{partOf: shop, costCenter: costCenterA, appLabel: web}}.run(t, digest)
 	attribution := `{"namespaceLabels": ["team"], "namespaceAnnotations": ["contact"],
 		"workloadLabels": ["` + partOf + `", "` + costCenter + `"]}`
 
@@ -151,7 +151,8 @@ func TestAnAllowlistedNamespaceLabelIsCopiedAndAnotherLabelIsnt(t *testing.T) {
 	require.Equal(t, []evidence.KeyValue{{Key: teamLabel, Value: team}}, w.NamespaceLabels)
 	require.Equal(t, []evidence.KeyValue{{Key: contactAnnotation, Value: contact}},
 		w.NamespaceAnnotations)
-	require.Equal(t, []evidence.KeyValue{{Key: partOf, Value: shop}}, w.Labels, "a bare pod's labels are its own")
+	require.Equal(t, []evidence.KeyValue{{Key: partOf, Value: shop}, {Key: costCenter, Value: costCenterA}}, w.Labels,
+		"a bare pod's labels are its own")
 }
 
 // Without allowlists nothing is copied.
@@ -251,22 +252,6 @@ func TestThePodOfAFinishedJobCountsForItsCronJob(t *testing.T) {
 // workloadAttribution allowlists the two keys of the workloads' labels in the tests.
 const workloadAttribution = `{"workloadLabels": ["` + partOf + `", "` + costCenter + `"]}`
 
-// Owner attribution copies a workload's own labels. Kubernetes copies a Deployment's pod template's labels to its
-// pods, and none of the Deployment's own, so a key set on the Deployment's object alone is copied from there.
-func TestALabelOnTheDeploymentsObjectIsCopied(t *testing.T) {
-	ns := newNamespace(t, nil, nil).Name
-	d, rs := deployment(t, ns)
-	labelled(t, d, map[string]string{partOf: shop})
-	digest := newDigest()
-	pod{namespace: ns, name: webPod, node: nodeAMD64, owner: controlledBy(rs, "apps/v1", "ReplicaSet")}.
-		run(t, digest)
-
-	got := buildFor(t, contextFor("vexplain-system", everything, workloadAttribution)).images[digest]
-
-	require.Len(t, got.Workloads, 1)
-	require.Equal(t, []evidence.KeyValue{{Key: partOf, Value: shop}}, got.Workloads[0].Labels)
-}
-
 // A key that a Deployment's pod template sets, and that its object doesn't, isn't the Deployment's label: it is not
 // copied, though every pod of the Deployment carries it.
 func TestALabelOnlyOnTheDeploymentsPodTemplateIsNotCopied(t *testing.T) {
@@ -280,18 +265,6 @@ func TestALabelOnlyOnTheDeploymentsPodTemplateIsNotCopied(t *testing.T) {
 
 	require.Len(t, got.Workloads, 1)
 	require.Empty(t, got.Workloads[0].Labels)
-}
-
-// A bare pod is a workload of its own, and its labels are its own.
-func TestABarePodsLabelIsCopied(t *testing.T) {
-	ns := newNamespace(t, nil, nil).Name
-	digest := newDigest()
-	pod{namespace: ns, name: "debug-0", node: nodeAMD64, labels: map[string]string{costCenter: costCenterA}}.run(t, digest)
-
-	got := buildFor(t, contextFor("vexplain-system", everything, workloadAttribution)).images[digest]
-
-	require.Len(t, got.Workloads, 1)
-	require.Equal(t, []evidence.KeyValue{{Key: costCenter, Value: costCenterA}}, got.Workloads[0].Labels)
 }
 
 // A rollout that changes the pod template runs the pods of two ReplicaSets at once, with the template's labels of

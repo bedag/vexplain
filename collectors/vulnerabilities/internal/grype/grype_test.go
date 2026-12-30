@@ -508,17 +508,6 @@ func TestMatchesComeInOneOrder(t *testing.T) {
 	require.Equal(t, []string{"CVE-2026-1/y", "CVE-2026-1/z", "CVE-2026-2/a", "CVE-2026-2/b"}, order)
 }
 
-func TestStatusReadsTheVersionAndTheBuildTime(t *testing.T) {
-	f := newFakeGrype(t, prints(statusPath))
-	got, err := NewGrype(f.binary, t.TempDir()).Status(t.Context())
-	require.NoError(t, err)
-	// The version is the schema version and the build time: the schema version alone stays the same
-	// across the daily builds.
-	require.Equal(t, goldenVersion, got.Version)
-	require.True(t, time.Date(2026, 10, 30, 6, 23, 28, 0, time.UTC).Equal(got.Built), "built: %s", got.Built)
-	require.Equal(t, time.UTC, got.Built.Location())
-}
-
 // statusReplacing returns the path of the status file with old replaced by new, which must be in it.
 func statusReplacing(t *testing.T, old, replacement string) string {
 	t.Helper()

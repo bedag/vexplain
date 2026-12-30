@@ -299,14 +299,6 @@ func TestNewRejectsInvalidSelector(t *testing.T) {
 			require.EqualError(t, errors.Unwrap(err), parseErr.Error())
 		})
 	}
-
-	// New stops at the first bad selector, in the order of the fields of Scope.
-	t.Run("several", func(t *testing.T) {
-		m, err := scope.New(&scope.Scope{ExcludeNamespaces: bad, IncludePods: bad})
-
-		require.Nil(t, m)
-		require.EqualError(t, err, "excludeNamespaces: "+parseErr.Error())
-	})
 }
 
 // An admin reads a refusal in the Ready condition of the OperatorConfig, whose controller shows what

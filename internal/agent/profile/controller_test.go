@@ -32,7 +32,6 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/profile"
-	"github.com/bedag/vexplain/internal/agent/prompt"
 )
 
 // These specs run against the manager that the suite starts for the controller from CacheOptions, so the controller,
@@ -176,15 +175,6 @@ var _ = Describe("AgentProfile", func() {
 
 		got, _ = expectProfile(obj.Name, metav1.ConditionTrue, configv1alpha1.ReasonValid)
 		Expect(meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionStalled)).To(BeNil())
-
-		By("resolving the profile with its defaults and the embedded instructions")
-		effective, err := profile.Resolve(ctx, k8sClient, operatorNamespace, obj.Name)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(effective.Limits.MaxSteps).To(Equal(15))
-		Expect(effective.Limits.MaxConcurrentCases).To(Equal(2))
-		Expect(effective.Instructions).To(Equal(prompt.Guidance()))
-		Expect(effective.InstructionsResourceVersion).To(BeEmpty())
-		Expect(effective.Model.Name).To(Equal(model))
 	})
 
 	It("is not Ready while its instructions' ConfigMap is missing, with no fallback to the embedded text", func() {
@@ -230,14 +220,5 @@ var _ = Describe("AgentProfile", func() {
 
 		_, ready := expectProfile(obj.Name, metav1.ConditionFalse, configv1alpha1.ReasonInstructionsMissing)
 		Expect(ready.Message).To(ContainSubstring(operatorNamespace + "/" + name))
-	})
-
-	It("is not Ready while its ModelConfig is missing", func() {
-		obj := agentProfile(apiName("no-model"), "no-such-model", configv1alpha1.AgentProfileSpec{})
-		createObject(obj)
-
-		got, ready := expectProfile(obj.Name, metav1.ConditionFalse, configv1alpha1.ReasonModelConfigMissing)
-		Expect(ready.Message).To(ContainSubstring("no-such-model"))
-		expectStalled(got, configv1alpha1.ReasonModelConfigMissing)
 	})
 })

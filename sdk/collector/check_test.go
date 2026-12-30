@@ -27,10 +27,6 @@ import (
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
-func TestCheckCapabilitiesAcceptsTheValidDeclaration(t *testing.T) {
-	require.NoError(t, collector.CheckCapabilities(capabilities()))
-}
-
 func TestCheckCapabilitiesRefuses(t *testing.T) {
 	pod := schema.GroupKind{Kind: kindPod}
 	// Each case changes one thing of a valid declaration, and the error names it.

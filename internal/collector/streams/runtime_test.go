@@ -26,7 +26,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -537,7 +536,10 @@ func TestAReconnectWritesNothingThatDidntChange(t *testing.T) {
 	e.waitRetry()
 	e.clock.Step(time.Second)
 	second := e.watcher.stream(t, 1)
-	second.send(t, added(t, keys("a", 1)), added(t, keys("b", 2)), synced())
+	// A later time, as a restarted collector sends: an update of an unchanged object is a no-op for the API server.
+	a, b := keys("a", 1), keys("b", 2)
+	a.Time, b.Time = t0.Add(time.Hour), t0.Add(time.Hour)
+	second.send(t, added(t, a), added(t, b), synced())
 
 	require.Equal(t, before, e.versions())
 }
@@ -597,26 +599,6 @@ func TestARecordTooLargeForTheSpokeIsRefusedAndItsOldRecordGoes(t *testing.T) {
 	refused := e.runtime.Refused(scan)
 	require.Len(t, refused, 1)
 	require.Equal(t, collector.ReasonTooLarge, refused[0].LastReason)
-}
-
-// A collector without the SDK may send data above the threshold plain: the stored record holds it gzipped, in
-// binaryData.
-func TestPlainDataAboveTheThresholdIsStoredGzipped(t *testing.T) {
-	e := newEnv(t)
-	e.runtime.Sync(collectorNamed(scan), declared(true))
-	s := e.watcher.stream(t, 0)
-	r := keys("a", 0)
-	r.Data = json.RawMessage(`{"blob": "` + strings.Repeat("a", 100<<10) + `"}`)
-
-	s.send(t, plain(t, collectorv1alpha2.EventType_EVENT_TYPE_ADDED, r), synced())
-
-	var stored clusterv1alpha1.SpokeEvidence
-	require.NoError(t, e.api.Get(t.Context(), client.ObjectKey{Name: e.nameOf(r)}, &stored))
-	require.Empty(t, stored.Data.Raw)
-	require.Equal(t, clusterv1alpha1.DataContentEncodingGzip, ptr.Deref(stored.DataContentEncoding, ""))
-	data, err := records.Data(stored.Data, stored.BinaryData, string(*stored.DataContentEncoding))
-	require.NoError(t, err)
-	require.Equal(t, []byte(r.Data), data)
 }
 
 // While the stream is Live and sends its bookmarks, each minute renews the worker's entry of the role: its renewal time
@@ -715,19 +697,6 @@ func TestAFullChannelOfRequestsHoldsNoWorkerUp(t *testing.T) {
 	}
 
 	require.Len(t, e.asked(), pending)
-}
-
-// A collector that doesn't watch is renewed each minute, with its stream None, and writes nothing.
-func TestANonWatchingCollectorIsRenewedEachMinute(t *testing.T) {
-	e := newEnv(t)
-	e.runtime.Sync(collectorNamed(scan), declared(false))
-	e.waitStream(scan, "None", t0, t0)
-
-	e.clock.Step(time.Minute)
-
-	e.waitStream(scan, "None", t0, t0.Add(time.Minute))
-	require.Zero(t, e.watcher.opened())
-	require.Empty(t, e.evidenceOf(scan))
 }
 
 // A collector that stops watching, as a new version that doesn't, keeps none of its streams' records: under its

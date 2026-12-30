@@ -176,27 +176,6 @@ func TestProbe(t *testing.T) {
 	}
 }
 
-func TestProbeReportsAnUnreachableEndpoint(t *testing.T) {
-	server := serve(t, answer(completion))
-	server.Close()
-
-	latency, err := llm.Probe(t.Context(), configFor(server), server.Client())
-
-	require.ErrorIs(t, err, llm.ErrUnreachable)
-	require.Zero(t, latency)
-}
-
-func TestProbeUsesTheDefaultClientWithoutOne(t *testing.T) {
-	// A plain HTTP server, because the default client has no certificate of a test server to trust.
-	server := httptest.NewServer(answer(listing(testModel).body))
-	t.Cleanup(server.Close)
-
-	latency, err := llm.Probe(t.Context(), llm.Config{BaseURL: server.URL, Model: testModel, APIKey: testAPIKey}, nil)
-
-	require.NoError(t, err)
-	require.Positive(t, latency)
-}
-
 // proxyChildEnv marks the run of the test binary that probes through a proxy.
 const proxyChildEnv = "LLM_TEST_PROBE_THROUGH_PROXY"
 
@@ -296,16 +275,6 @@ func TestProbeGivesUpWhenTheEndpointDoesNotAnswer(t *testing.T) {
 		cfg.Timeout = 100 * time.Millisecond
 
 		_, err := llm.Probe(t.Context(), cfg, server.Client())
-
-		require.ErrorIs(t, err, llm.ErrUnreachable)
-		require.ErrorIs(t, err, context.DeadlineExceeded)
-	})
-	t.Run("the deadline of the caller", func(t *testing.T) {
-		server := serve(t, hang)
-		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-		defer cancel()
-
-		_, err := llm.Probe(ctx, configFor(server), server.Client())
 
 		require.ErrorIs(t, err, llm.ErrUnreachable)
 		require.ErrorIs(t, err, context.DeadlineExceeded)

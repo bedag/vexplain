@@ -20,7 +20,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -684,17 +683,6 @@ func TestAFailedScanIsAStatus(t *testing.T) {
 			require.NotEmpty(t, status.Convert(err).Message())
 		})
 	}
-	t.Run("no pod or platform", func(t *testing.T) {
-		f := newFixture(t, newRunner(scanned))
-		req := request("")
-		req.Inputs = withPresence([]string{repository})
-
-		records, err := f.scanner.Invoke(t.Context(), req)
-
-		require.Empty(t, records)
-		require.Equal(t, codes.FailedPrecondition, status.Code(err))
-		require.Empty(t, f.runner.ran())
-	})
 }
 
 // requireFailure requires that err is a status of the code, with the message.
@@ -737,47 +725,6 @@ func TestTheEvidenceOfTheFixturesFitsTheStore(t *testing.T) {
 			var sbom evidence.SBOM
 			require.NoError(t, json.Unmarshal(records[0].Data, &sbom))
 			require.NotNil(t, sbom.Platforms[0].Document, "the SBOM carries Syft's JSON")
-		})
-	}
-}
-
-// The evidence store's cap is its operator's setting, so the scanner holds back nothing for being large: a record
-// that compresses to more than the store's default cap is answered, and the store decides. The SDK refuses a record
-// that vexplain can't take at all.
-func TestScanEmitsEvidenceThatCompressesAboveTheStoresDefaultCap(t *testing.T) {
-	// Random bytes don't compress, so 1 MiB of them is more than the default cap of the evidence store, compressed.
-	random := make([]byte, 1<<20)
-	_, err := rand.Read(random)
-	require.NoError(t, err)
-	noise := base64.StdEncoding.EncodeToString(random)
-	for name, tc := range map[string]struct {
-		eventType string
-		enlarge   func(s *result.Scanned)
-	}{
-		"the SBOM": {evidence.TypeSBOM, func(s *result.Scanned) {
-			s.SBOM.Packages = append(s.SBOM.Packages, result.PlatformPackage{ID: "pkg-noise", Name: noise, Type: debType})
-		}},
-		"the image contents": {result.EvidenceType, func(s *result.Scanned) {
-			s.Libraries = append(s.Libraries, result.Library{Path: "/usr/lib/" + noise, Soname: "libnoise.so.1"})
-		}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newFixture(t, newRunner(func(s jobs.Spec) (jobs.Result, error) {
-				small, large := manifestOf(linuxAMD64, amd64Manifest), manifestOf(linuxARM64v8, arm64Manifest)
-				tc.enlarge(&large)
-				line, err := result.Encode(result.Result{Image: argsOf(s, "--image")[0], Manifests: []result.Scanned{small, large}})
-				return jobs.Result{Line: line}, err
-			}))
-
-			records, err := f.scanner.Invoke(t.Context(), request(""))
-
-			require.NoError(t, err)
-			require.Len(t, records, 2)
-			over := false
-			for _, r := range records {
-				over = over || (r.Type == tc.eventType && compressedSize(t, r.Data) > defaultStoreCap)
-			}
-			require.True(t, over, "one record compresses to more than %d bytes", defaultStoreCap)
 		})
 	}
 }

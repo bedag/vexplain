@@ -351,12 +351,13 @@ func (r *assessments) outside(key string, call func(ctx context.Context)) {
 func (r *assessments) failed(a *triagev1alpha1.Assessment, kind string) int32 {
 	failed := ptr.Deref(a.Status.FailedAttempts, 0) + 1
 	a.Status.FailedAttempts = &failed
-	counts := map[string]int32{}
+	kinds := map[int32]string{}
 	if v, ok := r.failures.Load(a.Name); ok {
-		maps.Copy(counts, v.(map[string]int32))
+		maps.Copy(kinds, v.(map[int32]string))
 	}
-	counts[kind]++
-	r.failures.Store(a.Name, counts)
+	// By attempt, so that a look that is repeated because its write failed counts once.
+	kinds[ptr.Deref(a.Status.Attempt, 0)] = kind
+	r.failures.Store(a.Name, kinds)
 	return failed
 }
 
@@ -364,7 +365,9 @@ func (r *assessments) failed(a *triagev1alpha1.Assessment, kind string) int32 {
 func (r *assessments) howTheyEnded(name string, failed int32) string {
 	counts := map[string]int32{}
 	if v, ok := r.failures.Load(name); ok {
-		counts = v.(map[string]int32)
+		for _, kind := range v.(map[int32]string) {
+			counts[kind]++
+		}
 	}
 	parts := make([]string, 0, len(failureKinds)+1)
 	var seen int32

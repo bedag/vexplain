@@ -2,7 +2,13 @@ name: Lint
 
 on:
   push:
+    branches: [main]
   pull_request:
+
+# A new push to a pull request cancels the run of the one before; runs on main never cancel each other.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
 
 permissions: {}
 

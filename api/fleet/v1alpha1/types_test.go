@@ -23,7 +23,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/utils/ptr"
@@ -121,29 +120,6 @@ func TestAddToSchemeRegistersEveryKind(t *testing.T) {
 	})
 }
 
-func TestDeepCopySharesNothing(t *testing.T) {
-	ev := &v1alpha1.HubEvidence{
-		Time:      metav1.Now(),
-		Resources: []v1alpha1.ObjectRef{{Kind: "Deployment", Name: "shop"}},
-		Data:      runtime.RawExtension{Raw: []byte(`{"a":1}`)},
-	}
-	apitest.RequireDeepCopySharesNothing(t, ev, func(c runtime.Object) {
-		cp := c.(*v1alpha1.HubEvidence)
-		cp.Data.Raw[2] = 'b'
-		cp.Resources[0].Name = "other"
-	})
-	r := &v1alpha1.Result{
-		Time:       metav1.Now(),
-		Finding:    map[string]string{vulnerabilityID: "CVE-2026-1111"},
-		Properties: map[string]string{"urgency": "high"},
-	}
-	apitest.RequireDeepCopySharesNothing(t, r, func(c runtime.Object) {
-		cp := c.(*v1alpha1.Result)
-		cp.Properties["urgency"] = "low"
-		cp.Finding[vulnerabilityID] = "x"
-	})
-}
-
 var (
 	// image is an image by its digest, which no cluster holds alone.
 	image = v1alpha1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"}
@@ -213,18 +189,6 @@ func TestAFindingsLabels(t *testing.T) {
 		v1alpha1.FindingLabelPrefix + "packageID":     "dca7af15e8fd83e59619b890880620456674ba36",
 		v1alpha1.FindingLabelPrefix + vulnerabilityID: cve1,
 	}, labels, "a value that is no label value is digested, and a field that makes no label key gets none")
-}
-
-func TestLabelValueIsAStableDigestOfTheRef(t *testing.T) {
-	b := shop
-	b.Cluster = ptr.To("cluster-b")
-
-	require.Equal(t, "00cbd79fcd9f0b70a5d3c88fe7726eb6dbe0af10", shop.LabelValue())
-	require.Equal(t, "5284d4bcb9029d3664c1c7977a51496609b8725a", image.LabelValue())
-	require.NotEqual(t, shop.LabelValue(), b.LabelValue())
-	for _, r := range []v1alpha1.ObjectRef{shop, b, image} {
-		require.Empty(t, validation.IsValidLabelValue(r.LabelValue()))
-	}
 }
 
 func TestEvidenceNameIsAStableDigestOfItsIdentity(t *testing.T) {

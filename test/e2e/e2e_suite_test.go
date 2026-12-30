@@ -119,8 +119,8 @@ var _ = BeforeSuite(func() {
 
 	By("building the images of the manager, the API servers, vexplain-mcp, vexplain-agent, the advisories server and " +
 		"the built-in collectors, the vulnerabilities collector's with its database")
-	build := make([]string, 0, 3+len(loadedImages))
-	build = append(build, "docker-build", "VULNERABILITIES_DB=true", "SCANNER_IMG="+scannerImage)
+	build := make([]string, 0, 4+len(loadedImages))
+	build = append(build, "-j4", "docker-build", "VULNERABILITIES_DB=true", "SCANNER_IMG="+scannerImage)
 	for variable, image := range loadedImages {
 		build = append(build, variable+"="+image)
 	}

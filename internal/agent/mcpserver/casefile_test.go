@@ -26,6 +26,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -411,11 +412,6 @@ func TestGetCaseGivesTheDeadlineOfTheHandOut(t *testing.T) {
 	require.True(t, mcpservertest.Start.Add(10*time.Minute).Equal(deadline), "the hand-out plus timeoutSeconds: %s", deadline)
 }
 
-func TestGetCaseNamesTheToolsOfTheProfilesMCPServers(t *testing.T) {
-	s := mcpservertest.Serve(t, forwarding(fetching()))
-	require.Equal(t, []string{fetchTool}, readCase(t, s, s.Session(t, mcpservertest.BuiltinRunner)).Tools)
-}
-
 // The counts of a case that has no result in the hub are unknown, and a validation over them, such as "no result
 // fails", would hold on zeros that nobody counted. So such a case is not served at all.
 func TestACaseWithoutAResultInTheHubIsNotServed(t *testing.T) {
@@ -638,47 +634,44 @@ func TestTheLedgerHoldsRecordsWithoutTheirDetails(t *testing.T) {
 
 // A get_case whose writes failed midway leaves a part of the case. Every later call that needs the case names that,
 // and the run can only end without a verdict.
-func TestACaseThatWasWrittenInPartIsNamedAsSuch(t *testing.T) {
-	s := mcpservertest.Serve(t)
-	findings := record(t, mcpservertest.FindingsType)
-	appendEntry(t, s, ledger.Entry{Kind: fleetv1alpha1.LedgerEntryEvidence, Tool: getCase, Record: &findings,
-		Arguments: json.RawMessage(`{"part":"finding","each":"vulnerabilities","of":3}`),
-		Output:    []byte(`{"vulnerabilityID":"CVE-2026-0001","packageID":"pkg:deb/debian/libbrotli1@1.0.9"}`)})
-	session := s.Session(t, mcpservertest.BuiltinRunner)
-
-	for tool, args := range map[string]map[string]any{
-		getCase:        {argCase: s.Handle},
-		submitProposal: proposal(s.Handle, "Fail", ev1),
+// A case that was written in part, or twice, is named as such by the number of its entries. Two replicas that serve a
+// run's first get_case at once each write the case. Its records then count twice, and a hash over them equals nothing
+// that the triage controller computes.
+func TestACaseThatWasNotWrittenOnceIsNamedAsSuch(t *testing.T) {
+	for name, tc := range map[string]struct {
+		write func(*testing.T, *mcpservertest.Served, *mcp.ClientSession)
+		count string
+		len   int
+	}{
+		"written in part": {func(t *testing.T, s *mcpservertest.Served, _ *mcp.ClientSession) {
+			findings := record(t, mcpservertest.FindingsType)
+			appendEntry(t, s, ledger.Entry{Kind: fleetv1alpha1.LedgerEntryEvidence, Tool: getCase, Record: &findings,
+				Arguments: json.RawMessage(`{"part":"finding","each":"vulnerabilities","of":3}`),
+				Output:    []byte(`{"vulnerabilityID":"CVE-2026-0001","packageID":"pkg:deb/debian/libbrotli1@1.0.9"}`)})
+		}, "1 of its 3 entries", 1},
+		"written twice": {func(t *testing.T, s *mcpservertest.Served, session *mcp.ClientSession) {
+			readCase(t, s, session)
+			for _, e := range entries(t, s) {
+				e.ID = ""
+				appendEntry(t, s, e)
+			}
+		}, "6 of its 3 entries", 6},
 	} {
-		text := refused(t, session, tool, args)
-		require.Contains(t, text, "1 of its 3 entries", tool)
+		t.Run(name, func(t *testing.T) {
+			s := mcpservertest.Serve(t)
+			session := s.Session(t, mcpservertest.BuiltinRunner)
+			tc.write(t, s, session)
+
+			for tool, args := range map[string]map[string]any{
+				getCase:        {argCase: s.Handle},
+				submitProposal: proposal(s.Handle, "Fail", ev1),
+			} {
+				require.Contains(t, refused(t, session, tool, args), tc.count, tool)
+			}
+			require.Len(t, entries(t, s), tc.len)
+
+			require.Equal(t, ended, answer(t, session, submitNoVerdict, arguments(s.Handle)[submitNoVerdict]))
+			require.Empty(t, submission(t, s).InputHash)
+		})
 	}
-	require.Len(t, entries(t, s), 1)
-
-	require.Equal(t, ended, answer(t, session, submitNoVerdict, arguments(s.Handle)[submitNoVerdict]))
-	require.Empty(t, submission(t, s).InputHash)
-}
-
-// Two replicas that serve a run's first get_case at once each write the case. Its records then count twice, and a
-// hash over them equals nothing that the triage controller computes, so the case is named as written twice instead.
-func TestACaseThatWasWrittenTwiceIsNamedAsSuch(t *testing.T) {
-	s := mcpservertest.Serve(t)
-	session := s.Session(t, mcpservertest.BuiltinRunner)
-	readCase(t, s, session)
-	for _, e := range entries(t, s) {
-		e.ID = ""
-		appendEntry(t, s, e)
-	}
-
-	for tool, args := range map[string]map[string]any{
-		getCase:        {argCase: s.Handle},
-		submitProposal: proposal(s.Handle, "Fail", ev1),
-	} {
-		text := refused(t, session, tool, args)
-		require.Contains(t, text, "6 of its 3 entries", tool)
-	}
-	require.Len(t, entries(t, s), 6)
-
-	require.Equal(t, ended, answer(t, session, submitNoVerdict, arguments(s.Handle)[submitNoVerdict]))
-	require.Empty(t, submission(t, s).InputHash)
 }

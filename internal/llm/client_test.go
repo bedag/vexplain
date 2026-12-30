@@ -98,6 +98,9 @@ func TestCompleteSendsToolChoiceAndMaxTokensOnlyWhenSet(t *testing.T) {
 	for _, field := range []string{"tools", "tool_choice", "max_tokens"} {
 		require.NotContains(t, bare, field)
 	}
+	// The temperature is 0 here: without the field, the server would use its own default, and not 0.0.
+	require.Contains(t, bare, "temperature")
+	require.Equal(t, float64(0), bare["temperature"])
 
 	request := ping()
 	request.ToolChoice = "required"
@@ -109,26 +112,6 @@ func TestCompleteSendsToolChoiceAndMaxTokensOnlyWhenSet(t *testing.T) {
 	require.Equal(t, "required", full["tool_choice"])
 	require.Equal(t, float64(7), full["max_tokens"])
 	require.Len(t, full["tools"], 1)
-}
-
-func TestCompleteSendsZeroTemperature(t *testing.T) {
-	bodies := make(chan map[string]any, 1)
-	server := serve(t, func(w http.ResponseWriter, r *http.Request) {
-		var body map[string]any
-		assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
-		bodies <- body
-		answer(completion)(w, r)
-	})
-	cfg := configFor(server)
-	cfg.TemperatureMilli = 0
-
-	_, err := newClient(server, cfg).Complete(t.Context(), ping())
-	require.NoError(t, err)
-
-	// Without the field, the server would use its own default, and not 0.0.
-	body := <-bodies
-	require.Contains(t, body, "temperature")
-	require.Equal(t, float64(0), body["temperature"])
 }
 
 func TestNewAppliesDefaults(t *testing.T) {
@@ -183,7 +166,9 @@ func TestCompleteReplaysToolCalls(t *testing.T) {
 	})
 	history := []llm.Message{
 		{Role: roleUser, Content: "What is brotli?"},
-		{Role: roleAssistant, ToolCalls: []llm.ToolCall{{ID: "c1", Name: toolName, Arguments: badArguments}}},
+		{Role: roleAssistant, ToolCalls: []llm.ToolCall{
+			{ID: "c1", Name: toolName, Arguments: badArguments}, {ID: "c2", Name: toolName},
+		}},
 		{Role: roleTool, ToolCallID: "c1", Content: "the arguments are not JSON"},
 	}
 
@@ -196,6 +181,8 @@ func TestCompleteReplaysToolCalls(t *testing.T) {
 	require.True(t, json.Valid(body))
 	require.Contains(t, string(body), `"arguments":"{bad"`)
 	require.Contains(t, string(body), `"tool_call_id":"c1"`)
+	// The API requires the field of a call, also for a tool without arguments.
+	require.Contains(t, string(body), `"arguments":""`)
 	var sent struct {
 		Messages []struct {
 			Role      string `json:"role"`
@@ -268,26 +255,6 @@ func TestCompleteObservesTheModelAndTheUsage(t *testing.T) {
 	require.Equal(t, outcomeOK, observed[0].Outcome)
 	require.Equal(t, llm.Usage{PromptTokens: 3, CompletionTokens: 1}, observed[0].Usage)
 	require.Positive(t, observed[0].Duration)
-}
-
-func TestCompleteSendsEmptyArgumentsOfAToolCall(t *testing.T) {
-	raw := make(chan []byte, 1)
-	server := serve(t, func(w http.ResponseWriter, r *http.Request) {
-		body, err := io.ReadAll(r.Body)
-		assert.NoError(t, err)
-		raw <- body
-		answer(completion)(w, r)
-	})
-	history := []llm.Message{
-		{Role: roleAssistant, ToolCalls: []llm.ToolCall{{ID: "c1", Name: toolName}}},
-		{Role: roleTool, ToolCallID: "c1", Content: "done"},
-	}
-
-	_, err := newClient(server, configFor(server)).Complete(t.Context(), llm.Request{Messages: history})
-	require.NoError(t, err)
-
-	// The API requires the field of a call, also for a tool without arguments.
-	require.Contains(t, string(<-raw), `"arguments":""`)
 }
 
 func TestCompleteMakesNoRequestForToolParametersThatAreNoJSON(t *testing.T) {

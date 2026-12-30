@@ -132,7 +132,7 @@ var (
 // Phase 2 runs vexplain's API servers from their installs: behind the aggregation layer, with the certificates that
 // the manager issues, authentication and authorization delegated to the cluster, and a store of their own. Its specs
 // run in the order written: the second reads back what the first stored.
-var _ = Describe("Phase 2: the API servers", Ordered, func() {
+var _ = Describe("Phase 2: the API servers", Label("storage"), Ordered, func() {
 	// sbom is the data of the Evidence sbom that the first spec stores on each server.
 	var sbom any
 	// applied is the Evidence that the last spec applies, which each server refuses.

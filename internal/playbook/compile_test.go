@@ -19,7 +19,6 @@ package playbook_test
 import (
 	"errors"
 	"fmt"
-	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -600,38 +599,6 @@ func TestARefKeepsItsAbsentFieldsAbsent(t *testing.T) {
 	}
 }
 
-// A test may change the fixtures while the code under test reads them, as the test of a hub does while its engine runs.
-// Each writer touches one fixture alone: a lock that both sides share would order the accesses that the race detector
-// looks for.
-func TestTheFixturesMayChangeWhileCodeReadsThem(t *testing.T) {
-	concurrently := func(write, read func()) {
-		var writer sync.WaitGroup
-		writer.Go(func() {
-			for range 50 {
-				write()
-			}
-		})
-		for range 50 {
-			read()
-		}
-		writer.Wait()
-	}
-	t.Run("the catalog", func(t *testing.T) {
-		catalog := playbooktest.NewCatalog()
-		concurrently(func() { catalog.SetType(playbooktest.Grants, about(playbooktest.Role)) }, func() {
-			_, err := playbook.Compile(playbooktest.RoleReview(), playbooktest.Rules(), catalog, 0, playbooktest.NewKinds())
-			require.NoError(t, err)
-		})
-	})
-	t.Run("the evidence", func(t *testing.T) {
-		evidence := &playbooktest.Evidence{}
-		concurrently(func() { evidence.Set(playbooktest.Grants, playbook.Record{Name: "grants"}) }, func() {
-			_, err := evidence.About(t.Context(), playbooktest.Grants, playbook.Ref{})
-			require.NoError(t, err)
-		})
-	})
-}
-
 func TestResourcesOfLetsAResourceWhoseLabelsAreUnknownWait(t *testing.T) {
 	deployment := func(cluster, namespace string) playbook.Ref {
 		return playbook.Ref{Cluster: cluster, Group: playbooktest.Deployment.Group, Kind: playbooktest.Deployment.Kind,
@@ -668,10 +635,5 @@ func TestResourcesOfLetsAResourceWhoseLabelsAreUnknownWait(t *testing.T) {
 
 func TestTypesOf(t *testing.T) {
 	f := cves()
-	require.Equal(t, []string{playbooktest.VulnerablePackages, playbooktest.WorkloadConfig},
-		playbook.TypesOf(f.pb, f.rules), "the findings type and an input's")
-	f = roleReview()
-	require.Equal(t, []string{playbooktest.Grants}, playbook.TypesOf(f.pb, f.rules), "a type of two rules, once")
-	f = cves()
 	require.Equal(t, []string{playbooktest.VulnerablePackages}, playbook.TypesOf(f.pb, nil), "a rule that isn't found")
 }

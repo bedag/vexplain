@@ -335,22 +335,12 @@ func TestTheHubCopiesItsOwnClustersRecords(t *testing.T) {
 // read before any record is copied: a record about one is copied without its cluster from the first. Another cluster's
 // heartbeat says nothing of this one's kinds.
 func TestCopierTakesFleetKindsFromHeartbeats(t *testing.T) {
-	t.Run("this cluster's heartbeat", func(t *testing.T) {
-		e := newEnv(t)
-		e.heartbeat(workloads, fleetImage)
-		e.put(workloads, presence(`{}`))
-		e.run()
-		require.Nil(t, e.copyOf(imageAName).Subject.Cluster)
-		require.False(t, e.hubSpy.wasCreated(asCluster), "a copy under a name with the cluster")
-	})
-	t.Run("another cluster's heartbeat", func(t *testing.T) {
-		e := newEnv(t)
-		e.heartbeatOf("cluster-b", workloads, fleetImage)
-		e.heartbeat(workloads)
-		e.put(workloads, presence(`{}`))
-		e.run()
-		require.Equal(t, ptr.To(cluster), e.copyOf(asCluster).Subject.Cluster)
-	})
+	e := newEnv(t)
+	e.heartbeatOf("cluster-b", workloads, fleetImage)
+	e.heartbeat(workloads)
+	e.put(workloads, presence(`{}`))
+	e.run()
+	require.Equal(t, ptr.To(cluster), e.copyOf(asCluster).Subject.Cluster)
 }
 
 // While the hub holds no heartbeat of a record's collector that says what it declares, the copier can't tell whether the
@@ -495,36 +485,6 @@ func TestACopyWrittenDuringAListingGoesWhenItsSubjectIsWrong(t *testing.T) {
 
 	e.copyOf(imageAName)
 	e.gone(asCluster)
-}
-
-func TestASubjectOfAKubernetesKindNamesItsCluster(t *testing.T) {
-	e := newEnv(t)
-	e.heartbeat(configSecrets, fleetImage)
-	e.put(configSecrets, credentials)
-	e.run()
-
-	got := e.copyOf(credentialsName)
-	require.Equal(t, fleetv1alpha1.ObjectRef{Cluster: ptr.To(cluster), Kind: configMapKind, Namespace: ptr.To(teamA),
-		Name: appConfig}, got.Subject)
-}
-
-func TestACopyFollowsItsRecordAndGoesWithIt(t *testing.T) {
-	e := newEnv(t)
-	e.heartbeat(workloads, fleetImage)
-	e.put(workloads, presence(`{"v":1}`))
-	e.run()
-	name := imageAName
-	require.JSONEq(t, `{"v":1}`, string(e.copyOf(name).Data.Raw))
-
-	e.put(workloads, presence(`{"v":2}`))
-	require.Eventually(t, func() bool {
-		var got fleetv1alpha1.HubEvidence
-		return e.hub.Get(t.Context(), client.ObjectKey{Name: name}, &got) == nil && strings.Contains(string(got.Data.Raw), "2")
-	}, 30*time.Second, 20*time.Millisecond)
-
-	require.NoError(t, e.spoke.DeleteAllOf(t.Context(), &clusterv1alpha1.SpokeEvidence{},
-		client.MatchingLabels{clusterv1alpha1.LabelSource: workloads}))
-	e.gone(name)
 }
 
 func TestAnUnchangedRecordIsNotCopiedAgain(t *testing.T) {

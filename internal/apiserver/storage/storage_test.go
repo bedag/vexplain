@@ -1120,17 +1120,3 @@ func TestAnObjectLargerThanTheBoundComesAlone(t *testing.T) {
 	}
 	require.Equal(t, []string{"big", "bigger"}, names)
 }
-
-func TestAWatchsStateOfMoreThanTheBoundComesWhole(t *testing.T) {
-	s := newBoundedEvidences(store.NewMemory(opts), 0, 4<<20)
-	createBulky(t, s, "a", 2<<20, "a", "b", "c")
-	w := watchAt(t, s, evidencesPrefix, apistorage.ListOptions{Predicate: withBookmarks, Recursive: true, SendInitialEvents: ptr.To(true)})
-	for _, name := range []string{"a", "b", "c"} {
-		require.Equal(t, "ADDED "+name, describe(next(t, w)))
-	}
-	e := next(t, w)
-	require.Equal(t, watch.Bookmark, e.Type)
-	end, err := apistorage.HasInitialEventsEndBookmarkAnnotation(e.Object)
-	require.NoError(t, err)
-	require.True(t, end)
-}

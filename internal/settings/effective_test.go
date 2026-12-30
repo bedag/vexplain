@@ -60,14 +60,6 @@ func namespace(name, uid string) *corev1.Namespace {
 	return &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name, UID: types.UID(uid)}}
 }
 
-func TestLoadDefaultsWhenAbsent(t *testing.T) {
-	eff, err := settings.Load(t.Context(), newClient(t))
-
-	require.NoError(t, err)
-	require.Equal(t, "local", eff.ClusterName)
-	require.Nil(t, eff.Scope)
-}
-
 func TestLoadReadsSpec(t *testing.T) {
 	scope := &configv1alpha1.Scope{
 		ExcludeNamespaces: &metav1.LabelSelector{MatchLabels: map[string]string{"team": "team-a"}},
@@ -84,20 +76,25 @@ func TestLoadReadsSpec(t *testing.T) {
 	require.Equal(t, scope, eff.Scope)
 }
 
-// The API server fills in clusterName, but a client that skips the CRD schema, such as a fake
-// client, can read an object without one. Load gives it the same default.
-func TestLoadDefaultsAnEmptyClusterName(t *testing.T) {
-	for name, clusterName := range map[string]*string{
-		"unset": nil,
-		"empty": ptr.To(""),
+// Without an OperatorConfig the settings are the defaults. Only the object named default counts: the API rejects any
+// other name, so such an object can't exist on a real cluster. The API server fills in clusterName, but a client that
+// skips the CRD schema, such as a fake client, can read an object without one, and Load gives it the same default.
+func TestLoadDefaultsTheClusterName(t *testing.T) {
+	config := func(name string, clusterName *string) []client.Object {
+		return []client.Object{operatorConfig(name, configv1alpha1.OperatorConfigSpec{ClusterName: clusterName})}
+	}
+	for name, objs := range map[string][]client.Object{
+		"no object at all":          nil,
+		"an object of another name": config("other", ptr.To("cluster-b")),
+		"unset":                     config("default", nil),
+		"empty":                     config("default", ptr.To("")),
 	} {
 		t.Run(name, func(t *testing.T) {
-			c := newClient(t, operatorConfig("default", configv1alpha1.OperatorConfigSpec{ClusterName: clusterName}))
-
-			eff, err := settings.Load(t.Context(), c)
+			eff, err := settings.Load(t.Context(), newClient(t, objs...))
 
 			require.NoError(t, err)
 			require.Equal(t, "local", eff.ClusterName)
+			require.Nil(t, eff.Scope)
 		})
 	}
 }
@@ -137,17 +134,6 @@ func TestLoadReadsOwnerAttribution(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, attribution, eff.OwnerAttribution)
-}
-
-// Only the object named default counts: the API rejects any other name, so an object like this
-// can't exist on a real cluster.
-func TestLoadReadsOnlyTheDefaultObject(t *testing.T) {
-	c := newClient(t, operatorConfig("other", configv1alpha1.OperatorConfigSpec{ClusterName: ptr.To("cluster-b")}))
-
-	eff, err := settings.Load(t.Context(), c)
-
-	require.NoError(t, err)
-	require.Equal(t, "local", eff.ClusterName)
 }
 
 // A failed read must not look like an absent object: the caller would run with the defaults

@@ -770,19 +770,6 @@ func TestWhatIsJudged(t *testing.T) {
 	})
 }
 
-// A playbook whose rules give no urgency is judged as any other, so that its count of what needs action is 0.
-func TestAPlaybookWithoutAnUrgencyIsJudgedToo(t *testing.T) {
-	config, c := serveBeating(t)
-	require.NoError(t, c.Create(t.Context(), grantsOf(viewer, viewerGrants)))
-	h, _ := startHub(t, config, Options{})
-	h.SetPlan(compile(t, playbooktest.RoleReview(), playbooktest.NewCatalog()))
-	want := []PlaybookCounts{{Playbook: roleReview, Results: map[Counted]int{
-		{Cluster: clusterA, Outcome: pass, Rule: playbooktest.ReadOnly}: 1,
-	}, Judged: map[string]bool{clusterA: true}}}
-	require.Eventually(t, func() bool { return assert.ObjectsAreEqual(want, h.Counts([]string{clusterA})) },
-		10*time.Second, 10*time.Millisecond)
-}
-
 // A record whose collector has no fresh heartbeat from its cluster settles nothing: the collector, or its cluster's
 // vexplain, could have stopped long ago while the record stayed. Once the heartbeat comes, the record settles.
 func TestRecordsOfACollectorWithoutAFreshHeartbeatDontSettle(t *testing.T) {

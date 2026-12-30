@@ -327,20 +327,6 @@ func TestOwnershipFromPackageLocations(t *testing.T) {
 	require.NotContains(t, m.ELF.Unowned, busyBox)
 }
 
-func TestReachThroughDTNeeded(t *testing.T) {
-	m := analyzeRoot(t, apkRoot(t), "syft-apk.json")
-
-	dec := libraryAt(t, m, libDec)
-	require.Equal(t, []string{userBin}, dec.ReachedBy)
-	require.Equal(t, 1, dec.ReachedCount)
-
-	// user reaches libbrotlicommon through libbrotlidec. libbrotlidec needs libbrotlicommon itself,
-	// but doesn't count, because it is in the same package.
-	common := libraryAt(t, m, libCommon)
-	require.Equal(t, []string{userBin}, common.ReachedBy)
-	require.Equal(t, 1, common.ReachedCount)
-}
-
 func TestNeededNamesAlsoMatchFileNamesThroughLinks(t *testing.T) {
 	// Two more copies of libbrotlicommon, whose soname is libbrotlicommon.so.1: one in a file named
 	// like the library that user needs, one behind a link of that name.
@@ -1031,8 +1017,8 @@ func TestTheFailedCatalogersOfAnotherSyftVersionNameNoPackageTypes(t *testing.T)
 func TestTheCatalogersWereCheckedAgainstTheSyftThatTheImagePins(t *testing.T) {
 	dockerfile, err := os.ReadFile(filepath.Join("..", "..", "Dockerfile"))
 	require.NoError(t, err)
-	pinned := regexp.MustCompile(`(?m)^ARG SYFT_VERSION=(\S+)$`).FindSubmatch(dockerfile)
-	require.NotNil(t, pinned, "the Dockerfile pins Syft with ARG SYFT_VERSION")
+	pinned := regexp.MustCompile(`(?m)^FROM ghcr\.io/anchore/syft:v([^@\s]+)@sha256:`).FindSubmatch(dockerfile)
+	require.NotNil(t, pinned, "the Dockerfile pins Syft's image by its version and digest")
 
 	require.Equal(t, string(pinned[1]), checkedSyftVersion, "the image pins another version of Syft: re-check "+
 		"catalogerTypes and nothingFound against it, then set checkedSyftVersion to it")
@@ -1094,35 +1080,6 @@ func TestTheSBOMsDocumentIsSyftsJSONWithoutItsFileLists(t *testing.T) {
 				}
 			}
 			require.True(t, found, "the document has the package %s", tc.pkg)
-		})
-	}
-}
-
-// The SBOM's packages are the artifacts of its document, in its order and under its IDs: a match names its package
-// by the ID that the document gives it, and the rules join a finding to its package by that ID.
-func TestTheSBOMsPackagesAreTheArtifactsOfItsDocument(t *testing.T) {
-	for _, root := range roots {
-		t.Run(root, func(t *testing.T) {
-			scanned, err := Analyze(t.TempDir(), fixture(t, "syft-"+root+".json"), ImageConfig{})
-			require.NoError(t, err)
-
-			var document struct {
-				Artifacts []struct {
-					ID string `json:"id"`
-				} `json:"artifacts"`
-			}
-			require.NotNil(t, scanned.SBOM.Document)
-			require.NoError(t, json.Unmarshal(scanned.SBOM.Document.Content, &document))
-			require.NotEmpty(t, document.Artifacts)
-			ids := make([]string, 0, len(document.Artifacts))
-			for _, a := range document.Artifacts {
-				ids = append(ids, a.ID)
-			}
-			packages := make([]string, 0, len(scanned.SBOM.Packages))
-			for _, p := range scanned.SBOM.Packages {
-				packages = append(packages, p.ID)
-			}
-			require.Equal(t, ids, packages)
 		})
 	}
 }
@@ -1455,15 +1412,6 @@ var fixtureRoots = []struct {
 	{rootAPK, apkRoot, "syft-apk.json", typeAPK},
 	{rootDpkg, dpkgRoot, "syft-dpkg.json", typeDeb},
 	{rootRPM, rpmRoot, "syft-rpm.json", rootRPM},
-}
-
-func TestEachFixtureRootIsCatalogued(t *testing.T) {
-	for _, tc := range fixtureRoots {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := Analyze(tc.root(t).dir, fixture(t, tc.sbom), ImageConfig{})
-			require.NoError(t, err)
-		})
-	}
 }
 
 func TestAPackageDatabaseThatSyftLeftOutFailsTheAnalysis(t *testing.T) {

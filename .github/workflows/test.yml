@@ -2,7 +2,13 @@ name: Tests
 
 on:
   push:
+    branches: [main]
   pull_request:
+
+# A new push to a pull request cancels the run of the one before; runs on main never cancel each other.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
 
 permissions: {}
 
@@ -10,26 +16,53 @@ jobs:
   test:
     permissions:
       contents: read
-    name: Run on Ubuntu
+    name: ${{ matrix.targets }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        targets: [test-unit, test-race, test-modules test-postgres]
     steps:
       - name: Clone the code
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+          # A pull request is checked out as its merge into main, whose first parent is main.
+          fetch-depth: 2
+
+      # On main, and when in doubt, every test runs. A job always starts, so that a check that is required reports. The
+      # unit tests read docs/. The tests of the SDK, the collectors and the advisories server read files of config/ and
+      # of each other, but none of the directories that are named here.
+      - name: Leave out the tests that a pull request can't affect
+        id: pick
+        env:
+          TARGETS: ${{ matrix.targets }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            files=$(git diff --name-only --no-renames HEAD^1 HEAD)
+            if [ "$TARGETS" != test-unit ] && ! grep -qvE '^(docs/|[^/]+\.md$)' <<<"$files"; then
+              TARGETS=
+            elif ! grep -qvE '^(docs|api|cmd|hack|internal|test)/|^[^/]+\.md$' <<<"$files"; then
+              TARGETS=${TARGETS/test-modules/}
+            fi
+          fi
+          echo "targets=$TARGETS" | tee -a "$GITHUB_OUTPUT"
 
       - name: Setup Go
+        if: steps.pick.outputs.targets
         uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
         with:
           go-version-file: go.mod
 
-      - name: Check the generated code of the collector API
-        run: make proto-check
+      - name: Keep the tools that the Makefile builds
+        if: steps.pick.outputs.targets
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: bin
+          key: tools-${{ matrix.targets }}-${{ hashFiles('Makefile', 'go.mod') }}
 
       - name: Running Tests
+        if: steps.pick.outputs.targets
         run: |
           go mod tidy
-          make test
-
-      - name: Run the SQL store's and the API server's tests against PostgreSQL
-        run: make test-postgres
+          make ${{ steps.pick.outputs.targets }}

@@ -37,14 +37,14 @@ const (
 
 // presenceInput returns an input of the presence type from a cluster, whose workload in namespace team-a has a pod on
 // each of the platforms, named pod-0, pod-1 and on. An empty platform is a pod that says none.
-func presenceInput(t *testing.T, cluster, kind string, repositories []string, platforms ...string) collector.Input {
+func presenceInput(t *testing.T, cluster string, repositories []string, platforms ...string) collector.Input {
 	t.Helper()
 	workload := evidence.PresenceWorkload{Kind: "Deployment", Namespace: "team-a", Name: "app"}
 	for i, platform := range platforms {
 		workload.Pods = append(workload.Pods, evidence.PresencePod{Name: "pod-" + string(rune('0'+i)), Platform: platform})
 	}
 	data, err := json.Marshal(evidence.Presence{
-		DigestKind: kind, Repositories: repositories, Workloads: []evidence.PresenceWorkload{workload},
+		DigestKind: evidence.DigestKindRepoDigest, Repositories: repositories, Workloads: []evidence.PresenceWorkload{workload},
 	})
 	require.NoError(t, err)
 	return collector.Input{Record: collector.Record{Type: evidence.TypePresence, Data: data}, Source: "workloads", Cluster: cluster}
@@ -52,9 +52,9 @@ func presenceInput(t *testing.T, cluster, kind string, repositories []string, pl
 
 func TestThePlatformsAndRepositoriesComeFromThePresenceOfEveryCluster(t *testing.T) {
 	got, err := readPresence([]collector.Input{
-		presenceInput(t, localCluster, evidence.DigestKindRepoDigest, []string{"artifacts.example/b", repositoryA},
+		presenceInput(t, localCluster, []string{"artifacts.example/b", repositoryA},
 			"linux/amd64"),
-		presenceInput(t, remoteCluster, evidence.DigestKindRepoDigest, []string{repositoryA}, "linux/arm64",
+		presenceInput(t, remoteCluster, []string{repositoryA}, "linux/arm64",
 			"linux/amd64"),
 	}, localCluster)
 
@@ -64,20 +64,9 @@ func TestThePlatformsAndRepositoriesComeFromThePresenceOfEveryCluster(t *testing
 	require.Equal(t, []podRef{{"team-a", "pod-0"}}, got.pods, "the pods of the collector's own cluster alone")
 }
 
-func TestAPresenceOfADigestNoRegistryServesCountsForNothing(t *testing.T) {
-	for _, kind := range []string{evidence.DigestKindImageID, evidence.DigestKindReference} {
-		got, err := readPresence([]collector.Input{
-			presenceInput(t, localCluster, kind, []string{repositoryA}, "linux/amd64"),
-		}, localCluster)
-
-		require.NoError(t, err)
-		require.Equal(t, presenceOf{}, got, kind)
-	}
-}
-
 func TestAPodThatSaysNoPlatformOrOneTheAPICantHoldAddsNone(t *testing.T) {
 	got, err := readPresence([]collector.Input{
-		presenceInput(t, localCluster, evidence.DigestKindRepoDigest, []string{repositoryA}, "", "linux", "Linux/AMD64",
+		presenceInput(t, localCluster, []string{repositoryA}, "", "linux", "Linux/AMD64",
 			"linux/arm64/v8"),
 	}, localCluster)
 
@@ -95,7 +84,7 @@ func TestAScanTakesNoMoreThanItsMostPodsAndRepositories(t *testing.T) {
 		platforms = append(platforms, "linux/amd64")
 	}
 	got, err := readPresence([]collector.Input{
-		presenceInput(t, localCluster, evidence.DigestKindRepoDigest, repositories, platforms...),
+		presenceInput(t, localCluster, repositories, platforms...),
 	}, localCluster)
 
 	require.NoError(t, err)

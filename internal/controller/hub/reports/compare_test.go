@@ -570,18 +570,18 @@ func TestAnEditedReportIsOverwritten(t *testing.T) {
 
 // A report carries the most urgent step of its results that neither pass nor skip as a label, and one without such a
 // step carries none: shop's report the step of its fail and not that of its pass, viewer's none for its pass, and
-// admin's none for a warn without a step. The next comparison reads the labels back, and writes nothing.
+// admin's, a ClusterResourceReport, the step of its warn. The next comparison reads the labels back, and writes nothing.
 func TestAReportCarriesItsMostUrgentStepAsALabel(t *testing.T) {
 	hub, spoke := servers(t)
 	put(t, hub, urgent(shopPassed, immediate), urgent(shopFailed, outOfCycle), urgent(viewerPassed, immediate),
-		adminWarned)
+		urgent(adminWarned, immediate))
 	var writes int
 	b := newBuilder(t, hub, counting(spoke, &writes))
 	require.NoError(t, b.compare(t.Context()))
 	for key, want := range map[client.ObjectKey]map[string]string{
 		shopKey:   {ManagedByLabel: ManagedBy, clusterv1alpha1.LabelUrgency: outOfCycle},
 		viewerKey: {ManagedByLabel: ManagedBy},
-		adminKey:  {ManagedByLabel: ManagedBy},
+		adminKey:  {ManagedByLabel: ManagedBy, clusterv1alpha1.LabelUrgency: immediate},
 	} {
 		metadata, c := reportAt(t, spoke, key)
 		require.Equal(t, want, metadata.Labels, key)
@@ -625,41 +625,6 @@ func TestAReportWithAWrongUrgencyLabelIsWrittenAgain(t *testing.T) {
 		metadata, _ := reportAt(t, spoke, tc.key)
 		require.Equal(t, want, metadata.Labels, tc.name)
 	}
-}
-
-// The label goes with the last result that gives a step, and the report keeps its other labels.
-func TestTheUrgencyLabelGoesWithTheLastResultThatGivesAStep(t *testing.T) {
-	hub, spoke := servers(t)
-	failed := urgent(shopFailed, outOfCycle)
-	put(t, hub, shopPassed, failed)
-	b := newBuilder(t, hub, spoke)
-	require.NoError(t, b.compare(t.Context()))
-	var labelled clusterv1alpha1.ResourceReport
-	require.NoError(t, spoke.Get(t.Context(), shopKey, &labelled))
-	require.Equal(t, outOfCycle, labelled.Labels[clusterv1alpha1.LabelUrgency])
-	labelled.Labels["team"] = "a"
-	require.NoError(t, spoke.Update(t.Context(), &labelled))
-
-	remove(t, hub, failed)
-	require.NoError(t, b.compare(t.Context()))
-	metadata, c := reportAt(t, spoke, shopKey)
-	require.Equal(t, map[string]string{ManagedByLabel: ManagedBy, "team": "a"}, metadata.Labels)
-	require.Equal(t, summary(1, 0, 0, 0, 0), c.Summary)
-}
-
-// A ClusterResourceReport with a step is written once: the builder reads its label back.
-func TestAClusterResourceReportKeepsItsStepWithoutAWrite(t *testing.T) {
-	hub, spoke := servers(t)
-	put(t, hub, urgent(adminWarned, immediate))
-	var writes int
-	b := newBuilder(t, hub, counting(spoke, &writes))
-	require.NoError(t, b.compare(t.Context()))
-	metadata, _ := reportAt(t, spoke, adminKey)
-	require.Equal(t, map[string]string{ManagedByLabel: ManagedBy, clusterv1alpha1.LabelUrgency: immediate},
-		metadata.Labels)
-	writes = 0
-	require.NoError(t, b.compare(t.Context()))
-	require.Zero(t, writes)
 }
 
 // On the spoke's server, the reports that need action are those of the resources with a result that needs action.

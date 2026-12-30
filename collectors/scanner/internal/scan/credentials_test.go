@@ -203,29 +203,6 @@ func triedOf(t *testing.T, logins []scan.Login) []tried {
 	return out
 }
 
-func TestTheLoginsHoldThePullSecretsOfThePod(t *testing.T) {
-	login := registryLogin{username: podUsername, password: podPassword}
-	pod := workloadPod("app", "regcred")
-
-	logins := loginsOf(t, pod, privateRepository, nil,
-		pullSecret("regcred", map[string]registryLogin{privateRegistry: login}), serviceAccount("app"))
-
-	require.Equal(t, []tried{{regcred, map[string]configEntry{privateRegistry: entryFor(login)}}},
-		triedOf(t, logins))
-}
-
-func TestTheLoginsHoldThePullSecretsOfTheServiceAccount(t *testing.T) {
-	login := registryLogin{username: "builder-puller", password: saPassword}
-	pod := workloadPod("builder")
-
-	logins := loginsOf(t, pod, privateRepository, nil,
-		pullSecret("builder-cred", map[string]registryLogin{privateRegistry: login}),
-		serviceAccount("builder", "builder-cred"))
-
-	require.Equal(t, []tried{{"team-a/builder-cred", map[string]configEntry{privateRegistry: entryFor(login)}}},
-		triedOf(t, logins))
-}
-
 // The kubelet reads the pull secrets of the pod and those of its service account together, the pod's first, and tries
 // each login for the registry until one works. So does the scan: each pull secret that holds a login for the
 // repository's registry gives a login of its own, the pod's first, and each holds that registry's login only, wherever

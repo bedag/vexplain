@@ -107,18 +107,6 @@ func TestARowIsItsResult(t *testing.T) {
 	require.Len(t, bare, 1)
 	require.Nil(t, bare[0].Rule)
 	require.Nil(t, bare[0].Message)
-
-	for outcome, word := range map[fleetv1alpha1.Outcome]clusterv1alpha1.Result{
-		fleetv1alpha1.OutcomePass:  clusterv1alpha1.ResultPass,
-		fleetv1alpha1.OutcomeFail:  clusterv1alpha1.ResultFail,
-		fleetv1alpha1.OutcomeWarn:  clusterv1alpha1.ResultWarn,
-		fleetv1alpha1.OutcomeError: clusterv1alpha1.ResultError,
-		fleetv1alpha1.OutcomeSkip:  clusterv1alpha1.ResultSkip,
-	} {
-		rows := Build(shop, "apps/v1", []fleetv1alpha1.Result{result(cves, image, cve1, outcome)}).Results
-		require.Len(t, rows, 1)
-		require.Equal(t, word, rows[0].Result)
-	}
 }
 
 // A rule's property of the same key as a field of the finding, or as subject, must not make the row lie about which

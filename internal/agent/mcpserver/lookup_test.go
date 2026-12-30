@@ -350,7 +350,7 @@ func TestAValueAsPeopleTypeIt(t *testing.T) {
 	require.Len(t, got.Playbooks[0].Groups, 1)
 
 	person := s.Session(t, userOf(t))
-	require.Contains(t, refused(t, person, findCases, map[string]any{argValue: "   "}), "value")
+	require.Contains(t, refused(t, person, findCases, map[string]any{argValue: "   "}), "value is only spaces")
 	require.NotContains(t, answer(t, person, findCases, map[string]any{}), "value", "no value lists what needs action")
 	require.Contains(t, refused(t, person, findCases, map[string]any{argValue: strings.Repeat("x", 1025)}), "schema")
 }
@@ -420,24 +420,6 @@ func TestFindCasesNeedsTheRightToListResults(t *testing.T) {
 	}
 }
 
-// An image is named by what its presence record calls it, quoted, beside its digest, which get_evidence takes.
-func TestAnImageIsNamedByItsReference(t *testing.T) {
-	const reference = "artifacts.example/shop:1.0"
-	s := persons(t, func(c *mcpservertest.Setup) {
-		presence := c.Types[mcpservertest.PresenceType]
-		presence.SubjectName = []string{referencesField}
-		c.Types[mcpservertest.PresenceType] = presence
-		withData(mcpservertest.PresenceType, json.RawMessage(
-			`{"references":["`+reference+`"],"workloads":[{"namespace":"shop","name":"web"}]}`))(c)
-	})
-	grant(t, user(t), lookupRights...)
-
-	got, _ := lookUp(t, s, map[string]any{argValue: defaultCVE})
-	example := got.Playbooks[0].Groups[0]["examples"].([]any)[0].(map[string]any)
-	require.Equal(t, map[string]any{quotedKey: reference}, example[argName])
-	require.Equal(t, "sha256:aa11", example[argSubject].(map[string]any)[argName])
-}
-
 // namingImages makes the presence type name images by their references, and adds a presence record for each image, so
 // that every one of them has a name to give.
 func namingImages(references map[string]string) func(*mcpservertest.Setup) {
@@ -480,6 +462,7 @@ func TestFindCasesNamesOnlyTheImagesOfWhatItFound(t *testing.T) {
 	require.Len(t, got.Playbooks, 1)
 	example := got.Playbooks[0].Groups[0]["examples"].([]any)[0].(map[string]any)
 	require.Equal(t, map[string]any{quotedKey: shown}, example[argName], "the image of a found result is named")
+	require.Equal(t, "sha256:aa11", example[argSubject].(map[string]any)[argName], "and keeps its digest")
 	require.Contains(t, text, shown)
 	require.NotContains(t, text, otherCVE)
 	require.NotContains(t, text, otherBook)
@@ -808,12 +791,6 @@ func TestAListOfOutOfCycleIsCut(t *testing.T) {
 			require.Equal(t, immediate, got.Playbooks[0].Groups[0][keyUrgency])
 		})
 	}
-}
-
-func TestFindCasesWithOnlySpacesStaysRefused(t *testing.T) {
-	s := persons(t)
-	grant(t, user(t), lookupRights...)
-	require.Contains(t, refused(t, s.Session(t, userOf(t)), findCases, map[string]any{argValue: "  "}), "spaces")
 }
 
 func TestWhatNeedsActionNeedsTheSameRights(t *testing.T) {

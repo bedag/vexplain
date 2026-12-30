@@ -524,7 +524,7 @@ func TestAnAnswerStaleOnArrivalIsAskedAgainAfterItsBackoff(t *testing.T) {
 	e.waitWhy(t, roleVerdict, admin, "review of role-reviewer failed: Internal: the answer is stale on arrival: its "+
 		"record of "+roleVerdict+" is older than two thirds of its maximum age")
 	e.requireCalls(t, 1)
-	e.waitRetry(t)
+	e.waitRetry(t, time.Minute)
 	e.clock.Step(time.Minute)
 	e.invoker.call(t, 1).answer(t, at(verdictOf(admin), e.clock.Now()))
 	e.waitWhy(t, roleVerdict, admin, "review of role-reviewer hasn't answered yet")
@@ -585,10 +585,11 @@ func (e *env) answerCalls(t *testing.T, from, to int) {
 	}
 }
 
-// waitDeadline waits until the runtime waits for when it next keeps an answer current, while no ask waits to be asked
-// again: the clock's one waiter.
+// waitDeadline waits until no ask runs, and the runtime waits for when it next keeps an answer current: the clock's one
+// waiter.
 func (e *env) waitDeadline(t *testing.T) {
 	t.Helper()
+	e.waitAnswered(t)
 	require.Eventually(t, func() bool { return e.clock.Waiters() == 1 }, wait, poll,
 		"the runtime waits for no deadline")
 }

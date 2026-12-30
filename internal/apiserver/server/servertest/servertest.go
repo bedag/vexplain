@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	utilnet "k8s.io/apimachinery/pkg/util/net"
 	genericoptions "k8s.io/apiserver/pkg/server/options"
 	"k8s.io/client-go/rest"
 	netutils "k8s.io/utils/net"
@@ -83,10 +84,23 @@ func StartWithKept(t *testing.T, mode server.Mode, s, kept store.Store, configur
 	}
 	srv, err := server.New(mode, config, o.MaxListBytes, s, kept, r)
 	require.NoError(t, err)
-	stopped := make(chan error, 1)
-	go func() { stopped <- srv.PrepareRun().RunWithContext(t.Context()) }()
-	t.Cleanup(func() { require.NoError(t, <-stopped) })
 	loopback := config.LoopbackClientConfig
+	transport, err := rest.TransportFor(loopback)
+	require.NoError(t, err)
+	ctx, stop := context.WithCancel(context.Background())
+	stopped := make(chan error, 1)
+	go func() { stopped <- srv.PrepareRun().RunWithContext(ctx) }()
+	t.Cleanup(func() {
+		// A server that stops gives each idle HTTP/2 connection a second to end, unless its client has closed it before.
+		// client-go shares one transport among the clients of a config, so this closes the connections of all of them. A
+		// connection whose last request is just ending counts as idle only a moment later.
+		for range 3 {
+			utilnet.CloseIdleConnectionsFor(transport)
+			time.Sleep(5 * time.Millisecond)
+		}
+		stop()
+		require.NoError(t, <-stopped)
+	})
 	require.Eventually(t, func() bool { return ready(t.Context(), loopback) }, 30*time.Second, 20*time.Millisecond,
 		"the server isn't ready")
 	return loopback

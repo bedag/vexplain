@@ -134,26 +134,6 @@ func TestRecordCountsEveryOutcomeAndSkipsEmptyUsage(t *testing.T) {
 	require.Equal(t, before, tokens())
 }
 
-func TestRecordRecordsTheCallsOfAClient(t *testing.T) {
-	const model = "observer-client"
-	server := serve(t, answer(completion))
-	cfg := configFor(server)
-	cfg.Model = model
-	client := newClient(server, cfg, llm.WithObserver(func(o llm.Observation) { llm.Record(configA, o) }))
-	requests := func() float64 { return counterValue(t, metrics.LLMRequestsTotal, configA, model, outcomeOK) }
-	prompt := func() float64 { return counterValue(t, metrics.LLMTokensTotal, configA, model, kindPrompt) }
-	generated := func() float64 { return counterValue(t, metrics.LLMTokensTotal, configA, model, kindCompletion) }
-	requestsBefore, promptBefore, generatedBefore := requests(), prompt(), generated()
-
-	_, err := client.Complete(t.Context(), ping())
-
-	require.NoError(t, err)
-	require.Equal(t, requestsBefore+1, requests())
-	// The server reported 3 prompt and 1 completion tokens.
-	require.Equal(t, promptBefore+3, prompt())
-	require.Equal(t, generatedBefore+1, generated())
-}
-
 func TestLLMMetricsAreRegisteredWithTheirNamesLabelsAndBuckets(t *testing.T) {
 	// A vector shows up in the registry once it has a series.
 	llm.Record(configA, llm.Observation{

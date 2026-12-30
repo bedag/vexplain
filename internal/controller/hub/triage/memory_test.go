@@ -38,15 +38,14 @@ func peakOfGrouping(t testing.TB, images int, workloads ...int) (peak uint64, ma
 	for i, n := range workloads {
 		fleet.Clusters = append(fleet.Clusters, apitest.FleetCluster{Name: string(rune('a'+i)) + "-cluster", Workloads: n})
 	}
-	var all []cases.Case
-	peak = apitest.LivePeak(func() {
-		groups := cases.NewGroups(fleet.Playbook)
-		require.NoError(t, fleetclient.ListResults(t.Context(), &apitest.FleetReader{Fleet: fleet}, groups.Add,
-			client.MatchingLabels{fleetv1alpha1.LabelPlaybook: fleet.Playbook}))
-		all = groups.Cases()
-		runtime.KeepAlive(groups)
-	})
-	return peak, len(all)
+	live := apitest.NewLive()
+	groups := cases.NewGroups(fleet.Playbook)
+	require.NoError(t, fleetclient.ListResults(t.Context(), &apitest.FleetReader{Fleet: fleet, Live: live}, groups.Add,
+		client.MatchingLabels{fleetv1alpha1.LabelPlaybook: fleet.Playbook}))
+	all := groups.Cases()
+	live.Sample()
+	runtime.KeepAlive(groups)
+	return live.Peak(), len(all)
 }
 
 // An Investigation groups a playbook's results into cases, of which it keeps the counts, and each distinct cluster,

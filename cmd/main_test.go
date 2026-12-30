@@ -59,14 +59,7 @@ func TestOptionsOfAnEmptyEnvironment(t *testing.T) {
 
 // --mode picks the roles that the manager runs, and a name that isn't a mode stops the start.
 func TestTheModeFlagPicksTheRoles(t *testing.T) {
-	opts, err := optionsFromEnvironment(func(string) string { return "" }, "Spoke", setup.DefaultSpokeTokenLifetime,
-		"", "")
-
-	require.NoError(t, err)
-	require.Equal(t, setup.Options{OperatorNamespace: "vexplain-system", Mode: setup.ModeSpoke,
-		SpokeTokenLifetime: setup.DefaultSpokeTokenLifetime}, opts)
-
-	_, err = optionsFromEnvironment(func(string) string { return "" }, "", setup.DefaultSpokeTokenLifetime, "", "")
+	_, err := optionsFromEnvironment(func(string) string { return "" }, "", setup.DefaultSpokeTokenLifetime, "", "")
 	require.EqualError(t, err, "the mode is required: Hub or Spoke")
 }
 

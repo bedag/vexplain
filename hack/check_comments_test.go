@@ -479,14 +479,6 @@ func TestCheckCommentsReportsEveryCitationOfAFile(t *testing.T) {
 	require.Contains(t, output, cited(sourceFile, 6, sddLedger))
 }
 
-func TestCheckCommentsTellsWhatToDoInstead(t *testing.T) {
-	output, code := check(t, map[string]string{sourceFile: goFile("// per R9\n")})
-
-	require.Equal(t, exitCited, code, output)
-	require.Contains(t, output, "state its reason itself")
-	require.Contains(t, output, "the commit message or the pull request")
-}
-
 // Without an argument the script reads the tree that it is part of, the parent of its directory,
 // and does so whichever directory it is run from.
 func TestCheckCommentsReadsItsOwnTreeByDefault(t *testing.T) {

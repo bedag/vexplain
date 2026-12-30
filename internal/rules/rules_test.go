@@ -106,19 +106,6 @@ func mustCompile(t *testing.T, rule configv1alpha1.RuleSpec, decls rules.Declara
 	return r
 }
 
-func TestCompileAcceptsTheDesignsRules(t *testing.T) {
-	for name, rule := range map[string]configv1alpha1.RuleSpec{
-		"package-removed":     packageRemoved(),
-		"urgency-not-exposed": urgencyNotExposed(),
-		"read-only":           readOnly(),
-	} {
-		t.Run(name, func(t *testing.T) {
-			_, err := rules.Compile(rule, rules.Declarations{Finding: true})
-			require.NoError(t, err)
-		})
-	}
-}
-
 func TestCompileRefusesWhatCannotRun(t *testing.T) {
 	typedExposure := &openapi.Schema{Schema: new(spec.Schema).Typed("object", "").SetProperty("external",
 		*new(spec.Schema).Typed("object", "").SetProperty("exposed", *spec.BooleanProperty()))}

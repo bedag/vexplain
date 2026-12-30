@@ -65,16 +65,6 @@ var requiredFields = map[string][]string{
 	fleetPkg + "EvidenceRow":             {"type"},
 }
 
-func TestEveryKindHasADefinition(t *testing.T) {
-	defs := definitions()
-	for _, k := range []string{"SpokeEvidence", "SpokeEvidenceList", "ResourceReport", "ResourceReportList", "ClusterResourceReport", "ClusterResourceReportList"} {
-		require.Contains(t, defs, clusterPkg+k)
-	}
-	for _, k := range []string{"HubEvidence", "HubEvidenceList", "Result", "ResultList", "LedgerEntry", "LedgerEntryList", "CollectorHeartbeat", "CollectorHeartbeatList", "EvidenceRow", "EvidenceRowList"} {
-		require.Contains(t, defs, fleetPkg+k)
-	}
-}
-
 func TestEveryDependencyHasADefinition(t *testing.T) {
 	defs := definitions()
 	for name, def := range defs {

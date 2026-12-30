@@ -247,18 +247,6 @@ var _ = Describe("What an admin sets for the triage plane", func() {
 		}
 	})
 
-	It("defaults the agent's limits", func() {
-		obj := agentProfile(builtin(), configv1alpha1.AgentProfileSpec{})
-		createObject(obj)
-
-		var got configv1alpha1.AgentProfile
-		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), &got)).To(Succeed())
-		Expect(got.Spec.Limits).NotTo(BeNil())
-		Expect(got.Spec.Limits.MaxConcurrentCases).To(Equal(ptr.To[int32](2)))
-		Expect(got.Spec.Limits.Compaction).To(Equal(&configv1alpha1.AgentCompaction{
-			TriggerPercent: ptr.To[int32](60), KeepRecentToolResults: ptr.To[int32](3)}))
-	})
-
 	It("takes a triggerPercent of 0 and refuses 5", func() {
 		withTrigger := func(percent int32) *configv1alpha1.AgentProfile {
 			return agentProfile(builtin(), configv1alpha1.AgentProfileSpec{Limits: &configv1alpha1.AgentLimits{

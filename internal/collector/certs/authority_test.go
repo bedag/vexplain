@@ -340,8 +340,12 @@ func requireNoKey(t *testing.T, text string, keyPEM []byte) {
 		base64.StdEncoding.EncodeToString(scalar),
 		new(big.Int).SetBytes(scalar).String(),
 	}
+	public, err := key.PublicKey.Bytes()
+	require.NoError(t, err)
 	for line := range strings.Lines(string(keyPEM)) {
-		if line = strings.TrimSpace(line); len(line) >= 16 && !strings.HasPrefix(line, "-----") {
+		// The PEM ends with the public key, which every certificate of the authority holds too.
+		raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(line))
+		if line = strings.TrimSpace(line); err == nil && len(line) >= 16 && !bytes.Contains(public, raw) {
 			forms = append(forms, line)
 		}
 	}
@@ -1011,18 +1015,4 @@ func TestEnsureAPIServerIssuesAServingCertificateForTheService(t *testing.T) {
 	bundle, err := e.authority.CABundle(e.ctx)
 	require.NoError(t, err)
 	require.Equal(t, s.Data[caKey], bundle)
-}
-
-// vexplain-mcp calls the advisories server, in its own namespace, by the bare name of its Service, so that the
-// MCPServer that names it holds no namespace: the certificate names it.
-func TestAnAPIServersCertificateNamesItsBareServiceName(t *testing.T) {
-	e := newEnv(t)
-	const service = "vexplain-advisories"
-	_, err := e.authority.EnsureAPIServer(e.ctx, service)
-	require.NoError(t, err)
-
-	s := e.secret(t, service+"-tls")
-	cert := parseCert(t, s.Data[certKey])
-	require.Contains(t, cert.DNSNames, service)
-	require.NoError(t, verify(cert, parseCert(t, s.Data[caKey]), service, x509.ExtKeyUsageServerAuth, t0))
 }

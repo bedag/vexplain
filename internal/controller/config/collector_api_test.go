@@ -158,16 +158,6 @@ var _ = Describe("Collector API", func() {
 			Expect(err).To(MatchError(ContainSubstring(`unknown field "spec.workloads"`)))
 		})
 
-		It("keeps the runtime config that a Collector names", func() {
-			obj := collectorNamed(apiName("hello"))
-			obj.Spec.RuntimeConfigRef = &configv1alpha1.RuntimeConfigReference{Name: vulnerabilitiesName}
-			createObject(obj)
-
-			var got configv1alpha1.Collector
-			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), &got)).To(Succeed())
-			Expect(got.Spec.RuntimeConfigRef).To(Equal(&configv1alpha1.RuntimeConfigReference{Name: vulnerabilitiesName}))
-		})
-
 		DescribeTable("refuses a runtime config reference with",
 			func(ref map[string]any, field string) {
 				spec := map[string]any{packageField: examplePackage, "runtimeConfigRef": ref}

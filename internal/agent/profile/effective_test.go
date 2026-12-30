@@ -176,58 +176,41 @@ func TestResolveRefusesAProfileThatIsNotReadyForItsGeneration(t *testing.T) {
 	}
 }
 
-// A foreign runner brings its own model, so its profile is Ready without a ModelConfig.
-func TestAnExternalRunnerNeedsNoModelConfig(t *testing.T) {
-	const foreign = "foreign"
-	runner := configv1alpha1.AgentRunner{Type: configv1alpha1.RunnerExternal, External: &configv1alpha1.ExternalRunner{
-		URL: "https://agent.example/a2a", Audience: "agent-a",
-		ServiceAccountRef: configv1alpha1.ServiceAccountReference{Namespace: "team-a", Name: "triage"}}}
-	p := &configv1alpha1.AgentProfile{ObjectMeta: metav1.ObjectMeta{Name: foreign, Generation: 1},
-		Spec: configv1alpha1.AgentProfileSpec{Runner: runner}}
-	c := fake.NewClientBuilder().WithScheme(newScheme(t)).WithObjects(p).
-		WithStatusSubresource(&configv1alpha1.AgentProfile{}).Build()
-	r := &profile.AgentProfileReconciler{Client: c, Scheme: c.Scheme(), OperatorNamespace: namespace,
-		Recorder: events.NewFakeRecorder(1)}
+// A foreign runner and a person's own agent bring their own models, so their profiles are Ready without a
+// ModelConfig.
+func TestARunnerWithItsOwnModelNeedsNoModelConfig(t *testing.T) {
+	for name, runner := range map[string]configv1alpha1.AgentRunner{
+		"External": {Type: configv1alpha1.RunnerExternal, External: &configv1alpha1.ExternalRunner{
+			URL: "https://agent.example/a2a", Audience: "agent-a",
+			ServiceAccountRef: configv1alpha1.ServiceAccountReference{Namespace: "team-a", Name: "triage"}}},
+		"Interactive": {Type: configv1alpha1.RunnerInteractive},
+	} {
+		t.Run(name, func(t *testing.T) {
+			const profileName = "own-model"
+			p := &configv1alpha1.AgentProfile{ObjectMeta: metav1.ObjectMeta{Name: profileName, Generation: 1},
+				Spec: configv1alpha1.AgentProfileSpec{Runner: runner}}
+			c := fake.NewClientBuilder().WithScheme(newScheme(t)).WithObjects(p).
+				WithStatusSubresource(&configv1alpha1.AgentProfile{}).Build()
+			r := &profile.AgentProfileReconciler{Client: c, Scheme: c.Scheme(), OperatorNamespace: namespace,
+				Recorder: events.NewFakeRecorder(1)}
 
-	_, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKey{Name: foreign}})
+			_, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKey{Name: profileName}})
 
-	require.NoError(t, err)
-	var got configv1alpha1.AgentProfile
-	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: foreign}, &got))
-	require.True(t, meta.IsStatusConditionTrue(got.Status.Conditions, configv1alpha1.ConditionReady), "%v",
-		got.Status.Conditions)
-	effective, err := profile.Resolve(context.Background(), c, namespace, foreign)
-	require.NoError(t, err)
-	require.Equal(t, runner, effective.Runner)
-	require.Equal(t, prompt.Guidance(), effective.Instructions)
-	require.Empty(t, effective.Model.Name)
+			require.NoError(t, err)
+			var got configv1alpha1.AgentProfile
+			require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: profileName}, &got))
+			require.True(t, meta.IsStatusConditionTrue(got.Status.Conditions, configv1alpha1.ConditionReady), "%v",
+				got.Status.Conditions)
+			effective, err := profile.Resolve(context.Background(), c, namespace, profileName)
+			require.NoError(t, err)
+			require.Equal(t, runner, effective.Runner)
+			require.Equal(t, prompt.Guidance(), effective.Instructions)
+			require.Empty(t, effective.Model.Name)
+		})
+	}
 }
 
 // Load is what the controller sets the Ready condition from. Each problem carries the reason of the condition.
-// A person's own agent brings its own model, so an Interactive profile is Ready without a ModelConfig.
-func TestAnInteractiveProfileIsReadyWithoutAModel(t *testing.T) {
-	const name = "people"
-	runner := configv1alpha1.AgentRunner{Type: configv1alpha1.RunnerInteractive}
-	p := &configv1alpha1.AgentProfile{ObjectMeta: metav1.ObjectMeta{Name: name, Generation: 1},
-		Spec: configv1alpha1.AgentProfileSpec{Runner: runner}}
-	c := fake.NewClientBuilder().WithScheme(newScheme(t)).WithObjects(p).
-		WithStatusSubresource(&configv1alpha1.AgentProfile{}).Build()
-	r := &profile.AgentProfileReconciler{Client: c, Scheme: c.Scheme(), OperatorNamespace: namespace,
-		Recorder: events.NewFakeRecorder(1)}
-
-	_, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKey{Name: name}})
-
-	require.NoError(t, err)
-	var got configv1alpha1.AgentProfile
-	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: name}, &got))
-	require.True(t, meta.IsStatusConditionTrue(got.Status.Conditions, configv1alpha1.ConditionReady), "%v",
-		got.Status.Conditions)
-	effective, err := profile.Resolve(context.Background(), c, namespace, name)
-	require.NoError(t, err)
-	require.Equal(t, runner, effective.Runner)
-	require.Empty(t, effective.Model.Name)
-}
-
 func TestLoadNamesWhyAProfileCantBeUsed(t *testing.T) {
 	inConfigMap := &configv1alpha1.Instructions{
 		ConfigMapKeyRef: &configv1alpha1.ConfigMapKeyRef{Name: configMapName, Key: configMapKey}}

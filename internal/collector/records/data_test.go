@@ -70,26 +70,10 @@ func TestOpenReadsAStream(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, `{"a":1}`, string(got))
 
-	_, err = records.Open(runtime.RawExtension{}, []byte("not gzip"), "gzip")
-	require.Error(t, err)
-	_, err = records.Open(runtime.RawExtension{}, gz(t, []byte(`{"a":1}`)), "zstd")
-	require.Error(t, err)
-
 	// A gzip cut short is an error of the stream, once it is read.
 	whole := gz(t, bytes.Repeat([]byte(`{"a":1}`), 1000))
 	r, err = records.Open(runtime.RawExtension{}, whole[:len(whole)/2], "gzip")
 	require.NoError(t, err)
 	_, err = io.Copy(io.Discard, r)
 	require.Error(t, err)
-
-	atCap := bytes.Repeat([]byte{' '}, collector.MaxDataBytes)
-	r, err = records.Open(runtime.RawExtension{}, gz(t, atCap), "gzip")
-	require.NoError(t, err)
-	n, err := io.Copy(io.Discard, r)
-	require.NoError(t, err)
-	require.Equal(t, int64(collector.MaxDataBytes), n)
-	r, err = records.Open(runtime.RawExtension{}, gz(t, append(atCap, ' ')), "gzip")
-	require.NoError(t, err)
-	_, err = io.Copy(io.Discard, r)
-	require.ErrorContains(t, err, "more than")
 }

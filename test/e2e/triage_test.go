@@ -152,7 +152,7 @@ type scriptStep struct {
 // collectors, go from an Investigation to Assessments and Verdicts. Its specs run in the order written, on what the
 // ones before them left: the second judges the first's vulnerability on two more images, and the last wipes the data
 // plane and reads the first's ledger.
-var _ = Describe("Phase 7: the triage plane end to end", Ordered, func() {
+var _ = Describe("Phase 7: the triage plane end to end", Label("triage"), Ordered, func() {
 	var (
 		// owner is the value of the owner's label on team-t, and secret the value of a Secret that its workloads read:
 		// neither may reach the model.

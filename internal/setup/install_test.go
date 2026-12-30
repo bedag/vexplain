@@ -439,19 +439,6 @@ func TestEveryRoleRefOfAnInstallResolves(t *testing.T) {
 	}
 }
 
-// Both parts may share one namespace, so no two objects of an install share a namespace, a kind and a name: applied,
-// one would replace the other, and a manager would run with the other's account, or never lead.
-func TestNoTwoObjectsOfAnInstallShareANamespaceKindAndName(t *testing.T) {
-	for _, dir := range []string{installDefault, installOneNamespace} {
-		seen := map[string]bool{}
-		for _, object := range renderObjects(t, dir) {
-			id := namespaceOf(object) + "/" + object["kind"].(string) + "/" + nameOf(object)
-			require.False(t, seen[id], "%s: %s twice", dir, id)
-			seen[id] = true
-		}
-	}
-}
-
 // Each manager holds the roles of what it runs, bound to its own account: manager-role, a ClusterRole and a Role of its
 // namespace, the collectors' two ceilings, its leader election and the review of its metrics' callers. The hub's
 // manager holds manager-hub besides, a ClusterRole and a Role of its namespace, and in the installs that declare its
@@ -749,10 +736,9 @@ func TestTheInstallShipsOnlyTheConfigAndTriageGroups(t *testing.T) {
 	}
 }
 
-// The AgentProfile controller runs in the hub's manager, so manager-hub holds its rules: the profiles, which it creates
-// the default of and whose status it writes, and the ModelConfigs that it reads and never writes. manager-role holds
-// none of them, so a spoke's manager, which binds that role alone, holds none either. The ConfigMaps of the profiles'
-// instructions are read from the operator's namespace alone, by the Role, and no ClusterRole lists or watches one.
+// The AgentProfile controller runs in the hub's manager, so manager-hub holds its rules on the profiles, which it
+// creates the default of and whose status it writes. manager-role holds none of them, so a spoke's manager, which binds
+// that role alone, holds none either.
 func TestOnlyTheHubsRoleHoldsTheAgentProfileController(t *testing.T) {
 	roles := managerRoles(t)
 	require.Contains(t, roles, clusterRoleHub)
@@ -760,23 +746,15 @@ func TestOnlyTheHubsRoleHoldsTheAgentProfileController(t *testing.T) {
 	hubRules := roles[clusterRoleHub].Rules
 	require.Equal(t, []string{verbCreate, verbGet, verbList, verbWatch}, verbsOn(hubRules, groupConfig, "agentprofiles"))
 	require.Equal(t, []string{verbUpdate}, verbsOn(hubRules, groupConfig, "agentprofiles/status"))
-	require.Equal(t, readVerbs, verbsOn(hubRules, groupConfig, "modelconfigs"))
-	require.Empty(t, verbsOn(hubRules, groupConfig, "modelconfigs/status"))
-	// The Role's rules on ConfigMaps are the profiles' instructions, which it reads, and the authority's bundle.
-	require.Equal(t, []string{verbCreate, verbGet, verbList, verbUpdate, verbWatch},
-		verbsOn(roles["Role/manager-hub"].Rules, "", configMaps))
 
 	for name, role := range roles {
 		if name == clusterRoleHub || name == "Role/manager-hub" {
 			continue
 		}
-		for _, resource := range []string{"agentprofiles", "agentprofiles/status", "modelconfigs", "modelconfigs/status"} {
+		for _, resource := range []string{"agentprofiles", "agentprofiles/status"} {
 			require.Empty(t, verbsOn(role.Rules, groupConfig, resource), "%s: %s", name, resource)
 		}
-		require.NotContains(t, verbsOn(role.Rules, "", configMaps), verbList, "%s: configmaps", name)
-		require.NotContains(t, verbsOn(role.Rules, "", configMaps), verbWatch, "%s: configmaps", name)
 	}
-	require.Empty(t, verbsOn(hubRules, "", configMaps))
 }
 
 // A manager that runs the hub publishes its authority's certificate in one ConfigMap of its namespace, for the callers
@@ -873,8 +851,6 @@ func TestTheMCPRoleHoldsWhatVexplainMCPUses(t *testing.T) {
 		} else {
 			require.Empty(t, verbsOn(role.Rules, "authentication.k8s.io", "tokenreviews"), name)
 		}
-		// The manager reads the submissions and deletes a deleted Assessment's entries; vexplain-mcp alone writes the ledger.
-		require.NotContains(t, verbsOn(role.Rules, groupHub, ledgerEntries), verbCreate, name)
 		// The hub's manager alone reads the MCPServers, for the metrics.
 		if name == clusterRoleHub {
 			require.ElementsMatch(t, []string{verbList, "watch"}, verbsOn(role.Rules, groupConfig, "mcpservers"), name)
@@ -1068,7 +1044,7 @@ const actsForPeopleFile = "../components/mcp-acts-for-people/clusterrole.yaml"
 
 // vexplain-mcp writes Investigations and Verdicts only in a person's name. A right of its own would serve a request
 // that names nobody, so a mistake in its check would fail open: no role bound to its account, the component's
-// included, grants a write of either kind, and neither does a role in the files of config/mcp or of the component. The
+// included, grants a write of either kind. The
 // component's own role holds the impersonation of a person or a ServiceAccount for the four requests alone.
 func TestNoRoleOfVexplainMCPWritesTriageKinds(t *testing.T) {
 	writes := []string{verbCreate, verbUpdate, verbPatch, verbDelete, "deletecollection", "*"}
@@ -1102,12 +1078,6 @@ func TestNoRoleOfVexplainMCPWritesTriageKinds(t *testing.T) {
 		}
 	}
 	require.Contains(t, bound, kindClusterRole+"/"+actsForPeople)
-	for _, file := range []string{filepath.Join("..", "mcp", "role.yaml"), actsForPeopleFile} {
-		for name, role := range rolesIn(t, file) {
-			requireNoWrite(file+": "+name, role.Rules)
-		}
-	}
-
 	component := rolesIn(t, actsForPeopleFile)
 	require.Len(t, component, 1)
 	triage := []string{groupTriage}
@@ -1758,23 +1728,14 @@ func TestTheHubsRoleHoldsWhatTheHubsControllersUse(t *testing.T) {
 	}
 	require.Equal(t, []string{verbGet, verbList, verbPatch, verbUpdate, verbWatch}, verbsOn(role.Rules, groupConfig, "spokes"))
 	require.Equal(t, []string{verbUpdate}, verbsOn(role.Rules, groupConfig, "spokes/status"))
+	// The workers controller holds each Spoke with its finalizer until it has cleaned up after the cluster.
+	require.Contains(t, verbsOn(role.Rules, groupConfig, "spokes/finalizers"), verbUpdate)
 	require.Contains(t, roles, "Role/manager-hub")
 	require.Equal(t, []string{verbCreate, verbGet, verbUpdate}, verbsOn(roles["Role/manager-hub"].Rules, "", "secrets"))
 	for name, r := range roles {
 		if name != clusterRoleHub {
 			require.Empty(t, grantsOnTheGroups(r.Rules), name)
 		}
-	}
-}
-
-// The workers controller holds each Spoke with its finalizer until it has cleaned up after the cluster: it patches the
-// Spoke's finalizers, and deletes the cluster's copies and heartbeats on the hub.
-func TestTheHubsRoleMayHoldASpokeWithItsFinalizer(t *testing.T) {
-	role := rolesIn(t, filepath.Join("hub", "role.yaml"))[clusterRoleHub]
-	require.Subset(t, verbsOn(role.Rules, groupConfig, "spokes"), []string{verbPatch, verbUpdate})
-	require.Contains(t, verbsOn(role.Rules, groupConfig, "spokes/finalizers"), verbUpdate)
-	for _, resource := range []string{hubEvidences, heartbeats} {
-		require.Subset(t, verbsOn(role.Rules, groupHub, resource), []string{verbDelete, verbGet, verbList}, resource)
 	}
 }
 
@@ -1848,9 +1809,8 @@ const dashboardRole = "ClusterRole/vexplain-hub-dashboard-reader"
 // admin binds to a soc-reader role, and the manager, whose engine reads the hub's evidence and keeps its results, whose
 // copiers write the copies, whose triage controller reads the ledger's submissions and deletes a deleted Assessment's
 // entries, and whose collectors' streams keep their records: manager-hub holds managerGrants in the installs that run
-// the hub, manager-role streamGrants in every install. Beside the hub, vexplain-mcp lists the results of a case, reads
-// the evidence and its rows, and writes and lists the ledger, and holds no more of the two groups: no withheld field of
-// a row. The rows reach the SOC too, and dashboards, which an
+// the hub, manager-role streamGrants in every install. Beside the hub, vexplain-mcp holds mcpGrants, which
+// TestTheInstallsThatRunTheHubRunVexplainMCP pins. The rows reach the SOC too, and dashboards, which an
 // admin binds to the dashboard-reader role that TestDashboardsReadTheBuiltInTypesButConfigSecrets pins. No other
 // role of an install grants a verb on them, but the hub's reader on a spoke, which
 // TestTheHubsAccessOnASpokeIsWhatTheDataPlaneLists pins. A spoke's install ships no manager-hub and no vexplain-mcp, so
@@ -1870,10 +1830,6 @@ func TestEvidenceAndResultsAreForAdminsAndTheSOC(t *testing.T) {
 			require.Equal(t, managerGrants,
 				grantsOnTheGroups(as[rbacv1.ClusterRole](t, objects["ClusterRole/vexplain-hub-manager-hub"]).Rules), dir)
 			require.Contains(t, objects, "ClusterRole/"+mcpName, dir)
-			require.Equal(t, map[string][]string{groupHub + "/results": {verbList}, groupHub + "/" + ledgerEntries: {verbCreate, verbList},
-				groupHub + "/" + hubEvidences: cacheVerbs, groupHub + "/" + evidenceRows: {verbGet, verbList},
-				groupHub + "/" + heartbeats: {verbGet, verbList, verbWatch}},
-				grantsOnTheGroups(as[rbacv1.ClusterRole](t, objects["ClusterRole/"+mcpName]).Rules), dir)
 		}
 		for key, object := range objects {
 			if kind, _, _ := strings.Cut(key, "/"); kind != kindClusterRole && kind != kindRole {

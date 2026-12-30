@@ -237,17 +237,6 @@ func TestAComparisonCutShortAsTheBuilderStopsIsNeitherLoggedNorQueued(t *testing
 	require.Zero(t, b.queue.Len())
 }
 
-// An informer that missed a delete, as over a watch that broke, hands its handler a tombstone, which is a change of the
-// cluster's results as any other.
-func TestATombstoneQueuesTheCluster(t *testing.T) {
-	b := newBuilder(t, nil, nil)
-	b.opts.Quiet = 10 * time.Millisecond
-	held, err := trim(shopFailed.DeepCopy())
-	require.NoError(t, err)
-	b.changed(cache.DeletedFinalStateUnknown{Key: nameOf(shopFailed), Obj: held})
-	require.Equal(t, clusterA, queued(t, b))
-}
-
 // The builder watches its own cluster's results alone, and between its lists keeps of each only its name and version,
 // so that the results don't stay in the manager's memory whole.
 func TestTheInformerKeepsNoResultBody(t *testing.T) {

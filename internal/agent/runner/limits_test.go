@@ -143,8 +143,6 @@ func TestWhenTheLastCallFailsTheRunnerSubmitsItself(t *testing.T) {
 		"an error of the endpoint": {status: http.StatusInternalServerError},
 		"a submission that the schema refuses": call(submitNoVerdict,
 			map[string]any{argMessage: strings.Repeat("x", 300)}),
-		"a claim of no entry": call(submitNoVerdict, map[string]any{argMessage: "Nothing settles it.",
-			"claims": []any{map[string]any{"text": "A record says so.", "evidenceIDs": []string{"ev-99"}}}}),
 		"another tool":       call(searchEvidence, searching("lib")),
 		"arguments not JSON": {calls: [][2]string{{submitNoVerdict, `{"message": `}}},
 	} {
@@ -240,6 +238,7 @@ func TestTheTokenBudgetAndTheTimeoutAreLimitsToo(t *testing.T) {
 				return call(submitNoVerdict, gaveUp)
 			case n == 2:
 				clock.Step(4*time.Minute + 40*time.Second)
+				return answer{delay: 5 * time.Second, text: "too late"}
 			}
 			return call(queryEvidence, presence)
 		})

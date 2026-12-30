@@ -74,7 +74,7 @@ type assessments struct {
 	handouts *handouts
 	// sent holds what each Send returned, by handle; answers the runner's last answer about each task; finished when the
 	// controller first saw a task completed; calls the keys of the runner calls that run outside the reconcile; and
-	// failures how the failed hand-outs of each case's current run ended, by kind, as far as this manager saw them.
+	// failures how the failed hand-outs of each case's current run ended, by attempt, as far as this manager saw them.
 	sent, answers, finished, calls, failures sync.Map
 	// wake asks for the Assessment of the name to be reconciled.
 	wake func(name string)

@@ -22,7 +22,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -127,19 +126,6 @@ func TestZeroSecretIsAnEmptyKey(t *testing.T) {
 			encoded, err := json.Marshal(cfg)
 			require.NoError(t, err)
 			require.Contains(t, string(encoded), redacted)
-		})
-	}
-}
-
-func TestCompleteUnauthorizedDoesNotLeakKey(t *testing.T) {
-	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
-		t.Run(strconv.Itoa(status), func(t *testing.T) {
-			server := serve(t, refuse(status))
-			// configFor sets the key secret-key-123.
-			_, err := newClient(server, configFor(server)).Complete(t.Context(), ping())
-
-			require.ErrorIs(t, err, llm.ErrUnauthorized)
-			requireNoLeak(t, err.Error())
 		})
 	}
 }

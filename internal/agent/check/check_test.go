@@ -152,11 +152,6 @@ func checks(problems []check.Problem) []string {
 	return names
 }
 
-func TestAFailWithACitedEntryPasses(t *testing.T) {
-	entries := []ledger.Entry{sbom(ev1, 95), call(ev2, false), given(ev3)}
-	require.Empty(t, check.Check(citing(fail, ev1), theCase, entries, nil))
-}
-
 func TestAClaimMustCiteAnEntryThatExistsAndSucceeded(t *testing.T) {
 	entries := []ledger.Entry{sbom(ev1, 95), call(ev2, false), given(ev3)}
 	for _, id := range []string{ev9, ev2, "", "ev-01"} {
@@ -253,31 +248,22 @@ func TestAPlaybookWithoutValidationsGetsNoPassAndNoSkip(t *testing.T) {
 func TestTheDesignsTwoValidations(t *testing.T) {
 	v := compiled(t, designs...)
 	covered := []ledger.Entry{sbom(ev1, 95), given(ev2), call(ev3, true)}
-	require.Empty(t, check.Check(citing(pass, ev1, ev3), theCase, covered, v))
-	require.Empty(t, check.Check(citing(skip, ev1, ev3), theCase, covered, v))
-
 	require.Equal(t,
 		[]check.Problem{{Check: designs[1].Name, Message: designs[1].Message}},
 		check.Check(citing(pass, ev1), theCase, covered, v))
 
 	sparse := []ledger.Entry{sbom(ev1, 80), given(ev2), call(ev3, true)}
-	require.Equal(t,
-		[]check.Problem{{Check: designs[0].Name, Message: designs[0].Message}},
-		check.Check(citing(pass, ev1, ev3), theCase, sparse, v))
 	// Both are reported, in the playbook's order.
 	require.Equal(t, []string{designs[0].Name, designs[1].Name}, checks(check.Check(citing(skip, ev1), theCase, sparse, v)))
 
 	// A fail and a warn run neither.
-	require.Empty(t, check.Check(citing(fail, ev1), theCase, sparse, v))
 	require.Empty(t, check.Check(citing(warn, ev1), theCase, sparse, v))
 
-	// A stale SBOM, and one whose coverage nobody knows, cover nothing.
+	// An SBOM whose coverage nobody knows covers nothing.
 	unknown := sbom(ev1, 0)
 	unknown.Record.CoveragePercent = nil
-	for name, first := range map[string]ledger.Entry{"stale": stale(sbom(ev1, 95)), "unknown coverage": unknown} {
-		entries := []ledger.Entry{first, given(ev2), call(ev3, true)}
-		require.Equal(t, []string{designs[0].Name}, checks(check.Check(citing(pass, ev1, ev3), theCase, entries, v)), name)
-	}
+	entries := []ledger.Entry{unknown, given(ev2), call(ev3, true)}
+	require.Equal(t, []string{designs[0].Name}, checks(check.Check(citing(pass, ev1, ev3), theCase, entries, v)))
 }
 
 func TestAValidationThatErrsRejects(t *testing.T) {

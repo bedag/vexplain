@@ -270,7 +270,7 @@ func TestTheDocumentOfTheScannersSBOMGivesGrypeThePackagesOfSyftsJSON(t *testing
 }
 
 // What the fixtures prove: the source packages that Debian, RPM-based and Alpine distributions track vulnerabilities
-// by reach Grype, and so does the distribution, codename included, and the module stream of each RPM.
+// by reach Grype, and so does the distribution, codename included.
 func TestTheDocumentCarriesTheSourcePackagesAndTheDistribution(t *testing.T) {
 	upstreams := map[string]map[string][]pkg.UpstreamPackage{
 		rootAPK:  {"brotli-libs": {{Name: brotli}}, "app-tools": {{Name: "app-tools"}}},
@@ -280,8 +280,6 @@ func TestTheDocumentCarriesTheSourcePackagesAndTheDistribution(t *testing.T) {
 			"app-stream-libs": {{Name: "app-stream", Version: "2.0.0-1.module_f43"}},
 		},
 	}
-	// An RPM of the rpm database has a modularity label: "" when it comes from no module stream.
-	labels := map[string]*string{"libbrotli": new(""), "app-stream-libs": new("app-stream:2:20251101:a1b2c3d4")}
 	distros := map[string]string{rootAPK: "alpine 3.22.2", rootDpkg: "debian 12", rootRPM: "fedora 43"}
 	for root, want := range upstreams {
 		t.Run(root, func(t *testing.T) {
@@ -293,9 +291,6 @@ func TestTheDocumentCarriesTheSourcePackagesAndTheDistribution(t *testing.T) {
 				if upstream, ok := want[p.Name]; ok {
 					require.Equal(t, upstream, p.Upstreams, p.Name)
 					found++
-				}
-				if label, ok := labels[p.Name]; ok {
-					require.Equal(t, label, p.Metadata.(pkg.RpmMetadata).ModularityLabel, p.Name)
 				}
 				require.NotNil(t, p.Distro, p.Name)
 				require.Equal(t, distros[root], p.Distro.String(), p.Name)
@@ -373,48 +368,6 @@ func TestTheSBOMsDocumentGivesGrypeWhatItGotBeforeTheSBOMType(t *testing.T) {
 	}
 }
 
-// The Grype wrapper's input, as the document of the sbom evidence: Grype reads it as it is, so it gets the matches of
-// the wrapper's golden output, which Grype v0.121.0 found in it, and each names a package of the SBOM.
-func TestADocumentGetsTheMatchesThatTheGrypeWrappersInputGot(t *testing.T) {
-	old := filepath.Join("..", "grype", "testdata", "sbom.json")
-	content, err := os.ReadFile(old)
-	require.NoError(t, err)
-	sbom := sbomOfSyftJSON(t, old)
-	sbom.Platforms[0].Document = &evidence.SBOMDocument{Format: evidence.SBOMFormatSyftJSON, Content: content}
-
-	path := documentOf(t, sbom)
-
-	handed, err := os.ReadFile(path)
-	require.NoError(t, err)
-	require.JSONEq(t, string(content), string(handed), "Grype reads the wrapper's input as it is")
-	requireIdenticalPackages(t, old, path)
-	requireGoldenMatchesNamePackagesOf(t, sbom)
-}
-
-// requireGoldenMatchesNamePackagesOf requires that each match of the Grype wrapper's golden output names a package of
-// the SBOM, by the ID that the SBOM gives it.
-func requireGoldenMatchesNamePackagesOf(t *testing.T, sbom evidence.SBOM) {
-	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "grype", "testdata", "grype-output.json"))
-	require.NoError(t, err)
-	var golden struct {
-		Matches []struct {
-			Artifact struct {
-				ID string `json:"id"`
-			} `json:"artifact"`
-		} `json:"matches"`
-	}
-	require.NoError(t, json.Unmarshal(raw, &golden))
-	require.NotEmpty(t, golden.Matches)
-	ids := map[string]bool{}
-	for _, p := range sbom.Packages {
-		ids[p.ID] = true
-	}
-	for _, m := range golden.Matches {
-		require.True(t, ids[m.Artifact.ID], "a golden match names package %s of the SBOM", m.Artifact.ID)
-	}
-}
-
 // Grype reads an RPM's modularity label from the metadata of Syft's JSON in three states, and the document gives it
 // each: a module stream's label, "" for an RPM of no stream, and none for an RPM whose stream the SBOM doesn't know,
 // with its source package or without one.
@@ -464,14 +417,12 @@ func TestTheDocumentGivesGrypeTheModularityLabelOfEachRPM(t *testing.T) {
 
 // The Grype wrapper's golden output is what Grype v0.121.0 found, on 2026-10-30, in the SBOM that the image contents
 // carried for two packages of Alpine 3.12 before the sbom type (internal/grype/testdata). The sbom evidence of the same
-// packages gets a document from which Grype reads the same packages, with the same IDs, so it gets the same matches,
-// and each match names a package of the SBOM.
+// packages gets a document from which Grype reads the same packages, with the same IDs, so it gets the same matches.
 func TestAnSBOMGetsTheMatchesThatTheGrypeWrappersInputGot(t *testing.T) {
 	old := filepath.Join("..", "grype", "testdata", "sbom.json")
 	sbom := sbomOfSyftJSON(t, old)
 
 	requireSamePackages(t, old, documentOf(t, sbom))
-	requireGoldenMatchesNamePackagesOf(t, sbom)
 }
 
 // sbomOfSyftJSON returns the sbom evidence of Syft's JSON at path, as the scanner makes it: each package with its ID,

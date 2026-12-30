@@ -15,14 +15,16 @@ WORKDIR /workspace
 # that a change to the source doesn't download them again.
 COPY sdk/go.mod sdk/go.sum sdk/
 COPY collectors/triage/go.mod collectors/triage/go.sum collectors/triage/
-RUN cd collectors/triage && go mod download
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    cd collectors/triage && go mod download
 
 # Copy the Go source (relies on .dockerignore to filter)
 COPY sdk/ sdk/
 COPY collectors/triage/ collectors/triage/
 
 # The GOARCH has no default value, so that the binary is built for the platform of the build.
-RUN cd collectors/triage && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} \
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    cd collectors/triage && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} \
     go build -ldflags "-X main.version=${VERSION}" -o /workspace/triage ./cmd
 
 # Use distroless as the minimal base image to package the collector. The static image holds no shell and no package

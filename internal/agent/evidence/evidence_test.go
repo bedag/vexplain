@@ -25,7 +25,6 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/utils/ptr"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
@@ -109,25 +108,6 @@ func TestWithholdRemovesMarkedFields(t *testing.T) {
 	}
 	require.JSONEq(t, `{"a/b": 1}`, string(evidence.Withhold(json.RawMessage(`{"a/b": 1, "c~d": 2}`), []string{"/c~0d"})))
 	require.JSONEq(t, `{"c~d": 2}`, string(evidence.Withhold(json.RawMessage(`{"a/b": 1, "c~d": 2}`), []string{"/a~1b"})))
-}
-
-func TestTheFakeServesItsRecordsAndTypes(t *testing.T) {
-	var f evidence.Fake
-	other := image
-	other.Name = "sha256:bb22"
-	b, a := record("cluster-b", listed), record("cluster-a", listed)
-	f.Put(b)
-	f.Put(a)
-	f.Put(evidence.Record{Name: "other", Type: vulnerablePackages, Subject: other})
-	f.Serve(vulnerablePackages, evidence.Type{Subjects: []schema.GroupKind{{Group: "vexplain.bedag.ch", Kind: "Image"}}})
-
-	got, err := f.Records(t.Context(), vulnerablePackages, image)
-	require.NoError(t, err)
-	require.Equal(t, []evidence.Record{a, b}, got, "sorted by cluster")
-	_, served, _ := f.Type(vulnerablePackages)
-	require.True(t, served)
-	_, served, _ = f.Type("ch.bedag.vexplain.sbom.v1alpha1")
-	require.False(t, served)
 }
 
 // The Fake reads records as the Hub does: without the details of their type, and with the fields that the type

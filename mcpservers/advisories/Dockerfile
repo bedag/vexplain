@@ -15,14 +15,16 @@ WORKDIR /workspace
 # change to the source doesn't download them again.
 COPY sdk/go.mod sdk/go.sum sdk/
 COPY mcpservers/advisories/go.mod mcpservers/advisories/go.sum mcpservers/advisories/
-RUN cd mcpservers/advisories && go mod download
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    cd mcpservers/advisories && go mod download
 
 # Copy the Go source (relies on .dockerignore to filter)
 COPY sdk/ sdk/
 COPY mcpservers/advisories/ mcpservers/advisories/
 
 # The GOARCH has no default value, so that the binary is built for the platform of the build.
-RUN cd mcpservers/advisories && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} \
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    cd mcpservers/advisories && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} \
     go build -ldflags "-X main.version=${VERSION}" -o /workspace/advisories .
 
 # Use distroless as the minimal base image to package the server. The static image holds no shell and no package

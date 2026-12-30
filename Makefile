@@ -129,21 +129,33 @@ fmt: ## Run go fmt against the code of every module.
 vet: ## Run go vet against code.
 	go vet ./...
 
-# test runs the suites of the stores, of the engine, of the playbooks, of the catalog, of the hub controller, of the
+.PHONY: test
+test: test-unit test-race test-modules ## Run tests.
+
+# CI runs the parts of test side by side, each in a job of its own.
+.PHONY: test-unit
+test-unit: manifests generate fmt vet setup-envtest kustomize promtool ## Run the operator's tests.
+	KUSTOMIZE="$(KUSTOMIZE)" PROMTOOL="$(PROMTOOL)" KUBEBUILDER_ASSETS="$(ENVTEST_ASSETS)" go test $$(go list ./... | grep -v /e2e) -coverprofile cover.out
+
+# test-race runs the suites of the stores, of the engine, of the playbooks, of the catalog, of the hub controller, of the
 # collectors' streams, operations and copier, and of the fleet view's rows a second time, under the race detector and
 # three times over: their concurrency shows only under the race detector, and seldom in one run. The report builder's
 # suite runs under the race detector once more, and only once: its tests start API servers in the process, which takes
 # most of a minute, and its concurrency is one worker beside its watch and its drift check. So does the identity
 # package's, whose token source is called from several goroutines and whose suite starts an API server. Three runs of
-# the rows' suite under the race detector take up to 15 minutes on CI's runners, so that step has 30.
-.PHONY: test
-test: manifests generate fmt vet setup-envtest kustomize promtool ## Run tests.
-	KUSTOMIZE="$(KUSTOMIZE)" PROMTOOL="$(PROMTOOL)" KUBEBUILDER_ASSETS="$(ENVTEST_ASSETS)" go test $$(go list ./... | grep -v /e2e) -coverprofile cover.out
-	go test -race -count=3 -timeout 30m ./internal/apiserver/store/... ./internal/apiserver/sqlstore/ \
+# the hub controller's suite or of the rows' under the race detector come close to go test's default 10 minutes on CI's
+# runners or pass it, so that step has 30. It skips the rows' sweeps against a plain walk: each runs in one goroutine,
+# where the race detector finds nothing, and test-unit runs them whole.
+.PHONY: test-race
+test-race: setup-envtest ## Run the suites whose concurrency matters again, under the race detector.
+	go test -race -count=3 -timeout 30m -skip 'PlainWalk(Finds|Counts)$$' ./internal/apiserver/store/... ./internal/apiserver/sqlstore/ \
 		./internal/apiserver/storage/ ./internal/engine/ ./internal/playbook/ ./internal/catalog/ ./internal/controller/hub/ \
 		./internal/collector/streams/ ./internal/controller/hub/operations/ ./internal/controller/hub/copier/ \
 		./internal/apiserver/fleet/rows/
 	go test -race -count=1 ./internal/controller/hub/reports/ ./internal/agent/identity/
+
+.PHONY: test-modules
+test-modules: setup-envtest ## Run the tests of the SDK, the collectors and the advisories server.
 	@for dir in $(SUBMODULES); do (cd "$$dir" && KUBEBUILDER_ASSETS="$(ENVTEST_ASSETS)" go test ./...) || exit 1; done
 
 # test-postgres runs the SQL store's tests, and the API server's that run on both databases, against PostgreSQL: a
@@ -171,9 +183,9 @@ test-postgres: ## Run the SQL store's suite and the API server's tests against a
 # kubeconfig. It builds the images of the manager, the API servers, vexplain-mcp, vexplain-agent, the advisories server
 # and the built-in collectors, the vulnerabilities collector's with its database, since nothing in the clusters reaches
 # the internet, and loads them into kind, but the scanner's, which it pushes to the registry with the images that its
-# specs run. It installs the default install from test/e2e/config on the hub's cluster, and its own aggregated API
-# server from test/aggregation; the specs of remote spokes install config/spoke from test/e2e/config-b on the remote
-# cluster, and join it to the hub with a Spoke. It runs the scenarios of the current phase.
+# specs run. It installs the default install from test/e2e/config on the hub's cluster; the specs of remote spokes
+# install config/spoke from test/e2e/config-b on the remote cluster, and join it to the hub with a Spoke. It runs the
+# scenarios of the current phase.
 # kubectl kuberc is disabled by default for test isolation; enable with:
 # - KUBECTL_KUBERC=true
 KIND_CLUSTER ?= vexplain-test-e2e
@@ -217,6 +229,12 @@ fi
 done
 endef
 
+.PHONY: e2e-hub-cluster e2e-remote-cluster
+e2e-hub-cluster:
+	$(call e2e-cluster,$(KIND_CLUSTER),$(E2E_KUBECONFIG))
+e2e-remote-cluster:
+	$(call e2e-cluster,$(KIND_REMOTE_CLUSTER),$(E2E_REMOTE_KUBECONFIG))
+
 # setup-test-e2e starts the local registry, and creates the kind clusters KIND_CLUSTER and KIND_REMOTE_CLUSTER with
 # their kubeconfigs, E2E_KUBECONFIG and E2E_REMOTE_KUBECONFIG.
 .PHONY: setup-test-e2e
@@ -232,17 +250,20 @@ setup-test-e2e: ## Set up the Kind clusters and the local registry for e2e tests
 	elif [ "$$($(CONTAINER_TOOL) container inspect -f '{{.State.Running}}' $(E2E_REGISTRY))" != true ]; then \
 		$(CONTAINER_TOOL) start $(E2E_REGISTRY) >/dev/null; \
 	fi
-	$(call e2e-cluster,$(KIND_CLUSTER),$(E2E_KUBECONFIG))
-	$(call e2e-cluster,$(KIND_REMOTE_CLUSTER),$(E2E_REMOTE_KUBECONFIG))
+	@$(MAKE) -j2 e2e-hub-cluster e2e-remote-cluster
 	@if [ "$$($(CONTAINER_TOOL) container inspect -f '{{json .NetworkSettings.Networks.kind}}' $(E2E_REGISTRY))" = null ]; then \
 		$(CONTAINER_TOOL) network connect kind $(E2E_REGISTRY); \
 	fi
 
+# E2E_LABELS picks the specs to run by their Ginkgo labels, as CI does to run parts of the suite side by side; without
+# it every spec runs. A filter that matches no spec fails.
+E2E_LABELS ?=
 .PHONY: test-e2e
-test-e2e: setup-test-e2e manifests generate fmt vet kustomize ## Run the e2e tests. Expected an isolated environment using Kind.
+test-e2e: setup-test-e2e manifests generate kustomize ## Run the e2e tests. Expected an isolated environment using Kind.
 	KIND=$(KIND) KIND_CLUSTER=$(KIND_CLUSTER) KIND_REMOTE_CLUSTER=$(KIND_REMOTE_CLUSTER) \
 		E2E_REMOTE_KUBECONFIG=$(E2E_REMOTE_KUBECONFIG) KUSTOMIZE="$(KUSTOMIZE)" \
-		go test -tags=e2e ./test/e2e/ -v -ginkgo.v -ginkgo.timeout 110m -timeout 120m
+		go test -tags=e2e ./test/e2e/ -v -ginkgo.v -ginkgo.label-filter='$(E2E_LABELS)' -ginkgo.fail-on-empty \
+		-ginkgo.timeout 110m -timeout 120m
 	$(MAKE) cleanup-test-e2e
 
 # cleanup-test-e2e removes the registry once both clusters are gone.
@@ -315,19 +336,36 @@ run: manifests generate fmt vet ## Run a controller from your host.
 # the directory sdk. Each collector reports VERSION as its version, and so does the advisories server, whose image
 # builds as a collector's does. The images of the manager, the API server, vexplain-mcp and vexplain-agent are targets
 # of the root Dockerfile.
+#
+# Each image has a target of its own, so that make -j builds them side by side.
+IMAGES = manager apiserver mcp agent advisories vulnerabilities scanner triage workloads network-reach config-secrets
 .PHONY: docker-build
-docker-build: check-version ## Build docker images with the manager, the API server, vexplain-mcp, vexplain-agent, the advisories server and every built-in collector.
+docker-build: $(addprefix docker-build-,$(IMAGES)) ## Build docker images with the manager, the API server, vexplain-mcp, vexplain-agent, the advisories server and every built-in collector.
+
+.PHONY: $(addprefix docker-build-,$(IMAGES))
+$(addprefix docker-build-,$(IMAGES)): check-version
+docker-build-manager:
 	$(CONTAINER_TOOL) build --target manager -t ${IMG} .
+docker-build-apiserver:
 	$(CONTAINER_TOOL) build --target apiserver -t ${APISERVER_IMG} .
+docker-build-mcp:
 	$(CONTAINER_TOOL) build --target mcp -t ${MCP_IMG} .
+docker-build-agent:
 	$(CONTAINER_TOOL) build --target agent -t ${AGENT_IMG} .
+docker-build-advisories:
 	$(CONTAINER_TOOL) build -f mcpservers/advisories/Dockerfile --build-arg VERSION=${VERSION} -t ${ADVISORIES_IMG} .
+docker-build-vulnerabilities:
 	$(CONTAINER_TOOL) build -f collectors/vulnerabilities/Dockerfile --build-arg VERSION=${VERSION} \
 		--build-arg WITH_DB=${VULNERABILITIES_DB} -t ${VULNERABILITIES_IMG} .
+docker-build-scanner:
 	$(CONTAINER_TOOL) build -f collectors/scanner/Dockerfile --build-arg VERSION=${VERSION} -t ${SCANNER_IMG} .
+docker-build-triage:
 	$(CONTAINER_TOOL) build -f collectors/triage/Dockerfile --build-arg VERSION=${VERSION} -t ${TRIAGE_IMG} .
+docker-build-workloads:
 	$(CONTAINER_TOOL) build -f collectors/workloads/Dockerfile --build-arg VERSION=${VERSION} -t ${WORKLOADS_IMG} .
+docker-build-network-reach:
 	$(CONTAINER_TOOL) build -f collectors/network-reach/Dockerfile --build-arg VERSION=${VERSION} -t ${NETWORK_REACH_IMG} .
+docker-build-config-secrets:
 	$(CONTAINER_TOOL) build -f collectors/config-secrets/Dockerfile --build-arg VERSION=${VERSION} -t ${CONFIG_SECRETS_IMG} .
 
 # check-version stops a build of the collectors' images before it starts when VERSION is empty. An empty build argument
