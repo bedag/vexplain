@@ -285,7 +285,7 @@ func (s *session) infoChecks(r Reporter) {
 			r.Errorf("GetInfo has no version, and vexplain refuses a collector without one")
 		}
 		if !slices.Contains(info.GetApiVersions(), collector.APIVersion) {
-			r.Errorf("GetInfo lists the API versions %q, and not %s: vexplain uses the newest version that both sides speak",
+			r.Errorf("GetInfo lists the API versions %q, and not %s, and vexplain refuses a collector that doesn't list it",
 				info.GetApiVersions(), collector.APIVersion)
 		}
 	})

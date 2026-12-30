@@ -172,7 +172,8 @@ A description is what vexplain promises, so these get corrected before the promi
 | vulnerable-packages, the coverage | The SBOM's |
 | sbom, the coverage | What it measures: for the scanner, the share of the image's program files that its packages own, 100 without any. Another producer may measure otherwise |
 | The lists of `digestKind` and a container's `kind` (presence), `internalReach`, `unseen` and `protocol` (exposure), `via` (config-secrets) and `format` (sbom) | More values may follow |
-| The enums of the collector API | More values may follow. vexplain refuses a collector that declares a role, a scope or a `when` that it doesn't know |
+| The enums of the collector API | More values may follow. vexplain refuses a collector that declares a role, a scope, a `when` or an `onChange` that it doesn't know |
+| The events of a collector's stream | More types may follow, and more kinds of items beside an event and a feed change. vexplain ends the stream of a collector that sends one that it doesn't know, or the change in it would be lost and the old record would stand. So a collector sends a later one only when vexplain's request asks for it, as a Kubernetes client asks for bookmarks |
 | The settings `nodePorts`, `hostPorts` and `hostNetwork` of network-reach, and `databaseUpdates` of vulnerabilities | More values may follow |
 
 ## 9. The upgrade

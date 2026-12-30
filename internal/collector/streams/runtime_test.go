@@ -267,6 +267,17 @@ func (s *fakeStream) send(t *testing.T, events ...*collectorv1beta1.WatchRespons
 		"the runtime doesn't handle what the stream sent")
 }
 
+// sendLast hands the runtime an item, and waits until the runtime closes the stream over it.
+func (s *fakeStream) sendLast(t *testing.T, item *collectorv1beta1.WatchResponse) {
+	t.Helper()
+	select {
+	case s.events <- item:
+	case <-time.After(wait):
+		t.Fatal("the runtime reads no more of the stream")
+	}
+	waitDone(t, s.ctx)
+}
+
 // end ends the stream with err, as a collector that goes away does.
 func (s *fakeStream) end(err error) { s.ended <- err }
 
@@ -879,6 +890,55 @@ func TestABrokenStreamOpensAgainWithBackoff(t *testing.T) {
 	require.Equal(t, 2, e.clock.Waiters(), "the stream opens before a second")
 	e.clock.Step(time.Millisecond)
 	e.watcher.stream(t, 9)
+}
+
+// An item of a stream that vexplain doesn't know may be a change, which would be lost if the stream went on: the old
+// record would stand, and a pass could stand on it. So the item ends the stream, and the next one brings the current
+// record.
+func TestAnItemThatVexplainDoesntKnowEndsTheStream(t *testing.T) {
+	const laterType = collectorv1beta1.EventType(99)
+	changed := event(t, laterType, keys("a", 2))
+	for name, item := range map[string]*collectorv1beta1.WatchResponse{
+		"an event of a later type": changed,
+		"an event without a type":  event(t, collectorv1beta1.EventType_EVENT_TYPE_UNSPECIFIED, keys("a", 2)),
+		// A later kind of item is a field that this version's message doesn't have, so it reads as none.
+		"neither an event nor a feed change": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.runtime.Sync(collectorNamed(scan), declared(true))
+			first := e.watcher.stream(t, 0)
+			first.send(t, added(t, keys("a", 1)), synced())
+			e.waitStream(scan, "Live", t0, t0)
+
+			first.sendLast(t, item)
+
+			e.waitStream(scan, "Down", t0, t0)
+			e.waitRetry()
+			e.clock.Step(time.Second)
+			e.watcher.stream(t, 1).send(t, added(t, keys("a", 2)), synced())
+			e.waitStream(scan, "Live", t0.Add(time.Second), t0.Add(time.Second))
+			require.Equal(t, map[string]string{e.nameOf(keys("a", 0)): string(keys("a", 2).Data)}, e.data())
+		})
+	}
+
+	t.Run("among the initial events", func(t *testing.T) {
+		e := newEnv(t)
+		_, _, err := e.store.Put(t.Context(), scan, keys("a", 1), "", nil)
+		require.NoError(t, err)
+		e.runtime.Sync(collectorNamed(scan), declared(true))
+
+		e.watcher.stream(t, 0).sendLast(t, changed)
+
+		e.waitRetry()
+		require.Empty(t, e.runtime.Streams(scan), "the stream never got Live")
+		require.Equal(t, map[string]string{e.nameOf(keys("a", 0)): string(keys("a", 1).Data)}, e.data(),
+			"nothing goes as left out before the initial events ended")
+		e.clock.Step(time.Second)
+		e.watcher.stream(t, 1).send(t, added(t, keys("a", 2)), synced())
+		e.waitStream(scan, "Live", t0.Add(time.Second), t0.Add(time.Second))
+		require.Equal(t, map[string]string{e.nameOf(keys("a", 0)): string(keys("a", 2).Data)}, e.data())
+	})
 }
 
 // Forget stops the collector's stream, deletes each of its records, and forgets what it refused. Another collector's

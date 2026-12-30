@@ -31,7 +31,8 @@ import "google/protobuf/timestamp.proto";
 // Identity describes a collector.
 service Identity {
   // GetInfo returns the collector's name and version, and the versions of this API that it speaks.
-  // vexplain uses the newest version that both know.
+  // vexplain asks under v1beta1, and refuses a collector that doesn't list it. The vexplain of a
+  // cluster that isn't upgraded yet asks under v1alpha2, and refuses one that doesn't list that.
   rpc GetInfo(GetInfoRequest) returns (GetInfoResponse);
 
   // GetCapabilities says what the collector does: the roles it takes, the kinds it introduces, the
@@ -93,7 +94,7 @@ enum When {
 }
 
 // OnChange says what vexplain does with an answer when an input of it changes. More values may
-// follow.
+// follow. vexplain refuses a collector that declares one that it doesn't know.
 enum OnChange {
   ON_CHANGE_UNSPECIFIED = 0;
   // ON_CHANGE_ASK asks again. Unset reads as this.
@@ -102,7 +103,8 @@ enum OnChange {
   ON_CHANGE_IGNORE = 2;
 }
 
-// EventType is what happened to a record, as in a Kubernetes watch. More values may follow.
+// EventType is what happened to a record, as in a Kubernetes watch. More values may follow. vexplain
+// ends the stream of a collector that sends one that it doesn't know.
 enum EventType {
   EVENT_TYPE_UNSPECIFIED = 0;
   // EVENT_TYPE_ADDED is a record that is new, or current when the stream began.
@@ -324,6 +326,8 @@ message FeedChange {
   repeated ObjectReference subjects = 2;
 }
 
+// WatchResponse is one item of a stream. More kinds of items may follow. vexplain ends the stream of a
+// collector that sends one that it doesn't know.
 message WatchResponse {
   oneof item {
     WatchEvent event = 1;

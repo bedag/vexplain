@@ -6,7 +6,8 @@
   the owner's remote-spokes design session, were approved by the owner that day: a Collector's role (sections
   4 and 5). That of 2026-12-17, from the owner's session on the [fleet view](fleet-view.md), was approved by the
   owner that day: that a type's schema also gives its table (section 11). Those of 2026-12-30 are from the
-  [versions of the APIs](api-versions.md): the API's version, in sections 5, 14 and 18.
+  [versions of the APIs](api-versions.md): the API's version, in sections 5, 14 and 18, and the items of a
+  stream that vexplain doesn't know, in section 7.
 - **Part of:** the [architecture](architecture.md); it builds on the [data plane](data-plane.md). Statements marked
   **[call]** were the designer's proposals. The owner approved them with the design, so they stand, and they are the
   first candidates to revisit.
@@ -130,8 +131,8 @@ New:
   `vexplain.collector.v1beta1`: a collector that speaks only `v1alpha1` gets the condition `UnsupportedAPIVersion`,
   rather than records that fail one by one. A collector built with the SDK answers under `v1alpha2` too, whose messages
   are the same, for a cluster that isn't upgraded yet.
-- **An enum may get more values.** vexplain refuses a collector that declares a role, a scope or a `when` that it
-  doesn't know.
+- **An enum may get more values.** vexplain refuses a collector that declares a role, a scope, a `when` or an
+  `onChange` that it doesn't know. What it does with an event that it doesn't know is in section 7.
 
 ## 6. The record
 
@@ -195,6 +196,9 @@ sequenceDiagram
   deletes the collector's records that the initial events left out, as an informer's relist does.
 - **Every new stream starts over.** There is no resume: when a stream breaks, vexplain opens a new one, and its
   initial events set the state right.
+- **An item that vexplain doesn't know ends the stream,** or the change in it would be lost and the old record would
+  stand. More types of events may follow, and more kinds of items beside an event and a feed change. A collector sends a
+  later one only when vexplain's request asks for it, as a Kubernetes client asks for bookmarks.
 - **Bookmarks are the heartbeat:** a live stream sends one at least every 30 seconds **[call]**.
 - **A collector out of reach:** when a collector's stream is down, or sends no bookmark, for longer than the
   Collector's grace (5 minutes unless it sets one **[call]**), its records count as stale until a new stream has sent

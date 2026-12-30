@@ -26,8 +26,9 @@ import (
 	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 )
 
-// APIVersion is the version of the collector API that this SDK speaks. GetInfo lists it, with the one
-// before it, and vexplain uses the newest version that both sides know.
+// APIVersion is the version of the collector API that this SDK speaks. vexplain asks under it, and
+// refuses a collector whose GetInfo doesn't list it. GetInfo lists formerAPIVersion too, for the
+// vexplain of a cluster that isn't upgraded yet.
 const APIVersion = "v1beta1"
 
 // Role is where a collector runs. The zero value is no role.

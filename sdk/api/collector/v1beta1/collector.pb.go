@@ -205,7 +205,7 @@ func (When) EnumDescriptor() ([]byte, []int) {
 }
 
 // OnChange says what vexplain does with an answer when an input of it changes. More values may
-// follow.
+// follow. vexplain refuses a collector that declares one that it doesn't know.
 type OnChange int32
 
 const (
@@ -257,7 +257,8 @@ func (OnChange) EnumDescriptor() ([]byte, []int) {
 	return file_vexplain_collector_v1beta1_collector_proto_rawDescGZIP(), []int{3}
 }
 
-// EventType is what happened to a record, as in a Kubernetes watch. More values may follow.
+// EventType is what happened to a record, as in a Kubernetes watch. More values may follow. vexplain
+// ends the stream of a collector that sends one that it doesn't know.
 type EventType int32
 
 const (
@@ -1671,6 +1672,8 @@ func (x *FeedChange) GetSubjects() []*ObjectReference {
 	return nil
 }
 
+// WatchResponse is one item of a stream. More kinds of items may follow. vexplain ends the stream of a
+// collector that sends one that it doesn't know.
 type WatchResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Item:

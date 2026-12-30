@@ -157,7 +157,7 @@ type session struct {
 	live    bool
 }
 
-// handle writes what one response of the stream says.
+// handle writes what one response of the stream says. An error ends the stream.
 func (s *session) handle(ctx context.Context, resp *collectorv1beta1.WatchResponse) error {
 	if change := resp.GetFeedChange(); change != nil {
 		s.feedChanged(ctx, change)
@@ -184,6 +184,9 @@ func (s *session) handle(ctx context.Context, resp *collectorv1beta1.WatchRespon
 		if s.live {
 			s.enter(stateLive)
 		}
+	default:
+		// The change in it would be lost, and the old record would stand. The next stream brings the current one.
+		return errors.New("the collector sent an item that this version doesn't know")
 	}
 	return nil
 }

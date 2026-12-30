@@ -74,12 +74,14 @@ collector in another language generates its gRPC code from it.
 
 **The API is beta** ([what vexplain promises](design/api-versions.md#4-what-vexplain-promises)): within `v1beta1` no
 field goes or changes its meaning, and an enum may get more values. vexplain refuses a collector that declares a role, a
-scope or a `when` that it doesn't know.
+scope, a `when` or an `onChange` that it doesn't know, and ends a stream at an item that it doesn't know
+([streams](#streams)).
 
 **A collector answers under two names.** gRPC finds a service by its full name, which holds the version. vexplain asks
 under `v1beta1`, and the vexplain of a cluster that isn't upgraded yet under `v1alpha2`, with the same messages. A
 collector built with the SDK serves both, and `GetInfo` lists both. One in another language that runs in such a cluster
-registers its services under both names too.
+registers its services under both names too, and lists both versions in `GetInfo`: the vexplain of that cluster refuses
+an answer without `v1alpha2`.
 
 Every `Watch`, `Invoke` and `Fire` carries the collector's settings and vexplain's **context** of the cluster, so that
 a collector keeps no configuration of its own: the cluster's name, the operator's namespace, the label of vexplain's
@@ -280,6 +282,9 @@ sequenceDiagram
   that only a stream delivers makes its records missing once they have stayed unchanged that long: give a streamed
   type none, unless its records change within it. `spec.produces` refuses one for such a type, as `ProducesInvalid`.
 - **A refused record** deletes the subject's earlier record of its type, and the stream goes on.
+- **An item that vexplain doesn't know ends the stream,** or the change in it would be lost and the old record would
+  stand. More types of events may follow, and more kinds of items beside an event and a feed change. A collector sends a
+  later one only when vexplain's request asks for it, as a Kubernetes client asks for bookmarks.
 - **Bookmarks say that the stream is alive:** a live stream sends one at least every 30 seconds.
 
 ### The heartbeat
