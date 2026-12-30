@@ -35,6 +35,10 @@ import (
 	authenticationcel "k8s.io/apiserver/pkg/authentication/cel"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/yaml"
+
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	"github.com/bedag/vexplain/internal/evidenceschema"
+	"github.com/bedag/vexplain/sdk/evidence"
 )
 
 // seriesName finds the name of a series in a string literal of the Go code.
@@ -202,4 +206,27 @@ func TestTheDashboardsGuideBindsTheDashboardRoleAlone(t *testing.T) {
 		}
 	}
 	require.NotZero(t, bindings, "no binding was found, and the test would pass for nothing")
+}
+
+// typeLabel finds a value of the label that holds a record's type.
+var typeLabel = regexp.MustCompile(`\b[0-9a-f]{40}\b`)
+
+// TestTheUpgradeNotesNameTheFormerAnswers checks the labels by which docs/upgrading.md deletes the answers of the hub's
+// collectors: the former types' at the end of the upgrade, and the new types' on the way back. A label of another type
+// would delete evidence that is in use.
+func TestTheUpgradeNotesNameTheFormerAnswers(t *testing.T) {
+	guide, err := os.ReadFile("../docs/upgrading.md")
+	require.NoError(t, err)
+	upgrade, wayBack, found := strings.Cut(string(guide), "\n### The way back\n")
+	require.True(t, found, "docs/upgrading.md has no section on the way back")
+
+	answers := []string{evidence.TypeSBOM, evidence.TypeVulnerablePackages, "ch.bedag.vexplain.scanner.image-contents.v1"}
+	former, current := make([]string, len(answers)), make([]string, len(answers))
+	for i, answer := range answers {
+		require.NotEqual(t, answer, evidenceschema.FormerType(answer), "%s has no former name", answer)
+		former[i] = fleetv1alpha1.TypeLabelValue(evidenceschema.FormerType(answer))
+		current[i] = fleetv1alpha1.TypeLabelValue(answer)
+	}
+	require.Equal(t, former, typeLabel.FindAllString(upgrade, -1))
+	require.Equal(t, current, typeLabel.FindAllString(wayBack, -1))
 }

@@ -372,6 +372,11 @@ kubectl patch spoke cluster-b --type=merge -p '{"metadata":{"finalizers":null}}'
 The hub then cleans up nothing for that cluster: the reports that it wrote there stay until the cluster's spoke is
 uninstalled.
 
+## Upgrading
+
+The hub goes first. A cluster may follow at any time while the hub serves both versions of the APIs, and is judged like
+the others until then. [Upgrading](upgrading.md) has the steps.
+
 ## Upgrading from before phase 6
 
 An install from before phase 6 ran one manager, in `vexplain-system`. Uninstall it on every cluster, in the order
