@@ -26,7 +26,7 @@ const Type = "ch.bedag.vexplain.config-secrets.v1"
 //go:embed schema/ch.bedag.vexplain.config-secrets.v1.json
 var typeSchema []byte
 
-// How a workload's pods read a key of a ConfigMap.
+// How a workload's pods read a key of a ConfigMap. More values may follow.
 const (
 	// ViaEnv is an environment variable that takes the key's value.
 	ViaEnv = "env"

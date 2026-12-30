@@ -9,7 +9,7 @@
     "external": { "$ref": "#/$defs/external" },
     "internalReach": {
       "title": "Internal reach",
-      "description": "How far the network policies let the rest of the cluster reach the workload: its own namespace only, specific peers, several namespaces, or the whole cluster.",
+      "description": "How far the network policies let the rest of the cluster reach the workload: its own namespace only, specific peers, several namespaces, or the whole cluster. More values may follow.",
       "enum": ["Namespace", "Peers", "Namespaces", "Cluster"]
     },
     "indirect": {
@@ -24,7 +24,7 @@
       "items": { "$ref": "#/$defs/widening" }
     },
     "unseen": {
-      "description": "What the collector couldn't evaluate, sorted: AdminNetworkPolicy, for SIG Network's AdminNetworkPolicy or ClusterNetworkPolicy, and CalicoNetworkPolicy, for Calico's policies, kinds of policy that the cluster serves and whose rules can let in what the network policies deny; IPBlock, a policy's peer that can hold any address; and UnknownParentRef, a route's parent of a kind that the collector doesn't read. What it names narrows no reach, and where it names any, the workload may be reached further than the evidence says.",
+      "description": "What the collector couldn't evaluate, sorted: AdminNetworkPolicy, for SIG Network's AdminNetworkPolicy or ClusterNetworkPolicy, and CalicoNetworkPolicy, for Calico's policies, kinds of policy that the cluster serves and whose rules can let in what the network policies deny; IPBlock, a policy's peer that can hold any address; and UnknownParentRef, a route's parent of a kind that the collector doesn't read. What it names narrows no reach, and where it names any, the workload may be reached further than the evidence says. More values may follow.",
       "type": "array",
       "maxItems": 8,
       "uniqueItems": true,
@@ -48,7 +48,7 @@
           "items": { "$ref": "#/$defs/entryPoint" }
         },
         "unchecked": {
-          "description": "Why a way in can't be asked about: HostNetwork, a pod on its node's network; NoAddress, a way in without an address that the collector can name yet, as when its status has none; NotASubject, an address left out because it makes no subject; TooManyAddresses and TooManyEntryPoints, where the first ones were kept.",
+          "description": "Why a way in can't be asked about: HostNetwork, a pod on its node's network; NoAddress, a way in without an address that the collector can name yet, as when its status has none; NotASubject, an address left out because it makes no subject; TooManyAddresses and TooManyEntryPoints, where the first ones were kept. More values may follow.",
           "type": "array",
           "maxItems": 8,
           "uniqueItems": true,
@@ -68,7 +68,7 @@
           "items": { "type": "string", "minLength": 1 }
         },
         "port": { "title": "Port", "type": "integer", "minimum": 1, "maximum": 65535 },
-        "protocol": { "title": "Protocol", "enum": ["TCP", "UDP", "SCTP"] },
+        "protocol": { "title": "Protocol", "description": "The port's protocol. More values may follow.", "enum": ["TCP", "UDP", "SCTP"] },
         "objectRef": {
           "description": "The object that opens the way in.",
           "$ref": "#/$defs/objectRef"

@@ -2,13 +2,13 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:vexplain:schema:ch.bedag.vexplain.presence.v1",
   "title": "Presence",
-  "description": "What runs where: one reported image digest, and every workload that runs it. The record's resources name the workloads, which are of the kinds that a pod's controller can be, and a pod itself where its controller is of another kind.",
+  "description": "What runs where: one reported image digest, and every workload that runs it. The record's resources name the workloads, which are of the kinds that a pod's controller can be, and a pod itself where its controller is of another kind. They are the first 4096 by kind, namespace and name, while workloads lists all.",
   "type": "object",
   "required": ["digestKind", "workloads"],
   "properties": {
     "digestKind": {
       "title": "Digest kind",
-      "description": "RepoDigest is a digest that a registry can serve. ImageID is one that no registry can. Reference stands for an image that has no digest: the subject is the SHA-256 of its reference, which repositories holds.",
+      "description": "RepoDigest is a digest that a registry can serve. ImageID is one that no registry can. Reference stands for an image that has no digest: the subject is the SHA-256 of its reference, which repositories holds. More values may follow.",
       "enum": ["RepoDigest", "ImageID", "Reference"]
     },
     "repositories": {
@@ -44,7 +44,7 @@
         "name": { "title": "Workload", "type": "string", "minLength": 1 },
         "uid": { "title": "Workload UID", "x-vexplain-wide": true, "type": "string", "minLength": 1 },
         "pods": {
-          "description": "The pods of the workload that run the digest.",
+          "description": "The pods of the workload that run or ran the digest, or that name the image where digestKind is Reference. Finished ones count too, and one that is gone may still be listed. They are at most 16, or one of each platform where the workload runs on more.",
           "type": "array",
           "items": { "$ref": "#/$defs/pod" }
         },
@@ -100,7 +100,7 @@
         "name": { "title": "Container", "type": "string", "minLength": 1 },
         "kind": {
           "title": "Container kind",
-          "description": "Container, InitContainer, or Sidecar: an init container with restartPolicy Always.",
+          "description": "Container, InitContainer, or Sidecar: an init container with restartPolicy Always. More values may follow.",
           "enum": ["Container", "InitContainer", "Sidecar"]
         }
       }

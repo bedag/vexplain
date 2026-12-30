@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:vexplain:schema:ch.bedag.vexplain.vulnerable-packages.v1",
   "title": "Vulnerable packages",
-  "description": "The vulnerabilities that an image's packages have, one entry for each vulnerability in each package, over every platform that the image's SBOM scanned.",
+  "description": "The vulnerabilities that an image's packages have, one entry for each vulnerability in each package, over every platform that the image's SBOM scanned. The record's coverage is the SBOM's.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -56,7 +56,7 @@
         "packageID": {
           "title": "Package ID",
           "x-vexplain-wide": true,
-          "description": "The ID of the package in the image's SBOM that the match was made from.",
+          "description": "The ID of the package in the image's SBOM that the match was made from. It changes with the package's version and its place in the image, and can change with the scanner's version, so it names no package across images or scans.",
           "type": "string",
           "minLength": 1
         },
@@ -157,6 +157,7 @@
           "maxLength": 32
         },
         "cvss": {
+          "description": "The CVSS vectors that the source gives; absent where it gives none.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/cvss"

@@ -50,7 +50,7 @@ type KeyValue struct {
 	Value string `json:"value"`
 }
 
-// The values of Presence.DigestKind.
+// The values of Presence.DigestKind. More values may follow.
 const (
 	// DigestKindRepoDigest is a digest that a registry can serve.
 	DigestKindRepoDigest = "RepoDigest"
@@ -61,7 +61,8 @@ const (
 )
 
 // Presence is the data of a presence record (TypePresence): one reported image digest, and every workload that
-// runs it. The record's resources name the workloads.
+// runs it. The record's resources name the workloads: the first 4096 by kind, namespace and name, while Workloads
+// lists all.
 type Presence struct {
 	// DigestKind is RepoDigest, a digest that a registry can serve, ImageID, which none can, or Reference, for an
 	// image that has no digest: its subject is the SHA-256 of the image reference, and Repositories holds the
@@ -92,7 +93,9 @@ type PresenceWorkload struct {
 	Namespace string `json:"namespace"`
 	Name      string `json:"name"`
 	UID       string `json:"uid"`
-	// Pods are the pods of the workload that run the digest.
+	// Pods are the pods of the workload that run or ran the digest, or that name the image where DigestKind is
+	// Reference. Finished ones count too, and one that is gone may still be listed. They are at most 16, or one of each
+	// platform where the workload runs on more.
 	Pods []PresencePod `json:"pods,omitempty"`
 	// Labels are the workload's labels that the owner attribution allows, and no others: those of its
 	// own object for a Deployment, a StatefulSet, a DaemonSet, a CronJob or a Job, and those of its
@@ -119,6 +122,7 @@ type PresencePod struct {
 // PresenceContainer is a container of a pod that runs the digest.
 type PresenceContainer struct {
 	Name string `json:"name"`
-	// Kind is Container, InitContainer, or Sidecar: an init container with restartPolicy Always.
+	// Kind is Container, InitContainer, or Sidecar: an init container with restartPolicy Always. More values may
+	// follow.
 	Kind string `json:"kind"`
 }

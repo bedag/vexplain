@@ -27,7 +27,7 @@ type Exposure struct {
 	External ExternalExposure `json:"external"`
 	// InternalReach is how far the network policies let the rest of the cluster reach the workload:
 	// Namespace for its own namespace only, Peers for specific peers, Namespaces for several
-	// namespaces, and Cluster for all of it, which is also the reach where no policy applies.
+	// namespaces, and Cluster for all of it, which is also the reach where no policy applies. More values may follow.
 	InternalReach string `json:"internalReach"`
 	// Indirect is true when the workload is reachable, one hop away, from a workload that is exposed
 	// from outside.
@@ -41,7 +41,7 @@ type Exposure struct {
 	Unseen []string `json:"unseen,omitempty"`
 }
 
-// The values of Exposure.Unseen.
+// The values of Exposure.Unseen. More values may follow.
 const (
 	// UnseenAdminNetworkPolicy says that the cluster serves SIG Network's AdminNetworkPolicy, or its
 	// ClusterNetworkPolicy, which replaces it, whose rules can let in what the network policies deny.
@@ -96,7 +96,7 @@ func (e ExternalExposure) MarshalJSON() ([]byte, error) {
 	return json.Marshal(plain(e))
 }
 
-// The values of ExternalExposure.Unchecked.
+// The values of ExternalExposure.Unchecked. More values may follow.
 const (
 	// UncheckedHostNetwork says that a pod runs on its node's network, which has no entry point of its own.
 	UncheckedHostNetwork = "HostNetwork"
@@ -126,7 +126,7 @@ type EntryPoint struct {
 	Addresses []string `json:"addresses"`
 	// Port is nil where the way in has none, so that a source answers for every port.
 	Port *int32 `json:"port,omitempty"`
-	// Protocol is TCP, UDP or SCTP, where the way in has a port.
+	// Protocol is the port's protocol, TCP, UDP or SCTP, where the way in has a port. More values may follow.
 	Protocol string `json:"protocol,omitempty"`
 	// ObjectRef is the object that opens the way in, such as an Ingress or a Service.
 	ObjectRef ObjectRef `json:"objectRef"`

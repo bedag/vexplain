@@ -47,8 +47,9 @@ type Match struct {
 	Title string `json:"title,omitempty"`
 	// VulnerabilityID is the CVE where one exists, and else the ID of the advisory.
 	VulnerabilityID string `json:"vulnerabilityID"`
-	// PackageID is the ID of the package in the SBOM that the match was made from, which is how a
-	// rule finds what the scan knows about the package.
+	// PackageID is the ID of the package in the SBOM that the match was made from, which is how a rule finds what the
+	// scan knows about the package. It changes with the package's version and its place in the image, and can change
+	// with the scanner's version, so it names no package across images or scans.
 	PackageID   string `json:"packageID"`
 	PackageName string `json:"packageName"`
 	// PackageVersion is left out for a package that has none.
@@ -84,7 +85,8 @@ type Match struct {
 	EPSSPermille *int32 `json:"epssPermille,omitempty"`
 	// EPSSDate is the date of the score, as the source writes it. It is left out with the score.
 	EPSSDate string `json:"epssDate,omitempty"`
-	CVSS     []CVSS `json:"cvss,omitempty"`
+	// CVSS holds the vectors that the source gives, and is left out where it gives none.
+	CVSS []CVSS `json:"cvss,omitempty"`
 }
 
 // CVSS is one score of a vulnerability, as the vector that it is calculated from.
