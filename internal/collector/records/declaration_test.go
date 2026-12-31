@@ -22,6 +22,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/utils/ptr"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/collector/records"
@@ -33,7 +34,7 @@ func TestADeclarationHoldsWhatTheCollectorDeclaresAndTheSpecOverrides(t *testing
 	c.Name = "workloads"
 	grace := int32(600)
 	c.Spec.GraceSeconds = &grace
-	const agedType = "com.example.aged.v1alpha1"
+	const agedType, ageless = "com.example.aged.v1alpha1", "com.example.ageless.v1alpha1"
 	c.Spec.Produces = []configv1alpha1.ProducedTypeOverride{
 		{Type: presenceType, MaxAgeSeconds: 7200}, // longer than declared
 		{Type: agedType, MaxAgeSeconds: 1800},     // shorter
@@ -54,6 +55,7 @@ func TestADeclarationHoldsWhatTheCollectorDeclaresAndTheSpecOverrides(t *testing
 				},
 				{Type: plainType, Subjects: []schema.GroupKind{{Kind: "Namespace"}}},
 				{Type: agedType, Subjects: []schema.GroupKind{{Kind: "Namespace"}}, MaxAge: time.Hour},
+				{Type: ageless, Subjects: []schema.GroupKind{{Kind: "Namespace"}}},
 			},
 			Operations: []collector.Operation{{
 				Name: "scan", Subject: schema.GroupKind{Group: exampleGroup, Kind: imageKind},
@@ -66,14 +68,15 @@ func TestADeclarationHoldsWhatTheCollectorDeclaresAndTheSpecOverrides(t *testing
 	stream := records.Stream{State: "Live", Since: now.Add(-time.Hour)}
 	decl := records.DeclarationOf(c, d, stream)
 	require.Equal(t, int32(600), decl.GraceSeconds)
-	ages := map[string]int64{}
+	ages := map[string]*int64{}
 	for _, declared := range decl.Types {
-		ages[declared.Type] = *declared.MaxAgeSeconds
+		ages[declared.Type] = declared.MaxAgeSeconds
 	}
-	require.Equal(t, map[string]int64{
-		presenceType: 3600, // a longer one leaves the declared age
-		agedType:     1800,
-		plainType:    900,
+	require.Equal(t, map[string]*int64{
+		presenceType: ptr.To[int64](3600), // a longer one leaves the declared age
+		agedType:     ptr.To[int64](1800),
+		plainType:    ptr.To[int64](900),
+		ageless:      nil,
 	}, ages)
 	require.Equal(t, int64(600), decl.Operations[0].TimeoutSeconds)
 

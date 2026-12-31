@@ -311,7 +311,8 @@ func (r *Runtime) inputsOf(op catalog.Operation, subject playbook.Ref, now time.
 // fresh says whether rec is current at now, by the hub's clock, as the engine's runs read it. One that is dated ahead
 // comes to count by time alone, which the next heartbeat, a minute later at most while a collector lives, considers:
 // an operation that waits for it is asked then. One that was answered meanwhile without it, on another record of its
-// type, takes it in at its renewal or the next compare, the gap that compare documents for stale inputs.
+// type, takes it in at its renewal, or at the next compare if the operation consumes the type with Ask, the gap that
+// compare documents for stale inputs.
 func (r *Runtime) fresh(rec playbook.Record, now time.Time) bool {
 	current, _ := playbook.Current(rec.Type, rec, now, r.opts.Catalog.MaxAge,
 		func(source, cluster string) bool { return r.opts.Catalog.Fresh(source, cluster, now) })

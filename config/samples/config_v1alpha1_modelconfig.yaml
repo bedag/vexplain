@@ -15,7 +15,7 @@ spec:
   # model is the name of the model, exactly as the endpoint's /models lists it, which the probe checks.
   model: model-a
   # apiKeySecretRef names the Secret that holds the API key, and the key of its data. The Secret
-  # must be in the operator's namespace and carry the label vexplain.bedag.ch/llm-api-key: "true",
+  # must be in the hub's namespace and carry the label vexplain.bedag.ch/llm-api-key: "true",
   # as in config_v1alpha1_modelconfig_secret.yaml. The operator reads no other Secret.
   apiKeySecretRef:
     name: llm-api-key

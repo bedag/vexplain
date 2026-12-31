@@ -394,7 +394,8 @@ func newRescan(t *testing.T, profile *configv1alpha1.AgentProfile, funcs interce
 }
 
 // create stores the result of the image d and the finding of the key, or the image's own for a nil key, on a workload.
-func (r *rescan) create(t *testing.T, key map[string]string, on string, outcome fleetv1alpha1.Outcome) *fleetv1alpha1.Result {
+func (r *rescan) create(t *testing.T, key map[string]string, on string,
+	outcome fleetv1alpha1.Outcome) *fleetv1alpha1.Result {
 	t.Helper()
 	res := resultOf(reservedPlaybook, imageRef("d"), key, workload(on), outcome)
 	res.Name, res.Labels = fleetv1alpha1.ResultName(res.Playbook, res.Subject, res.Finding, res.Resource),
