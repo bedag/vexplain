@@ -27,7 +27,8 @@ import (
 
 // superseder wakes the Assessments of each subject that a record about it changed, by their subject label, so that
 // each looks again at whether its evidence is still what it was judged on. It hears of the changed records' subjects, by
-// their label values, on Options.RecordChanges, which the manager feeds from its evidence.Hub's Changed.
+// their label values, on Options.RecordChanges, which the manager feeds from its evidence.Hub's Changed. For "", which
+// says that a collector counts again or that what a type declares changed, it wakes every judged one.
 type superseder struct {
 	changes <-chan string
 	// reader reads the Assessments from the manager's cache.
@@ -35,7 +36,7 @@ type superseder struct {
 	wake   func(name string)
 }
 
-// Start wakes the Assessments of each subject that arrives, until ctx ends.
+// Start wakes the Assessments of each subject that arrives, or every judged one, until ctx ends.
 func (s *superseder) Start(ctx context.Context) error {
 	for {
 		var subject string
@@ -50,13 +51,19 @@ func (s *superseder) Start(ctx context.Context) error {
 			s.changes = nil
 			continue
 		}
+		selector := client.MatchingLabels{}
+		if subject != "" {
+			selector[triagev1alpha1.LabelSubject] = subject
+		}
 		var list triagev1alpha1.AssessmentList
-		if err := s.reader.List(ctx, &list, client.MatchingLabels{triagev1alpha1.LabelSubject: subject}); err != nil {
-			logf.FromContext(ctx).Error(err, "Could not list the Assessments of a subject whose records changed")
+		if err := s.reader.List(ctx, &list, selector); err != nil {
+			logf.FromContext(ctx).Error(err, "Could not list the Assessments whose evidence may have changed")
 			continue
 		}
-		for _, a := range list.Items {
-			s.wake(a.Name)
+		for i := range list.Items {
+			if a := &list.Items[i]; subject != "" || phaseOf(a) == judgedPhase {
+				s.wake(a.Name)
+			}
 		}
 	}
 }

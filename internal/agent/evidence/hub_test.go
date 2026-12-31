@@ -937,6 +937,47 @@ func TestAChangedRecordNamesItsSubject(t *testing.T) {
 	require.Equal(t, fleetOf(otherImage).LabelValue(), next(), "a record held from the start deleted")
 }
 
+// A collector that counts again, and a type that is served from now on, change what every case reads, though no record
+// changed: both are told, by no subject. A renewal of either isn't.
+func TestAHeartbeatThatCountsAgainIsTold(t *testing.T) {
+	c := hubAPI(t)
+	h := evidence.NewHub(c, testingclock.NewFakePassiveClock(now))
+	changed := h.Changed()
+	heartbeat(t, c, scanner, "", now.Add(-grace-time.Second), typeOf(attest, time.Hour))
+	run(t, h)
+	next := func(what string) string {
+		select {
+		case subject := <-changed:
+			return subject
+		case <-time.After(10 * time.Second):
+			require.Fail(t, "not told: "+what)
+			return "nothing"
+		}
+	}
+
+	heartbeat(t, c, scanner, "", now.Add(-time.Minute), typeOf(attest, time.Hour))
+	require.Empty(t, next("a collector that was out of reach"))
+	heartbeat(t, c, scanner, "", now.Add(-time.Second), typeOf(attest, time.Hour))
+	heartbeat(t, c, scanner, "", now.Add(-time.Second), typeOf(attest, time.Hour), typeOf("com.example.signature.v1", time.Hour))
+	require.Empty(t, next("a type that nothing served"))
+	heartbeat(t, c, scanner, "", now, typeOf(attest, time.Hour), typeOf("com.example.signature.v1", time.Hour))
+	write(t, c, about(attest, firstImage, now, `{"verdict": "good"}`), scanner, "")
+	require.Equal(t, image.LabelValue(), next("a record written"), "the renewals before it are not told")
+}
+
+// A Hub that nobody asks for its changes, as vexplain-mcp's, goes on after a heartbeat that has some.
+func TestAHubThatNobodyAsksTakesEveryHeartbeat(t *testing.T) {
+	c := hubAPI(t)
+	h := started(t, c)
+	for _, evidenceType := range []string{attest, "com.example.signature.v1"} {
+		heartbeat(t, c, scanner, "", now, typeOf(evidenceType, time.Hour))
+		require.Eventually(t, func() bool {
+			_, served, _ := h.Type(evidenceType)
+			return served
+		}, 10*time.Second, 10*time.Millisecond, evidenceType)
+	}
+}
+
 // getsNothing is a reader of the hub API server whose every get fails.
 type getsNothing struct{ client.WithWatch }
 

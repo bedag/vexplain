@@ -322,6 +322,23 @@ var _ = Describe("Verdicts", func() {
 		Expect(inForce(assessment(Default, name)).Message).To(ContainSubstring("changed"))
 	})
 
+	It("counts an Assessment again when a collector is back, though no record changed", func() {
+		s := newScene(nil, sbomType)
+		s.record(sbomType, "a", `{"packages":["a"]}`)
+		name := s.judgedCase("a", cve1, outcomePass)
+		v := s.verdict(outcomePass, map[string]string{vulnerabilityLabel: cve1})
+		countsAs(name, triagev1alpha1.ReasonVerdict, decidedBy(v, outcomePass))
+
+		s.reset()
+		changed("a")
+		countsAs(name, triagev1alpha1.ReasonSuperseded, nil)
+
+		s.reset()
+		s.record(sbomType, "a", `{"packages":["a"]}`)
+		Eventually(recordChanges, waiting).Should(BeSent(""))
+		countsAs(name, triagev1alpha1.ReasonVerdict, decidedBy(v, outcomePass))
+	})
+
 	It("refuses to count while an included record is stale", func() {
 		s := newScene(nil, sbomType)
 		s.record(sbomType, "a", `{"packages":["a"]}`)

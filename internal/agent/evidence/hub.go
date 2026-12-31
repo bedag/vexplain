@@ -86,9 +86,10 @@ func (h *Hub) NeedLeaderElection() bool {
 
 // Changed sends the label value of the subject, as the record's fleetv1alpha1.LabelSubject holds it, of every record that
 // was written or deleted, for the triage controller's superseding: a record created, whose data, subject, resources or
-// coverage changed, or that went, and never a heartbeat or a renewal. It reads no record for it. It must be asked for
-// before the Hub is added to a manager, which asks where it runs, and so before Start, which watches the records only
-// for it; once it is, it must be read without pause.
+// coverage changed, or that went, and never a renewal. It reads no record for it. It sends "" when a collector counts
+// again, or what is declared of a type changed, since either can change what any case reads though no record did. It must
+// be asked for before the Hub is added to a manager, which asks where it runs, and so before Start, which watches the
+// records only for it; once it is, it must be read without pause.
 func (h *Hub) Changed() <-chan string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -106,9 +107,17 @@ func (h *Hub) Start(ctx context.Context) error {
 	defer running.Wait()
 	heartbeats := toolscache.NewSharedIndexInformer(h.listWatch(heartbeatList), &fleetv1alpha1.CollectorHeartbeat{},
 		0, toolscache.Indexers{})
-	registration, err := heartbeats.AddEventHandler(toolscache.ResourceEventHandlerFuncs{
-		AddFunc:    func(obj any) { h.beat(obj) },
-		UpdateFunc: func(_, obj any) { h.beat(obj) },
+	registration, err := heartbeats.AddEventHandler(toolscache.ResourceEventHandlerDetailedFuncs{
+		AddFunc: func(obj any, initial bool) {
+			if h.beat(obj) && !initial {
+				h.send(ctx, "")
+			}
+		},
+		UpdateFunc: func(_, obj any) {
+			if h.beat(obj) {
+				h.send(ctx, "")
+			}
+		},
 		DeleteFunc: func(obj any) { h.forget(nameOf(obj)) },
 	})
 	if err != nil {
@@ -158,11 +167,12 @@ func (h *Hub) listWatch(list func() client.ObjectList, opts ...client.ListOption
 }
 
 // beat takes a heartbeat into the catalog, an entry per stream, with the fields that its declaration's schemas mark, in
-// place of the entries that it gave before: one of a role that it no longer has goes, with its marks.
-func (h *Hub) beat(obj any) {
+// place of the entries that it gave before: one of a role that it no longer has goes, with its marks. It says whether
+// its collector counts again, or what is declared of a type changed.
+func (h *Hub) beat(obj any) bool {
 	b, ok := obj.(*fleetv1alpha1.CollectorHeartbeat)
 	if !ok {
-		return
+		return false
 	}
 	entries := catalog.HeartbeatsOf(b)
 	names := make([]string, len(entries))
@@ -186,9 +196,12 @@ func (h *Hub) beat(obj any) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	now := h.clock.Now()
+	var changed bool
 	for _, e := range entries {
 		h.marks[e.Name], h.names[e.Name] = byEntry[e.Name], namesByEntry[e.Name]
-		h.catalog.Put(e, now)
+		counted := h.catalog.Fresh(e.Source, e.Cluster, now)
+		types := h.catalog.Put(e, now).Types
+		changed = changed || len(types) > 0 || !counted && h.catalog.Fresh(e.Source, e.Cluster, now)
 	}
 	for _, name := range h.held[b.Name] {
 		if !slices.Contains(names, name) {
@@ -198,6 +211,7 @@ func (h *Hub) beat(obj any) {
 		}
 	}
 	h.held[b.Name] = names
+	return changed
 }
 
 // forget drops the entries of the heartbeat of name, once it went.
@@ -252,14 +266,20 @@ func renewed(old, obj any) bool {
 	return digest != "" && digest == was.Annotations[records.AnnotationDigest]
 }
 
-// tell sends the subject's label value of the record obj on Changed, or gives up when ctx ends.
+// tell sends the subject's label value of the record obj on Changed.
 func (h *Hub) tell(ctx context.Context, obj any) {
 	m, ok := obj.(*metav1.PartialObjectMetadata)
 	if !ok {
 		return
 	}
-	subject, ok := m.Labels[fleetv1alpha1.LabelSubject]
-	if !ok {
+	if subject, ok := m.Labels[fleetv1alpha1.LabelSubject]; ok {
+		h.send(ctx, subject)
+	}
+}
+
+// send sends subject on Changed, if that was asked for, or gives up when ctx ends.
+func (h *Hub) send(ctx context.Context, subject string) {
+	if h.changes == nil {
 		return
 	}
 	select {
