@@ -132,21 +132,22 @@ type hubSpy struct {
 	gets         atomic.Int64
 	// missesDeletes has the watches tell no delete, as one that broke before it and lists again after a new create.
 	missesDeletes bool
-	// loses is the digest of the one write of a copy whose reply is lost: the write lands, and answers an error once lost
-	// closes.
+	// loses is the digest that a copy has at the one write of it, or its delete, whose reply is lost: the write lands, and
+	// answers an error once lost closes.
 	loses string
 	lost  chan struct{}
 }
 
-func (h *hubSpy) Update(ctx context.Context, obj client.Object, opts ...client.UpdateOption) error {
+// reply is what a write of obj that landed answers.
+func (h *hubSpy) reply(ctx context.Context, obj client.Object) error {
 	h.mu.Lock()
 	loses := h.loses != "" && obj.GetAnnotations()[records.AnnotationDigest] == h.loses
 	if loses {
 		h.loses = ""
 	}
 	h.mu.Unlock()
-	if err := h.WithWatch.Update(ctx, obj, opts...); err != nil || !loses {
-		return err
+	if !loses {
+		return nil
 	}
 	select {
 	case <-h.lost:
@@ -154,6 +155,20 @@ func (h *hubSpy) Update(ctx context.Context, obj client.Object, opts ...client.U
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+func (h *hubSpy) Update(ctx context.Context, obj client.Object, opts ...client.UpdateOption) error {
+	if err := h.WithWatch.Update(ctx, obj, opts...); err != nil {
+		return err
+	}
+	return h.reply(ctx, obj)
+}
+
+func (h *hubSpy) Delete(ctx context.Context, obj client.Object, opts ...client.DeleteOption) error {
+	if err := h.WithWatch.Delete(ctx, obj, opts...); err != nil {
+		return err
+	}
+	return h.reply(ctx, obj)
 }
 
 func (h *hubSpy) Watch(ctx context.Context, list client.ObjectList, opts ...client.ListOption) (watch.Interface, error) {
@@ -217,7 +232,10 @@ func (h *hubSpy) Create(ctx context.Context, obj client.Object, opts ...client.C
 	if fail != nil {
 		return fail
 	}
-	return h.WithWatch.Create(ctx, obj, opts...)
+	if err := h.WithWatch.Create(ctx, obj, opts...); err != nil {
+		return err
+	}
+	return h.reply(ctx, obj)
 }
 
 func (h *hubSpy) wasCreated(name string) bool {

@@ -121,8 +121,8 @@ func TestAClusterBehindTheHub(t *testing.T) {
 	e.gone(imageAName)
 }
 
-// While the cluster holds both records, the copy is the one's under the name of now, sweep after sweep: the former one
-// says something older. When the one under the name of now goes, as when the cluster goes back, the former one has it.
+// While the cluster holds both records, the copy is the one's under the name of now, sweep after sweep,
+// whichever is older. When the one under the name of now goes, as when the cluster goes back, the former one has it.
 func TestASweepWhileAClusterHoldsBothNames(t *testing.T) {
 	e := newEnv(t)
 	e.sweep = 100 * time.Millisecond
@@ -145,7 +145,7 @@ func TestASweepWhileAClusterHoldsBothNames(t *testing.T) {
 }
 
 // A record under the name of now that the hub can't read leaves the fact without evidence: what the former record says
-// is older, and would stand for as long as the cluster holds it.
+// is mostly older, and would stand for as long as the cluster holds both.
 func TestTheFormerRecordDoesNotFillInForOneThatNeverDecodes(t *testing.T) {
 	t.Run("from the start", func(t *testing.T) {
 		e := newEnv(t)
@@ -224,10 +224,7 @@ func TestTheNewRecordComesAgainAfterAReplyWasLost(t *testing.T) {
 	uid := e.copyOf(imageAName).UID
 	e.says(current, uid)
 
-	lost, back := make(chan struct{}), make(chan struct{})
-	e.hubSpy.mu.Lock()
-	e.hubSpy.loses, e.hubSpy.lost = former.Annotations[records.AnnotationDigest], lost
-	e.hubSpy.mu.Unlock()
+	lost, back := e.loses(former), make(chan struct{})
 	require.NoError(t, e.spoke.Delete(t.Context(), current))
 	e.says(former, uid)
 

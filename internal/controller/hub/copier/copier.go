@@ -110,8 +110,10 @@ type Copier struct {
 
 	learnt chan struct{} // says that the heartbeats declare something else than at the last full sweep
 
-	mu       sync.Mutex
-	held     map[string]map[string]string // by spoke record, the copies that the hub holds of it, with their digests
+	mu sync.Mutex
+	// held is, by spoke record, the copies that the hub holds of it, with their digests; "" while nobody knows what a copy
+	// says, or whether it is there, since a write of it or its delete failed: it may have landed, and its reply was lost.
+	held     map[string]map[string]string
 	declared declared
 	awaited  map[string]bool // the sources whose heartbeat a record waits for, each logged once
 }
@@ -346,19 +348,22 @@ func (c *Copier) reconcile(ctx context.Context, name string) error {
 		return c.drop(ctx, name, "")
 	}
 	var e clusterv1alpha1.SpokeEvidence
-	switch err := c.opts.Spoke.Get(ctx, client.ObjectKey{Name: name}, &e); {
-	case apierrors.IsNotFound(err):
-		if _, inStore, _ := c.store.GetByKey(name); inStore {
-			// The informer is behind, and may not know yet of the record that has the fact now. It queues this one again
-			// when it hears that it is gone, and has heard by then of what the cluster wrote before.
-			return nil
-		}
+	err := c.opts.Spoke.Get(ctx, client.ObjectKey{Name: name}, &e)
+	gone := apierrors.IsNotFound(err)
+	if err != nil && !gone {
+		return err
+	}
+	if _, inStore, _ := c.store.GetByKey(name); inStore == gone {
+		// The informer is behind, and may not know yet of the record that has the fact now, or that this one has it. It
+		// queues this one again when it hears that it is gone or there, and has heard by then of what the cluster wrote
+		// before.
+		return nil
+	}
+	if gone {
 		if err := c.handOver(ctx, name); err != nil {
 			return err
 		}
 		return c.drop(ctx, name, "")
-	case err != nil:
-		return err
 	}
 	c.mu.Lock()
 	known := c.declared
@@ -388,19 +393,25 @@ func (c *Copier) reconcile(ctx context.Context, name string) error {
 			c.refused(&e)
 			return c.drop(ctx, name, "")
 		case err != nil:
+			c.note(name, cp.Name, "")
 			return err
 		}
-		c.mu.Lock()
-		if c.held[name] == nil {
-			c.held[name] = map[string]string{}
-		}
-		c.held[name][cp.Name] = digest
-		c.mu.Unlock()
+		c.note(name, cp.Name, digest)
 		if c.replaced(&e) { // the other record came meanwhile, and this write may have come after its own
 			return c.handOver(ctx, name)
 		}
 	}
 	return c.drop(ctx, name, cp.Name)
+}
+
+// note holds that the hub's copy copyName of the spoke's record name has the digest; "": nobody knows.
+func (c *Copier) note(name, copyName, digest string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.held[name] == nil {
+		c.held[name] = map[string]string{}
+	}
+	c.held[name][copyName] = digest
 }
 
 // replaced says whether e has a former name of its type, and the cluster holds the same fact under the name of now.
@@ -436,17 +447,17 @@ func (c *Copier) handOver(ctx context.Context, name string) error {
 		cp.Annotations[AnnotationCopyOf] = other
 		// With the resourceVersion that was read: when the other record wrote the copy meanwhile, this one tries again.
 		if err := c.opts.Hub.Update(ctx, &cp); err != nil {
+			c.note(name, copyName, "") // the copy may be the other record's by now, so both look at it again
+			c.note(other, copyName, "")
+			c.queue.Add(other)
 			return err
 		}
 		c.mu.Lock()
 		delete(c.held[name], copyName)
-		if c.held[other] == nil {
-			c.held[other] = map[string]string{}
-		}
-		// What the copy says, which isn't what c.held has when the reply to a write was lost: the other record writes its
-		// own unless the copy says that already.
-		c.held[other][copyName] = cp.Annotations[records.AnnotationDigest]
 		c.mu.Unlock()
+		// What the copy says, which isn't what c.held had when the reply to a write was lost: the other record writes its
+		// own unless the copy says that already.
+		c.note(other, copyName, cp.Annotations[records.AnnotationDigest])
 		c.queue.Add(other)
 	}
 	return nil
@@ -483,6 +494,7 @@ func (c *Copier) drop(ctx context.Context, name, keep string) error {
 			err = c.opts.Hub.Delete(ctx, cp, client.Preconditions{ResourceVersion: &cp.ResourceVersion})
 		}
 		if client.IgnoreNotFound(err) != nil {
+			c.note(name, copyName, "")
 			return err
 		}
 		c.mu.Lock()
