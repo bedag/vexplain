@@ -29,6 +29,9 @@ import (
 // each looks again at whether its evidence is still what it was judged on. It hears of the changed records' subjects, by
 // their label values, on Options.RecordChanges, which the manager feeds from its evidence.Hub's Changed. For "", which
 // says that a collector counts again or that what a type declares changed, it wakes every judged one.
+//
+// shortcut: a collector that goes silent, or whose heartbeat goes, wakes none, so a decision on its records counts
+// until the next look; tell it once a fail keeps counting on evidence that is only stale.
 type superseder struct {
 	changes <-chan string
 	// reader reads the Assessments from the manager's cache.

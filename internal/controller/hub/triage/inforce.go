@@ -123,8 +123,8 @@ func cautious(a, b triagev1alpha1.Outcome) int {
 // proposed fail, shows at once, and a Verdict that stays unseen keeps no pass.
 //
 // shortcut: each look at a judged Assessment reads its evidence again, and the controller looks at one Assessment at a
-// time, so a Verdict over many Assessments costs one read of each and delays the hand-outs behind it; hash a case again
-// only when one of its records moved, once the controller watches the hub's Evidence.
+// time, so a Verdict over many Assessments, and a collector that is back, cost one read of each and delay the hand-outs
+// behind them; keep a case's hash until one of its records or their collectors change, if that takes long.
 func (r *assessments) inForce(ctx context.Context, a *triagev1alpha1.Assessment) error {
 	var d decision
 	var why string

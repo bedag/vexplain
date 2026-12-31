@@ -380,8 +380,9 @@ status:
 - **An Assessment counts only for the evidence it was made on.** While the case's current `inputHash` differs from
   the Assessment's, or can't be computed because an `include` record is missing or stale, nothing of it counts, with
   the reason `Superseded`. It counts again when the same evidence is back, so a rebuild of the data plane costs no
-  model calls **[call]**. The triage controller watches the hub's Evidence by its metadata, as the engine does, and
-  computes a hash again only when a record's digest moved.
+  model calls **[call]**. The triage controller watches the hub's Evidence by its metadata, as the engine does. It
+  computes a case's hash again when a record about its subject changed, when a Verdict that selects it or its playbook
+  changed, and every judged case's when a collector is back after an outage or declares a type differently.
 - **The labels are for selecting.** The triage controller sets the playbook, the proposal's outcome, or `NoVerdict`,
   the subject, and one label per field of the finding's key. A value that doesn't fit a label takes the short form
   that the hub's labels already use for subjects.
