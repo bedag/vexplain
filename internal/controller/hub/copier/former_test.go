@@ -121,8 +121,8 @@ func TestAClusterBehindTheHub(t *testing.T) {
 	e.gone(imageAName)
 }
 
-// While the cluster holds both records, the copy is the one's under the name of now, sweep after sweep,
-// whichever is older. When the one under the name of now goes, as when the cluster goes back, the former one has it.
+// While the cluster holds both records, the copy is the one's under the name of now, sweep after sweep, whichever
+// is older. When the one under the name of now goes, as when the cluster goes back, the former one has it.
 func TestASweepWhileAClusterHoldsBothNames(t *testing.T) {
 	e := newEnv(t)
 	e.sweep = 100 * time.Millisecond

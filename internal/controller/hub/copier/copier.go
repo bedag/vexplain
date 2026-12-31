@@ -356,7 +356,8 @@ func (c *Copier) reconcile(ctx context.Context, name string) error {
 	if _, inStore, _ := c.store.GetByKey(name); inStore == gone {
 		// The informer is behind, and may not know yet of the record that has the fact now, or that this one has it. It
 		// queues this one again when it hears that it is gone or there, and has heard by then of what the cluster wrote
-		// before.
+		// before. It hears nothing of a record that was there again after its delete and went while the watch was broken:
+		// that one's copy stays until the next sweep.
 		return nil
 	}
 	if gone {
@@ -600,10 +601,10 @@ func (c *Copier) copyOf(e *clusterv1alpha1.SpokeEvidence, digest string, fleet m
 
 // sweep reads the copies that the hub holds of its cluster's records, and has the records looked at again that need it:
 // every one when full, at the start and when the heartbeats declare something else, and else those whose copy is
-// missing, or not the only one, or holds another digest than the record's, and those whose record the informer lacks,
-// whose copies the record's reconcile deletes once the spoke says that it is gone. A periodic sweep reads no record body
-// that it can leave. It says whether it could list the copies. The copies of a cluster that no Spoke names any more are
-// the workers controller's to delete.
+// missing, not the only one or in doubt, or holds another digest than the record's, and those whose record the informer
+// lacks, whose copies the record's reconcile deletes once the spoke says that it is gone. A periodic sweep reads no
+// record body that it can leave. It says whether it could list the copies. The copies of a cluster that no Spoke names
+// any more are the workers controller's to delete.
 func (c *Copier) sweep(ctx context.Context, full bool) bool {
 	held, err := c.listHeld(ctx)
 	if err != nil {
@@ -611,6 +612,9 @@ func (c *Copier) sweep(ctx context.Context, full bool) bool {
 		return false
 	}
 	c.mu.Lock()
+	if c.swept.Load() != nil { // before, no worker has noted anything, and every record would be written again
+		doubt(held, c.held)
+	}
 	c.held = map[string]map[string]string{}
 	for of, copies := range held {
 		c.held[of] = maps.Clone(copies)
@@ -630,14 +634,39 @@ func (c *Copier) sweep(ctx context.Context, full bool) bool {
 		obj, _, _ := c.store.GetByKey(key)
 		want := obj.(*metav1.PartialObjectMetadata).Annotations[records.AnnotationDigest]
 		copies := held[key]
+		digests := slices.Collect(maps.Values(copies))
 		switch {
 		case len(copies) != 1: // two: one of another subject, which a worker wrote while a sweep listed the copies
 			c.queue.Add(key)
-		case want != "" && !slices.Contains(slices.Collect(maps.Values(copies)), want):
+		case slices.Contains(digests, "") || want != "" && !slices.Contains(digests, want):
 			c.queue.Add(key)
 		}
 	}
 	return true
+}
+
+// doubt takes the digest from each copy in listed of which known, what the workers noted by the end of the listing, says
+// something else, and adds the copies that known alone has, without one. A worker wrote or deleted such a copy during the
+// listing, or its reply was lost, so its record looks at it again and writes what it says itself.
+func doubt(listed, known map[string]map[string]string) {
+	for of, copies := range listed {
+		for name, digest := range copies {
+			if noted, ok := known[of][name]; !ok || noted != digest {
+				copies[name] = ""
+			}
+		}
+	}
+	for of, copies := range known {
+		for name := range copies {
+			if _, ok := listed[of][name]; ok {
+				continue
+			}
+			if listed[of] == nil {
+				listed[of] = map[string]string{}
+			}
+			listed[of][name] = ""
+		}
+	}
 }
 
 // listHeld lists the copies of the cluster's records metadata-only, in pages, by the record that each copies.
