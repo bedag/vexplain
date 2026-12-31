@@ -23,10 +23,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -48,6 +50,7 @@ import (
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/controller/hub/copier"
 	"github.com/bedag/vexplain/internal/controller/hub/reports"
+	"github.com/bedag/vexplain/internal/evidenceschema"
 	"github.com/bedag/vexplain/internal/remote"
 	"github.com/bedag/vexplain/internal/remote/owntoken"
 	"github.com/bedag/vexplain/sdk/evidence"
@@ -86,6 +89,19 @@ var (
 	remoteKubeconfig  = os.Getenv("E2E_REMOTE_KUBECONFIG")
 )
 
+// spokeCheckout is a checkout of an earlier version, whose spoke's part joinClusterB installs on cluster-b; empty for
+// this checkout's.
+var spokeCheckout = os.Getenv("E2E_SPOKE_CHECKOUT")
+
+// spokeImages are the variables of loadedImages whose images a spoke runs, each with the target of make that builds it.
+var spokeImages = map[string]string{
+	"IMG":                "docker-build-manager",
+	"APISERVER_IMG":      "docker-build-apiserver",
+	"WORKLOADS_IMG":      "docker-build-workloads",
+	"NETWORK_REACH_IMG":  "docker-build-network-reach",
+	"CONFIG_SECRETS_IMG": "docker-build-config-secrets",
+}
+
 // remoteShop is the Deployment shop in team-a on cluster-b, as a result names it.
 var remoteShop = func() fleetv1alpha1.ObjectRef {
 	d := deployment(shop)
@@ -96,7 +112,8 @@ var remoteShop = func() fleetv1alpha1.ObjectRef {
 // The hub's own cluster is a Spoke that the install declares, and a remote cluster one that an admin adds, as
 // docs/remote-spokes.md has it: the remote cluster runs config/spoke, and the hub reaches its kube-apiserver at its
 // node's name on kind's Docker network. Its specs run in the order written, on what the ones before them left: the
-// Deployment that the second starts runs until the end, and the last deletes the Spoke.
+// Deployment that the second starts runs until the end, and the last deletes the Spoke. With E2E_SPOKE_CHECKOUT,
+// cluster-b runs an earlier version until the last but one upgrades it.
 var _ = Describe("Phase 6: remote spokes", Label("remote"), Ordered, func() {
 	var (
 		// clusterB talks to the remote cluster, which localcluster.ConnectTo has checked; nil until it has.
@@ -507,6 +524,98 @@ var _ = Describe("Phase 6: remote spokes", Label("remote"), Ordered, func() {
 		}).Should(Succeed())
 	})
 
+	It("keeps a cluster's evidence when the cluster is upgraded after the hub", func() {
+		if spokeCheckout == "" {
+			Skip("E2E_SPOKE_CHECKOUT names no checkout of an earlier version")
+		}
+		ctx := context.Background()
+		former := func(evidenceType string) bool { return evidenceschema.CurrentType(evidenceType) != evidenceType }
+		// recorded returns the type of each record that cluster-b holds, by its name, but of those that the suite wrote.
+		recorded := func(g Gomega) map[string]string {
+			var list clusterv1alpha1.SpokeEvidenceList
+			g.Expect(clusterB.List(ctx, &list)).To(Succeed())
+			out := map[string]string{}
+			for _, e := range list.Items {
+				if e.Source != e2eSource {
+					out[e.Name] = e.Type
+				}
+			}
+			return out
+		}
+		// copied returns the type and the UID of each of the hub's copies of those records, by the copy's name, and the
+		// type of each by the name of the record that it copies.
+		type hubCopy struct{ Type, UID string }
+		copied := func(g Gomega) (copies map[string]hubCopy, ofRecords map[string]string) {
+			var list fleetv1alpha1.HubEvidenceList
+			g.Expect(k8s.List(ctx, &list, client.MatchingLabels{fleetv1alpha1.LabelCluster: remoteCluster})).To(Succeed())
+			copies, ofRecords = map[string]hubCopy{}, map[string]string{}
+			for _, e := range list.Items {
+				if e.Source != e2eSource {
+					copies[e.Name] = hubCopy{Type: e.Type, UID: string(e.UID)}
+					ofRecords[e.Annotations[copier.AnnotationCopyOf]] = e.Type
+				}
+			}
+			return copies, ofRecords
+		}
+		// judged returns what the results of remoteRunning about cluster-b's workloads say, by their UID.
+		judged := func(g Gomega) map[string]verdict {
+			out := map[string]verdict{}
+			for _, r := range resultsOf(g, remoteRunning) {
+				if ptr.Deref(r.Resource.Cluster, "") == remoteCluster {
+					out[string(r.UID)] = verdicts([]fleetv1alpha1.Result{r})[0]
+				}
+			}
+			return out
+		}
+
+		By("finding cluster-b's records under the former names of their types, and the hub's copies under those of now")
+		var copies map[string]hubCopy
+		var results map[string]verdict
+		Eventually(func(g Gomega) {
+			records := recorded(g)
+			g.Expect(records).To(ContainElement(evidenceschema.FormerType(evidence.TypePresence)))
+			g.Expect(records).To(HaveEach(Satisfy(former)))
+			for name, evidenceType := range records {
+				records[name] = evidenceschema.CurrentType(evidenceType)
+			}
+			var ofRecords map[string]string
+			copies, ofRecords = copied(g)
+			g.Expect(ofRecords).To(Equal(records))
+			results = judged(g)
+			g.Expect(results).To(HaveEach(HaveField("Outcome", fleetv1alpha1.OutcomePass)))
+		}).Should(Succeed())
+
+		By("upgrading cluster-b to this checkout")
+		buildSpoke(".")
+		installSpoke(".")
+		// The images have the names of the earlier ones, so only a new pod runs them.
+		out, err := kubectl("", onSpoke("delete", "pods", "--all", "-n", spokeNamespace, "--timeout=2m")...)
+		Expect(err).NotTo(HaveOccurred(), out)
+
+		By("waiting until cluster-b holds its records under the names of now alone")
+		Eventually(func(g Gomega) {
+			held := slices.Collect(maps.Values(recorded(g)))
+			g.Expect(held).To(ContainElement(evidence.TypePresence))
+			g.Expect(held).NotTo(ContainElement(Satisfy(former)))
+		}).WithTimeout(collectTimeout).WithPolling(5 * time.Second).Should(Succeed())
+
+		// A copy or a result that went meanwhile has another UID now. The findings may have been held open for as long as
+		// cluster-b's collectors were away.
+		By("finding the same copies on the hub, now of the new records, and the same results")
+		same := func(g Gomega) {
+			now, _ := copied(g)
+			g.Expect(now).To(Equal(copies))
+			g.Expect(judged(g)).To(Equal(results))
+		}
+		Eventually(func(g Gomega) {
+			_, ofRecords := copied(g)
+			g.Expect(ofRecords).To(Equal(recorded(g)))
+			same(g)
+		}).WithTimeout(collectTimeout).Should(Succeed())
+		By("finding them the same for 11 minutes, past the copier's next sweep, which comes every 10")
+		Consistently(same).WithTimeout(11 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
+	})
+
 	It("deletes a Spoke's copies, heartbeats and reports with it", func() {
 		ctx := context.Background()
 		// left counts what the hub holds of cluster-b, and the reports that it wrote there.
@@ -546,25 +655,55 @@ func connectClusterB() client.WithWatch {
 	return clusterB
 }
 
-// joinClusterB adds cluster-b to the hub as docs/remote-spokes.md has an admin add a cluster: a spoke's install on
-// cluster-b, and on the hub the admin's Secret with cluster-b's credentials and the Spoke cluster-b, labelled env=test.
-// It returns once the Spoke is Ready and states its token's expiry.
-func joinClusterB() {
-	for _, variable := range []string{"IMG", "APISERVER_IMG", "WORKLOADS_IMG", "NETWORK_REACH_IMG",
-		"CONFIG_SECRETS_IMG"} {
+// buildSpoke builds the images of a spoke from checkout, under the names that installSpoke loads, with this checkout's
+// Makefile, since an older one has no target for each image.
+func buildSpoke(checkout string) {
+	By("building the images of a spoke from " + checkout)
+	dir, err := utils.GetProjectDir()
+	Expect(err).NotTo(HaveOccurred())
+	build := []string{"-j4", "-C", checkout, "-f", filepath.Join(dir, "Makefile")}
+	build = slices.AppendSeq(build, maps.Values(spokeImages))
+	for variable, image := range loadedImages {
+		build = append(build, variable+"="+image)
+	}
+	if checkout != "." {
+		// A folder without git names no version, and the collectors' has to differ from this checkout's.
+		build = append(build, "VERSION=earlier")
+	}
+	_, err = utils.Run(exec.Command("make", build...))
+	Expect(err).NotTo(HaveOccurred())
+}
+
+// installSpoke loads the images of a spoke, as built last, into cluster-b, and applies the spoke's install of checkout
+// there, on top of an earlier one if there is one. It returns once the spoke API server serves v1alpha1, which every
+// version has.
+func installSpoke(checkout string) {
+	for variable := range spokeImages {
 		By("loading " + loadedImages[variable] + " into cluster-b")
 		Expect(utils.LoadImageToNamedKindCluster(loadedImages[variable], remoteKindCluster)).To(Succeed())
 	}
 	// The install holds Collectors and an OperatorConfig, which kubectl can apply only once their CRDs are there.
 	By("installing the CRDs, and then a spoke's install, on cluster-b")
-	apply("config/crd", onSpoke()...)
+	apply(filepath.Join(checkout, "config/crd"), onSpoke()...)
 	out, err := kubectl("", onSpoke("wait", "--for=condition=Established", "crd", "--all", "--timeout=60s")...)
 	Expect(err).NotTo(HaveOccurred(), out)
-	apply("test/e2e/config-b", onSpoke()...)
-	for _, apiService := range spokeServer.apiServices {
-		out, err = kubectl("", onSpoke("wait", "--for=condition=Available", apiService, "--timeout=300s")...)
-		Expect(err).NotTo(HaveOccurred(), out)
+	apply(filepath.Join(checkout, "test/e2e/config-b"), onSpoke()...)
+	out, err = kubectl("", onSpoke("wait", "--for=condition=Available",
+		"apiservice/v1alpha1.cluster.vexplain.bedag.ch", "--timeout=300s")...)
+	Expect(err).NotTo(HaveOccurred(), out)
+}
+
+// joinClusterB adds cluster-b to the hub as docs/remote-spokes.md has an admin add a cluster: a spoke's install on
+// cluster-b, of the version in spokeCheckout if it names one, and on the hub the admin's Secret with cluster-b's
+// credentials and the Spoke cluster-b, labelled env=test. It returns once the Spoke is Ready and states its token's
+// expiry.
+func joinClusterB() {
+	checkout := "."
+	if spokeCheckout != "" {
+		checkout = spokeCheckout
+		buildSpoke(checkout)
 	}
+	installSpoke(checkout)
 
 	By("putting cluster-b's address, CA bundle and a token of " + owntoken.Account + " there into the admin's " +
 		"Secret on the hub")
