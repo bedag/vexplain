@@ -40,6 +40,7 @@ func TestADeclarationHoldsWhatTheCollectorDeclaresAndTheSpecOverrides(t *testing
 		{Type: agedType, MaxAgeSeconds: 1800},     // shorter
 		{Type: plainType, MaxAgeSeconds: 900},     // none declared
 	}
+	namespaces := []schema.GroupKind{{Kind: "Namespace"}}
 	d := &records.Declared{
 		Version: "1.2.3",
 		Feeds:   []collector.Feed{{Name: "db", Version: "v1", BuiltTime: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)}},
@@ -53,9 +54,9 @@ func TestADeclarationHoldsWhatTheCollectorDeclaresAndTheSpecOverrides(t *testing
 					Resources: []schema.GroupKind{{Group: "apps", Kind: "Deployment"}}, MaxAge: time.Hour,
 					Schema: []byte(`{"type":"object"}`),
 				},
-				{Type: plainType, Subjects: []schema.GroupKind{{Kind: "Namespace"}}},
-				{Type: agedType, Subjects: []schema.GroupKind{{Kind: "Namespace"}}, MaxAge: time.Hour},
-				{Type: ageless, Subjects: []schema.GroupKind{{Kind: "Namespace"}}},
+				{Type: plainType, Subjects: namespaces},
+				{Type: agedType, Subjects: namespaces, MaxAge: time.Hour},
+				{Type: ageless, Subjects: namespaces},
 			},
 			Operations: []collector.Operation{{
 				Name: "scan", Subject: schema.GroupKind{Group: exampleGroup, Kind: imageKind},
