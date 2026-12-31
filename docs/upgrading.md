@@ -126,8 +126,16 @@ The wait can print `NotFound` for some seconds. If that goes on, or another erro
 `kubectl` reaches.
 
 Beside a GitOps tool, apply by hand in the way that the tool does, your manifests too: with plain `kubectl apply` if it
-applies client-side, and with `--server-side --field-manager=<tool>` if it applies server-side. The name is the one in
-the message `conflict with "<tool>"`, which you get without it.
+applies client-side, and with `--server-side --field-manager=<tool>` if it applies server-side.
+
+An object that the tool applied shows its name and its way: `Apply` beside the name is server-side, and `Update` is
+client-side. This looks at a CRD. If the tool applies only your manifests, look at one of your rules, with
+`rules.config.vexplain.bedag.ch <rule>` in place of `crd rules.config.vexplain.bedag.ch`:
+
+```sh
+kubectl get crd rules.config.vexplain.bedag.ch --show-managed-fields \
+  -o jsonpath='{range .metadata.managedFields[*]}{.manager}{" "}{.operation}{"\n"}{end}'
+```
 
 ### What can't be judged
 
@@ -155,11 +163,12 @@ kubectl get hubevidences.fleet.vexplain.bedag.ch -o name \
 
 As long as point 5 of the upgrade waits, nothing is scanned again on the way back.
 
-1. If you use a GitOps tool, pause it, on each cluster that goes back.
-2. Take your own manifests as they were: with the former names, and in `v1alpha1` where you did point 4 of the
-   upgrade. Point your overlays at the earlier release. A patch that is written as an object says `v1alpha1` again. If
-   you use a GitOps tool, Git has to hold all of this, with the earlier release, before the tool starts again. Otherwise
-   it starts the new manager on your earlier rules.
+1. If the agent is on, switch it off as in point 1 of the upgrade: findings can be gone for a moment on the way back
+   too. If you use a GitOps tool, pause it then, on each cluster that goes back.
+2. Take your own manifests as they were, but with the agent still off: with the former names, and in `v1alpha1` where
+   you did point 4 of the upgrade. Point your overlays at the earlier release. A patch that is written as an object says
+   `v1alpha1` again. If you use a GitOps tool, Git has to hold all of this, with the earlier release, before the tool
+   starts again. Otherwise it starts the new manager on your earlier rules.
 3. The other clusters that you upgraded go first, since the earlier hub doesn't know the new names. Apply
    [the CRDs alone](#the-crds-alone) there, those of the earlier release, without the wait, since they don't serve
    `v1beta1`. If you or a tool apply with `--server-side`, [clear the new version](#clear-the-new-version) next. Then
@@ -176,6 +185,9 @@ As long as point 5 of the upgrade waits, nothing is scanned again on the way bac
    ```sh
    kubectl delete apiservices --ignore-not-found v1beta1.cluster.vexplain.bedag.ch v1beta1.fleet.vexplain.bedag.ch
    ```
+
+7. Once the findings are back, switch the agent on again, in your manifests too. Applying the earlier release leaves
+   it off.
 
 #### Clear the new version
 
