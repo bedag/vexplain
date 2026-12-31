@@ -40,7 +40,9 @@ when it suits you. The commands on this page run on the hub's cluster, unless a 
    - Take the rules and playbooks that you use from the release. They are at its tag, in `config/samples`:
      `config_v1beta1_rule.yaml`, `config_v1beta1_playbook.yaml` and the ConfigMap that this playbook names,
      `config_v1beta1_playbook_instructions.yaml`. Those of config-secrets are in `collectors/config-secrets/use-case`.
-     Don't apply `config/samples` as a whole: it also has an OperatorConfig, which names your cluster `local`.
+     Carry over what you changed in yours, since applying these replaces it, and in the ConfigMap the namespace of your
+     hub if it isn't `vexplain-hub`. Don't apply `config/samples` as a whole: it also has an OperatorConfig, which names
+     your cluster `local`.
    - If you have an overlay, point it at the new release: the URL or the checkout in its `resources`, and the images
      where it names them. Then look in it for `v1alpha1` at the kinds of point 4:
      - Take the version out of a `target` or a `select`: without one it fits both releases. With `v1alpha1`, the patch
@@ -79,7 +81,9 @@ when it suits you. The commands on this page run on the hub's cluster, unless a 
    - Point the cluster's overlay at the new release and change it as the hub's. Look for the cluster's name in what
      `kubectl kustomize` prints: nothing tells you later that the name is `local` again. Put it into Git if you use a
      GitOps tool.
-   - Apply [the CRDs alone](#the-crds-alone), and then the new release, or start the tool again.
+   - The cluster's own manifests need the new names only where the `spec.produces` of a collector of your own has one.
+     The built-in collectors that run there take none.
+   - Apply [the CRDs alone](#the-crds-alone), and then the new release. Start the tool again as on the hub.
 4. **When it suits you:** write `v1beta1` in your own manifests of these kinds: Rule, Playbook, Collector,
    CollectorRuntimeConfig, OperatorConfig and Spoke.
 5. **At the end:** delete what was scanned under the former names, which nothing reads any more, by
@@ -110,7 +114,8 @@ grep -rnE 'ch\.bedag\.vexplain\.(config-secrets|exposure|presence|sbom|scanner\.
 ### The CRDs alone
 
 This applies the CRDs, and then waits until the cluster serves `v1beta1`. From a checkout it is `-k config/crd`. If you
-install with `--server-side`, add it here too:
+install with `--server-side`, add it here too. Don't change to it in this upgrade, or your rules can fail with a
+conflict:
 
 ```sh
 kubectl apply -k 'https://github.com/bedag/vexplain//config/crd?ref=<version>'
@@ -120,8 +125,9 @@ until kubectl get --raw /apis/config.vexplain.bedag.ch/v1beta1 >/dev/null; do sl
 The wait can print `NotFound` for some seconds. If that goes on, or another error comes, stop it and check which cluster
 `kubectl` reaches.
 
-If a GitOps tool applied the earlier CRDs, `--server-side` fails with `conflict with "<tool>"` on `.spec.versions`. Add
-`--force-conflicts` then, and for your manifests too where they conflict in the same way.
+Beside a GitOps tool, apply by hand in the way that the tool does, your manifests too: with plain `kubectl apply` if it
+applies client-side, and with `--server-side --field-manager=<tool>` if it applies server-side. The name is the one in
+the message `conflict with "<tool>"`, which you get without it.
 
 ### What can't be judged
 
@@ -147,22 +153,22 @@ kubectl get hubevidences.fleet.vexplain.bedag.ch -o name \
 
 ### The way back
 
-As long as point 5 waits, nothing is scanned again on the way back.
+As long as point 5 of the upgrade waits, nothing is scanned again on the way back.
 
 1. If you use a GitOps tool, pause it, on each cluster that goes back.
-2. Take your own manifests as they were: with the former names, and in `v1alpha1` where you did point 4. Point your
-   overlays at the earlier release. A patch that is written as an object says `v1alpha1` again. If you use a GitOps
-   tool, Git has to hold all of this, with the earlier release, before the tool starts again. Otherwise it starts the
-   new manager on your earlier rules.
-3. The other clusters that you upgraded go first, since the earlier hub doesn't know the new names. Apply the CRDs of
-   the earlier release there, without the wait, since they don't serve `v1beta1`. If you or a tool apply with
-   `--server-side`, [clear the new version](#clear-the-new-version) next. Then apply the earlier release, or start the
-   tool again.
-4. On the hub, stop the manager as in point 2. Apply the earlier CRDs in the same way, clear the new version if you need
-   to, and apply your manifests by hand. Then apply the earlier release, or start the tool again, and import its
-   dashboards.
-5. Delete what was scanned under the new names, by [the command of point 5](#what-was-scanned-under-the-former-names)
-   with the labels `0107eab22f44f76c041ad99bcb153ca66145a05c`, `6bc9f5ce4e890928678df559a2f225f420822c27` and
+2. Take your own manifests as they were: with the former names, and in `v1alpha1` where you did point 4 of the
+   upgrade. Point your overlays at the earlier release. A patch that is written as an object says `v1alpha1` again. If
+   you use a GitOps tool, Git has to hold all of this, with the earlier release, before the tool starts again. Otherwise
+   it starts the new manager on your earlier rules.
+3. The other clusters that you upgraded go first, since the earlier hub doesn't know the new names. Apply
+   [the CRDs alone](#the-crds-alone) there, those of the earlier release, without the wait, since they don't serve
+   `v1beta1`. If you or a tool apply with `--server-side`, [clear the new version](#clear-the-new-version) next. Then
+   apply the earlier release, and start the tool again, as in point 2 of the upgrade.
+4. On the hub, stop the manager as in point 2 of the upgrade. Apply the earlier CRDs in the same way, clear the new
+   version if you need to, and apply your manifests by hand. Then apply the earlier release and start the tool again, as
+   in that point too, and import the earlier dashboards.
+5. Delete what was scanned under the new names, by [the command above](#what-was-scanned-under-the-former-names) with
+   the labels `0107eab22f44f76c041ad99bcb153ca66145a05c`, `6bc9f5ce4e890928678df559a2f225f420822c27` and
    `10999163db67a5a80dea59e188d27b1a0bbb7ac1`.
 6. Delete the two entries that the earlier release doesn't serve, on each cluster that has them, or Kubernetes counts
    them as broken and holds up the deletion of any namespace:

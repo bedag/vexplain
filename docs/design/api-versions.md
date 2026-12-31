@@ -168,7 +168,7 @@ A description is what vexplain promises, so these get corrected before the promi
 | An EvidenceRow's `state`; the `reason` of a subject's own result | More values may follow. `outcome`, and `result` in a report, stay closed: they are OpenReports' five words |
 | OperatorConfig, `ownerAttribution.workloadLabels`; presence, `labels` | A Job's labels are those of its own object |
 | presence, `pods` | The pods that run or ran the digest, or name the image where `digestKind` is `Reference`. Finished ones can count too, and one that is gone may still be listed. At most 16 are listed, among them one of each platform, and more only on more than 16 platforms |
-| presence, the type | Every workload in vexplain's scope. A record's resources name the first 4096; `workloads` lists all |
+| presence, the type and `workloads` | Every workload in vexplain's scope that runs the digest. A record's resources name the first 4096; `workloads` lists all |
 | exposure, `external.unchecked` | More values may follow |
 | exposure, an entry point's `protocol` | Absent without a port, and where the collector doesn't know the listener's |
 | exposure, a widening's `reason` | A text for people, which may change |
@@ -188,8 +188,8 @@ A description is what vexplain promises, so these get corrected before the promi
 1. **Before:** build your own collectors with the new SDK, and roll them out. They answer to the old and the new
    vexplain. A collector that isn't rebuilt can't be used after the upgrade of its cluster, and its evidence goes out of
    date. One that takes or delivers one of the six types names it, so it goes together with the hub, and on another
-   cluster after it. Switch the agent off, and on again after the scans: a case that it takes while the findings are
-   gone in step 2 can end without a verdict. Then look through section 7.
+   cluster after it. Switch the agent off, and on again after the scans: a case that an agent works on while the
+   findings are gone in step 2 can end without a verdict. Then look through section 7.
 2. **The hub first,** with the new type names in its rules, its playbooks, the `spec.produces` of its Collectors and the
    roles that name a type, and with the new dashboards. Its manager stands still until the new rules are there, or it
    would judge them with the old program and write every result twice. The CRDs go before the rules, on their own, since
@@ -197,13 +197,13 @@ A description is what vexplain promises, so these get corrected before the promi
    and runs again once Git holds the new release and the renamed manifests. Otherwise it starts the earlier manager on
    the new rules. A patch or a replacement of an overlay whose `target` or `select` names `v1alpha1` is left out without
    an error, and the cluster's name, for example, is `local` again. Without a version it fits both releases, as in the
-   guide for remote clusters. A patch that is written as an object has to say `v1beta1`, and fails otherwise. Rules,
-   playbooks, Investigations, Assessments, Verdicts and the ledger stay as they are. The scanner looks at every image
-   again under the new names. Until it has, a report shows an error for the image in place of its findings. What needs
-   action is counted too low until then, and what is overdue for three days more. The findings come back as new results,
-   so how long each has been there starts over. An image that its registry no longer has can't be scanned again: its
-   workload runs on, and has no findings until it gets another image. A case that waits for a person's agent keeps its
-   place.
+   guide for remote clusters. A patch of a beta kind that is written as an object has to say `v1beta1`, and fails
+   otherwise. Rules, playbooks, Investigations, Assessments, Verdicts and the ledger stay as they are. The scanner looks
+   at every image again under the new names. Until it has, a report shows an error for the image in place of its
+   findings. What needs action is counted too low until then, and what is overdue for three days more. The findings come
+   back as new results, so how long each has been there starts over. An image that its registry no longer has can't be
+   scanned again: its workload runs on, and has no findings until it gets another image. A case that waits for a
+   person's agent keeps its place.
 3. **The other clusters,** at any time after it.
 4. **When it suits you:** write `v1beta1` in your own manifests of the beta kinds.
 5. **At the end,** delete what the hub's collectors stored under the former names, which nothing reads any more. There

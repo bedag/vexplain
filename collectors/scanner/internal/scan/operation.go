@@ -316,8 +316,9 @@ func (f failure) status() error {
 
 // Invoke runs scan for an image, whose subject is named by its digest:
 //   - It reads the image's presence records, one for each cluster that runs it: the repositories that the image was
-//     pulled from, the pods that run it, and the platforms of those pods. Only a presence of a digest that a registry
-//     can serve counts. Without a repository, the scan fails with NotRunning.
+//     pulled from, the pods that run it, and the platforms of those pods. A presence of an image ID or of a reference
+//     is left out, and one of any other digest kind counts, as readPresence says. Without a repository, the scan fails
+//     with NotRunning.
 //   - It waits for a slot, while maxConcurrentScans scan Jobs of its Collector run. It reads nothing of the cluster
 //     before it has one, so that a scan that waits holds no credentials, and scans what runs once it starts.
 //   - It finds the collector's own image, which its Job runs.
