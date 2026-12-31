@@ -337,8 +337,10 @@ func (c *Copier) work(ctx context.Context) {
 
 // reconcile makes the hub's copy of the spoke's record name equal to it: written when its digest differs, and deleted
 // when the record is gone, unless another record has the fact now. While the cluster holds a fact under both names of its
-// type, the record under the name of now alone writes: the former one says something older. It leaves the copies of a
-// record whose collector has no heartbeat, and returns errHeldBack.
+// type, the record under the name of now alone writes. The former one mostly says something older. When the cluster goes
+// back to the version before the rename, it is the newer one, and is copied only once the collector's initial events are
+// through, when the one under the name of now goes. reconcile leaves the copies of a record whose collector has no
+// heartbeat, and returns errHeldBack.
 func (c *Copier) reconcile(ctx context.Context, name string) error {
 	if name == "" { // a copy that names no record
 		return c.drop(ctx, name, "")
@@ -419,7 +421,7 @@ func (c *Copier) handOver(ctx context.Context, name string) error {
 	c.mu.Lock()
 	old := maps.Clone(c.held[name])
 	c.mu.Unlock()
-	for copyName, digest := range old {
+	for copyName := range old {
 		var cp fleetv1alpha1.HubEvidence
 		switch err := c.opts.Hub.Get(ctx, client.ObjectKey{Name: copyName}, &cp); {
 		case apierrors.IsNotFound(err):
@@ -441,7 +443,9 @@ func (c *Copier) handOver(ctx context.Context, name string) error {
 		if c.held[other] == nil {
 			c.held[other] = map[string]string{}
 		}
-		c.held[other][copyName] = digest // of what the copy says still, so that the other record writes its own
+		// What the copy says, which isn't what c.held has when the reply to a write was lost: the other record writes its
+		// own unless the copy says that already.
+		c.held[other][copyName] = cp.Annotations[records.AnnotationDigest]
 		c.mu.Unlock()
 		c.queue.Add(other)
 	}
@@ -546,7 +550,7 @@ func refOf(r clusterv1alpha1.ObjectRef) collector.Ref {
 }
 
 // refused reports that the hub refuses e. It has the record of the same fact under the former name of its type looked at
-// again, which gives up the copy that it may still have: what it says is older than e.
+// again, which gives up the copy that it may still have: e alone writes the fact.
 func (c *Copier) refused(e *clusterv1alpha1.SpokeEvidence) {
 	if c.opts.Refused != nil {
 		c.opts.Refused(e.Source)

@@ -74,6 +74,13 @@ type spokeSpy struct {
 	getErr error // what a get answers instead of the record, when set before the copier runs
 	// hangWatch has the watches tell nothing more until it closes, when set.
 	hangWatch atomic.Pointer[chan struct{}]
+	// hangGet has the gets of one record wait until it closes, when set.
+	hangGet atomic.Pointer[hangingGet]
+}
+
+type hangingGet struct {
+	of    string
+	until chan struct{}
 }
 
 func (s *spokeSpy) Watch(ctx context.Context, list client.ObjectList, opts ...client.ListOption) (watch.Interface, error) {
@@ -97,6 +104,13 @@ func (s *spokeSpy) Get(ctx context.Context, key client.ObjectKey, obj client.Obj
 	if s.getErr != nil {
 		return s.getErr
 	}
+	if hang := s.hangGet.Load(); hang != nil && hang.of == key.Name {
+		select {
+		case <-hang.until:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	return s.WithWatch.Get(ctx, key, obj, opts...)
 }
 
@@ -118,6 +132,28 @@ type hubSpy struct {
 	gets         atomic.Int64
 	// missesDeletes has the watches tell no delete, as one that broke before it and lists again after a new create.
 	missesDeletes bool
+	// loses is the digest of the one write of a copy whose reply is lost: the write lands, and answers an error once lost
+	// closes.
+	loses string
+	lost  chan struct{}
+}
+
+func (h *hubSpy) Update(ctx context.Context, obj client.Object, opts ...client.UpdateOption) error {
+	h.mu.Lock()
+	loses := h.loses != "" && obj.GetAnnotations()[records.AnnotationDigest] == h.loses
+	if loses {
+		h.loses = ""
+	}
+	h.mu.Unlock()
+	if err := h.WithWatch.Update(ctx, obj, opts...); err != nil || !loses {
+		return err
+	}
+	select {
+	case <-h.lost:
+		return errors.New("the reply was lost")
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (h *hubSpy) Watch(ctx context.Context, list client.ObjectList, opts ...client.ListOption) (watch.Interface, error) {
@@ -247,6 +283,12 @@ func (e *env) put(source string, r collector.Record) *clusterv1alpha1.SpokeEvide
 	e.t.Helper()
 	ev, err := records.ClusterEvidence(r, source)
 	require.NoError(e.t, err)
+	return e.store(ev)
+}
+
+// store writes ev into the spoke, with Create or Update.
+func (e *env) store(ev *clusterv1alpha1.SpokeEvidence) *clusterv1alpha1.SpokeEvidence {
+	e.t.Helper()
 	var held clusterv1alpha1.SpokeEvidence
 	switch err := e.spoke.Get(e.t.Context(), client.ObjectKey{Name: ev.Name}, &held); {
 	case err == nil:

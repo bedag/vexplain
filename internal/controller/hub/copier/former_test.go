@@ -79,15 +79,24 @@ func (e *env) swept(n int64) {
 	require.Eventually(e.t, func() bool { return e.hubSpy.lists.Load() >= want }, 10*time.Second, 10*time.Millisecond)
 }
 
-// putGarbled writes a record under presenceType into the spoke whose data never decodes.
-func (e *env) putGarbled() *clusterv1alpha1.SpokeEvidence {
+// handedTo waits until the copy of image A's presence is the record of's, whatever it says.
+func (e *env) handedTo(of *clusterv1alpha1.SpokeEvidence) {
 	e.t.Helper()
-	ev, err := records.ClusterEvidence(presence(`{"v":2}`), workloads)
+	require.Eventually(e.t, func() bool {
+		var got fleetv1alpha1.HubEvidence
+		return e.hub.Get(e.t.Context(), client.ObjectKey{Name: imageAName}, &got) == nil &&
+			got.Annotations[copier.AnnotationCopyOf] == of.Name
+	}, 10*time.Second, 10*time.Millisecond, "the copy wasn't handed over")
+}
+
+// putGarbled writes r into the spoke with data that never decodes.
+func (e *env) putGarbled(r collector.Record) *clusterv1alpha1.SpokeEvidence {
+	e.t.Helper()
+	ev, err := records.ClusterEvidence(r, workloads)
 	require.NoError(e.t, err)
 	ev.Annotations, ev.Data = nil, runtime.RawExtension{}
 	ev.BinaryData, ev.DataContentEncoding = []byte("not gzip"), ptr.To(clusterv1alpha1.DataContentEncodingGzip)
-	require.NoError(e.t, e.spoke.Create(e.t.Context(), ev))
-	return ev
+	return e.store(ev)
 }
 
 func TestAClusterBehindTheHub(t *testing.T) {
@@ -142,7 +151,7 @@ func TestTheFormerRecordDoesNotFillInForOneThatNeverDecodes(t *testing.T) {
 		e := newEnv(t)
 		e.sweep = 100 * time.Millisecond
 		e.heartbeat(workloads, fleetImage)
-		former, current := e.put(workloads, formerPresence()), e.putGarbled()
+		former, current := e.put(workloads, formerPresence()), e.putGarbled(presence(`{"v":2}`))
 		e.refused = make(chan string, 1000) // each sweep refuses it again
 		e.run()
 		e.settled()
@@ -159,7 +168,7 @@ func TestTheFormerRecordDoesNotFillInForOneThatNeverDecodes(t *testing.T) {
 		e.run()
 		e.settled()
 		e.copyOf(imageAName)
-		e.putGarbled()
+		e.putGarbled(presence(`{"v":2}`))
 		e.gone(imageAName)
 		e.keepsTo(1, "the former record filled in")
 	})
@@ -197,14 +206,64 @@ func TestAChangeOfNamesThatTheHubMissed(t *testing.T) {
 	e.hubSpy.hang = hang // the new record's write, which finds no copy of its own and so creates one
 	e.hubSpy.mu.Unlock()
 	e.run()
-	require.Eventually(t, func() bool {
-		var got fleetv1alpha1.HubEvidence
-		return e.hub.Get(t.Context(), client.ObjectKey{Name: imageAName}, &got) == nil &&
-			got.Annotations[copier.AnnotationCopyOf] == current.Name
-	}, 10*time.Second, 10*time.Millisecond, "the copy wasn't handed over")
+	e.handedTo(current)
 	close(hang)
 	e.settled()
 	e.says(current, uid)
+}
+
+// The former record has the copy back while the new one is gone, and the reply to its write is lost. When the new one
+// comes again, saying what it said before, the copy that it gets says what the former one does, whatever the copier
+// remembers.
+func TestTheNewRecordComesAgainAfterAReplyWasLost(t *testing.T) {
+	e := newEnv(t)
+	e.heartbeat(workloads, fleetImage)
+	former, current := e.put(workloads, formerPresence()), e.put(workloads, presence(`{"v":2}`))
+	e.run()
+	e.settled()
+	uid := e.copyOf(imageAName).UID
+	e.says(current, uid)
+
+	lost, back := make(chan struct{}), make(chan struct{})
+	e.hubSpy.mu.Lock()
+	e.hubSpy.loses, e.hubSpy.lost = former.Annotations[records.AnnotationDigest], lost
+	e.hubSpy.mu.Unlock()
+	require.NoError(t, e.spoke.Delete(t.Context(), current))
+	e.says(former, uid)
+
+	e.spokeSpy.hangGet.Store(&hangingGet{of: current.Name, until: back})
+	gets := e.spokeSpy.gets.Load()
+	current = e.put(workloads, presence(`{"v":2}`))
+	e.looked(gets)
+	close(lost)
+	e.handedTo(current)
+	close(back)
+	e.says(current, uid)
+}
+
+// A former record that stops decoding while the one under the name of now is there says nothing that the hub wants: it
+// isn't refused, and the copy that it had goes to the new one.
+func TestAFormerRecordThatStopsDecodingLeavesTheCopyToTheNewOne(t *testing.T) {
+	e := newEnv(t)
+	e.heartbeat(workloads, fleetImage)
+	e.put(workloads, formerPresence())
+	stop := e.run()
+	uid := e.copyOf(imageAName).UID
+	stop()
+	e.putGarbled(formerPresence())
+	current := e.put(workloads, presence(`{"v":2}`))
+
+	hang := make(chan struct{})
+	e.hubSpy.mu.Lock()
+	e.hubSpy.hang, e.hubSpy.hangOf = hang, current.Name
+	e.hubSpy.mu.Unlock()
+	e.run()
+	e.handedTo(current)
+	close(hang)
+	e.settled()
+	e.says(current, uid)
+	e.stays(uid)
+	require.Empty(t, e.refused)
 }
 
 func TestAChangeOfNamesToARecordThatTheHubRefuses(t *testing.T) {
@@ -214,7 +273,7 @@ func TestAChangeOfNamesToARecordThatTheHubRefuses(t *testing.T) {
 	stop := e.run()
 	e.copyOf(imageAName)
 	stop()
-	e.putGarbled()
+	e.putGarbled(presence(`{"v":2}`))
 	require.NoError(t, e.spoke.Delete(t.Context(), former))
 
 	e.run()
