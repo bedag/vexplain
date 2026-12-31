@@ -678,7 +678,7 @@ finding of `Immediate` or `OutOfCycle` that doesn't pass or skip carries the lab
   the new rules run, such as `'high' in case.results.propertyValues.urgency`.
 - Whoever filters reports or results by `urgency: high` finds nothing.
 
-Apply the new sample rules and playbook together with the release.
+Take the new sample rules and playbook, and apply them in the order that [upgrading](upgrading.md) gives.
 
 ## Limits
 

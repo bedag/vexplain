@@ -267,6 +267,7 @@ Name it in your overlay's patches, so that applying the install again keeps it:
     kind: Collector
     metadata:
       name: scanner
+      namespace: vexplain-hub   # the hub's, which the install gives its Collectors
     spec:
       settings:
         adminPullSecrets:

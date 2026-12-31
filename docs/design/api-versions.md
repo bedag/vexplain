@@ -193,12 +193,17 @@ A description is what vexplain promises, so these get corrected before the promi
 2. **The hub first,** with the new type names in its rules, its playbooks, the `spec.produces` of its Collectors and the
    roles that name a type, and with the new dashboards. Its manager stands still until the new rules are there, or it
    would judge them with the old program and write every result twice. The CRDs go before the rules, on their own, since
-   the release's rules say `v1beta1`. Rules, playbooks, Investigations, Assessments, Verdicts and the ledger stay as
-   they are. The scanner looks at every image again under the new names. Until it has, a report shows an error for the
-   image in place of its findings. What needs action is counted too low until then, and what is overdue for three days
-   more. The findings come back as new results, so how long each has been there starts over. An image that its registry
-   no longer has can't be scanned again: its workload runs on, and has no findings until it gets another image. A case
-   that waits for a person's agent keeps its place.
+   the release's rules say `v1beta1`. A GitOps tool that applies the manifests is paused before the manager is stopped,
+   and runs again once Git holds the new release and the renamed manifests. Otherwise it starts the earlier manager on
+   the new rules. A patch or a replacement of an overlay whose `target` or `select` names `v1alpha1` is left out without
+   an error, and the cluster's name, for example, is `local` again. Without a version it fits both releases, as in the
+   guide for remote clusters. A patch that is written as an object has to say `v1beta1`, and fails otherwise. Rules,
+   playbooks, Investigations, Assessments, Verdicts and the ledger stay as they are. The scanner looks at every image
+   again under the new names. Until it has, a report shows an error for the image in place of its findings. What needs
+   action is counted too low until then, and what is overdue for three days more. The findings come back as new results,
+   so how long each has been there starts over. An image that its registry no longer has can't be scanned again: its
+   workload runs on, and has no findings until it gets another image. A case that waits for a person's agent keeps its
+   place.
 3. **The other clusters,** at any time after it.
 4. **When it suits you:** write `v1beta1` in your own manifests of the beta kinds.
 5. **At the end,** delete what the hub's collectors stored under the former names, which nothing reads any more. There
@@ -207,11 +212,11 @@ A description is what vexplain promises, so these get corrected before the promi
 **The way back** is the files of the version before, with the rules and the dashboards of then. The clusters that are
 upgraded already go back first, since the earlier hub doesn't know the new names. While step 5 waits, the earlier SBOMs
 are still there, so nothing is scanned again. What was stored under the new names goes as in step 5. Applying files
-deletes nothing, so the two new APIServices go by hand: the version before doesn't serve them, Kubernetes takes them for
-broken, and the deletion of a namespace waits for them:
+deletes nothing, so the two new APIServices go by hand, on each cluster that has them: the version before doesn't serve
+them, Kubernetes takes them for broken, and the deletion of a namespace waits for them:
 
 ```sh
-kubectl delete apiservices v1beta1.cluster.vexplain.bedag.ch v1beta1.fleet.vexplain.bedag.ch
+kubectl delete apiservices --ignore-not-found v1beta1.cluster.vexplain.bedag.ch v1beta1.fleet.vexplain.bedag.ch
 ```
 
 An object that server-side apply has written as `v1beta1`, the install's own among them, refuses the next apply once an
