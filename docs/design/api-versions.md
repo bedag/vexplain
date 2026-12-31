@@ -213,21 +213,25 @@ A description is what vexplain promises, so these get corrected before the promi
 upgraded already go back first, since the earlier hub doesn't know the new names. While step 5 waits, the earlier SBOMs
 are still there, so nothing is scanned again. What was stored under the new names goes as in step 5. Applying files
 deletes nothing, so the two new APIServices go by hand, on each cluster that has them: the version before doesn't serve
-them, Kubernetes takes them for broken, and the deletion of a namespace waits for them:
+them, Kubernetes takes them for broken, and the deletion of a namespace can wait for them:
 
 ```sh
 kubectl delete apiservices --ignore-not-found v1beta1.cluster.vexplain.bedag.ch v1beta1.fleet.vexplain.bedag.ch
 ```
 
 An object that server-side apply has written as `v1beta1`, the install's own among them, refuses the next apply once an
-install no longer serves that version, until the record of it is cleared. The apply after that needs
-`--force-conflicts`, since nobody owns the fields any more. The commands name the version, since `kubectl` remembers the
-newer one for a while:
+install no longer serves that version, until its list of who set which field names the earlier one. Emptying the list
+would do too, but then the next apply drops what was set by hand, such as the agent's switch, or keeps what only the
+newer manifest had. The commands name the version, since `kubectl` remembers the newer one for a while:
 
 ```sh
 for kind in collectors collectorruntimeconfigs operatorconfigs playbooks rules spokes; do
-  kubectl patch $kind.v1alpha1.config.vexplain.bedag.ch --type=merge -p '{"metadata":{"managedFields":[{}]}}' \
-    $(kubectl get $kind.v1alpha1.config.vexplain.bedag.ch -o jsonpath='{.items[*].metadata.name}')
+  kind=$kind.v1alpha1.config.vexplain.bedag.ch
+  for name in $(kubectl get $kind -o jsonpath='{.items[*].metadata.name}'); do
+    fields=$(kubectl get $kind $name --show-managed-fields -o jsonpath='{.metadata.managedFields}' |
+      sed 's#vexplain.bedag.ch/v1beta1#vexplain.bedag.ch/v1alpha1#g')
+    kubectl patch $kind $name --type=merge -p '{"metadata":{"managedFields":'"$fields"'}}'
+  done
 done
 ```
 
