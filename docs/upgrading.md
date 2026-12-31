@@ -206,6 +206,10 @@ As long as point 5 of the upgrade waits, nothing is scanned again on the way bac
 
 8. Switch the agent on again, in your manifests too. Applying the earlier release leaves it off.
 
+For up to 6 hours, `kubectl` remembers that the cluster served `v1beta1`. Until then, a command without the group, such
+as `kubectl patch operatorconfig`, can fail with "the server could not find the requested resource".
+`kubectl api-resources` makes it look again.
+
 #### Clear the new version
 
 An object that was applied with `--server-side` as `v1beta1` refuses the next such apply under the earlier CRDs,
