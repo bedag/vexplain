@@ -93,6 +93,9 @@ var (
 // this checkout's.
 var spokeCheckout = os.Getenv("E2E_SPOKE_CHECKOUT")
 
+// earlierVersion is the version that the collectors of spokeCheckout are built with, and report.
+const earlierVersion = "earlier"
+
 // spokeImages are the variables of loadedImages whose images a spoke runs, each with the target of make that builds it.
 var spokeImages = map[string]string{
 	"IMG":                "docker-build-manager",
@@ -568,16 +571,27 @@ var _ = Describe("Phase 6: remote spokes", Label("remote"), Ordered, func() {
 			return out
 		}
 
-		By("finding cluster-b's records under the former names of their types, and the hub's copies under those of now")
+		// versions returns the version that each Collector of cluster-b reports, nil for none.
+		versions := func(g Gomega) map[string]*string {
+			var list configv1alpha1.CollectorList
+			g.Expect(clusterB.List(ctx, &list)).To(Succeed())
+			out := map[string]*string{}
+			for _, c := range list.Items {
+				out[c.Name] = c.Status.Version
+			}
+			return out
+		}
+
+		By("finding cluster-b's collectors at the earlier version, and the hub's copies under the types' names of now")
 		var copies map[string]hubCopy
 		var results map[string]verdict
 		Eventually(func(g Gomega) {
+			g.Expect(versions(g)).To(HaveEach(HaveValue(Equal(earlierVersion))))
 			records := recorded(g)
-			g.Expect(records).To(ContainElement(evidenceschema.FormerType(evidence.TypePresence)))
-			g.Expect(records).To(HaveEach(Satisfy(former)))
 			for name, evidenceType := range records {
 				records[name] = evidenceschema.CurrentType(evidenceType)
 			}
+			g.Expect(records).To(ContainElement(evidence.TypePresence))
 			var ofRecords map[string]string
 			copies, ofRecords = copied(g)
 			g.Expect(ofRecords).To(Equal(records))
@@ -591,9 +605,12 @@ var _ = Describe("Phase 6: remote spokes", Label("remote"), Ordered, func() {
 		// The images have the names of the earlier ones, so only a new pod runs them.
 		out, err := kubectl("", onSpoke("delete", "pods", "--all", "-n", spokeNamespace, "--timeout=2m")...)
 		Expect(err).NotTo(HaveOccurred(), out)
+		waitForSpokeAPIServices()
 
-		By("waiting until cluster-b holds its records under the names of now alone")
+		// Only the versions say that the new collectors run where the earlier ones have the names of now already.
+		By("waiting until cluster-b's collectors have another version, and its records the types' names of now alone")
 		Eventually(func(g Gomega) {
+			g.Expect(versions(g)).To(HaveEach(HaveValue(Not(Equal(earlierVersion)))))
 			held := slices.Collect(maps.Values(recorded(g)))
 			g.Expect(held).To(ContainElement(evidence.TypePresence))
 			g.Expect(held).NotTo(ContainElement(Satisfy(former)))
@@ -611,7 +628,7 @@ var _ = Describe("Phase 6: remote spokes", Label("remote"), Ordered, func() {
 			_, ofRecords := copied(g)
 			g.Expect(ofRecords).To(Equal(recorded(g)))
 			same(g)
-		}).WithTimeout(collectTimeout).Should(Succeed())
+		}).Should(Succeed())
 		By("finding them the same for 11 minutes, past the copier's next sweep, which comes every 10")
 		Consistently(same).WithTimeout(11 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
 	})
@@ -668,7 +685,7 @@ func buildSpoke(checkout string) {
 	}
 	if checkout != "." {
 		// A folder without git names no version, and the collectors' has to differ from this checkout's.
-		build = append(build, "VERSION=earlier")
+		build = append(build, "VERSION="+earlierVersion)
 	}
 	_, err = utils.Run(exec.Command("make", build...))
 	Expect(err).NotTo(HaveOccurred())
@@ -693,17 +710,28 @@ func installSpoke(checkout string) {
 	Expect(err).NotTo(HaveOccurred(), out)
 }
 
+// waitForSpokeAPIServices waits until cluster-b serves every version of the spoke API server's group. An earlier
+// install may not have them all: its API server doesn't serve a newer one, and its manager puts no CA into the newer
+// one's APIService.
+func waitForSpokeAPIServices() {
+	for _, apiService := range spokeServer.apiServices {
+		out, err := kubectl("", onSpoke("wait", "--for=condition=Available", apiService, "--timeout=300s")...)
+		Expect(err).NotTo(HaveOccurred(), out)
+	}
+}
+
 // joinClusterB adds cluster-b to the hub as docs/remote-spokes.md has an admin add a cluster: a spoke's install on
 // cluster-b, of the version in spokeCheckout if it names one, and on the hub the admin's Secret with cluster-b's
 // credentials and the Spoke cluster-b, labelled env=test. It returns once the Spoke is Ready and states its token's
 // expiry.
 func joinClusterB() {
-	checkout := "."
-	if spokeCheckout != "" {
-		checkout = spokeCheckout
-		buildSpoke(checkout)
+	if spokeCheckout == "" {
+		installSpoke(".")
+		waitForSpokeAPIServices()
+	} else {
+		buildSpoke(spokeCheckout)
+		installSpoke(spokeCheckout)
 	}
-	installSpoke(checkout)
 
 	By("putting cluster-b's address, CA bundle and a token of " + owntoken.Account + " there into the admin's " +
 		"Secret on the hub")
