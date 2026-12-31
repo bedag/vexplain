@@ -23,7 +23,7 @@
       "items": { "type": "string", "minLength": 1 }
     },
     "workloads": {
-      "description": "Every workload in vexplain's scope that runs the digest.",
+      "description": "Every workload in vexplain's scope that runs the digest. One whose pods have finished can be listed too.",
       "type": "array",
       "items": { "$ref": "#/$defs/workload" }
     }

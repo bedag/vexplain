@@ -168,7 +168,7 @@ A description is what vexplain promises, so these get corrected before the promi
 | An EvidenceRow's `state`; the `reason` of a subject's own result | More values may follow. `outcome`, and `result` in a report, stay closed: they are OpenReports' five words |
 | OperatorConfig, `ownerAttribution.workloadLabels`; presence, `labels` | A Job's labels are those of its own object |
 | presence, `pods` | The pods that run or ran the digest, or name the image where `digestKind` is `Reference`. Finished ones can count too, and one that is gone may still be listed. At most 16 are listed, among them one of each platform, and more only on more than 16 platforms |
-| presence, the type and `workloads` | Every workload in vexplain's scope that runs the digest. A record's resources name the first 4096; `workloads` lists all |
+| presence, the type and `workloads` | Every workload in vexplain's scope that runs the digest. One whose pods have finished can be listed too. A record's resources name the first 4096; `workloads` lists all |
 | exposure, `external.unchecked` | More values may follow |
 | exposure, an entry point's `protocol` | Absent without a port, and where the collector doesn't know the listener's |
 | exposure, a widening's `reason` | A text for people, which may change |
