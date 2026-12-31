@@ -97,6 +97,30 @@ func TestTheDecisionsAreUpToDateOnceNothingIsLeft(t *testing.T) {
 	requireNow(t, q, "the reconcile passes")
 }
 
+// A wake that nothing reads any more, since the controller has stopped, ends with the manager and doesn't hold its stop.
+func TestAWakeEndsWithTheManager(t *testing.T) {
+	events := make(chan event.GenericEvent)
+	wake, untilStopped := wakeOver(events)
+	ctx, stop := context.WithCancel(t.Context())
+	var running sync.WaitGroup
+	running.Go(func() { assert.NoError(t, untilStopped.Start(ctx)) })
+	running.Go(func() { wake("read") })
+	require.Equal(t, "read", (<-events).Object.GetName())
+
+	woken := make(chan struct{})
+	running.Go(func() {
+		wake("unread")
+		close(woken)
+	})
+	stop()
+	select {
+	case <-woken:
+	case <-time.After(10 * time.Second):
+		require.Fail(t, "the wake still waits")
+	}
+	running.Wait()
+}
+
 // requireNow waits until q's time is now, for why.
 func requireNow(t *testing.T, q *queues, why string) {
 	t.Helper()

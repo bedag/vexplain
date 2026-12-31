@@ -5,7 +5,7 @@ metadata:
     app.kubernetes.io/name: vexplain
     app.kubernetes.io/managed-by: kustomize
   # The procedure of the playbook container-cves, which its triage section names. A playbook's instructions come from
-  # a ConfigMap in the operator's namespace, or inline up to 16 KiB. The agent reads them after vexplain's contract
+  # a ConfigMap in the hub's namespace, or inline up to 16 KiB. The agent reads them after vexplain's contract
   # and before the AgentProfile's, and they can't change the contract. Edit the text to fit your platform.
   name: container-cves-instructions
   namespace: vexplain-hub

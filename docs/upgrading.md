@@ -71,11 +71,13 @@ when it suits you. The commands on this page run on the hub's cluster, unless a 
    - Your rules, playbooks, Investigations, Assessments, Verdicts and the ledger stay. Every image is scanned again,
      which takes hours where there are hundreds. Until then its findings are gone, and a report counts it under
      `NOT CHECKED`. What needs action is counted too low until then, and what is overdue for three days more. The
-     findings come back as new results, so how long each has been there starts over.
+     findings come back as new results, so how long each has been there starts over. A decision about an image counts
+     again once that image is scanned.
    - An image that its registry no longer has can't be scanned again. Its workload runs on, and has no findings until it
      gets an image that can be pulled.
-   - The list of what can't be judged first fills with `hasn't answered yet`. The scans are done once none of these is
-     left. What failed says why. Then switch the agent on again, in your manifests too.
+   - The list of what can't be judged first fills with `hasn't answered yet`. In the first minute or two, `kubectl` may
+     not know `results`, and then the list may not hold any of these: wait until the first ones appear. The scans are
+     done once none is left. What failed says why. Then switch the agent on again, in your manifests too.
 3. **Each other cluster,** with `kubectl` on that cluster. Its manager keeps running:
    - If a GitOps tool applies the release there, pause it, unless it is paused already.
    - Point the cluster's overlay at the new release and change it as the hub's. Look for the cluster's name in what
@@ -180,27 +182,49 @@ As long as point 5 of the upgrade waits, nothing is scanned again on the way bac
    the labels `0107eab22f44f76c041ad99bcb153ca66145a05c`, `6bc9f5ce4e890928678df559a2f225f420822c27` and
    `10999163db67a5a80dea59e188d27b1a0bbb7ac1`.
 6. Delete the two entries that the earlier release doesn't serve, on each cluster that has them, or Kubernetes counts
-   them as broken and holds up the deletion of any namespace:
+   them as broken, and can hold up the deletion of a namespace:
 
    ```sh
    kubectl delete apiservices --ignore-not-found v1beta1.cluster.vexplain.bedag.ch v1beta1.fleet.vexplain.bedag.ch
    ```
 
-7. Once the findings are back, switch the agent on again, in your manifests too. Applying the earlier release leaves
-   it off.
+7. Repeat this on the hub until it prints nothing. It lists the collectors that still use the new names, and can take a
+   minute or two, longer than the findings need to be back:
+
+   ```sh
+   kubectl get collectorheartbeats.fleet.vexplain.bedag.ch --no-headers \
+     -o custom-columns='NAME:.metadata.name,TYPES:.declaration.produces[*].type' |
+     grep -w 'ch.bedag.vexplain.[^,]*v1'
+   ```
+
+   Then restart the manager. It may have looked at your decisions before that, and such a decision counts again only at
+   the next look, up to 10 hours later:
+
+   ```sh
+   kubectl rollout restart -n vexplain-hub deployment/vexplain-hub-controller-manager
+   ```
+
+8. Switch the agent on again, in your manifests too. Applying the earlier release leaves it off.
+
+For up to 6 hours, `kubectl` remembers that the cluster served `v1beta1`. Until then, a command without the group, such
+as `kubectl patch operatorconfig`, can fail with "the server could not find the requested resource".
+`kubectl api-resources` makes it look again.
 
 #### Clear the new version
 
 An object that was applied with `--server-side` as `v1beta1` refuses the next such apply under the earlier CRDs,
-vexplain's own objects too: "request to convert CR to an invalid group/version". This clears what the objects of a
-cluster remember of that version:
+vexplain's own objects too: "request to convert CR to an invalid group/version". Each object keeps a list of who set
+which of its fields, and in which version. This writes the earlier version into it, and changes nothing else:
 
 ```sh
 for kind in collectors collectorruntimeconfigs operatorconfigs playbooks rules spokes; do
-  kubectl patch $kind.v1alpha1.config.vexplain.bedag.ch --type=merge -p '{"metadata":{"managedFields":[{}]}}' \
-    $(kubectl get $kind.v1alpha1.config.vexplain.bedag.ch -o jsonpath='{.items[*].metadata.name}')
+  kind=$kind.v1alpha1.config.vexplain.bedag.ch
+  for name in $(kubectl get $kind -o jsonpath='{.items[*].metadata.name}'); do
+    fields=$(kubectl get $kind $name --show-managed-fields -o jsonpath='{.metadata.managedFields}' |
+      sed 's#vexplain.bedag.ch/v1beta1#vexplain.bedag.ch/v1alpha1#g')
+    kubectl patch $kind $name --type=merge -p '{"metadata":{"managedFields":'"$fields"'}}'
+  done
 done
 ```
 
-The version stands in each command, since `kubectl` goes on asking for `v1beta1` for a while. A kind without an object
-gives an error that doesn't matter. The next apply needs `--force-conflicts`, since nobody owns the fields any more.
+The version stands in each command, since `kubectl` goes on asking for `v1beta1` for a while.

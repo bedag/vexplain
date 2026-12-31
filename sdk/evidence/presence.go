@@ -71,8 +71,8 @@ type Presence struct {
 	Repositories []string `json:"repositories,omitempty"`
 	// References are the images as the pods write them, name and tag without the digest, sorted and each once.
 	References []string `json:"references,omitempty"`
-	// Workloads is every workload in vexplain's scope that runs the digest. It is written as [] when it is empty, never
-	// as null.
+	// Workloads is every workload in vexplain's scope that runs the digest. One whose pods have finished can be
+	// listed too. It is written as [] when it is empty, never as null.
 	Workloads []PresenceWorkload `json:"workloads"`
 }
 
