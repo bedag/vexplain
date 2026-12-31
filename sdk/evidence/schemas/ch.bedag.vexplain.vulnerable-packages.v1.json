@@ -74,6 +74,7 @@
         "packageType": {
           "title": "Package type",
           "x-vexplain-wide": true,
+          "description": "The producer's type of the package, such as deb, rpm or go-module.",
           "type": "string"
         },
         "severity": {
@@ -157,7 +158,7 @@
           "maxLength": 32
         },
         "cvss": {
-          "description": "The CVSS vectors that the source gives; absent where it gives none.",
+          "description": "The vulnerability's CVSS vectors; absent where vexplain knows none.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/cvss"

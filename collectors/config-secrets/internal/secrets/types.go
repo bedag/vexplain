@@ -48,7 +48,7 @@ type ConfigSecrets struct {
 type SuspiciousKey struct {
 	Key string `json:"key"`
 	// Detectors are the IDs of gitleaks' rules that matched the value, read with the key as an assignment, key=value,
-	// sorted.
+	// sorted. They can change with gitleaks' version.
 	Detectors []string `json:"detectors"`
 	// SuspiciousName says that the key's name alone looks like a credential's.
 	SuspiciousName bool `json:"suspiciousName"`

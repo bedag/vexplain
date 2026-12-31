@@ -68,7 +68,7 @@ type Widening struct {
 	// one rule did. For a Cilium policy, the index runs across the ingress rules of its spec and
 	// then of each of its specs.
 	Rule *int32 `json:"rule,omitempty"`
-	// Reason says how the object set the reach.
+	// Reason says how the object set the reach, as a text for people, which may change.
 	Reason string `json:"reason"`
 }
 
@@ -126,7 +126,8 @@ type EntryPoint struct {
 	Addresses []string `json:"addresses"`
 	// Port is nil where the way in has none, so that a source answers for every port.
 	Port *int32 `json:"port,omitempty"`
-	// Protocol is the port's protocol, TCP, UDP or SCTP, where the way in has a port. More values may follow.
+	// Protocol is the port's protocol: TCP, UDP or SCTP. It is absent without a port, and where the collector doesn't
+	// know the listener's. More values may follow.
 	Protocol string `json:"protocol,omitempty"`
 	// ObjectRef is the object that opens the way in, such as an Ingress or a Service.
 	ObjectRef ObjectRef `json:"objectRef"`

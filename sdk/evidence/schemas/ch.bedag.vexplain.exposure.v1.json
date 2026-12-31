@@ -68,7 +68,7 @@
           "items": { "type": "string", "minLength": 1 }
         },
         "port": { "title": "Port", "type": "integer", "minimum": 1, "maximum": 65535 },
-        "protocol": { "title": "Protocol", "description": "The port's protocol. More values may follow.", "enum": ["TCP", "UDP", "SCTP"] },
+        "protocol": { "title": "Protocol", "description": "The port's protocol. Absent without a port, and where the collector doesn't know the listener's. More values may follow.", "enum": ["TCP", "UDP", "SCTP"] },
         "objectRef": {
           "description": "The object that opens the way in.",
           "$ref": "#/$defs/objectRef"
@@ -106,7 +106,7 @@
         },
         "reason": {
           "title": "Reason",
-          "description": "How the object set the reach.",
+          "description": "How the object set the reach, as a text for people, which may change.",
           "type": "string",
           "minLength": 1,
           "maxLength": 256

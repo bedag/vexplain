@@ -54,7 +54,8 @@ type Match struct {
 	PackageName string `json:"packageName"`
 	// PackageVersion is left out for a package that has none.
 	PackageVersion string `json:"packageVersion,omitempty"`
-	PackageType    string `json:"packageType"`
+	// PackageType is the producer's type of the package, such as deb, rpm or go-module.
+	PackageType string `json:"packageType"`
 	// Severity is the source's, such as Critical, High, Medium, Low, Negligible or Unknown.
 	Severity string `json:"severity"`
 	// FixState is the source's, such as fixed, not-fixed, wont-fix or unknown. It is empty when the
@@ -85,7 +86,7 @@ type Match struct {
 	EPSSPermille *int32 `json:"epssPermille,omitempty"`
 	// EPSSDate is the date of the score, as the source writes it. It is left out with the score.
 	EPSSDate string `json:"epssDate,omitempty"`
-	// CVSS holds the vectors that the source gives, and is left out where it gives none.
+	// CVSS holds the vulnerability's CVSS vectors, and is left out where vexplain knows none.
 	CVSS []CVSS `json:"cvss,omitempty"`
 }
 

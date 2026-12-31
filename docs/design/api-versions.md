@@ -167,11 +167,15 @@ A description is what vexplain promises, so these get corrected before the promi
 | A report's `timestamp` | When the result last changed |
 | An EvidenceRow's `state`; the `reason` of a subject's own result | More values may follow. `outcome`, and `result` in a report, stay closed: they are OpenReports' five words |
 | OperatorConfig, `ownerAttribution.workloadLabels`; presence, `labels` | A Job's labels are those of its own object |
-| presence, `pods` | Finished pods count too, and one that is gone may still be listed. At most 16 of a workload are, or one of each platform where it runs on more |
-| presence, the type | A record's resources name the first 4096 workloads; `workloads` lists all |
+| presence, `pods` | The pods that run or ran the digest, or name the image where `digestKind` is `Reference`. Finished ones can count too, and one that is gone may still be listed. At most 16 are listed, among them one of each platform, and more only on more than 16 platforms |
+| presence, the type | Every workload in vexplain's scope. A record's resources name the first 4096; `workloads` lists all |
 | exposure, `external.unchecked` | More values may follow |
-| vulnerable-packages, `cvss` | The vectors that the source gives; absent where it gives none |
-| vulnerable-packages, `packageID` | It changes with the package's version and its place, so it doesn't name a package across images |
+| exposure, an entry point's `protocol` | Absent without a port, and where the collector doesn't know the listener's |
+| exposure, a widening's `reason` | A text for people, which may change |
+| config-secrets, `detectors` | They can change with gitleaks' version |
+| vulnerable-packages, `cvss` | The vulnerability's vectors; absent where vexplain knows none |
+| vulnerable-packages, `packageID` | It changes with the package's version and its place, and can change with the scanner's version, so it names no package across images or scans |
+| vulnerable-packages, `packageType` | The producer's type of the package |
 | vulnerable-packages, the coverage | The SBOM's |
 | sbom, the coverage | What it measures: for the scanner, the share of the image's program files that its packages own, 100 without any. Another producer may measure otherwise |
 | The lists of `digestKind` and a container's `kind` (presence), `internalReach`, `unseen` and `protocol` (exposure), `via` (config-secrets) and `format` (sbom) | More values may follow |
