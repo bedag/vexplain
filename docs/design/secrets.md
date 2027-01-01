@@ -147,7 +147,8 @@ the collector loses that part while it runs, its old records go on counting, and
 the collector starts again. Until now this took an admin who binds more than a collector declares. From now on, whoever
 writes a collector's role has to keep the two alike:
 
-- For each built-in collector, a test compares its role with what it declares, in both directions.
+- For each built-in collector, a test compares its role with what it declares, in both directions. The one exception is
+  the scanner's right on pull secrets (section 7).
 - The guide tells authors to declare every right that they use. The SDK's conformance kit makes the same comparison, for
   a test of their own.
 - **What remains is an author who does neither.**
@@ -172,7 +173,8 @@ scanner may not read a pod that runs the image, it goes on:
 - If the pull fails, its error says so: `registry artifacts.example: no credentials worked, no pull secret holds a login
   for it; the scanner isn't allowed to read some of the pods that run the image`.
 
-The image then has no findings, and its result is an error. This lists such images:
+The image then has no findings, and each workload that runs it has an error as its result. This lists what couldn't be
+judged, these workloads among it:
 
 ```sh
 kubectl get results.fleet.vexplain.bedag.ch -l fleet.vexplain.bedag.ch/finding=none | awk 'NR == 1 || $4 == "error"'
