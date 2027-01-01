@@ -263,9 +263,9 @@ One of them, as it ships:
       time() - max by (part, cluster, name) (
         max_over_time(vexplain_up_to_date_timestamp_seconds{part=~"collector|evidence|reports|rows"}[5m])
       )
-      unless on (cluster, name) max by (cluster, name) (vexplain_ready{kind="Collector"}) == 0
+      unless on (cluster, name) max by (cluster, name) (max_over_time(vexplain_ready{kind="Collector"}[10m])) == 0
     ) > 10 * 60
-    unless on (cluster) max by (cluster) (max_over_time(vexplain_ready{kind="Spoke"}[5m])) == 0
+    unless on (cluster) max by (cluster) (max_over_time(vexplain_ready{kind="Spoke"}[10m])) == 0
   for: 5m
   labels:
     severity: warning
@@ -280,6 +280,9 @@ One of them, as it ships:
   - a Collector that isn't Ready, and neither its silence nor the errors that its absence causes;
   - a Playbook that isn't Ready, and not that all its results are errors;
   - a ModelConfig or an MCPServer that isn't Ready, and not its failing calls.
+
+  A Spoke or a Collector that goes back and forth is never away for the 15 minutes of its own alert, so there the alert
+  about what is old speaks.
 
   The rules say it themselves, with `unless` and `and`, so nobody has to set up Alertmanager for it. Two causes still
   raise several alerts: a broken Rule, whose Playbooks aren't Ready either, and a hub API server that is down, without

@@ -19,18 +19,19 @@ spec:
     # ---- The picture is old ----
 
     # One alert for each cluster, whatever is old there. While its Spoke or a Collector isn't Ready, VexplainNotReady
-    # speaks for what is old because of it. A Spoke counts as not Ready once no check has succeeded for 5 minutes, as in
-    # VexplainNotReady: with a connection that fails now and then, neither alert would fire otherwise. 10 minutes and then
-    # 5 make the 15: what the hub catches up within 5 minutes after an outage isn't told.
+    # speaks for what is old because of it. Here, that takes 10 minutes without a 1. Were one 0 enough, a connection
+    # that fails now and then, or a collector that keeps crashing, would start the 5 minutes below anew each time, while
+    # VexplainNotReady never gets its 15. 10 minutes and then 5 make the 15: what the hub catches up within 5 minutes
+    # after an outage isn't told.
     - alert: VexplainOutOfDate
       expr: |
         max by (cluster) (
           time() - max by (part, cluster, name) (
             max_over_time(vexplain_up_to_date_timestamp_seconds{part=~"collector|evidence|reports|rows"}[5m])
           )
-          unless on (cluster, name) max by (cluster, name) (vexplain_ready{kind="Collector"}) == 0
+          unless on (cluster, name) max by (cluster, name) (max_over_time(vexplain_ready{kind="Collector"}[10m])) == 0
         ) > 10 * 60
-        unless on (cluster) max by (cluster) (max_over_time(vexplain_ready{kind="Spoke"}[5m])) == 0
+        unless on (cluster) max by (cluster) (max_over_time(vexplain_ready{kind="Spoke"}[10m])) == 0
       for: 5m
       labels:
         severity: warning
