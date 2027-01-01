@@ -99,12 +99,33 @@ spec:
 - **`validations`** say what a pass or a skip needs. Each is CEL over `case`, `proposal` (what was submitted, and
   `cited`, the entries that its claims cite) and `ledger` (every entry of the run, with `id`, `kind`, `tool`, `ok`,
   `stale` and, for a record, its envelope and `data`). Write them to ask for fresh records, with `!e.stale`: a stale
-  record supports no pass. Ask for a record that says what you need, `ledger.exists(e, … && !e.data.…)`, and not for
-  none that says otherwise, `!ledger.exists(…)`. The second form is also true when the agent didn't read the record, or
-  when the type's name is misspelled or gone, and nothing reports it. List a type that a validation reads under
-  `include`: then its records are in every case, and a decision stops counting when one of them changes. A record under
-  `onDemand` gives neither. An expression that is false, fails or runs past its cost limit rejects the proposal with the
+  record supports no pass. An expression that is false, fails or runs past its cost limit rejects the proposal with the
   validation's message. **A playbook without any gets no pass and no skip from the agent,** only fail and warn.
+
+**To hold a pass back because of what a record says,** list the record's type under `include`, and ask for both: that
+there is a record, and that none says it. With this validation, the agent can propose no pass and no skip for an image
+that runs in the namespace `shop`:
+
+```yaml
+    evidence:
+      include:
+      - {type: ch.bedag.vexplain.presence.v1}
+    validations:
+    - name: not-in-shop
+      expression: >-
+        ledger.exists(e, e.kind == "Evidence" && !e.stale &&
+          e.type == "ch.bedag.vexplain.presence.v1") &&
+        !ledger.exists(e, e.kind == "Evidence" &&
+          e.type == "ch.bedag.vexplain.presence.v1" &&
+          e.data.workloads.exists(w, w.namespace == "shop"))
+      message: The image runs in the namespace shop, so a pass or a skip can't be proposed.
+```
+
+- **Without the first part,** a type's name that is misspelled or gone lets every pass through, and nothing reports it.
+- **Don't ask for one record that is fine,** `ledger.exists(e, … && !e.data.…)`. An image has a presence record for each
+  cluster that runs it, and one that is fine would be enough.
+- **Under `include`,** all the records that the hub holds are in the case, none of them stale, and a decision stops
+  counting once one of them changes or another comes. Under `onDemand`, the ledger holds only what the agent asked for.
 
 The check of a proposal is code, and no model. It holds for every playbook that a claim cites entries of the run that
 exist and didn't fail, and that a pass or a skip cites at least one fresh record or one result of a tool, since
@@ -559,7 +580,8 @@ spec:
 - **When the case's evidence changes,** the Assessment is superseded and the agent judges the case again. A Verdict that
   still selects the new Assessment decides it too: it is a standing decision, not a review of one run. A Verdict that
   selects on the outcome label stops deciding a case when the agent proposes something else. Nobody looks at a later
-  pass that it selects before it counts, so the playbook's validations are then the last check.
+  pass before it counts, so the playbook's validations are then the last check. A Verdict of `Pass` without that label
+  counts even where they rejected the proposal.
 
 ### Overruling
 

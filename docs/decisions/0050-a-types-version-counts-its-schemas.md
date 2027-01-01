@@ -22,7 +22,7 @@ change all of them.
   all that the others do ([0022](0022-collector-status-and-hub-heartbeats.md)). Without this, a rule could stop
   compiling while a collector's new version rolls out.
 - **Rules, playbooks, roles and conditions name a type in full.** One whose input, findings or `evidence` name a
-  type that nothing delivers passes nothing. vexplain can't see a name inside a condition or a validation.
+  type that nothing delivers passes nothing new. vexplain can't see a name inside a condition or a validation.
 
 ## Consequences
 
