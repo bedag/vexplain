@@ -136,6 +136,7 @@ type hubSpy struct {
 	// answers an error once lost closes.
 	loses string
 	lost  chan struct{}
+	late  bool // the reply isn't lost, but only comes once lost closes
 }
 
 // reply is what a write of obj that landed answers.
@@ -145,12 +146,16 @@ func (h *hubSpy) reply(ctx context.Context, obj client.Object) error {
 	if loses {
 		h.loses = ""
 	}
+	lost, late := h.lost, h.late
 	h.mu.Unlock()
 	if !loses {
 		return nil
 	}
 	select {
-	case <-h.lost:
+	case <-lost:
+		if late {
+			return nil
+		}
 		return errors.New("the reply was lost")
 	case <-ctx.Done():
 		return ctx.Err()

@@ -79,6 +79,9 @@ type Options struct {
 	Refused func(source string)
 }
 
+// writing stands in Copier.held for the digest of a copy while a worker writes it.
+const writing = "writing"
+
 // errHeldBack is what reconcile returns of a record that waits for the heartbeat of its collector.
 var errHeldBack = errors.New("the hub holds no heartbeat of the record's collector with its declaration")
 
@@ -388,6 +391,7 @@ func (c *Copier) reconcile(ctx context.Context, name string) error {
 	held, had := c.held[name][cp.Name]
 	c.mu.Unlock()
 	if !had || held != digest {
+		c.note(name, cp.Name, writing)
 		switch err := streams.WriteRecord(ctx, c.opts.Hub, cp, held); {
 		case errors.As(err, new(*collector.Refusal)):
 			logf.FromContext(ctx).Error(err, "Not copying a record that the hub refuses", "record", name)
@@ -397,7 +401,7 @@ func (c *Copier) reconcile(ctx context.Context, name string) error {
 			c.note(name, cp.Name, "")
 			return err
 		}
-		c.note(name, cp.Name, digest)
+		c.noteWritten(name, cp.Name, digest)
 		if c.replaced(&e) { // the other record came meanwhile, and this write may have come after its own
 			return c.handOver(ctx, name)
 		}
@@ -413,6 +417,21 @@ func (c *Copier) note(name, copyName, digest string) {
 		c.held[name] = map[string]string{}
 	}
 	c.held[name][copyName] = digest
+}
+
+// noteWritten is note once a write of the copy has answered. When a hand-over or a sweep noted something else since the
+// write began, another write may have landed after this one: nobody knows what the copy says, and whoever noted it has
+// queued the record.
+func (c *Copier) noteWritten(name, copyName, digest string) {
+	c.mu.Lock()
+	overtaken := c.held[name][copyName] != writing
+	if !overtaken {
+		c.held[name][copyName] = digest
+	}
+	c.mu.Unlock()
+	if overtaken {
+		c.note(name, copyName, "")
+	}
 }
 
 // replaced says whether e has a former name of its type, and the cluster holds the same fact under the name of now.

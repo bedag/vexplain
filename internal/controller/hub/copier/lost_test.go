@@ -25,6 +25,8 @@ import (
 
 	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
 	"github.com/bedag/vexplain/internal/collector/records"
+	"github.com/bedag/vexplain/internal/controller/hub/copier"
+	"github.com/bedag/vexplain/sdk/collector"
 )
 
 // loses has the reply lost to the next write of a copy that has the digest of the record of, or to its delete: it lands,
@@ -157,4 +159,84 @@ func TestAFormerRecordThatIsWrittenLateWithoutAReply(t *testing.T) {
 	e.says(former, uid)
 	close(lost)
 	e.says(current, uid)
+}
+
+// answersLate has the reply to the next write of a copy that has the digest of the record of come once the channel
+// closes.
+func (e *env) answersLate(of *clusterv1alpha1.SpokeEvidence) chan struct{} {
+	reply := e.loses(of)
+	e.hubSpy.mu.Lock()
+	defer e.hubSpy.mu.Unlock()
+	e.hubSpy.late = true
+	return reply
+}
+
+// handedBack waits until the copy of image A's presence is the record to's, and says what the record from says.
+func (e *env) handedBack(to, from *clusterv1alpha1.SpokeEvidence) {
+	e.t.Helper()
+	require.Eventually(e.t, func() bool {
+		cp := e.copyOf(imageAName)
+		return cp.Annotations[copier.AnnotationCopyOf] == to.Name &&
+			cp.Annotations[records.AnnotationDigest] == from.Annotations[records.AnnotationDigest]
+	}, 10*time.Second, 10*time.Millisecond, "the copy wasn't handed back")
+}
+
+// A record's write lands. Before its reply comes, a late write of the record under the other name lands over it, and the
+// copy is handed back. The record writes it again, without a sweep.
+func TestACopyIsHandedBackBeforeTheReplyToItsWrite(t *testing.T) {
+	// written returns once the write of older waits, and that of newer, which takes its place, has landed without a reply.
+	written := func(t *testing.T, older, newer collector.Record) (e *env, was, is *clusterv1alpha1.SpokeEvidence,
+		uid types.UID, hang, reply chan struct{}) {
+		e, hang = newEnv(t), make(chan struct{})
+		e.heartbeat(workloads, fleetImage)
+		was = e.put(workloads, older)
+		e.hubSpy.hang, e.hubSpy.hangOf = hang, was.Name
+		e.run()
+		require.Eventually(t, func() bool { return e.hubSpy.wasCreated(imageAName) }, 10*time.Second,
+			10*time.Millisecond)
+		is, err := records.ClusterEvidence(newer, workloads)
+		require.NoError(t, err)
+		reply = e.answersLate(is)
+		if newer.Type == formerPresenceType { // the former one writes only once the other is gone
+			require.NoError(t, e.spoke.Delete(t.Context(), was))
+		}
+		e.store(is)
+		uid = e.copyOf(imageAName).UID
+		e.says(is, uid)
+		return e, was, is, uid, hang, reply
+	}
+	t.Run("to the new record", func(t *testing.T) {
+		e, former, current, uid, hang, reply := written(t, formerPresence(), presence(`{"v":2}`))
+		close(hang)
+		e.handedBack(current, former)
+		close(reply)
+		e.says(current, uid)
+	})
+	t.Run("to the former record, as the cluster goes back", func(t *testing.T) {
+		e, current, former, uid, hang, reply := written(t, presence(`{"v":2}`), formerPresence())
+		close(hang)
+		e.handedBack(former, current)
+		close(reply)
+		e.says(former, uid)
+	})
+	t.Run("and the reply to that is lost", func(t *testing.T) {
+		e, former, current, uid, hang, reply := written(t, formerPresence(), presence(`{"v":2}`))
+		read := make(chan struct{})
+		e.hubSpy.mu.Lock()
+		e.hubSpy.hangGet = read // between the former one's write and its hand-over
+		e.hubSpy.mu.Unlock()
+		close(hang)
+		require.Eventually(t, func() bool { return e.hubSpy.gets.Load() > 0 }, 10*time.Second, 10*time.Millisecond)
+		lost := e.loses(former)
+		e.hubSpy.mu.Lock()
+		e.hubSpy.late = false
+		e.hubSpy.mu.Unlock()
+		close(read)
+		e.handedBack(current, former)
+		gets := e.spokeSpy.gets.Load()
+		close(lost)
+		e.looked(gets) // the former one's worker has noted the failure, and tries again
+		close(reply)
+		e.says(current, uid)
+	})
 }
