@@ -214,6 +214,8 @@ type pod struct {
 	owner                 *metav1.OwnerReference
 	// image is the image of the pod's container, which is repository:1.0 when it is empty.
 	image string
+	// sidecar is the image of a second container, proxyContainer, which the pod has when it isn't empty.
+	sidecar string
 }
 
 // imageOrDefault returns the image of the pod's container.
@@ -256,6 +258,9 @@ func (p pod) create(t *testing.T) *corev1.Pod {
 			NodeName:   p.node,
 			Containers: []corev1.Container{{Name: appContainer, Image: p.imageOrDefault()}},
 		},
+	}
+	if p.sidecar != "" {
+		created.Spec.Containers = append(created.Spec.Containers, corev1.Container{Name: proxyContainer, Image: p.sidecar})
 	}
 	if p.owner != nil {
 		created.OwnerReferences = []metav1.OwnerReference{*p.owner}

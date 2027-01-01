@@ -229,6 +229,31 @@ func TestMatches(t *testing.T) {
 	}
 }
 
+func TestMatchesNamespaceReadsTheNamespaceSelectorsAlone(t *testing.T) {
+	selective := &scope.Scope{IncludeNamespaces: equals(team, "a"), ExcludeNamespaces: equals(tier, off)}
+	podsAlone := &scope.Scope{IncludePods: equals(app, web), ExcludePods: equals(app, debug)}
+	tests := []struct {
+		name string
+		cfg  *scope.Scope
+		ns   labelSet
+		want bool
+	}{
+		{"an included namespace", selective, labelSet{team: "a"}, true},
+		{"a namespace that isn't included", selective, labelSet{team: "b"}, false},
+		{"excluded though included", selective, labelSet{team: "a", tier: off}, false},
+		{"pod selectors alone include a namespace with labels", podsAlone, labelSet{team: "b"}, true},
+		{"pod selectors alone include a namespace without labels", podsAlone, nil, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			m, err := scope.New(tc.cfg)
+			require.NoError(t, err)
+
+			require.Equal(t, tc.want, m.MatchesNamespace(tc.ns))
+		})
+	}
+}
+
 // An empty exclude selector matches every object, so it would take the whole cluster out of the
 // analysis. The CRD schema rejects it, but a client that skips the schema can still deliver one,
 // and New must refuse it: nothing is analysed on a guess about what the admin meant. An exclude

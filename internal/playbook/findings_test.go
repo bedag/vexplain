@@ -101,12 +101,51 @@ func TestEachEntryIsAFindingIdentifiedByItsKey(t *testing.T) {
 	// The entries come in another order than their keys'.
 	ev.Set(playbooktest.VulnerablePackages,
 		findingsOf(t, scanner, ptr.To[int32](100), vulnerabilities(vulnerable(cve2, pkgB), vulnerable(cve1, pkgA))))
-	message := "2 findings; the findings source covers 100% of the subject"
+	message := "Checked: 100%, required: 90%. 2 findings."
 	require.Equal(t, playbook.Judgement{Verdicts: []playbook.Verdict{
 		ownResult(shop, pass, message, listedProps("2", "100")), ownResult(canary, pass, message, listedProps("2", "100")),
 		holdsOn(shop, cve1, pkgA), holdsOn(canary, cve1, pkgA),
 		holdsOn(shop, cve2, pkgB), holdsOn(canary, cve2, pkgB),
 	}}, cves().judge(t, ev, image, shop, canary))
+}
+
+// The own result says first how much of the image was checked and how much the playbook asks for, then what was found.
+func TestTheOwnResultSaysWhatWasChecked(t *testing.T) {
+	shop := deploymentRef(clusterA, "shop")
+	percent := ptr.To[int32]
+	tests := []struct {
+		coverage, minimum *int32
+		findings          int
+		outcome           fleetv1alpha1.Outcome
+		message           string
+	}{
+		{percent(94), percent(90), 224, pass, "Checked: 94%, required: 90%. 224 findings."},
+		{percent(94), percent(90), 1, pass, "Checked: 94%, required: 90%. 1 finding."},
+		{percent(94), percent(90), 0, pass, "Checked: 94%, required: 90%. No findings."},
+		{percent(100), nil, 3, pass, "Checked: 100%, required: 100%. 3 findings."},
+		{percent(61), percent(90), 3, warn, "Checked: 61%, required: 90%. 3 findings."},
+		{nil, percent(90), 3, warn, "Checked: unknown, required: 90%. 3 findings."},
+		{percent(94), percent(0), 3, pass, "Checked: 94%. 3 findings."},
+		{nil, percent(0), 3, pass, "Checked: unknown. 3 findings."},
+	}
+	for _, tc := range tests {
+		t.Run(tc.message, func(t *testing.T) {
+			var entries []string
+			for i := range tc.findings {
+				entries = append(entries, vulnerable(fmt.Sprintf("CVE-2026-%04d", i), pkgA))
+			}
+			ev := &playbooktest.Evidence{}
+			ev.Set(playbooktest.VulnerablePackages, findingsOf(t, scanner, tc.coverage, vulnerabilities(entries...)))
+			p := cves()
+			p.pb.Spec.Findings.MinCoveragePercent = tc.minimum
+
+			own := p.judge(t, ev, image, shop).Verdicts[0]
+
+			require.Nil(t, own.Finding)
+			require.Equal(t, tc.outcome, own.Outcome)
+			require.Equal(t, tc.message, own.Message)
+		})
+	}
 }
 
 // A partly checked subject never reads as clean, even when nothing was found.
@@ -131,17 +170,17 @@ func TestTheSubjectsOwnResult(t *testing.T) {
 		findings int              // the verdicts on findings
 	}{
 		{"a coverage of 100 and no minimum", nil, []playbook.Record{findingsOf(t, scanner, ptr.To[int32](100), one)},
-			ownResult(shop, pass, "1 finding; the findings source covers 100% of the subject", listedProps("1", "100")), 1},
+			ownResult(shop, pass, "Checked: 100%, required: 100%. 1 finding.", listedProps("1", "100")), 1},
 		{"a coverage below the minimum", ptr.To[int32](90),
 			[]playbook.Record{findingsOf(t, scanner, ptr.To[int32](80), one)},
-			ownResult(shop, warn, "the findings source covers 80% of the subject, below the playbook's minimum of 90%",
+			ownResult(shop, warn, "Checked: 80%, required: 90%. 1 finding.",
 				because(fleetv1alpha1.ReasonCoverageBelowMinimum, listedProps("1", "80"))), 1},
 		{"no coverage and no minimum", nil, []playbook.Record{findingsOf(t, scanner, nil, one)},
-			ownResult(shop, warn, "the findings source doesn't say how much of the subject it covers",
+			ownResult(shop, warn, "Checked: unknown, required: 100%. 1 finding.",
 				because(fleetv1alpha1.ReasonCoverageUnknown, listedProps("1", ""))), 1},
 		{"an empty list with a coverage of 0 and a minimum of 0", ptr.To[int32](0),
 			[]playbook.Record{findingsOf(t, scanner, ptr.To[int32](0), `{"vulnerabilities": []}`)},
-			ownResult(shop, pass, "0 findings; the findings source covers 0% of the subject", listedProps("0", "0")), 0},
+			ownResult(shop, pass, "Checked: 0%. No findings.", listedProps("0", "0")), 0},
 		{"no record", nil, nil, ownResult(shop, failure,
 			"no record of example.vulnerable-packages.v1alpha1 is about the subject: the findings source is missing",
 			because(fleetv1alpha1.ReasonFindingsMissing, nil)), 0},
@@ -169,12 +208,12 @@ func TestTheSubjectsOwnResult(t *testing.T) {
 			missing(playbooktest.VulnerablePackages, listedProps("1", "100")))), 1},
 		{"the highest coverage of the fresh records, one without it as 0", ptr.To[int32](90),
 			[]playbook.Record{findingsOf(t, "a", nil, one), findingsOf(t, "b", ptr.To[int32](95), one)},
-			ownResult(shop, pass, "1 finding; the findings source covers 95% of the subject", listedProps("1", "95")), 1},
+			ownResult(shop, pass, "Checked: 95%, required: 90%. 1 finding.", listedProps("1", "95")), 1},
 		{"the highest coverage, not the last", ptr.To[int32](90),
 			[]playbook.Record{findingsOf(t, "a", ptr.To[int32](95), one), findingsOf(t, "b", ptr.To[int32](80), one)},
-			ownResult(shop, pass, "1 finding; the findings source covers 95% of the subject", listedProps("1", "95")), 1},
+			ownResult(shop, pass, "Checked: 95%, required: 90%. 1 finding.", listedProps("1", "95")), 1},
 		{"no coverage and a minimum of 0", ptr.To[int32](0), []playbook.Record{findingsOf(t, scanner, nil, one)},
-			ownResult(shop, pass, "1 finding; the findings source covers 0% of the subject", listedProps("1", "")), 1},
+			ownResult(shop, pass, "Checked: unknown. 1 finding.", listedProps("1", "")), 1},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -275,7 +314,7 @@ func TestStaleRecordsListTheirFindingsHeldOpen(t *testing.T) {
 		staleCopy.Cluster, staleCopy.Name = clusterB, staleCopy.Name+"-"+clusterB
 		ev.Set(playbooktest.VulnerablePackages, fresh, staleCopy)
 		require.Equal(t, []playbook.Verdict{
-			ownResult(shop, pass, "2 findings; the findings source covers 100% of the subject", listedProps("2", "100")),
+			ownResult(shop, pass, "Checked: 100%, required: 90%. 2 findings.", listedProps("2", "100")),
 			mitigated, heldOpen,
 		}, f.judge(t, ev, image, shop).Verdicts)
 	})
@@ -313,7 +352,7 @@ func TestFindingsOfSeveralSourcesAddUp(t *testing.T) {
 			findingsOf(t, "a", ptr.To[int32](80), vulnerabilities(saying(cve1, pkgA, pass, "a"), saying(cve2, pkgB, fail, "a"))),
 			findingsOf(t, "b", ptr.To[int32](95), vulnerabilities(saying(cve2, pkgB, pass, "b"), saying(cve3, pkgC, skip, "b"))))
 		require.Equal(t, []playbook.Verdict{
-			ownResult(shop, pass, "3 findings; the findings source covers 95% of the subject", listedProps("3", "95")),
+			ownResult(shop, pass, "Checked: 95%, required: 90%. 3 findings.", listedProps("3", "95")),
 			said(cve1, pkgA, pass, "a"),
 			said(cve2, pkgB, fail, "a"),
 			said(cve3, pkgC, skip, "b"),
@@ -485,7 +524,7 @@ func TestAGuardKeyedByTheFindingHoldsOpenWhatItCantCheck(t *testing.T) {
 		about := playbook.Ref{Group: playbooktest.Vulnerability.Group, Kind: playbooktest.Vulnerability.Kind, Name: id}
 		return record(t, about, "advisories", fmt.Sprintf(`{"exploited": %t}`, exploited))
 	}
-	own := ownResult(shop, pass, "2 findings; the findings source covers 100% of the subject", listedProps("2", "100"))
+	own := ownResult(shop, pass, "Checked: 100%, required: 90%. 2 findings.", listedProps("2", "100"))
 	exploited := playbook.Verdict{
 		Finding: findingKey(cve1, pkgA), Resource: shop, Outcome: warn, Rule: knownExploited, Message: "known to be exploited",
 	}

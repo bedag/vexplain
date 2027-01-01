@@ -11,3 +11,5 @@ spec:
   # The workloads collector reports which workloads run which image digests in the cluster, as presence. It has no
   # settings: what it reports follows the scope of the OperatorConfig.
   package: workloads:latest
+  runtimeConfigRef:
+    name: workloads

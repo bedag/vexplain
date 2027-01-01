@@ -34,13 +34,14 @@ const (
 	localCluster  = "local"
 	remoteCluster = "cluster-b"
 	repositoryA   = "artifacts.example/a"
+	teamA         = "team-a"
 )
 
 // presenceInput returns an input of the presence type from a cluster, whose workload in namespace team-a has a pod on
 // each of the platforms, named pod-0, pod-1 and on. An empty platform is a pod that says none.
 func presenceInput(t *testing.T, cluster string, repositories []string, platforms ...string) collector.Input {
 	t.Helper()
-	workload := evidence.PresenceWorkload{Kind: "Deployment", Namespace: "team-a", Name: "app"}
+	workload := evidence.PresenceWorkload{Kind: "Deployment", Namespace: teamA, Name: "app"}
 	for i, platform := range platforms {
 		workload.Pods = append(workload.Pods, evidence.PresencePod{Name: "pod-" + string(rune('0'+i)), Platform: platform})
 	}
@@ -91,6 +92,33 @@ func TestAScanTakesNoMoreThanItsMostPodsAndRepositories(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, got.repositories, maxRepositories)
 	require.Len(t, got.pods, maxPods)
+}
+
+// The presence keeps the last pod of each CronJob also once that pod is gone, so those pods must not take the places of
+// pods that exist.
+func TestAScanTakesThePodsOfCronJobsAfterAllOthers(t *testing.T) {
+	workloads := make([]evidence.PresenceWorkload, 0, maxPods+1)
+	for i := range maxPods {
+		workloads = append(workloads, evidence.PresenceWorkload{
+			APIGroup: "batch", Kind: "CronJob", Namespace: teamA, Name: "job",
+			Pods: []evidence.PresencePod{{Name: "job-" + string(rune('a'+i))}},
+		})
+	}
+	workloads = append(workloads, evidence.PresenceWorkload{
+		APIGroup: "apps", Kind: "Deployment", Namespace: "team-b", Name: "app",
+		Pods: []evidence.PresencePod{{Name: "app-0"}},
+	})
+	data, err := json.Marshal(evidence.Presence{DigestKind: evidence.DigestKindRepoDigest, Workloads: workloads})
+	require.NoError(t, err)
+
+	got, err := readPresence([]collector.Input{
+		{Record: collector.Record{Type: evidence.TypePresence, Data: data}, Cluster: localCluster},
+	}, localCluster)
+
+	require.NoError(t, err)
+	require.Len(t, got.pods, maxPods)
+	require.Equal(t, podRef{"team-b", "app-0"}, got.pods[0], "the pod that isn't a CronJob's comes first")
+	require.Equal(t, podRef{teamA, "job-a"}, got.pods[1])
 }
 
 func TestPresenceThatIsNoPresenceFails(t *testing.T) {

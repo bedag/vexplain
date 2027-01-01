@@ -31,7 +31,7 @@ what it stores, while the [architecture](../design/architecture.md) has the stor
 
 - Every cluster has one more volume claim. It needs no backup.
 - A claim that can't be bound keeps the `workloads` collector away, and with it everything in that cluster that rests on
-  presence. So a cluster without a default storage class names one before the update.
+  presence. So a cluster without a default storage class names one before the install.
 - If the volume is lost, a CronJob without a pod has no results until its next run. Everything else comes back at once.
 - The `workloads` collector is replaced by stopping the old pod first. When its node dies, it waits until the volume is
   free, which can take until someone removes the node, or has the Collector use another runtime config meanwhile. Past

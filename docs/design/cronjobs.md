@@ -98,8 +98,8 @@ the volume needs no backup.
 **The file can't be written,** or a write hasn't finished after a minute: the collector goes on from its memory, says so
 in its log, and tries again at the next change.
 
-**No volume is mounted** **[call]**: the same, and it says so once when it starts. A site without storage can leave the
-volume out, and CronJobs without a pod then go at each restart of the collector.
+**No volume is mounted** **[call]**: the same, and it says so once when it starts. CronJobs without a pod then go at
+each restart of the collector.
 
 ## 5. The volume
 
@@ -127,11 +127,10 @@ spec:
 - **Every cluster gets one more claim,** `vexplain-collector-workloads-state`, of 1 GiB **[call]**. The file is far
   smaller, and many storage classes give no less. The spoke API server has a claim in the same namespace already, so a
   cluster needs nothing that it doesn't have.
-- **A cluster without a default storage class has to name one for this claim too,** or leave the volume out. Otherwise
-  the claim stays `Pending`, and `Recreate` has stopped the old pod by then. `workloads` doesn't come back, and past the
-  grace nothing in that cluster that rests on presence can pass, of any workload.
-- **Such a collector shows** in `kubectl get collectors` as not Ready, first `Progressing` and then `CollectorFailing`,
-  and the claim's own events say why. After 15 minutes, the hub's alert `VexplainNotReady` names it.
+- **A cluster without a default storage class has to name one for this claim too.** Otherwise the claim stays `Pending`
+  and `workloads` doesn't start, so nothing in that cluster that rests on presence can pass, of any workload.
+- **Such a collector shows** in `kubectl get collectors` as not Ready, first `Progressing` and after 10 minutes
+  `CollectorFailing`, and the claim's own events say why. After 15 minutes, the hub's alert `VexplainNotReady` names it.
 - **The collector no longer uses the runtime config `default`,** since it names its own. A site that sets its node pool
   or a proxy in `default` sets it in `workloads` too.
 - **An update of the collector has a gap** of the seconds that its pod takes to start, since the old pod stops first.
@@ -143,7 +142,8 @@ spec:
   `default`, and starts on another node without its file. Taking only the volume out isn't enough: tried on kind, a
   Deployment that is still `Recreate` waits for the pod on the dead node to end, and starts none.
 - **With volumes that are local to a node,** as on kind, the claim ties the collector to its node, and a drain keeps it
-  away until the node takes pods again. The same way out helps.
+  away until the node takes pods again. The same way out helps. If the node won't come back, the claim has to be deleted
+  as well, before the install is applied again: it stays tied to that node. The file then fills again from the cluster.
 
 ## 6. Reachability: the pod template
 
@@ -193,24 +193,17 @@ counts at once.
   `kubectl create job --from=cronjob/<name> <name>-now`. It also says that this really runs the job, such as a backup, a
   cleanup or a mailing, with all its effects, and that waiting for the next run is fine.
 - **The guide says how a suspended CronJob loses its findings:** by one run with a newer image, or when it is deleted.
-- **The release note:** "CronJobs are judged from this release on. Their findings are new on the day of the update, the
-  counts go up once, and each CronJob gets a report in its namespace. An enabled Investigation that repeats can pick up
-  the new cases too, up to its `maxCases`. `VexplainActionNeeded` can tell of findings that were there before, and
-  `VexplainNotJudged` of a CronJob whose image can't be scanned." The first steps of section 9 stand in it as well.
 - **No alert's rule changes.**
 
-## 9. The order of an update
+## 9. What an install needs
 
-These steps stand on `docs/upgrading.md`, which comes with the versions of the APIs. That page has an admin apply the
-release's playbooks with the hub's update, so it says that the CronJob line waits for step 3.
+vexplain has no release yet, and the owner decided on 2027-01-01 that the installs of today are removed and installed
+again. So there are no steps for an upgrade, and the playbook's line comes with the release's sample playbook.
 
-1. In every cluster, before the update: name the storage class for the new claim where there is no default, or leave the
-   volume out, and carry what the site sets in the runtime config `default` over to `workloads`.
-2. The new collectors, in every cluster. Each `workloads` collector is Ready and its claim `Bound` before the next step.
-   That holds for `network-reach` too: without it, a CronJob without a pod has no exposure (section 6).
-3. Then the playbook's line on the hub, as a step of its own and not with the hub's update: the hub is updated first, and
-   other clusters may follow at any time. The release note and the sample playbook say so. A cluster whose collector is
-   older loses and regains the results of its CronJobs with their pods, each time with a new date.
+The README says under "Installing" what a site sets before it installs:
+
+- the storage class of the install's volume claims, where the cluster has no default. One patch covers all of them;
+- in the runtime config `workloads`, what it sets in `default`, such as a node pool or a proxy (section 5).
 
 ## 10. Approaches
 
@@ -248,7 +241,7 @@ and not tried.
 - The node of the last pod is drained and removed. On kind the claim is local to its node, so the collector runs on
   another node than that pod.
 - The collector restarts between two runs, with its volume and with an empty one.
-- An update with a claim that can't be bound: what the Collector's status and the alerts say, and how it recovers once
+- An install with a claim that can't be bound: what the Collector's status and the alerts say, and how it recovers once
   the class is named.
 - `kubectl create job --from=cronjob/<name>`: its pods count for the CronJob.
 - A CronJob with a known exploited finding and no pod isn't `Immediate`.
@@ -273,8 +266,7 @@ the second.
   volume needs no backup either.
 - The schema of presence says under `pods`, in the text that comes with the versions of the APIs, that finished pods
   count too. It gets: of a CronJob, a finished pod that is older than the last one with all its images doesn't count.
-- `docs/upgrading.md`: section 9.
-- `docs/metrics.md`: the gauge. `README.md`: the claim, under Development.
+- `docs/metrics.md`: the gauge. `README.md`: section 9 under Installing, and the claim under Development.
 - `docs/design/casework-after-trial.md` says that the playbook doesn't report on CronJobs.
 - `config/hub/part` and `config/spoke/part` list the collectors' parts by name: a hub without the `workloads` collector
   leaves out its runtime config and its claim.

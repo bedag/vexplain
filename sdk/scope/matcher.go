@@ -126,6 +126,11 @@ func (m *Matcher) Matches(nsLabels, podLabels map[string]string) bool {
 	return m.namespaces.allows(nsLabels) && m.pods.allows(podLabels)
 }
 
+// MatchesNamespace reports whether the scope includes a namespace with these labels, whatever its pods.
+func (m *Matcher) MatchesNamespace(nsLabels map[string]string) bool {
+	return m.namespaces.allows(nsLabels)
+}
+
 // filter is the include selector and the exclude selector for one kind of object. Neither is nil:
 // New turns an absent selector into one that includes everything or excludes nothing.
 type filter struct {

@@ -1,0 +1,18 @@
+# The volume of the workloads collector's file, which its runtime config mounts at /state. The file holds the last pod
+# of each CronJob, about 1 KiB each, and fills again from the cluster when it is lost, so the volume needs no backup.
+# The claim is far larger than the file, since many storage classes give no less. Like the database's, it is the
+# install's, and its name is the one that the runtime config names, with no vexplain- prefix added.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: vexplain-collector-workloads-state
+  labels:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  # One pod mounts it: the Deployment's strategy is Recreate, so the old pod is gone before the new one starts.
+  accessModes:
+  - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi

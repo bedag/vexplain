@@ -718,7 +718,8 @@ reports stay as built: type, subject, source, coverage and age, and on the hub t
 - **Nothing in a spoke's store needs a backup, and nothing in the hub's but the ledger, which lives in a file of its
   own.** A spoke that loses its store gets its reports again from the hub and its evidence from its collectors; a hub
   that loses its store pulls and scans again. The fleet view's rows are one more file, which the hub fills again from
-  its evidence.
+  its evidence. The volume of the `workloads` collector, with the last pod of each CronJob, needs no backup either: a
+  lost file fills again from the cluster.
 
 ### 8.3 What the hub's credential on a spoke allows
 

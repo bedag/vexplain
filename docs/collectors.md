@@ -649,6 +649,8 @@ A Rule states what it concludes as CEL: `outcomeExpression` gives `Pass`, `Fail`
   both. At an upgrade
   from a version without `reason`, these results and their reports are written once more, with a new time: their
   reports' timestamps, and how long they have been open, start again.
+- **The row without a vulnerability is about the check itself:** `pass` means that enough of the image was checked. What
+  was found is in the other rows.
 
 ### Giving an urgency
 
@@ -838,6 +840,12 @@ that check from Go, with a test cluster's client.
   the contract's fields last: the image, the certificates, the ports and the environment above. A collector gets no
   proxy but its runtime config's. Write access to a `Collector` or a `CollectorRuntimeConfig` amounts to creating pods
   in vexplain's namespace, so it is only for people who are trusted with that namespace.
+- **A collector may keep a small file of its own** on a volume that its runtime config mounts, for what the cluster no
+  longer shows. It makes all its records from the cluster and that file, and sends them all when a stream opens, as
+  any collector does. The records never wait for the file. The collector also starts with an empty volume, and fills it
+  again from the cluster: what is lost is only what the cluster no longer shows. Beside the pod's labels, which the
+  scope selects by, the file holds nothing that a record may not hold, so never the value of a Secret or of an
+  environment variable.
 
 ## The built-in collectors
 
@@ -872,6 +880,30 @@ maximum age.
 - A record names 4096 resources at most, the SDK's limit. The record of an image that more workloads run names the
   first 4096 by kind, namespace and name, and the collector logs the cut; its data still lists every workload. The
   workloads past the cut get no results of the image in their reports.
+- It keeps the last pod of each CronJob in a file on the claim `vexplain-collector-workloads-state`, so that the image
+  of a CronJob stays between two runs. A finished pod that is older than the one it keeps doesn't count. A lost file
+  fills again from the pods in the cluster and from every later run, so it needs no backup.
+- **When its node dies,** the volume stays with the node until the node is back or its Node object is deleted. Until
+  then the collector doesn't start elsewhere, and past the Collector's grace nothing that rests on presence passes in
+  this cluster. A drain with volumes that are local to a node does the same until the node takes pods again.
+  - If the node won't come back, delete its Node object.
+  - To run the collector meanwhile without its file, take the reference to its runtime config out:
+
+    ```sh
+    kubectl patch collectors.config.vexplain.bedag.ch workloads --type=merge -p '{"spec":{"runtimeConfigRef":null}}'
+    ```
+
+    It then uses the runtime config `default`, and CronJobs without a pod have no findings until their next run. A tool
+    that keeps the install as Git says puts the reference back, so there take it out in Git.
+  - Once the node is back, apply the install again. For a node that won't come back, with a volume that isn't local to
+    it, apply it once the Node object is deleted.
+  - Where volumes are local to a node and the node won't come back, deleting the Node object frees nothing, and the
+    install alone brings back the same claim. With the Node object deleted and the reference taken out, delete the claim,
+    then apply the install again. The file fills again by itself.
+
+    ```sh
+    kubectl delete pvc -n vexplain-system vexplain-collector-workloads-state
+    ```
 - It takes no settings: what it reports follows the context's scope and owner attribution.
 
 ### network-reach

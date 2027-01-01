@@ -61,7 +61,7 @@ const (
 	workloadConfigType = "example.workload-config.v1alpha1"
 	// The messages that the engine writes itself, where no rule gives one.
 	noRuleSettled = "no rule settled the finding"
-	oneFinding    = "1 finding; the findings source covers 100% of the subject"
+	oneFinding    = "Checked: 100%, required: 100%. 1 finding."
 )
 
 // cve is the finding that the image's findings list, as a result holds its key.

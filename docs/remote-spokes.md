@@ -152,6 +152,8 @@ A cluster needs:
   ahead, evidence that has a maximum age counts for longer than it should, by as much as the clock is wrong. For as
   long, the Spoke shows a collector that is gone as available, and `VexplainOutOfDate` waits. Evidence with a maximum
   age from a clock more than 5 minutes ahead reads as out of date at first, and counts too long only afterwards.
+- **A default storage class** for its volume claims, or the patch under Storage in the
+  [README](../README.md#installing).
 
 To add it:
 

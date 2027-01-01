@@ -126,10 +126,13 @@ const (
 	kindServiceAccount     = "ServiceAccount"
 	kindClusterRoleBinding = "ClusterRoleBinding"
 	collectorScanner       = "scanner"
-	clusterRoleHub         = "ClusterRole/manager-hub"
-	kindAPIService         = "APIService"
-	kindService            = "Service"
-	kindCRD                = "CustomResourceDefinition"
+	collectorWorkloads     = "workloads"
+	// collectorVulnerabilities names the collector, and its runtime config.
+	collectorVulnerabilities = "vulnerabilities"
+	clusterRoleHub           = "ClusterRole/manager-hub"
+	kindAPIService           = "APIService"
+	kindService              = "Service"
+	kindCRD                  = "CustomResourceDefinition"
 	// kindAdmissionPolicy and kindAdmissionPolicyBinding are the author's policy and its binding.
 	kindAdmissionPolicy        = "MutatingAdmissionPolicy"
 	kindAdmissionPolicyBinding = "MutatingAdmissionPolicyBinding"
@@ -348,46 +351,81 @@ func TestEachInstallRunsItsMode(t *testing.T) {
 		spokeKinds = append(spokeKinds, kind)
 	}
 	slices.Sort(spokeKinds)
-	require.Equal(t, []string{kindAPIService, kindClusterRole, kindClusterRoleBinding, "Collector", kindCRD,
+	require.Equal(t, []string{kindAPIService, kindClusterRole, kindClusterRoleBinding, "Collector",
+		"CollectorRuntimeConfig", kindCRD,
 		kindDeployment, "Namespace", "NetworkPolicy", "OperatorConfig", "PersistentVolumeClaim", kindRole, kindRoleBinding,
 		kindService, kindServiceAccount}, slices.Compact(spokeKinds))
 }
 
 // Each part ships the built-in Collectors of its role: the hub's the scanner, the vulnerabilities collector and the
 // triage collector, with the vulnerabilities collector's runtime config and the claim of its database in the hub's
-// namespace, and a spoke's the collectors that read its cluster. The default install ships all six, and no install
-// ships another, no advisories collector nor a runtime config for one.
+// namespace, and a spoke's the collectors that read its cluster, with the workloads collector's runtime config and the
+// claim of its file in the spoke's namespace. The default install ships all six, and no install ships another, no
+// advisories collector nor a runtime config for one.
 func TestEachInstallShipsTheCollectorsOfItsRole(t *testing.T) {
 	hubCollectors := map[string]configv1alpha1.CollectorRole{
-		collectorScanner: configv1alpha1.CollectorRoleHub, "vulnerabilities": configv1alpha1.CollectorRoleHub,
+		collectorScanner: configv1alpha1.CollectorRoleHub, collectorVulnerabilities: configv1alpha1.CollectorRoleHub,
 		"triage": configv1alpha1.CollectorRoleHub,
 	}
 	spokeCollectors := map[string]configv1alpha1.CollectorRole{
 		"config-secrets": configv1alpha1.CollectorRoleSpoke, "network-reach": configv1alpha1.CollectorRoleSpoke,
-		"workloads": configv1alpha1.CollectorRoleSpoke,
+		collectorWorkloads: configv1alpha1.CollectorRoleSpoke,
 	}
 	all := maps.Clone(hubCollectors)
 	maps.Copy(all, spokeCollectors)
-	const claim = "PersistentVolumeClaim/vexplain-collector-vulnerabilities-db"
-	for dir, want := range map[string]map[string]configv1alpha1.CollectorRole{
-		installHub: hubCollectors, installSpoke: spokeCollectors, installDefault: all,
+	const (
+		databaseClaim = "vexplain-collector-vulnerabilities-db"
+		stateClaim    = "vexplain-collector-workloads-state"
+	)
+	for dir, want := range map[string]struct {
+		collectors     map[string]configv1alpha1.CollectorRole
+		runtimeConfigs []string
+		// claims holds the namespace of each claim of a collector that the install ships.
+		claims map[string]string
+	}{
+		installHub:   {hubCollectors, []string{collectorVulnerabilities}, map[string]string{databaseClaim: hubNamespace}},
+		installSpoke: {spokeCollectors, []string{collectorWorkloads}, map[string]string{stateClaim: spokeNamespace}},
+		installDefault: {all, []string{collectorVulnerabilities, collectorWorkloads},
+			map[string]string{databaseClaim: hubNamespace, stateClaim: spokeNamespace}},
 	} {
 		objects := render(t, dir)
 		got := map[string]configv1alpha1.CollectorRole{}
 		for _, name := range kinds(objects, "Collector") {
 			got[name] = as[configv1alpha1.Collector](t, objects["Collector/"+name]).Spec.Role
 		}
-		require.Equal(t, want, got, dir)
+		require.Equal(t, want.collectors, got, dir)
 
-		_, runsTheHub := want["vulnerabilities"]
-		if runsTheHub {
-			require.Equal(t, []string{"vulnerabilities"}, kinds(objects, "CollectorRuntimeConfig"), dir)
-			require.Contains(t, objects, claim, dir)
-			require.Equal(t, hubNamespace, namespaceOf(objects[claim]), dir)
-		} else {
-			require.Empty(t, kinds(objects, "CollectorRuntimeConfig"), dir)
-			require.NotContains(t, objects, claim, dir)
+		require.Equal(t, want.runtimeConfigs, kinds(objects, "CollectorRuntimeConfig"), dir)
+		claims := map[string]string{}
+		for _, name := range kinds(objects, "PersistentVolumeClaim") {
+			if strings.HasPrefix(name, "vexplain-collector-") {
+				claims[name] = namespaceOf(objects["PersistentVolumeClaim/"+name])
+			}
 		}
+		require.Equal(t, want.claims, claims, dir)
+
+		if !slices.Contains(want.runtimeConfigs, collectorWorkloads) {
+			continue
+		}
+		// The workloads collector keeps its file on the claim, which one pod can mount, so its rollout recreates.
+		collector := as[configv1alpha1.Collector](t, objects["Collector/"+collectorWorkloads])
+		require.NotNil(t, collector.Spec.RuntimeConfigRef, dir)
+		require.Equal(t, collectorWorkloads, collector.Spec.RuntimeConfigRef.Name, dir)
+		raw := as[configv1alpha1.CollectorRuntimeConfig](t, objects["CollectorRuntimeConfig/"+collectorWorkloads]).
+			Spec.DeploymentTemplate
+		require.NotNil(t, raw, dir)
+		var deployment appsv1.Deployment
+		require.NoError(t, yaml.Unmarshal(raw.Raw, &deployment), dir)
+		template := deployment.Spec
+		require.Equal(t, appsv1.RecreateDeploymentStrategyType, template.Strategy.Type, dir)
+		pod := template.Template.Spec
+		require.Len(t, pod.Volumes, 1, dir)
+		require.NotNil(t, pod.Volumes[0].PersistentVolumeClaim, dir)
+		require.Equal(t, stateClaim, pod.Volumes[0].PersistentVolumeClaim.ClaimName, dir)
+		require.Len(t, pod.Containers, 1, dir)
+		require.Equal(t, "collector", pod.Containers[0].Name, dir)
+		require.Equal(t, []corev1.VolumeMount{{Name: pod.Volumes[0].Name, MountPath: "/state"}},
+			pod.Containers[0].VolumeMounts, dir)
 	}
 }
 
