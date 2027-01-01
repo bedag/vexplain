@@ -46,6 +46,7 @@ import (
 
 	"github.com/bedag/vexplain/collectors/triage/internal/server"
 	"github.com/bedag/vexplain/sdk/collector"
+	"github.com/bedag/vexplain/sdk/kubeaccess"
 )
 
 // version is the version of the collector, which GetInfo reports. The build sets it.
@@ -63,27 +64,29 @@ var errKindsChanged = errors.New("the subject kinds of the playbooks with a tria
 func main() {
 	// The context ends on SIGTERM, which is how Kubernetes stops a pod. run then stops, and returns.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	code := serve(ctx)
+	// client-go logs through klog, and the SDK's server through slog: both go to slog.
+	klog.SetSlogLogger(slog.Default())
+	// The collector reads the cluster that it runs in, with its own service account and no kubeconfig.
+	cfg, err := rest.InClusterConfig()
+	if err != nil {
+		slog.Error("The collector reads the cluster that it runs in, and runs in none", "error", err)
+		os.Exit(1)
+	}
+	code := serve(ctx, cfg, collector.OptionsFromEnv())
 	stop() // os.Exit doesn't run deferred calls.
 	os.Exit(code)
 }
 
-// serve runs the collector on the cluster that it runs in, with its own service account and no kubeconfig, until ctx
-// ends, and returns the exit code.
-func serve(ctx context.Context) int {
-	// client-go logs through klog, and the SDK's server through slog: both go to slog.
-	klog.SetSlogLogger(slog.Default())
-	cfg, err := rest.InClusterConfig()
-	if err != nil {
-		slog.Error("The collector reads the cluster that it runs in, and runs in none", "error", err)
-		return 1
-	}
+// serve runs the collector on the cluster of cfg until ctx ends, and returns the exit code.
+func serve(ctx context.Context, cfg *rest.Config, opts collector.Options) int {
+	// The health check fails while the collector can't read the cluster. This comes before the first client of cfg.
+	opts.CheckSource = kubeaccess.Check(cfg)
 	client, err := dynamic.NewForConfig(cfg)
 	if err != nil {
 		slog.Error("The collector can't make a client of its cluster", "error", err)
 		return 1
 	}
-	switch err := run(ctx, client, collector.OptionsFromEnv()); {
+	switch err := run(ctx, client, opts); {
 	case errors.Is(err, errKindsChanged):
 		// Nothing failed: the Deployment starts the collector again, which then declares the new kinds.
 		slog.Info("The subject kinds of the playbooks with a triage section changed: the collector stops, to " +

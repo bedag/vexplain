@@ -33,6 +33,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/test/bufconn"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -119,12 +120,20 @@ func assetsDirectory() string {
 func serveCollector(t *testing.T) func(ctx context.Context) (*grpc.ClientConn, error) {
 	t.Helper()
 	cfg, _ := startAPI(t)
+	return serveAs(t, cfg)
+}
+
+// serveAs is serveCollector with the account of cfg.
+func serveAs(t *testing.T, cfg *rest.Config) func(ctx context.Context) (*grpc.ClientConn, error) {
+	t.Helper()
 	listener := bufconn.Listen(1 << 20)
 	health, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	opts := collector.Options{Insecure: true, GRPCListener: listener, HealthListener: health}
+	// serve adds to cfg, which the tests share.
+	cfg = rest.CopyConfig(cfg)
 	go func() { done <- serve(ctx, cfg, opts) }()
 	t.Cleanup(func() {
 		cancel()
@@ -216,4 +225,26 @@ func TestTheSettingsRefuseWhatTheCollectorCantRead(t *testing.T) {
 	} {
 		require.Empty(t, problems(settings), settings)
 	}
+}
+
+// vexplain gives the collector's account no permission: whoever installs the collector binds its role. Until then, and
+// once it is gone, the health check says why the collector has no current records.
+func TestTheHealthCheckFailsWhileTheCollectorCantReadItsCluster(t *testing.T) {
+	cfg, _ := startAPI(t)
+	cfg = rest.CopyConfig(cfg)
+	cfg.Impersonate.UserName = "system:serviceaccount:vexplain:without-a-role"
+	conn, err := serveAs(t, cfg)(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	check := func() error {
+		_, err := healthpb.NewHealthClient(conn).Check(t.Context(), &healthpb.HealthCheckRequest{}, grpc.WaitForReady(true))
+		return err
+	}
+	require.NoError(t, check(), "the collector reads nothing until somebody watches")
+
+	_, err = collectorv1beta1.NewEvidenceClient(conn).Watch(t.Context(), &collectorv1beta1.WatchRequest{
+		Role: collectorv1beta1.Role_ROLE_SPOKE, Context: &collectorv1beta1.Context{Cluster: "cluster-a"}})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return check() != nil }, wait, 50*time.Millisecond)
+	require.ErrorContains(t, check(), "is forbidden")
 }

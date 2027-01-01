@@ -47,7 +47,6 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
-	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 
 	// gzip registers itself as a compressor, so that a client can compress its calls, and the server
@@ -110,6 +109,12 @@ type Options struct {
 	// HealthListener, when set, is where the health server serves instead of HealthAddress. Serve owns
 	// it as it owns GRPCListener.
 	HealthListener net.Listener
+	// CheckSource, when set, says whether the collector can read what its records rest on, and after a
+	// failure whether it has read that again. The server calls it at each health check, for 5 seconds at
+	// most, and fails that with its error, so that vexplain doesn't take old records for current ones. Its
+	// error reaches the Collector's status. For a collector that watches Kubernetes objects it is
+	// kubeaccess.Check.
+	CheckSource func(ctx context.Context) error
 }
 
 // withDefaults fills in the options that are empty.
@@ -318,7 +323,7 @@ func (s *server) transportCredentials(ctx context.Context, wg *sync.WaitGroup) (
 // the health service. The context of each call of the collector API ends with ctx. A failure of the
 // server cancels ctx.
 func (s *server) startGRPC(stopping context.Context, cancel context.CancelCauseFunc,
-	creds credentials.TransportCredentials, listener net.Listener, wg *sync.WaitGroup) (*grpc.Server, *health.Server) {
+	creds credentials.TransportCredentials, listener net.Listener, wg *sync.WaitGroup) (*grpc.Server, *healthService) {
 	grpcServer := grpc.NewServer(
 		grpc.Creds(creds),
 		grpc.MaxRecvMsgSize(MaxMessageSize),
@@ -327,7 +332,7 @@ func (s *server) startGRPC(stopping context.Context, cancel context.CancelCauseF
 		grpc.ChainStreamInterceptor(countStream(s.requests)),
 	)
 	s.evidence.stopping = stopping
-	checks := newHealthService()
+	checks := newHealthService(s.opts.CheckSource)
 	healthpb.RegisterHealthServer(grpcServer, checks)
 	collectorv1beta1.RegisterIdentityServer(grpcServer, s.identity)
 	collectorv1beta1.RegisterEvidenceServer(grpcServer, s.evidence)

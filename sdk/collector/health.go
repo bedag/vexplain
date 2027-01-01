@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -41,14 +42,40 @@ var apiServices = []string{
 	collectorv1beta1.Evidence_ServiceDesc.ServiceName,
 }
 
-// newHealthService is the standard gRPC health service. It answers SERVING for the server as a whole,
-// which vexplain's deployer checks, and for each service of the API, until it shuts down.
-func newHealthService() *health.Server {
+// sourceTimeout bounds CheckSource. vexplain waits 10 seconds for the answer to a health check, and the
+// reason has to reach it before that.
+const sourceTimeout = 5 * time.Second
+
+// healthService is the standard gRPC health service, whose check also fails while the collector can't
+// read its source.
+type healthService struct {
+	*health.Server
+	// source is CheckSource of the options, or nil.
+	source func(ctx context.Context) error
+}
+
+// newHealthService is the health service of a collector whose source is checked by source, unless that
+// is nil. It answers SERVING for the server as a whole, which vexplain's deployer checks, and for each
+// service of the API, until it shuts down.
+func newHealthService(source func(ctx context.Context) error) *healthService {
 	checks := health.NewServer()
 	for _, service := range apiServices {
 		checks.SetServingStatus(service, healthpb.HealthCheckResponse_SERVING)
 	}
-	return checks
+	return &healthService{Server: checks, source: source}
+}
+
+// Check answers Unavailable, with the reason, while the collector can't read its source.
+func (h *healthService) Check(ctx context.Context, req *healthpb.HealthCheckRequest) (
+	*healthpb.HealthCheckResponse, error) {
+	if h.source != nil {
+		sourceCtx, cancel := context.WithTimeout(ctx, sourceTimeout)
+		defer cancel()
+		if err := h.source(sourceCtx); err != nil {
+			return nil, status.Errorf(codes.Unavailable, "the collector can't read its source: %v", err)
+		}
+	}
+	return h.Server.Check(ctx, req)
 }
 
 // healthHandler serves the probes and the metrics in plain HTTP, because the kubelet's probes can't

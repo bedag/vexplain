@@ -413,8 +413,26 @@ var _ = Describe("Checking a collector", func() {
 		Expect(unhealthyEvents(name)(Default)).To(HaveLen(1), "recovering records no event")
 	})
 
-	// The SDK's server answers SERVING until it stops, so a collector that crash-loops, or is killed for its memory,
-	// shows as a Deployment without an available replica: it can't be reached, and after the grace it is failing.
+	// The SDK's server fails the health check while the collector can't read its source, such as its cluster. The
+	// collector then holds old records, and its reason says what an admin has to repair.
+	It("is CollectorFailing with the collector's own reason while it can't read its source, and Healthy again after", func() {
+		f := newFakeCollector()
+		name := newCollector(helloSpec(""))
+		serveFake(name, f)
+		makeAvailable(name, runningDigest)
+		expectReady(name, metav1.ConditionTrue, configv1beta1.ReasonHealthy)
+
+		f.failSource("pods is forbidden")
+		clock.advance(3 * time.Minute)
+		_, ready := expectReady(name, metav1.ConditionFalse, configv1beta1.ReasonCollectorFailing)
+		Expect(ready.Message).To(ContainSubstring("the collector can't read its source: pods is forbidden"))
+
+		f.failSource("")
+		expectReady(name, metav1.ConditionTrue, configv1beta1.ReasonHealthy)
+	})
+
+	// The SDK's server answers its health check until it stops, so a collector that crash-loops, or is killed for its
+	// memory, shows as a Deployment without an available replica: it can't be reached, and after the grace it is failing.
 	It("is NoData, and CollectorFailing with one event after the grace, once its Deployment has no available replica", func() {
 		name := newCollector(helloSpec(""))
 		serveFake(name, newFakeCollector())

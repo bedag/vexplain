@@ -19,10 +19,13 @@ package collector_test
 import (
 	"context"
 	"crypto/x509"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
@@ -47,6 +50,37 @@ func TestGRPCHealthCheckAnswersServing(t *testing.T) {
 		require.NoError(t, err, service)
 		require.Equal(t, healthpb.HealthCheckResponse_SERVING, resp.GetStatus(), service)
 	}
+}
+
+func TestTheHealthCheckFailsWhileTheCollectorCantReadItsSource(t *testing.T) {
+	var failure atomic.Pointer[error]
+	refused := errors.New("the repository refuses the token")
+	failure.Store(&refused)
+	var bounded atomic.Bool
+	s := serveWith(t, &fakeCollector{caps: capabilities()}, collector.Options{Insecure: true,
+		CheckSource: func(ctx context.Context) error {
+			deadline, ok := ctx.Deadline()
+			bounded.Store(ok && time.Until(deadline) <= 5*time.Second)
+			if err := failure.Load(); err != nil {
+				return *err
+			}
+			return nil
+		}})
+	client := healthpb.NewHealthClient(s.conn)
+
+	_, err := client.Check(callContext(t), &healthpb.HealthCheckRequest{})
+	require.Equal(t, codes.Unavailable, status.Code(err))
+	require.Equal(t, "the collector can't read its source: the repository refuses the token",
+		status.Convert(err).Message())
+	require.True(t, bounded.Load(), "vexplain waits 10 seconds for the answer, so the check of the source ends before")
+	// A restart brings no permission back, so the kubelet's probes go on passing.
+	require.Equal(t, http.StatusOK, httpStatus(s.health+"/healthz"))
+	require.Eventually(t, func() bool { return httpStatus(s.health+"/readyz") == http.StatusOK }, wait, reload)
+
+	failure.Store(nil)
+	resp, err := client.Check(callContext(t), &healthpb.HealthCheckRequest{})
+	require.NoError(t, err)
+	require.Equal(t, healthpb.HealthCheckResponse_SERVING, resp.GetStatus())
 }
 
 func TestReadyzAnswers503UntilTheCertificatesLoad(t *testing.T) {

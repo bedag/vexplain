@@ -16,6 +16,10 @@
 // image, that delivers evidence as records. The SDK implements these services, and the author of a
 // collector writes the handlers. The standard gRPC health checking protocol comes with them.
 //
+// A collector is healthy while it can read what it reports from, such as the Kubernetes API. After a
+// failure it is healthy again once it has caught up. While it isn't, vexplain opens no stream from it
+// and asks it for nothing, and its records go stale once its grace is over.
+//
 // A record keeps the attribute names of CloudEvents. A stream works like a Kubernetes watch.
 //
 // This version is beta: within it no field goes or changes its meaning, and an enum may get more

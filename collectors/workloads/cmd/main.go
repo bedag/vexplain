@@ -35,6 +35,7 @@ import (
 
 	"github.com/bedag/vexplain/collectors/workloads/internal/presence"
 	"github.com/bedag/vexplain/sdk/collector"
+	"github.com/bedag/vexplain/sdk/kubeaccess"
 )
 
 // version is the version of the collector, which GetInfo reports. The build sets it.
@@ -74,6 +75,8 @@ func run() int {
 // vexplain_containers_without_digest and vexplain_cronjobs_without_image with the server's metrics. A cache that fails
 // stops the collector: nothing that it reported would stay current.
 func serve(ctx context.Context, cfg *rest.Config, opts collector.Options, lastPods string) error {
+	// The health check fails while the collector can't read the cluster. This comes before the first client of cfg.
+	opts.CheckSource = kubeaccess.Check(cfg)
 	informers, err := cache.New(cfg, presence.CacheOptions())
 	if err != nil {
 		return fmt.Errorf("build the cache of the cluster: %w", err)
