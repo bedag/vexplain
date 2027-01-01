@@ -847,15 +847,7 @@ func TestACronJobHasOneRecordWithItsPodAndWithout(t *testing.T) {
 	require.True(t, allAlong.inSnapshot(t, subject).External.Exposed)
 	_, computed := stableBuilds(t, w)
 
-	job := &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: web + "-29000000",
-			OwnerReferences: []metav1.OwnerReference{controlledBy(&cj, "batch/v1", "CronJob")}},
-		Spec: cj.Spec.JobTemplate.Spec,
-	}
-	create(t, job)
-	pod := podOf(ns, job.Name+"-x2k4p", map[string]string{appLabel: web, batchv1.JobNameLabel: job.Name})
-	pod.OwnerReferences = []metav1.OwnerReference{controlledBy(job, "batch/v1", "Job")}
-	create(t, pod)
+	pod := runOf(t, &cj)
 	require.Equal(t, before, record(), "while the pod is there")
 	_, withPod := stableBuilds(t, w)
 	require.Greater(t, withPod, computed, "the pod's namespace is computed again")
@@ -865,6 +857,33 @@ func TestACronJobHasOneRecordWithItsPodAndWithout(t *testing.T) {
 	_, without := stableBuilds(t, w)
 	require.Greater(t, without, withPod, "the pod's namespace is computed again")
 	require.Empty(t, allAlong.changesAbout(subject))
+}
+
+// The pods of a CronJob count for its reach beside its template: a Service that selects the label job-name, which only
+// the Job controller adds, exposes the CronJob while its pod is there, and neither before nor after.
+func TestThePodsOfACronJobCountForItsReach(t *testing.T) {
+	ns := newNamespace(t, nil).Name
+	cj := cronJobOf(ns, web)
+	create(t, cj)
+	subject := cronJobSubject(ns, web)
+	svc := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: web},
+		Spec: corev1.ServiceSpec{
+			Type: corev1.ServiceTypeNodePort, Selector: map[string]string{batchv1.JobNameLabel: jobOf(cj).Name},
+			Ports: []corev1.ServicePort{{Name: portName, Port: 80}},
+		},
+	}
+	create(t, svc)
+	sink := watch(t, newWatcher(t), "")
+	require.Equal(t, notExposed, sink.inSnapshot(t, subject).External)
+
+	pod := runOf(t, cj)
+	require.Equal(t,
+		exposedThrough(entryPoint(serviceRef(ns, web), svc.Spec.Ports[0].NodePort, tcp, nodeAddresses()...)),
+		dataOf(t, sink.nextChange(t, subject, 0)).External)
+
+	remove(t, pod)
+	require.Equal(t, notExposed, dataOf(t, sink.nextChange(t, subject, 1)).External)
 }
 
 // A Service with external IPs is reached on them, whatever its type, and exposes the pods that it backs: each of its

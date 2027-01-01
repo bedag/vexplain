@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -437,6 +438,29 @@ func cronJob(t *testing.T, namespace, name string, change func(*corev1.PodTempla
 // cronJobSubject is the subject of a CronJob.
 func cronJobSubject(namespace, name string) collector.Ref {
 	return collector.Ref{Group: batchv1.GroupName, Kind: "CronJob", Namespace: namespace, Name: name}
+}
+
+// jobOf returns the Job of a run of the CronJob, without creating it.
+func jobOf(cj *batchv1.CronJob) *batchv1.Job {
+	return &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{Namespace: cj.Namespace, Name: cj.Name + "-29000000",
+			OwnerReferences: []metav1.OwnerReference{controlledBy(cj, "batch/v1", "CronJob")}},
+		Spec: cj.Spec.JobTemplate.Spec,
+	}
+}
+
+// runOf creates the Job of jobOf and its pod, with the labels of the template and the label job-name, which the Job
+// controller adds, and returns the pod.
+func runOf(t *testing.T, cj *batchv1.CronJob) *corev1.Pod {
+	t.Helper()
+	job := jobOf(cj)
+	create(t, job)
+	labels := map[string]string{batchv1.JobNameLabel: job.Name}
+	maps.Copy(labels, cj.Spec.JobTemplate.Spec.Template.Labels)
+	pod := podOf(cj.Namespace, job.Name+"-x2k4p", labels)
+	pod.OwnerReferences = []metav1.OwnerReference{controlledBy(job, "batch/v1", "Job")}
+	create(t, pod)
+	return pod
 }
 
 // asItIs leaves the pod template of a CronJob as cronJob makes it.
