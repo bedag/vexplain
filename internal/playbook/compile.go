@@ -254,7 +254,11 @@ func (p *Plan) findingsType(catalog Catalog) (entry common.Schema, invalid, notP
 		if invalid = keyWithheld(f, withheldOf(catalog, f.Type)); invalid != "" {
 			return nil, invalid, ""
 		}
-		return nil, "", "nothing produces the findings type " + f.Type
+		notProduced = "nothing produces the findings type " + f.Type
+		if current := evidenceschema.CurrentType(f.Type); current != f.Type {
+			notProduced += ", which is now " + current
+		}
+		return nil, "", notProduced
 	case t.Conflict != "":
 		return nil, fmt.Sprintf("spec.findings.type: %s is %s", f.Type, t.Conflict), ""
 	case !slices.Contains(t.Subjects, p.subject):

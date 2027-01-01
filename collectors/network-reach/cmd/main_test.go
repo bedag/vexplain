@@ -42,7 +42,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
 	"github.com/bedag/vexplain/sdk/conformance"
 )
@@ -184,8 +184,8 @@ func TestTheSettingsRefuseWhatTheCollectorCantRead(t *testing.T) {
 	t.Cleanup(func() { _ = conn.Close() })
 	problems := func(settings string) []string {
 		t.Helper()
-		resp, err := collectorv1alpha2.NewIdentityClient(conn).ValidateSettings(t.Context(),
-			&collectorv1alpha2.ValidateSettingsRequest{Settings: []byte(settings)})
+		resp, err := collectorv1beta1.NewIdentityClient(conn).ValidateSettings(t.Context(),
+			&collectorv1beta1.ValidateSettingsRequest{Settings: []byte(settings)})
 		require.NoError(t, err)
 		return resp.GetProblems()
 	}

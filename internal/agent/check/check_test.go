@@ -36,7 +36,7 @@ import (
 )
 
 const (
-	sbomType = "ch.bedag.vexplain.sbom.v1alpha1"
+	sbomType = "ch.bedag.vexplain.sbom.v1"
 	fetch    = "advisories__fetch"
 	group    = "vexplain.bedag.ch"
 	image    = "sha256:aa11"
@@ -74,12 +74,12 @@ var designs = []configv1alpha1.TriageValidation{
 	{
 		Name: "sbom-covers-the-image",
 		Expression: `ledger.exists(e, e.kind == "Evidence" && !e.stale && ` +
-			`e.type == "ch.bedag.vexplain.sbom.v1alpha1" && e.coveragePercent >= 90)`,
+			`e.type == "ch.bedag.vexplain.sbom.v1" && e.coveragePercent >= 90)`,
 		Message: "The SBOM covers less than 90% of the image, so a pass or a skip can't be proposed.",
 	},
 	{
 		Name: "pass-cites-the-sbom-and-an-advisory",
-		Expression: `proposal.cited.exists(e, e.kind == "Evidence" && e.type == "ch.bedag.vexplain.sbom.v1alpha1") && ` +
+		Expression: `proposal.cited.exists(e, e.kind == "Evidence" && e.type == "ch.bedag.vexplain.sbom.v1") && ` +
 			`proposal.cited.exists(e, e.kind == "ToolResult" && e.tool == "advisories__fetch")`,
 		Message: "A pass must cite the SBOM and an advisory page.",
 	},
@@ -419,7 +419,7 @@ func TestWhatAValidationReads(t *testing.T) {
 		// Evidence without its record isn't known to be fresh, so it is stale.
 		`ledger.map(e, e.stale) == [false, true, false, false, true]`,
 		`ledger.all(e, e.ok) && ledger[0].tool == "" && ledger[2].tool == "advisories__fetch"`,
-		`ledger[0].type == "ch.bedag.vexplain.sbom.v1alpha1" && ledger[0].source == "sbom" && ledger[0].cluster == "cluster-a"`,
+		`ledger[0].type == "ch.bedag.vexplain.sbom.v1" && ledger[0].source == "sbom" && ledger[0].cluster == "cluster-a"`,
 		`ledger[0].coveragePercent == 95 && ledger[0].time == timestamp("2026-03-01T12:00:00Z")`,
 		`ledger[0].subject.kind == "Image" && ledger[0].subject.name == "sha256:aa11"`,
 		`ledger[0].subject.group == case.subject.group && ledger[0].subject.group == "vexplain.bedag.ch"`,

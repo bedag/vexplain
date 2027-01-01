@@ -35,7 +35,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/bedag/vexplain/internal/collector/certs"
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
@@ -48,12 +48,12 @@ func TestThePoolCallsACollectorAtItsServiceOverMutualTLS(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "hello", info.GetName())
 	require.Equal(t, "0.1.0", info.GetVersion())
-	require.Equal(t, []string{collector.APIVersion}, info.GetApiVersions())
+	require.Contains(t, info.GetApiVersions(), collector.APIVersion)
 
 	capabilities, err := e.pool.Capabilities(ctx, "hello-pool")
 	require.NoError(t, err)
 	require.True(t, capabilities.GetWatches())
-	require.Equal(t, []collectorv1alpha2.Role{collectorv1alpha2.Role_ROLE_SPOKE, collectorv1alpha2.Role_ROLE_HUB},
+	require.Equal(t, []collectorv1beta1.Role{collectorv1beta1.Role_ROLE_SPOKE, collectorv1beta1.Role_ROLE_HUB},
 		capabilities.GetRoles())
 	require.Len(t, capabilities.GetProduces(), 1)
 	require.Equal(t, helloType, capabilities.GetProduces()[0].GetType())
@@ -204,23 +204,23 @@ func TestWatchAndInvokeReachTheCollectorOverMutualTLS(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), wait)
 	defer cancel()
 
-	stream, err := e.pool.Watch(ctx, "hello-stream", &collectorv1alpha2.WatchRequest{
-		Role: collectorv1alpha2.Role_ROLE_SPOKE, Context: &collectorv1alpha2.Context{Cluster: clusterA},
+	stream, err := e.pool.Watch(ctx, "hello-stream", &collectorv1beta1.WatchRequest{
+		Role: collectorv1beta1.Role_ROLE_SPOKE, Context: &collectorv1beta1.Context{Cluster: clusterA},
 	})
 	require.NoError(t, err)
 	first, err := stream.Recv()
 	require.NoError(t, err)
-	require.Equal(t, collectorv1alpha2.EventType_EVENT_TYPE_ADDED, first.GetEvent().GetType())
+	require.Equal(t, collectorv1beta1.EventType_EVENT_TYPE_ADDED, first.GetEvent().GetType())
 	require.Equal(t, "streamed", first.GetEvent().GetRecord().GetSubject().GetName())
 	second, err := stream.Recv()
 	require.NoError(t, err)
 	require.True(t, second.GetEvent().GetInitialEventsEnd(), "the stream is synced")
 	cancel()
 
-	answers, err := e.pool.Invoke(t.Context(), "hello-stream", &collectorv1alpha2.InvokeRequest{
+	answers, err := e.pool.Invoke(t.Context(), "hello-stream", &collectorv1beta1.InvokeRequest{
 		Operation: "greet",
-		Subject:   &collectorv1alpha2.ObjectReference{Kind: "Hello", Name: "asked"},
-		Context:   &collectorv1alpha2.Context{Cluster: clusterA},
+		Subject:   &collectorv1beta1.ObjectReference{Kind: "Hello", Name: "asked"},
+		Context:   &collectorv1beta1.Context{Cluster: clusterA},
 	})
 	require.NoError(t, err)
 	answer, err := answers.Recv()
@@ -230,6 +230,6 @@ func TestWatchAndInvokeReachTheCollectorOverMutualTLS(t *testing.T) {
 	_, err = answers.Recv()
 	require.ErrorIs(t, err, io.EOF)
 
-	_, err = e.pool.Invoke(t.Context(), "hello-nothing", &collectorv1alpha2.InvokeRequest{})
+	_, err = e.pool.Invoke(t.Context(), "hello-nothing", &collectorv1beta1.InvokeRequest{})
 	require.Error(t, err, "a collector that nothing serves answers no operation")
 }

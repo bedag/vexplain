@@ -72,7 +72,7 @@ import (
 	"github.com/bedag/vexplain/internal/playbook"
 	"github.com/bedag/vexplain/internal/remote"
 	"github.com/bedag/vexplain/internal/settings"
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	sdkcollector "github.com/bedag/vexplain/sdk/collector"
 )
 
@@ -346,7 +346,7 @@ func Register(mgr ctrl.Manager, opts Options) error {
 // the deployer. It runs on the leader, as the deployer that tells it of the collectors does. feeds hears of the
 // streams' feed changes, unless it is nil.
 func registerStreams(mgr ctrl.Manager, opts Options, pool *collectorclient.Pool,
-	clusterContext func(context.Context) (*collectorv1alpha2.Context, error),
+	clusterContext func(context.Context) (*collectorv1beta1.Context, error),
 	feeds func(source string, feed sdkcollector.Feed, subjects []sdkcollector.Ref)) (*streams.Runtime, error) {
 	stores := map[configv1alpha1.CollectorRole]streams.Store{}
 	if opts.Mode == ModeHub {
@@ -370,7 +370,7 @@ func registerStreams(mgr ctrl.Manager, opts Options, pool *collectorclient.Pool,
 // It returns the engine, whose catalog the deployer asks for conflicts, and the operations, which the deployer tells of
 // each Collector.
 func registerEngine(mgr ctrl.Manager, registry *clusters.Registry, pool *collectorclient.Pool,
-	clusterContext func(context.Context) (*collectorv1alpha2.Context, error)) (*hub.Hub, *operations.Runtime, error) {
+	clusterContext func(context.Context) (*collectorv1beta1.Context, error)) (*hub.Hub, *operations.Runtime, error) {
 	// The engine and the operations call each other: a run asks for what it misses and why it is missing, and an answer
 	// queues the runs that read it. Each reaches the other once both exist.
 	var ops *operations.Runtime
@@ -500,7 +500,7 @@ func registerAPIServers(mgr ctrl.Manager, opts Options, authority *certs.Authori
 // scheduler is a runnable that the manager runs on its leader only, as it runs the deployer: two
 // replicas would fire each schedule twice.
 func registerDeployer(mgr ctrl.Manager, opts Options, resync time.Duration, authority *certs.Authority,
-	pool *collectorclient.Pool, clusterContext func(context.Context) (*collectorv1alpha2.Context, error),
+	pool *collectorclient.Pool, clusterContext func(context.Context) (*collectorv1beta1.Context, error),
 	conflicts func(collector string) string, runtimes ...configcontroller.CollectorRuntime) error {
 	scheduleClock := opts.ScheduleClock
 	if scheduleClock == nil {

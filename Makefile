@@ -258,10 +258,14 @@ setup-test-e2e: ## Set up the Kind clusters and the local registry for e2e tests
 # E2E_LABELS picks the specs to run by their Ginkgo labels, as CI does to run parts of the suite side by side; without
 # it every spec runs. A filter that matches no spec fails.
 E2E_LABELS ?=
+# E2E_SPOKE_CHECKOUT is a checkout of an earlier version, whose spoke's part the specs of remote spokes install on the
+# remote cluster, and upgrade to this checkout's while the hub reads it. Empty is this checkout, without an upgrade.
+E2E_SPOKE_CHECKOUT ?=
 .PHONY: test-e2e
 test-e2e: setup-test-e2e manifests generate kustomize ## Run the e2e tests. Expected an isolated environment using Kind.
 	KIND=$(KIND) KIND_CLUSTER=$(KIND_CLUSTER) KIND_REMOTE_CLUSTER=$(KIND_REMOTE_CLUSTER) \
-		E2E_REMOTE_KUBECONFIG=$(E2E_REMOTE_KUBECONFIG) KUSTOMIZE="$(KUSTOMIZE)" \
+		E2E_REMOTE_KUBECONFIG=$(E2E_REMOTE_KUBECONFIG) E2E_SPOKE_CHECKOUT="$(E2E_SPOKE_CHECKOUT)" \
+		KUSTOMIZE="$(KUSTOMIZE)" \
 		go test -tags=e2e ./test/e2e/ -v -ginkgo.v -ginkgo.label-filter='$(E2E_LABELS)' -ginkgo.fail-on-empty \
 		-ginkgo.timeout 110m -timeout 120m
 	$(MAKE) cleanup-test-e2e
@@ -473,7 +477,7 @@ deploy: manifests kustomize ## Deploy the controller to the K8s cluster specifie
 undeploy: kustomize ## Undeploy the controller from the K8s cluster specified in ~/.kube/config. Call with ignore-not-found=true to ignore resource not found errors during deletion.
 	-"$(KUBECTL)" delete spokes.config.vexplain.bedag.ch --all --ignore-not-found --timeout=2m
 	-"$(KUBECTL)" delete collectors.config.vexplain.bedag.ch --all --ignore-not-found --timeout=2m
-	-"$(KUBECTL)" delete apiservices.apiregistration.k8s.io v1alpha1.cluster.vexplain.bedag.ch v1alpha1.fleet.vexplain.bedag.ch --ignore-not-found
+	-"$(KUBECTL)" delete apiservices.apiregistration.k8s.io v1alpha1.cluster.vexplain.bedag.ch v1beta1.cluster.vexplain.bedag.ch v1alpha1.fleet.vexplain.bedag.ch v1beta1.fleet.vexplain.bedag.ch --ignore-not-found
 	"$(KUSTOMIZE)" build $(DEPLOY_CONFIG) | "$(KUBECTL)" delete --ignore-not-found=$(ignore-not-found) -f -
 
 ##@ Dependencies

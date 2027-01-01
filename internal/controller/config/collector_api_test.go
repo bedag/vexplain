@@ -711,8 +711,8 @@ var _ = Describe("Collector API", func() {
 				Expect(sample.Name).To(Equal(name))
 				Expect(sample.Spec.Package).NotTo(BeEmpty())
 			},
-			Entry("the workloads sample", "config_v1alpha1_collector.yaml", workloadsName),
-			Entry("the scanner sample", "config_v1alpha1_collector_scanner.yaml", scannerName),
+			Entry("the workloads sample", "config_v1beta1_collector.yaml", workloadsName),
+			Entry("the scanner sample", "config_v1beta1_collector_scanner.yaml", scannerName),
 		)
 	})
 })

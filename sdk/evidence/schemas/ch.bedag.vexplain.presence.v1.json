@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:vexplain:schema:ch.bedag.vexplain.presence.v1alpha1",
+  "$id": "urn:vexplain:schema:ch.bedag.vexplain.presence.v1",
   "title": "Presence",
-  "description": "What runs where: one reported image digest, and every workload that runs it. The record's resources name the workloads, which are of the kinds that a pod's controller can be, and a pod itself where its controller is of another kind.",
+  "description": "What runs where: one reported image digest, and every workload in vexplain's scope that runs it. The record's resources name the workloads, which are of the kinds that a pod's controller can be, and a pod itself where its controller is of another kind. They are the first 4096 by kind, namespace and name, while workloads lists all.",
   "type": "object",
   "required": ["digestKind", "workloads"],
   "properties": {
     "digestKind": {
       "title": "Digest kind",
-      "description": "RepoDigest is a digest that a registry can serve. ImageID is one that no registry can. Reference stands for an image that has no digest: the subject is the SHA-256 of its reference, which repositories holds.",
+      "description": "RepoDigest is a digest that a registry can serve. ImageID is one that no registry can. Reference stands for an image that has no digest: the subject is the SHA-256 of its reference, which repositories holds. More values may follow.",
       "enum": ["RepoDigest", "ImageID", "Reference"]
     },
     "repositories": {
@@ -23,7 +23,7 @@
       "items": { "type": "string", "minLength": 1 }
     },
     "workloads": {
-      "description": "Every workload that runs the digest.",
+      "description": "Every workload in vexplain's scope that runs the digest. One whose pods have finished can be listed too.",
       "type": "array",
       "items": { "$ref": "#/$defs/workload" }
     }
@@ -44,12 +44,12 @@
         "name": { "title": "Workload", "type": "string", "minLength": 1 },
         "uid": { "title": "Workload UID", "x-vexplain-wide": true, "type": "string", "minLength": 1 },
         "pods": {
-          "description": "The pods of the workload that run the digest.",
+          "description": "The pods of the workload that run or ran the digest, or that name the image where digestKind is Reference. Finished ones can count too, and one that is gone may still be listed. At most 16 are listed, among them one of each platform that the workload runs on, and more only where it runs on more than 16 platforms.",
           "type": "array",
           "items": { "$ref": "#/$defs/pod" }
         },
         "labels": {
-          "description": "The workload's labels that the owner attribution allows, and no others: those of its own object for a Deployment, a StatefulSet, a DaemonSet or a CronJob, and those of its pods for any other workload, such as a bare pod or one of a custom controller.",
+          "description": "The workload's labels that the owner attribution allows, and no others: those of its own object for a Deployment, a StatefulSet, a DaemonSet, a CronJob or a Job, and those of its pods for any other workload, such as a bare pod or one of a custom controller.",
           "x-vexplain-withheld": true,
           "type": "array",
           "items": { "$ref": "#/$defs/keyValue" }
@@ -100,7 +100,7 @@
         "name": { "title": "Container", "type": "string", "minLength": 1 },
         "kind": {
           "title": "Container kind",
-          "description": "Container, InitContainer, or Sidecar: an init container with restartPolicy Always.",
+          "description": "Container, InitContainer, or Sidecar: an init container with restartPolicy Always. More values may follow.",
           "enum": ["Container", "InitContainer", "Sidecar"]
         }
       }

@@ -17,6 +17,7 @@ limitations under the License.
 package scan
 
 import (
+	"bytes"
 	"encoding/json"
 	"testing"
 
@@ -98,4 +99,16 @@ func TestPresenceThatIsNoPresenceFails(t *testing.T) {
 	}, localCluster)
 
 	require.Error(t, err)
+}
+
+func TestAPresenceOfAnUnknownDigestKindIsScanned(t *testing.T) {
+	later := presenceInput(t, remoteCluster, []string{repositoryA}, "linux/arm64")
+	later.Data = bytes.Replace(later.Data, []byte(evidence.DigestKindRepoDigest), []byte("LaterKind"), 1)
+
+	got, err := readPresence([]collector.Input{
+		presenceInput(t, localCluster, []string{repositoryA}, "linux/amd64"), later,
+	}, localCluster)
+
+	require.NoError(t, err)
+	require.Equal(t, []string{"linux/amd64", "linux/arm64"}, got.platforms, "a pull that fails shows; a platform left out doesn't")
 }

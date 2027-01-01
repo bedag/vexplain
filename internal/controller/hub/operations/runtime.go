@@ -40,7 +40,7 @@ import (
 	"github.com/bedag/vexplain/internal/collector/streams"
 	"github.com/bedag/vexplain/internal/engine"
 	"github.com/bedag/vexplain/internal/playbook"
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
@@ -58,8 +58,8 @@ const (
 
 // Invoker asks a collector's operation, as collectorclient.Pool does.
 type Invoker interface {
-	Invoke(ctx context.Context, name string, req *collectorv1alpha2.InvokeRequest) (
-		grpc.ServerStreamingClient[collectorv1alpha2.InvokeResponse], error)
+	Invoke(ctx context.Context, name string, req *collectorv1beta1.InvokeRequest) (
+		grpc.ServerStreamingClient[collectorv1beta1.InvokeResponse], error)
 }
 
 // Options are what a Runtime reads and writes through.
@@ -70,7 +70,7 @@ type Options struct {
 	Store      streams.Store // the hub store, which keeps the answers
 	Collectors client.Reader // each Collector's settings and maxConcurrentOperations, from the manager's cache
 	// Context builds what each ask tells the collector about the cluster, as collectorclient.ClusterContext does.
-	Context func(context.Context) (*collectorv1alpha2.Context, error)
+	Context func(context.Context) (*collectorv1beta1.Context, error)
 	// Readers are the runs that read a type about a subject, the engine's, and Queue queues runs, the Hub's: a why that
 	// changes queues the runs that read the type about the subject.
 	Readers func(evidenceType string, about playbook.Ref) []engine.Key
@@ -84,9 +84,9 @@ type Options struct {
 //
 // It asks once the hub has loaded its records, so that an answer that the hub holds isn't asked again, and only a
 // Collector that is Ready, about one subject at a time:
-//   - an operation of every subject about each subject of its kind that a stream record is about, one of a type that no
-//     operation of its source produces, while it has no whole answer about it: a record of the collector of a type
-//     that the operation produces, with each other record of its answer;
+//   - an operation of every subject about each subject of its kind that a stream record is about, one that is no answer,
+//     of a type that no operation of its source produces, while it has no whole answer about it: a record of the
+//     collector of a type that the operation produces, with each other record of its answer;
 //   - the operation that answers a type for a subject's kind about the subject that Ask names, while the runtime holds
 //     no fresh record of the type about it from the operation's collector;
 //   - an operation on request about a subject of which the runtime holds a fresh part of an answer, as after someone

@@ -35,6 +35,10 @@ import (
 	authenticationcel "k8s.io/apiserver/pkg/authentication/cel"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/yaml"
+
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	"github.com/bedag/vexplain/internal/evidenceschema"
+	"github.com/bedag/vexplain/sdk/evidence"
 )
 
 // seriesName finds the name of a series in a string literal of the Go code.
@@ -202,4 +206,78 @@ func TestTheDashboardsGuideBindsTheDashboardRoleAlone(t *testing.T) {
 		}
 	}
 	require.NotZero(t, bindings, "no binding was found, and the test would pass for nothing")
+}
+
+// typeLabel finds a value of the label that holds a record's type.
+var typeLabel = regexp.MustCompile(`\b[0-9a-f]{40}\b`)
+
+// TestTheUpgradeNotesNameTheFormerAnswers checks the labels by which docs/upgrading.md deletes the answers of the hub's
+// collectors: the former types' at the end of the upgrade, and the new types' on the way back. A label of another type
+// would delete evidence that is in use.
+func TestTheUpgradeNotesNameTheFormerAnswers(t *testing.T) {
+	guide, err := os.ReadFile("../docs/upgrading.md")
+	require.NoError(t, err)
+	upgrade, wayBack, found := strings.Cut(string(guide), "\n### The way back\n")
+	require.True(t, found, "docs/upgrading.md has no section on the way back")
+
+	answers := []string{evidence.TypeSBOM, evidence.TypeVulnerablePackages, "ch.bedag.vexplain.scanner.image-contents.v1"}
+	former, current := make([]string, len(answers)), make([]string, len(answers))
+	for i, answer := range answers {
+		require.NotEqual(t, answer, evidenceschema.FormerType(answer), "%s has no former name", answer)
+		former[i] = fleetv1alpha1.TypeLabelValue(evidenceschema.FormerType(answer))
+		current[i] = fleetv1alpha1.TypeLabelValue(answer)
+	}
+	require.Equal(t, former, typeLabel.FindAllString(upgrade, -1))
+	require.Equal(t, current, typeLabel.FindAllString(wayBack, -1))
+}
+
+// renamedType finds a former name of a type and the name of now, in the table of internal/evidenceschema.
+var renamedType = regexp.MustCompile(`(?m)^\t"(ch\.[^"]+)": +"(ch\.[^"]+)",$`)
+
+// renamedTypeRow finds the same pair in a row of a guide's table.
+var renamedTypeRow = regexp.MustCompile("(?m)^\\| `(ch\\.[^`]+)` \\| `(ch\\.[^`]+)` \\|$")
+
+// formerNamesGrep finds the pattern by which docs/upgrading.md searches manifests for former names.
+var formerNamesGrep = regexp.MustCompile(`(?m)^grep -rnE '([^']+)' <folder>$`)
+
+// renamed returns the types that were renamed, the former name and then the name of now.
+func renamed(t *testing.T) [][]string {
+	t.Helper()
+	code, err := os.ReadFile("../internal/evidenceschema/former.go")
+	require.NoError(t, err)
+	pairs := renamedType.FindAllStringSubmatch(string(code), -1)
+	require.NotEmpty(t, pairs, "no renamed type was found, and the page would pass for nothing")
+	for i, pair := range pairs {
+		require.Equal(t, pair[2], evidenceschema.CurrentType(pair[1]))
+		pairs[i] = pair[1:]
+	}
+	return pairs
+}
+
+// TestTheUpgradeNotesNameTheRenamedTypes checks that the table of docs/upgrading.md has each type that was renamed,
+// with both names, and no other.
+func TestTheUpgradeNotesNameTheRenamedTypes(t *testing.T) {
+	guide, err := os.ReadFile("../docs/upgrading.md")
+	require.NoError(t, err)
+	rows := renamedTypeRow.FindAllStringSubmatch(string(guide), -1)
+	for i, row := range rows {
+		rows[i] = row[1:]
+	}
+	require.ElementsMatch(t, renamed(t), rows)
+}
+
+// TestTheUpgradeNotesFindTheFormerNames checks the pattern by which docs/upgrading.md finds former names: a name that
+// it missed would stay in a condition or a validation, which then decides wrongly without a sign.
+func TestTheUpgradeNotesFindTheFormerNames(t *testing.T) {
+	guide, err := os.ReadFile("../docs/upgrading.md")
+	require.NoError(t, err)
+	command := formerNamesGrep.FindStringSubmatch(string(guide))
+	require.NotNil(t, command, "docs/upgrading.md has no command that finds the former names")
+	pattern, err := regexp.CompilePOSIX(command[1])
+	require.NoError(t, err)
+	for _, pair := range renamed(t) {
+		require.Equal(t, pair[0], pattern.FindString("type: "+pair[0]+" # the type"))
+		require.False(t, pattern.MatchString(pair[1]), "the pattern finds %s", pair[1])
+	}
+	require.False(t, pattern.MatchString("ch.bedag.vexplain.triage.v1alpha1"), "the triage type keeps its name")
 }

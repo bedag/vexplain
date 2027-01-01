@@ -33,7 +33,7 @@ import (
 const DefaultGraceSeconds = 300
 
 // DefaultTimeoutSeconds is the timeout of an operation that declares none.
-const DefaultTimeoutSeconds = 600
+const DefaultTimeoutSeconds = int64(collector.DefaultTimeout / time.Second)
 
 // Declaration is what a Collector declares, and the state of one of its streams, as the catalog holds it.
 type Declaration struct {
@@ -128,7 +128,8 @@ func deref(s *string) string {
 }
 
 // DeclarationOf returns what the Collector c declares, as d says it was last read, with its stream in state s. Each
-// type has the maximum age of spec.produces where that sets one, and the grace is spec.graceSeconds, else 300.
+// type has the maximum age of spec.produces where that is shorter than the declared one, or none is declared, and the
+// grace is spec.graceSeconds, else 300.
 func DeclarationOf(c *configv1alpha1.Collector, d *Declared, s Stream) Declaration {
 	out := Declaration{
 		Version: d.Version, GraceSeconds: DefaultGraceSeconds, Stream: s,
@@ -148,7 +149,7 @@ func DeclarationOf(c *configv1alpha1.Collector, d *Declared, s Stream) Declarati
 			t.MaxAgeSeconds = &seconds
 		}
 		for _, o := range c.Spec.Produces {
-			if o.Type == p.Type {
+			if o.Type == p.Type && (t.MaxAgeSeconds == nil || o.MaxAgeSeconds < *t.MaxAgeSeconds) {
 				seconds := o.MaxAgeSeconds
 				t.MaxAgeSeconds = &seconds
 			}
@@ -158,7 +159,7 @@ func DeclarationOf(c *configv1alpha1.Collector, d *Declared, s Stream) Declarati
 	for _, op := range d.Capabilities.Operations {
 		timeout := op.Timeout
 		if timeout == 0 {
-			timeout = DefaultTimeoutSeconds * time.Second
+			timeout = collector.DefaultTimeout
 		}
 		o := DeclaredOperation{
 			Name: op.Name, Subject: groupKinds([]schema.GroupKind{op.Subject})[0], Produces: slices.Sorted(slices.Values(op.Produces)),

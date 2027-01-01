@@ -246,15 +246,19 @@ func TestInstallRegistersTheExternalAndTheInternalKinds(t *testing.T) {
 		for _, k := range g.kinds {
 			for _, obj := range []runtime.Object{k.New(), k.NewList()} {
 				name := reflect.TypeOf(obj).Elem().Name()
+				want := []schema.GroupVersionKind{g.gv.WithKind(name), internal.WithKind(name)}
+				if k.Beta {
+					want = append(want, schema.GroupVersionKind{Group: g.gv.Group, Version: registry.BetaVersion, Kind: name})
+				}
 				gvks, _, err := scheme.ObjectKinds(obj)
 				require.NoError(t, err, name)
-				require.ElementsMatch(t, []schema.GroupVersionKind{g.gv.WithKind(name), internal.WithKind(name)}, gvks, name)
+				require.ElementsMatch(t, want, gvks, name)
 			}
 		}
 	}
 }
 
-func TestAPIGroupInfoServesEachKindAtItsVersion(t *testing.T) {
+func TestAPIGroupInfoServesEachKindAtItsVersions(t *testing.T) {
 	for _, g := range groups {
 		scheme := runtime.NewScheme()
 		require.NoError(t, g.install(scheme))
@@ -268,6 +272,16 @@ func TestAPIGroupInfoServesEachKindAtItsVersion(t *testing.T) {
 			scopes[resource] = s.(rest.Scoper).NamespaceScoped()
 		}
 		require.Equal(t, g.scopes, scopes, g.gv.String())
+		// Both versions share a kind's one storage, with its watches and its bounds. DeepEqual never takes two for the
+		// same, since they hold functions.
+		for _, k := range g.kinds {
+			var want rest.Storage
+			if k.Beta {
+				want = info.VersionedResourcesStorageMap[g.gv.Version][k.Resource.Resource]
+			}
+			got := info.VersionedResourcesStorageMap[registry.BetaVersion][k.Resource.Resource]
+			require.True(t, reflect.DeepEqual(want, got), k.Resource)
+		}
 
 		// Another storage under a kind's resource would hide one of the two.
 		_, err = registry.APIGroupInfo(g.gv, g.kinds, map[string]rest.Storage{g.kinds[0].Resource.Resource: nil}, scheme,

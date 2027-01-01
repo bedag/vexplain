@@ -20,10 +20,12 @@ import "encoding/json"
 
 // TypeSBOM is the type of an image's package inventory: it is about an Image, and holds the union of what the
 // platforms that run it hold.
-const TypeSBOM = "ch.bedag.vexplain.sbom.v1alpha1"
+const TypeSBOM = "ch.bedag.vexplain.sbom.v1"
 
 // SBOM is the data of an sbom record (TypeSBOM): the packages of an image over every platform that ran it at the
 // scan. A vulnerability matcher reads it, and so do the rules that join a finding to its package by the package's ID.
+// What the record's coverage measures is its producer's: for vexplain's scanner, the share of the image's program
+// files (ELF) that its packages own, 100 without any.
 type SBOM struct {
 	// Packages is the union of the platforms' packages by ID, written as [] when there are none.
 	Packages []SBOMPackage `json:"packages"`
@@ -76,7 +78,7 @@ type CatalogerFailure struct {
 	PackageTypes []string `json:"packageTypes,omitempty"`
 }
 
-// The formats of an SBOM document, in Syft's names. Grype reads all three.
+// The formats of an SBOM document, in Syft's names. Grype reads all three. More values may follow.
 const (
 	SBOMFormatSyftJSON      = "syft-json"
 	SBOMFormatCycloneDXJSON = "cyclonedx-json"
@@ -85,7 +87,8 @@ const (
 
 // SBOMDocument is an SBOM document in a standard format, as its producer wrote it.
 type SBOMDocument struct {
-	// Format is the document's format: SBOMFormatSyftJSON, SBOMFormatCycloneDXJSON or SBOMFormatSPDXJSON.
+	// Format is the document's format: SBOMFormatSyftJSON, SBOMFormatCycloneDXJSON or SBOMFormatSPDXJSON. More
+	// values may follow.
 	Format string `json:"format"`
 	// Content is the document itself, a JSON object.
 	Content json.RawMessage `json:"content"`

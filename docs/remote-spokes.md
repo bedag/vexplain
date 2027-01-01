@@ -143,8 +143,17 @@ the triage plane's keys. The triage plane's roles reach every Secret there
 
 ## Adding a cluster
 
-The hub's manager must reach the cluster's kube-apiserver at its address, directly or through the proxy that
-`HTTPS_PROXY` names in the manager's environment, as client-go does.
+A cluster needs:
+
+- **A way from the hub:** the hub's manager must reach the cluster's kube-apiserver at its address, directly or through
+  the proxy that `HTTPS_PROXY` names in the manager's environment, as client-go does.
+- **Clocks in step,** as NTP keeps them. A cluster dates its evidence and its collectors' signs of life with its own
+  clock, and the hub reads them by its own. With a clock that is behind, evidence reads as out of date. With one that is
+  ahead, evidence that has a maximum age counts for longer than it should, by as much as the clock is wrong. For as
+  long, the Spoke shows a collector that is gone as available, and `VexplainOutOfDate` waits. Evidence with a maximum
+  age from a clock more than 5 minutes ahead reads as out of date at first, and counts too long only afterwards.
+
+To add it:
 
 1. **Install `config/spoke` on the cluster,** with the cluster's name in an overlay. `config/spoke` ships the name
    `local`, and applying it again resets the name, so the patch belongs in the overlay:
@@ -202,7 +211,7 @@ The hub's manager must reach the cluster's kube-apiserver at its address, direct
    that the playbooks' cluster match reads:
 
    ```yaml
-   apiVersion: config.vexplain.bedag.ch/v1alpha1
+   apiVersion: config.vexplain.bedag.ch/v1beta1
    kind: Spoke
    metadata:
      name: cluster-b
@@ -254,10 +263,11 @@ Name it in your overlay's patches, so that applying the install again keeps it:
 
 ```yaml
 - patch: |-
-    apiVersion: config.vexplain.bedag.ch/v1alpha1
+    apiVersion: config.vexplain.bedag.ch/v1beta1
     kind: Collector
     metadata:
       name: scanner
+      namespace: vexplain-hub   # the hub's, which the install gives its Collectors
     spec:
       settings:
         adminPullSecrets:
@@ -338,7 +348,8 @@ Uninstall in this order, as `make undeploy` does:
 ```sh
 kubectl delete spokes --all
 kubectl delete collectors --all
-kubectl delete apiservices v1alpha1.cluster.vexplain.bedag.ch v1alpha1.fleet.vexplain.bedag.ch
+kubectl delete apiservices v1alpha1.cluster.vexplain.bedag.ch v1beta1.cluster.vexplain.bedag.ch \
+  v1alpha1.fleet.vexplain.bedag.ch v1beta1.fleet.vexplain.bedag.ch
 kubectl delete -k my-vexplain/
 ```
 
@@ -347,7 +358,8 @@ in the checkout does the rest, or by hand:
 
 ```sh
 kubectl --context cluster-b delete collectors --all
-kubectl --context cluster-b delete apiservices v1alpha1.cluster.vexplain.bedag.ch
+kubectl --context cluster-b delete apiservices v1alpha1.cluster.vexplain.bedag.ch \
+  v1beta1.cluster.vexplain.bedag.ch
 kubectl --context cluster-b delete -k cluster-b/
 ```
 
@@ -360,6 +372,11 @@ kubectl patch spoke cluster-b --type=merge -p '{"metadata":{"finalizers":null}}'
 
 The hub then cleans up nothing for that cluster: the reports that it wrote there stay until the cluster's spoke is
 uninstalled.
+
+## Upgrading
+
+The hub goes first. A cluster may follow at any time while the hub serves both versions of the APIs, and is judged like
+the others until then. [Upgrading](upgrading.md) has the steps.
 
 ## Upgrading from before phase 6
 

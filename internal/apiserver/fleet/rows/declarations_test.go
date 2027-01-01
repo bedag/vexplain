@@ -178,16 +178,21 @@ func TestTheStateIsTheEngines(t *testing.T) {
 // with the shorter goes silent, the longer one counts, as soon as it has, with no heartbeat in between.
 func TestAMaximumAgeFollowsTheFreshDeclarations(t *testing.T) {
 	now := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
-	d := newDeclarations()
-	d.put(beat(clusterA, scanner, now, []configv1alpha1.ProducedType{produced(sbomType, time.Hour, imageKind)}), now)
-	b := beat(clusterB, scanner, now, []configv1alpha1.ProducedType{produced(sbomType, 24*time.Hour, imageKind)})
-	b.GraceSeconds = 3600
-	d.put(b, now)
-	r := record{evidenceType: sbomType, source: scanner, cluster: clusterB, made: now.Add(-2 * time.Hour)}
-	require.Equal(t, fleetv1alpha1.EvidenceStale, d.state(r, now), "both are fresh: an hour counts")
-	later := now.Add(2 * time.Minute) // cluster-a is silent
-	r.made = later.Add(-2 * time.Hour)
-	require.Equal(t, fleetv1alpha1.EvidenceCurrent, d.state(r, later), "only cluster-b is fresh: a day counts")
+	for name, renewed := range map[string]time.Time{"renewed now": now, "renewed a day ahead": now.Add(24 * time.Hour)} {
+		t.Run(name, func(t *testing.T) {
+			d := newDeclarations()
+			d.put(beat(clusterA, scanner, renewed,
+				[]configv1alpha1.ProducedType{produced(sbomType, time.Hour, imageKind)}), now)
+			b := beat(clusterB, scanner, now, []configv1alpha1.ProducedType{produced(sbomType, 24*time.Hour, imageKind)})
+			b.GraceSeconds = 3600
+			d.put(b, now)
+			r := record{evidenceType: sbomType, source: scanner, cluster: clusterB, made: now.Add(-2 * time.Hour)}
+			require.Equal(t, fleetv1alpha1.EvidenceStale, d.state(r, now), "both are fresh: an hour counts")
+			later := now.Add(2 * time.Minute) // cluster-a is silent
+			r.made = later.Add(-2 * time.Hour)
+			require.Equal(t, fleetv1alpha1.EvidenceCurrent, d.state(r, later), "only cluster-b is fresh: a day counts")
+		})
+	}
 }
 
 // put and forget run beside of, types and state; go test -race checks that they share nothing unguarded.

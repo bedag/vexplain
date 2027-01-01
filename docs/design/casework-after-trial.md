@@ -234,7 +234,7 @@ An answer, with a part of the properties:
 {
   "playbooks": [{
     "playbook": "config-secrets",
-    "evidenceTypes": ["ch.bedag.vexplain.config-secrets.v1alpha1"],
+    "evidenceTypes": ["ch.bedag.vexplain.config-secrets.v1"],
     "ruleDescriptions": {"quoted": {"config-secret-known-format": "A value of the ConfigMap matches a known ..."}},
     "groups": [{
       "subject": {"cluster": "cluster-a", "kind": "ConfigMap", "namespace": "team-a", "name": "web-config"},
@@ -244,8 +244,8 @@ An answer, with a part of the properties:
     }]
   }, {
     "playbook": "container-cves", "field": "vulnerabilityID",
-    "evidence": "ch.bedag.vexplain.vulnerable-packages.v1alpha1",
-    "evidenceTypes": ["ch.bedag.vexplain.exposure.v1alpha1", "ch.bedag.vexplain.triage.v1alpha1"],
+    "evidence": "ch.bedag.vexplain.vulnerable-packages.v1",
+    "evidenceTypes": ["ch.bedag.vexplain.exposure.v1", "ch.bedag.vexplain.triage.v1alpha1"],
     "ruleDescriptions": {"quoted": {"urgency": "For a workload that something outside the cluster reaches, or ..."}},
     "groups": [{
       "value": {"quoted": "CVE-2026-0002"},
@@ -272,7 +272,7 @@ An answer, with a part of the properties:
 The owner decided that models read every message and every property of a result, the analyst's and vexplain's own
 alike. Section 5.3 of the casework design let through only the urgency's three, `urgency`, `urgencyRule` and
 `urgencyMissingEvidence`, which only the engine writes, since a rule's text could copy an owner's value. No rule that
-vexplain ships does: the only withheld fields are the owner fields of `ch.bedag.vexplain.presence.v1alpha1`, and no
+vexplain ships does: the only withheld fields are the owner fields of `ch.bedag.vexplain.presence.v1`, and no
 shipped rule writes them. Section 5.2 makes that a guarantee.
 
 - **`find_cases`** gives each group, of a value and of the overview, its `messages` and its `properties`, each property
@@ -432,7 +432,7 @@ counts on it, since a site's rule there "names the rule, whose description says 
 - **The sample's descriptions say what the steps mean** **[call]:**
 
 ```yaml
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Rule
 metadata:
   name: urgency-not-exposed
@@ -442,7 +442,7 @@ spec:
     else Scheduled.
   # as today
 ---
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Rule
 metadata:
   name: urgency
@@ -600,8 +600,7 @@ before a write. They are hints, which a client believes of a server that it trus
   deciding: they can stand in different groups, and `get_evidence` for the image, with the CVE as its search, shows
   every package that has it.
 - **What `updateTarget` means:** the highest fix of the package's vulnerabilities in the image, so it can stand beside a
-  `fixState` that isn't `fixed`. The type's schema says it too once its next change ships **[call]**: a change of a
-  schema alone leaves the type untyped while a rollout is under way, which isn't worth one sentence.
+  `fixState` that isn't `fixed`. The type's schema says it too once its next change ships **[call]**.
 - **Who owns a workload:** `vexplain-mcp` names no owner (section 2). With `--owner-link`, a URL with `{value}` in it,
   each value's answer carries `ownerLink`, one click to the dashboards' table of that value's workloads with their
   owners **[call]**. Without it, the note says that the fleet view shows owners. The values `.` and `..` get no link,
@@ -689,7 +688,7 @@ before a write. They are hints, which a client believes of a server that it trus
   - `cmd/mcp`: `--owner-link`. Its role gets `get` and `list` on `evidencerows`, by a marker.
   - `internal/agent/prompt`: `core.md` says what the case's messages and properties are, and that no claim rests on
     them; `guidance.md` names them beside the counts.
-- **Samples:** in `config/samples/config_v1alpha1_rule.yaml`, every rule has a `description`, those of the urgency rules
+- **Samples:** in `config/samples/config_v1beta1_rule.yaml`, every rule has a `description`, those of the urgency rules
   say what the steps mean, and `vulnerability-facts` writes `package`; `rbac_v1_soc_bindings.yaml` is new, and
   `kustomization.yaml` says why it isn't listed.
 - **Docs:**

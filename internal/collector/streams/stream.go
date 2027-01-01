@@ -17,6 +17,7 @@ limitations under the License.
 package streams
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -28,7 +29,7 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/bedag/vexplain/internal/text"
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
@@ -123,8 +124,8 @@ func (w *worker) watchOnce(ctx context.Context, settings []byte, capabilities co
 	// The stream's resources go once its context ends, also when the runtime stops reading it first.
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	events, err := w.runtime.opts.Pool.Watch(ctx, w.name, &collectorv1alpha2.WatchRequest{
-		Role: collectorv1alpha2.Role(w.role), Settings: settings, Context: cluster,
+	events, err := w.runtime.opts.Pool.Watch(ctx, w.name, &collectorv1beta1.WatchRequest{
+		Role: collectorv1beta1.Role(w.role), Settings: settings, Context: cluster,
 	})
 	if err != nil {
 		return false, err
@@ -157,19 +158,19 @@ type session struct {
 	live    bool
 }
 
-// handle writes what one response of the stream says.
-func (s *session) handle(ctx context.Context, resp *collectorv1alpha2.WatchResponse) error {
+// handle writes what one response of the stream says. An error ends the stream.
+func (s *session) handle(ctx context.Context, resp *collectorv1beta1.WatchResponse) error {
 	if change := resp.GetFeedChange(); change != nil {
 		s.feedChanged(ctx, change)
 		return nil
 	}
 	event := resp.GetEvent()
 	switch event.GetType() {
-	case collectorv1alpha2.EventType_EVENT_TYPE_ADDED, collectorv1alpha2.EventType_EVENT_TYPE_MODIFIED:
+	case collectorv1beta1.EventType_EVENT_TYPE_ADDED, collectorv1beta1.EventType_EVENT_TYPE_MODIFIED:
 		return s.put(ctx, event.GetRecord())
-	case collectorv1alpha2.EventType_EVENT_TYPE_DELETED:
+	case collectorv1beta1.EventType_EVENT_TYPE_DELETED:
 		return s.remove(ctx, s.nameOf(event.GetRecord()))
-	case collectorv1alpha2.EventType_EVENT_TYPE_BOOKMARK:
+	case collectorv1beta1.EventType_EVENT_TYPE_BOOKMARK:
 		if event.GetInitialEventsEnd() && !s.live {
 			for name := range s.leftOut {
 				if err := s.remove(ctx, name); err != nil {
@@ -184,18 +185,23 @@ func (s *session) handle(ctx context.Context, resp *collectorv1alpha2.WatchRespo
 		if s.live {
 			s.enter(stateLive)
 		}
+	default:
+		// The change in it would be lost, and the old record would stand. The next stream brings the current one.
+		return errors.New("the collector sent an item that this version doesn't know")
 	}
 	return nil
 }
 
 // put writes a record that the stream added or modified, unless the store holds it. A record that the runtime refuses
 // is counted, and the store's record of its type and subject goes, so that the subject reads as missing.
-func (s *session) put(ctx context.Context, p *collectorv1alpha2.Record) error {
+func (s *session) put(ctx context.Context, p *collectorv1beta1.Record) error {
 	name := s.nameOf(p)
 	delete(s.leftOut, name)
 	r, err := collector.RecordOf(p)
 	if err == nil {
-		err = s.checker.Check(r)
+		// The date of a type with a maximum age, by the clock of the manager that takes the record: the collector's may be
+		// the one that is wrong.
+		err = cmp.Or(s.checker.Check(r), s.checker.CheckTime(r, s.runtime.opts.Clock.Now()))
 	}
 	if err == nil {
 		var digest string
@@ -226,14 +232,14 @@ func (s *session) remove(ctx context.Context, name string) error {
 }
 
 // nameOf returns the name in the store of the record of p's type and subject.
-func (s *session) nameOf(p *collectorv1alpha2.Record) string {
+func (s *session) nameOf(p *collectorv1beta1.Record) string {
 	return s.store.Name(s.name, p.GetType(), refOf(p.GetSubject()))
 }
 
 // feedChanged takes a feed change, which Feeds hears of. The Collector's status shows the feed's new version once the
 // deployer's next check reads it from GetInfo. A change of a feed that the collector didn't declare, or with a version
 // that the deployer wouldn't take from GetInfo, is ignored.
-func (s *session) feedChanged(ctx context.Context, change *collectorv1alpha2.FeedChange) {
+func (s *session) feedChanged(ctx context.Context, change *collectorv1beta1.FeedChange) {
 	p := change.GetFeed()
 	feed := collector.Feed{Name: p.GetName(), Version: p.GetVersion()}
 	if p.GetBuiltTime() != nil {
@@ -258,7 +264,7 @@ func (s *session) feedChanged(ctx context.Context, change *collectorv1alpha2.Fee
 	}
 }
 
-func refOf(p *collectorv1alpha2.ObjectReference) collector.Ref {
+func refOf(p *collectorv1beta1.ObjectReference) collector.Ref {
 	return collector.Ref{Cluster: p.GetCluster(), Group: p.GetGroup(), Kind: p.GetKind(), Namespace: p.GetNamespace(),
 		Name: p.GetName()}
 }

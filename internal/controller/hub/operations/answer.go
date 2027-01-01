@@ -33,7 +33,7 @@ import (
 	"github.com/bedag/vexplain/internal/collector/streams"
 	"github.com/bedag/vexplain/internal/playbook"
 	"github.com/bedag/vexplain/internal/text"
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
@@ -45,7 +45,7 @@ const writeTimeout = 15 * time.Second
 // answer asks k's collector the question req within its operation's timeout, and stores what it answers once its
 // stream ended without an error, stamped with inputs, the stamp of its inputs, q's feeds and when they were built,
 // and what the answer holds. An answer that is stale on arrival is stored, and fails.
-func (r *Runtime) answer(ctx context.Context, k askKey, q question, req *collectorv1alpha2.InvokeRequest,
+func (r *Runtime) answer(ctx context.Context, k askKey, q question, req *collectorv1beta1.InvokeRequest,
 	inputs string) error {
 	answer, err := r.invoke(ctx, k, q, req)
 	if err != nil {
@@ -98,9 +98,10 @@ func (r *Runtime) arrived(k askKey, answer []collector.Record) error {
 // invoke calls the operation with req, and returns the records of its answer, each checked, once its stream ended
 // without an error. The call has the operation's timeout as its deadline. A record that the runtime refuses refuses the
 // whole answer: its refusal is the error.
-func (r *Runtime) invoke(ctx context.Context, k askKey, q question, req *collectorv1alpha2.InvokeRequest) (
+func (r *Runtime) invoke(ctx context.Context, k askKey, q question, req *collectorv1beta1.InvokeRequest) (
 	[]collector.Record, error) {
-	ctx, cancel := context.WithTimeout(ctx, cmp.Or(time.Duration(q.op.TimeoutSeconds)*time.Second, defaultTimeout))
+	timeout := cmp.Or(time.Duration(q.op.TimeoutSeconds)*time.Second, collector.DefaultTimeout)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	stream, err := r.opts.Pool.Invoke(ctx, k.collector, req)
 	if err != nil {
@@ -126,9 +127,11 @@ func (r *Runtime) invoke(ctx context.Context, k askKey, q question, req *collect
 }
 
 // check returns p, a record of the answer to k after answer, the records before it, once it passes collector.RecordOf
-// and the collector's Checker, is of a type that the operation produces and that answer doesn't hold, is about the
-// subject, and fits the hub; else a *collector.Refusal, which it counts under p's type.
-func (r *Runtime) check(k askKey, q question, answer []collector.Record, p *collectorv1alpha2.Record) (
+// and the collector's Checker, isn't dated ahead by the hub's clock where the collector declares a maximum age of its
+// type, is of a type that the operation produces and that answer doesn't hold, is about the subject, and fits the hub;
+// else a *collector.Refusal, which it counts under p's type. The Checker doesn't know an age that only spec.produces
+// gives: such a record is stored, and the catalog's age keeps it from counting while it is dated ahead.
+func (r *Runtime) check(k askKey, q question, answer []collector.Record, p *collectorv1beta1.Record) (
 	collector.Record, error) {
 	rec, err := collector.RecordOf(p)
 	switch {
@@ -142,7 +145,7 @@ func (r *Runtime) check(k askKey, q question, answer []collector.Record, p *coll
 	case slices.ContainsFunc(answer, func(before collector.Record) bool { return before.Type == rec.Type }):
 		err = &collector.Refusal{Reason: collector.ReasonMalformed, Message: "the record is the answer's second of its type"}
 	default:
-		if err = q.checker.Check(rec); err == nil {
+		if err = cmp.Or(q.checker.Check(rec), q.checker.CheckTime(rec, r.opts.Clock.Now())); err == nil {
 			err = streams.CheckSize(rec, r.opts.Store.Limit())
 		}
 	}

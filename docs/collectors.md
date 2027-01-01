@@ -3,7 +3,7 @@
 A collector brings evidence into vexplain: facts about a fleet's resources, from any source, such as the Kubernetes
 API, a registry, a feed or a Git repository. This guide is for whoever writes one. It says what a collector
 implements, what it delivers, how vexplain runs it and how to check it, on the collector API
-`vexplain.collector.v1alpha2`. The [collector API's design](design/collector-api.md) gives the reasons, and this guide
+`vexplain.collector.v1beta1`. The [collector API's design](design/collector-api.md) gives the reasons, and this guide
 links to its sections.
 
 Start from the [template collector](../templates/collector): a small collector that streams one record, with what
@@ -69,22 +69,33 @@ read the catalog.
 | Health | `grpc.health.v1` | `SERVING` or not. |
 
 The services and their messages are defined in
-[`sdk/proto/vexplain/collector/v1alpha2/collector.proto`](../sdk/proto/vexplain/collector/v1alpha2/collector.proto): a
+[`sdk/proto/vexplain/collector/v1beta1/collector.proto`](../sdk/proto/vexplain/collector/v1beta1/collector.proto): a
 collector in another language generates its gRPC code from it.
+
+**The API is beta** ([what vexplain promises](design/api-versions.md#4-what-vexplain-promises)): within `v1beta1` no
+field goes or changes its meaning, and an enum may get more values. vexplain refuses a collector that declares a role, a
+scope, a `when` or an `onChange` that it doesn't know, and ends a stream at an item that it doesn't know
+([streams](#streams)).
+
+**A collector answers under two names.** gRPC finds a service by its full name, which holds the version. vexplain asks
+under `v1beta1`, and the vexplain of a cluster that isn't upgraded yet under `v1alpha2`, with the same messages. A
+collector built with the SDK serves both, and `GetInfo` lists both. One in another language that runs in such a cluster
+registers its services under both names too, and lists both versions in `GetInfo`: the vexplain of that cluster refuses
+an answer without `v1alpha2`.
 
 Every `Watch`, `Invoke` and `Fire` carries the collector's settings and vexplain's **context** of the cluster, so that
 a collector keeps no configuration of its own: the cluster's name, the operator's namespace, the label of vexplain's
 own pods, which counts only in that namespace, and the OperatorConfig's `spec.scope` and `spec.ownerAttribution`, as
-JSON. A change in either opens a new stream. A collector that speaks no version of the API that vexplain knows gets
-the reason `UnsupportedAPIVersion`, rather than records that fail one by one.
+JSON. A change in either opens a new stream. A collector that doesn't speak `v1beta1` of the API gets the reason
+`UnsupportedAPIVersion`, rather than records that fail one by one: build it with an SDK of that version.
 
 ## The Collector resource
 
-A `Collector` (`config.vexplain.bedag.ch/v1alpha1`, cluster-scoped) installs one collector, as a Crossplane `Provider`
+A `Collector` (`config.vexplain.bedag.ch/v1beta1`, cluster-scoped) installs one collector, as a Crossplane `Provider`
 installs a provider ([the design's section 5](design/collector-api.md#5-the-package-and-the-collector-resource)).
 
 ```yaml
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Collector
 metadata:
   name: hello
@@ -100,7 +111,7 @@ spec:
 | `spec.settings` | The collector's own settings, an object of any shape, which vexplain checks against the schema that the collector declares and with its `ValidateSettings`. |
 | `spec.runtimeConfigRef` | The `CollectorRuntimeConfig` that shapes the collector's Deployment, `default` when it names none. |
 | `spec.triggers` | For a schedule that the collector declares, by its name, a cron expression in UTC that runs in place of the declared one. |
-| `spec.produces` | For a type that an operation of the collector returns, by its name, a `maxAgeSeconds` in place of the declared maximum age, from 60 to 2592000. |
+| `spec.produces` | For a type that an operation of the collector returns, by its name, a `maxAgeSeconds` in place of the declared maximum age, from 60 to 2592000. It may only shorten a declared one, else the Collector is `ProducesInvalid`; where the collector declares none, any is allowed. |
 | `spec.graceSeconds` | How long the collector's records stay current once its heartbeat is no longer renewed: from 120 to 3600 seconds, 300 when it sets none. |
 | `spec.maxConcurrentOperations` | How many operations vexplain asks the collector at once: from 1 to 64, 4 when it sets none. |
 
@@ -172,10 +183,10 @@ type, subject and source replaces it. Its fields keep the names of the standards
 
 | Field | Is |
 |---|---|
-| `type` | The type, reverse-DNS and versioned, one that the collector declares, such as `ch.bedag.vexplain.presence.v1alpha1`. |
+| `type` | The type, reverse-DNS and versioned, one that the collector declares, such as `ch.bedag.vexplain.presence.v1`. |
 | `subject` | What the record is about, of one of the type's subject kinds: `group`, `kind`, `namespace` and `name`. |
 | `resources` | The Kubernetes objects that the fact concerns, of the type's resource kinds, in the same shape: at most 4096. They are how a subject's results reach reports: an image's reach the workloads that run it. |
-| `time` | When the collector observed the fact. Required. |
+| `time` | When the collector observed the fact. Required, and where the type declares a maximum age, at most 5 minutes ahead of the clock of the vexplain that takes the record. |
 | `coveragePercent` | How much of the subject the collector looked at, from 0 to 100, as the type defines it. |
 | `data` | JSON, as the type's schema describes. |
 | `dataContentEncoding` | `gzip` for compressed data, else absent. |
@@ -204,7 +215,7 @@ Kubernetes object in `subject` and `resources`, and a cluster's collector names 
   | `UndeclaredSubjectKind` | is about a kind that isn't one of its type's subject kinds |
   | `UndeclaredResourceKind` | names a resource of a kind that isn't one of its type's resource kinds |
   | `SchemaViolation` | holds data that breaks its type's schema |
-  | `Malformed` | has a subject without a kind or a name, no time, a coverage outside 0 to 100, more than 4096 resources, data that isn't a JSON object or doesn't decode, or, from a cluster's collector, a cluster |
+  | `Malformed` | has a subject without a kind or a name, no time, a time more than 5 minutes in the future where its type declares a maximum age, a coverage outside 0 to 100, more than 4096 resources, data that isn't a JSON object or doesn't decode, or, from a cluster's collector, a cluster |
   | `TooLarge` | is past one of the [limits](#limits) |
   | `SourceSet` | sets its source |
 
@@ -271,6 +282,9 @@ sequenceDiagram
   that only a stream delivers makes its records missing once they have stayed unchanged that long: give a streamed
   type none, unless its records change within it. `spec.produces` refuses one for such a type, as `ProducesInvalid`.
 - **A refused record** deletes the subject's earlier record of its type, and the stream goes on.
+- **An item that vexplain doesn't know ends the stream,** or the change in it would be lost and the old record would
+  stand. More types of events may follow, and more kinds of items beside an event and a feed change. A collector sends a
+  later one only when vexplain's request asks for it, as a Kubernetes client asks for bookmarks.
 - **Bookmarks say that the stream is alive:** a live stream sends one at least every 30 seconds.
 
 ### The heartbeat
@@ -334,7 +348,9 @@ collector.Operation{
 
 - **An operation declares** its name, the subject kind that it answers for, which is a subject kind of each type that
   it produces, the types that it produces, the types that it consumes as inputs, when vexplain asks it, and how long a
-  call may take: 600 seconds when it declares no timeout, else from 1 second to an hour.
+  call may take: 600 seconds when it declares no timeout, else from 1 second to an hour. That time is at most two
+  thirds of the maximum age of each type that the operation produces, or its answer could be out of date when it
+  arrives.
 - **When it runs:**
   - `EverySubject`: for every subject of its kind that a stream record is about, such as every image that a cluster
     runs, as long as its answer isn't held whole: a record of it that went has it asked again;
@@ -424,8 +440,11 @@ What the collectors declare reaches the hub as their heartbeats, and becomes the
 ### Types
 
 - **A type is named in reverse-DNS** by whoever defines it, with a version, such as `com.example.hello.v1alpha1`:
-  `evidence.TypePattern` is the pattern, and `evidence.ValidType` checks a name against it. A change that breaks the
-  shape of the data takes a new version, as Kubernetes serves a new API version beside the old.
+  `evidence.TypePattern` is the pattern, and `evidence.ValidType` checks a name against it.
+- **The number at the end of the name counts the type's schemas.** It changes when a rule that reads the type would
+  break. A new optional field or a text doesn't change it. A type of your own may start at `v1`.
+- **Six built-in types have new names** ([the new names](upgrading.md#the-new-names)). A collector that takes or
+  delivers one of them names the new one, and goes together with the hub.
 - **Each type declares** its subject kinds, one or more when its facts take one shape about each, such as exposure
   about every kind of workload; its resource kinds; the JSON Schema 2020-12 of its data, without which it is read
   untyped; and its maximum age, 0 for current until replaced, else from a minute to 30 days in whole seconds. A type
@@ -593,9 +612,14 @@ more than nine columns.
   apart. A type that Collectors of two names declare is in conflict, alike or not: each reports `Conflicted` with
   `TypeConflict`, and no rule that reads the type compiles, nor any playbook whose findings type it is, until one of
   them goes.
-- **One name's Collectors may declare a type differently** while a new version rolls out across clusters: the type
-  then reads untyped, with the union of their subject kinds and the shortest maximum age, until they agree again. A
-  record that lacks a field that a rule reads makes that rule error for it, never pass.
+- **One name's Collectors may declare a type differently** while a new version rolls out across clusters. The type has
+  the union of their subject kinds and the shortest maximum age, and the schema that holds all that the others do types
+  the rules: the newest one, as long as a version only adds to a type. The schemas are compared as the rules read them,
+  with each `$ref` replaced by its definition, whatever the definition's name. `$schema`, `$id`, `$comment`, `title` and
+  `description` don't count. While no schema holds the others, or one Collector declares none, the type reads untyped,
+  and a rule that writes one of its values into a property may not compile. A record that lacks a field that a rule
+  reads makes that rule error for it, never pass, unless the rule asks with `has()` or an optional field, and so says
+  itself what a missing field means.
 
 ### Writing rules over a type
 
@@ -613,14 +637,16 @@ A Rule states what it concludes as CEL: `outcomeExpression` gives `Pass`, `Fail`
   read from evidence is dynamic, so it needs `string(...)` beside the literal strings. Inputs with a schema are typed.
 - **A property key is 1 to 63 letters, digits, `-`, `_` or `.`,** starting and ending with a letter or digit. A key
   outside that, a value that isn't a string, or more than 32 entries fails the rule.
+- **vexplain may add properties of its own.** It never uses a name with a dot, so give yours one, such as `vex.status`.
 - **A warn that the engine holds open for missing or stale evidence** carries the property `missingEvidence`, with the
   type whose record is missing or stale. The key is the engine's: a rule's value for it is dropped or
   overwritten.
 - **A subject that the engine couldn't judge, or only in part,** has a result of its own, without a finding, whose
   property `reason` says why in a word, as a Kubernetes condition does beside its message: `CoverageBelowMinimum`,
   `CoverageUnknown`, `SourceStale` or `LabelsUnknown` on a warn, and `FindingsStale`, `FindingsMissing`,
-  `FindingsMalformed` or `PlaybookNotReady` on an error. A report or a dashboard can group by it. A site's
-  rule may still write a property `reason` of its own, and a dashboard over all results then mixes both. At an upgrade
+  `FindingsMalformed` or `PlaybookNotReady` on an error. More reasons may follow. A report or a dashboard can
+  group by it. A site's rule may still write a property `reason` of its own, and a dashboard over all results then mixes
+  both. At an upgrade
   from a version without `reason`, these results and their reports are written once more, with a new time: their
   reports' timestamps, and how long they have been open, start again.
 
@@ -652,7 +678,7 @@ finding of `Immediate` or `OutOfCycle` that doesn't pass or skip carries the lab
   the new rules run, such as `'high' in case.results.propertyValues.urgency`.
 - Whoever filters reports or results by `urgency: high` finds nothing.
 
-Apply the new sample rules and playbook together with the release.
+Take the new sample rules and playbook, and apply them in the order that [upgrading](upgrading.md) gives.
 
 ## Limits
 
@@ -666,7 +692,7 @@ Apply the new sample rules and playbook together with the release.
 | A live stream's bookmarks | At least every 30 seconds (`collector.BookmarkInterval`). vexplain renews a heartbeat every 60 seconds. |
 | A Collector's grace | 300 seconds, or `spec.graceSeconds` from 120 to 3600. |
 | Operations at once | 4, or `spec.maxConcurrentOperations` from 1 to 64. |
-| An operation's timeout | 600 seconds when it declares none, else from 1 second to an hour (`collector.MaxTimeout`). |
+| An operation's timeout | 600 seconds when it declares none, else from 1 second to an hour (`collector.MaxTimeout`). At most two thirds of the maximum age of what it produces. |
 | A type's maximum age | 0, current until replaced, or from a minute to 30 days. |
 | A failed ask | Asked again after a minute, doubling to an hour. |
 | A broken stream | Opened again after a second, doubling to a minute. |
@@ -678,7 +704,7 @@ A record past a limit is refused, never cut, and its subject reads as missing ev
 ## The Go SDK
 
 The Go SDK, `github.com/bedag/vexplain/sdk`, is a module of its own, so that a collector doesn't import the operator's
-dependencies. It is `v1alpha2` like the API that it serves, and makes no compatibility promise yet.
+dependencies. It has version numbers of its own, and the promise of the API that it serves doesn't cover its Go code.
 
 | Package | Holds |
 |---|---|
@@ -742,7 +768,7 @@ calls that run with `UNAVAILABLE`, so that a call cut short never looks complete
 
 **The conformance kit drives a collector over gRPC, as vexplain does, and checks it against the contract,** as CSI's
 `csi-sanity` does for storage drivers. Every built-in collector passes it, and so should yours, before vexplain runs
-it. A version of the API reaches `v1` together with it.
+it. It asks under `v1beta1` alone.
 
 ```go
 func TestConformance(t *testing.T) {
@@ -769,13 +795,14 @@ uses. The template's test serves its collector in the test's process, and dials 
 | `Client` | A Kubernetes client of a cluster for tests, which turns on the presence check. |
 | `BookmarkWithin` | How long the kit waits for a bookmark after the initial events: 45 seconds when it is 0. |
 
-**It checks** that `GetInfo` has a name, a version and `v1alpha2`, and every feed a name and a version; that
-`collector.CapabilitiesOf` accepts the capabilities and the settings schema compiles; that the settings are accepted
-and the invalid ones refused; that each `Watch`, for each role, starts with `ADDED` events, and changes of the records
-that they carried, until `initial_events_end`, which comes within a minute, that every record passes the checker,
-that a bookmark follows in time, and that a second `Watch` starts over; that each invocation answers with records
-that pass the checker, about its subject and of the operation's types, or with a status other than OK; and that
-`Fire` answers for each schedule within 10 seconds and refuses an undeclared one.
+**It checks** that `GetInfo` has a name, a version and `v1beta1`, and every feed a name and a version; that
+`collector.CapabilitiesOf` accepts the capabilities and the settings schema compiles; that the settings are accepted and
+the invalid ones refused; that each `Watch`, for each role, starts with `ADDED` events, and changes of the records that
+they carried, until `initial_events_end`, which comes within a minute, that every record passes the checker and, where
+its type declares a maximum age, is dated at most 5 minutes ahead of the kit's clock, that a bookmark follows in time,
+with no item before it that vexplain doesn't know, and that a second `Watch` starts over; that each invocation answers
+with records that pass the same checks, about its subject and of the operation's types, or with a status other than OK;
+and that `Fire` answers for each schedule within 10 seconds and refuses an undeclared one.
 
 **The presence check.** A collector that produces presence must apply the scope and leave out vexplain's own pods,
 and give the node and the platform of each pod that it lists, with the pod's workload among the record's resources.
@@ -819,11 +846,11 @@ vexplain ships six collectors, in `collectors/`, each with a `Dockerfile` of its
 
 | Collector | Role | Delivers | By |
 |---|---|---|---|
-| `workloads` | Spoke | `ch.bedag.vexplain.presence.v1alpha1` about each image that runs: its workloads | a stream |
-| `network-reach` | Spoke | `ch.bedag.vexplain.exposure.v1alpha1` about each workload: how far it can be reached | a stream |
-| `config-secrets` | Spoke | `ch.bedag.vexplain.config-secrets.v1alpha1` about each ConfigMap: the keys that look like credentials | a stream |
-| `scanner` | Hub | `ch.bedag.vexplain.sbom.v1alpha1` and `ch.bedag.vexplain.scanner.image-contents.v1alpha1` about each image | the operation `scan`, `EverySubject` |
-| `vulnerabilities` | Hub | `ch.bedag.vexplain.vulnerable-packages.v1alpha1` about each image | the operation `match`, `EverySubject` |
+| `workloads` | Spoke | `ch.bedag.vexplain.presence.v1` about each image that runs: its workloads | a stream |
+| `network-reach` | Spoke | `ch.bedag.vexplain.exposure.v1` about each workload: how far it can be reached | a stream |
+| `config-secrets` | Spoke | `ch.bedag.vexplain.config-secrets.v1` about each ConfigMap: the keys that look like credentials | a stream |
+| `scanner` | Hub | `ch.bedag.vexplain.sbom.v1` and `ch.bedag.vexplain.scanner.image-contents.v1` about each image | the operation `scan`, `EverySubject` |
+| `vulnerabilities` | Hub | `ch.bedag.vexplain.vulnerable-packages.v1` about each image | the operation `match`, `EverySubject` |
 | `triage` | Hub | `ch.bedag.vexplain.triage.v1alpha1` about each subject of a playbook with a triage section: its triage cases | an operation `cases-<kind>` per subject kind, `EverySubject` |
 
 `sdk/evidence` holds the data and the schemas of presence, sbom, vulnerable-packages and exposure; the types of
@@ -912,15 +939,15 @@ maximum age.
   of presence's pods, with a rule such as this one, ahead of the rules that would pass:
 
   ```yaml
-  apiVersion: config.vexplain.bedag.ch/v1alpha1
+  apiVersion: config.vexplain.bedag.ch/v1beta1
   kind: Rule
   metadata:
     name: platform-not-scanned
   spec:
     description: The image runs on a platform that its SBOM didn't scan.
     inputs:
-    - {name: sbom, type: ch.bedag.vexplain.sbom.v1alpha1}
-    - {name: presence, type: ch.bedag.vexplain.presence.v1alpha1}
+    - {name: sbom, type: ch.bedag.vexplain.sbom.v1}
+    - {name: presence, type: ch.bedag.vexplain.presence.v1}
     condition: >-
       presence.workloads.exists(w, has(w.pods) && w.pods.exists(p, has(p.platform) &&
       !sbom.platforms.exists(s, s.platform == p.platform)))

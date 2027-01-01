@@ -71,8 +71,8 @@ const settingsSchema = `{
 }`
 
 // permissions are what the collector reads in the whole cluster: the pods, their namespaces and nodes, the ReplicaSets
-// and Jobs that workloads.ResolveOwner looks through, and the Deployments, StatefulSets, DaemonSets and CronJobs whose
-// own labels a record copies, all of which but the pods it reads as metadata. It reads no other kind, and writes
+// and Jobs that workloads.ResolveOwner looks through, and the Deployments, StatefulSets, DaemonSets, CronJobs and Jobs
+// whose own labels a record copies, all of which but the pods it reads as metadata. It reads no other kind, and writes
 // nothing.
 var permissions = []collector.Permission{
 	{APIGroups: []string{corev1.GroupName}, Resources: []string{"pods", "namespaces", "nodes"}, Verbs: listAndWatch},

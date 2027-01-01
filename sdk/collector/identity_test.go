@@ -24,23 +24,23 @@ import (
 	"google.golang.org/protobuf/proto"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
-func TestGetInfoSpeaksV1alpha2AndListsTheFeeds(t *testing.T) {
+func TestGetInfoSpeaksV1beta1AndListsTheFeeds(t *testing.T) {
 	built := time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)
 	feeds := []collector.Feed{
 		{Name: "vulnerability-db", Version: "7", BuiltTime: built}, {Name: "advisories", Version: "x"},
 	}
 	s := serve(t, &fakeCollector{caps: capabilities(), feeds: feeds})
 
-	info, err := s.identityClient().GetInfo(callContext(t), &collectorv1alpha2.GetInfoRequest{})
+	info, err := s.identityClient().GetInfo(callContext(t), &collectorv1beta1.GetInfoRequest{})
 	require.NoError(t, err)
 	require.Equal(t, collectorName, info.GetName())
 	require.Equal(t, collectorVersion, info.GetVersion())
-	require.Equal(t, []string{"v1alpha2"}, info.GetApiVersions())
-	require.Equal(t, "v1alpha2", collector.APIVersion)
+	require.Equal(t, []string{"v1beta1", "v1alpha2"}, info.GetApiVersions())
+	require.Equal(t, "v1beta1", collector.APIVersion)
 	require.Len(t, info.GetFeeds(), 2)
 	require.Equal(t, "vulnerability-db", info.GetFeeds()[0].GetName())
 	require.Equal(t, "7", info.GetFeeds()[0].GetVersion())
@@ -69,7 +69,7 @@ func TestCapabilitiesRoundTripTheWire(t *testing.T) {
 
 	// The wire carries the declaration as the server holds it.
 	s := serve(t, &fakeCollector{caps: caps})
-	resp, err := s.identityClient().GetCapabilities(callContext(t), &collectorv1alpha2.GetCapabilitiesRequest{})
+	resp, err := s.identityClient().GetCapabilities(callContext(t), &collectorv1beta1.GetCapabilitiesRequest{})
 	require.NoError(t, err)
 	require.True(t, proto.Equal(caps.Proto(), resp))
 }
@@ -85,7 +85,7 @@ func TestCapabilitiesOfRefusesWhatCheckCapabilitiesRefuses(t *testing.T) {
 func TestGetCapabilitiesOfACollectorThatDeclaresNothing(t *testing.T) {
 	s := serve(t, plainCollector{})
 
-	got, err := s.identityClient().GetCapabilities(callContext(t), &collectorv1alpha2.GetCapabilitiesRequest{})
+	got, err := s.identityClient().GetCapabilities(callContext(t), &collectorv1beta1.GetCapabilitiesRequest{})
 	require.NoError(t, err)
-	require.Truef(t, proto.Equal(&collectorv1alpha2.GetCapabilitiesResponse{}, got), "got %v", got)
+	require.Truef(t, proto.Equal(&collectorv1beta1.GetCapabilitiesResponse{}, got), "got %v", got)
 }

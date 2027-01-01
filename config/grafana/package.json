@@ -178,13 +178,13 @@
      "root_selector": "summary",
      "source": "url",
      "type": "json",
-     "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows",
+     "url": "/apis/fleet.vexplain.bedag.ch/v1beta1/evidencerows",
      "url_options": {
       "method": "GET",
       "params": [
        {
         "key": "fieldSelector",
-        "value": "type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,data.packages.name${packageIs},resource.cluster!=${namespaceField}"
+        "value": "type=ch.bedag.vexplain.sbom.v1,each=packages,data.packages.name${packageIs},resource.cluster!=${namespaceField}"
        },
        {
         "key": "limit",
@@ -830,13 +830,13 @@
      "root_selector": "items",
      "source": "url",
      "type": "json",
-     "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows",
+     "url": "/apis/fleet.vexplain.bedag.ch/v1beta1/evidencerows",
      "url_options": {
       "method": "GET",
       "params": [
        {
         "key": "fieldSelector",
-        "value": "type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,data.packages.name${packageIs},resource.cluster!=${namespaceField}"
+        "value": "type=ch.bedag.vexplain.sbom.v1,each=packages,data.packages.name${packageIs},resource.cluster!=${namespaceField}"
        }
       ]
      }
@@ -921,13 +921,13 @@
       "root_selector": "($typed := $decodeUrlComponent(\"${__searchFilter:percentencode}\"); $names := $append([], $.items.{\"__text\": data.packages.name, \"__value\": data.packages.name}); $count($names) = 0 ? [{\"__text\": $contains($typed, \"__search\" & \"Filter\") ? \"Type a part of a name\" : \"\\\"\" & $typed & \"\\\": no name holds it\", \"__value\": \"*\"}] : $exists($.metadata.continue) ? $append($append([$names[0]], [{\"__text\": $typed & \" … more names hold it, type more of it\", \"__value\": \"?=\"}]), $filter($names, function($v, $i) { $i > 0 })) : $names)",
       "source": "url",
       "type": "json",
-      "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows",
+      "url": "/apis/fleet.vexplain.bedag.ch/v1beta1/evidencerows",
       "url_options": {
        "method": "GET",
        "params": [
         {
          "key": "fieldSelector",
-         "value": "type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,by=packages.name,contains.packages.name=${__searchFilter},resource.cluster!="
+         "value": "type=ch.bedag.vexplain.sbom.v1,each=packages,by=packages.name,contains.packages.name=${__searchFilter},resource.cluster!="
         },
         {
          "key": "limit",
@@ -977,13 +977,13 @@
       "root_selector": "items",
       "source": "url",
       "type": "json",
-      "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows",
+      "url": "/apis/fleet.vexplain.bedag.ch/v1beta1/evidencerows",
       "url_options": {
        "method": "GET",
        "params": [
         {
          "key": "fieldSelector",
-         "value": "type=ch.bedag.vexplain.presence.v1alpha1,each=workloads"
+         "value": "type=ch.bedag.vexplain.presence.v1,each=workloads"
         }
        ]
       }

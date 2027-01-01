@@ -46,7 +46,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
 	"github.com/bedag/vexplain/sdk/conformance"
 )
@@ -194,9 +194,9 @@ func TestTheGaugeOfContainersWithoutADigestIsServedOnMetrics(t *testing.T) {
 	t.Cleanup(func() { _ = conn.Close() })
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	stream, err := collectorv1alpha2.NewEvidenceClient(conn).Watch(ctx, &collectorv1alpha2.WatchRequest{
-		Role: collectorv1alpha2.Role_ROLE_SPOKE,
-		Context: &collectorv1alpha2.Context{
+	stream, err := collectorv1beta1.NewEvidenceClient(conn).Watch(ctx, &collectorv1beta1.WatchRequest{
+		Role: collectorv1beta1.Role_ROLE_SPOKE,
+		Context: &collectorv1beta1.Context{
 			Cluster: "cluster-a",
 			Scope:   []byte(`{"includeNamespaces": {"matchLabels": {"run": "` + token + `"}}}`),
 		},

@@ -198,7 +198,7 @@ var _ = Describe("OperatorConfig", func() {
 
 		It("is Ready for the sample", func() {
 			data, err := os.ReadFile(filepath.Join("..", "..", "..", "config", "samples",
-				"config_v1alpha1_operatorconfig.yaml"))
+				"config_v1beta1_operatorconfig.yaml"))
 			Expect(err).NotTo(HaveOccurred())
 			sample := &configv1alpha1.OperatorConfig{}
 			Expect(yaml.UnmarshalStrict(data, sample)).To(Succeed())

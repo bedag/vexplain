@@ -151,7 +151,7 @@ const settingsSchema = `{
       "type": "integer", "minimum": 1, "maximum": 8
     },
     "databaseUpdates": {
-      "description": "Online updates the database, through the proxy of the collector's environment, when it has none and whenever the schedule database fires (spec.triggers). Offline never updates it: the database is the one that is there, or the seed. Online by default.",
+      "description": "Online updates the database, through the proxy of the collector's environment, when it has none and whenever the schedule database fires (spec.triggers). Offline never updates it: the database is the one that is there, or the seed. Online by default. More values may follow.",
       "type": "string", "enum": ["Online", "Offline"]
     },
     "seedDatabase": {
@@ -187,7 +187,7 @@ func (m *Collector) Capabilities() collector.Capabilities {
 	}
 }
 
-// The values of databaseUpdates.
+// The values of databaseUpdates. More values may follow.
 const (
 	updatesOnline  = "Online"
 	updatesOffline = "Offline"

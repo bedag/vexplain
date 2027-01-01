@@ -37,17 +37,11 @@ var pointer = strings.NewReplacer("~1", "/", "~0", "~")
 // $schema, $id and $defs, read as an OpenAPI schema. It is nil, which reads untyped, for a schema that refers outside
 // itself, whose refs go round in a cycle or inline past maxValues values, or that doesn't read.
 func Schema(raw []byte) common.Schema {
-	var doc map[string]any
-	if json.Unmarshal(raw, &doc) != nil {
-		return nil
-	}
-	defs, _ := doc["$defs"].(map[string]any)
-	in := inliner{defs: defs, left: maxValues}
-	inlined, ok := in.inline(doc, nil)
+	doc, ok := standalone(raw)
 	if !ok {
 		return nil
 	}
-	data, err := json.Marshal(inlined)
+	data, err := json.Marshal(doc)
 	if err != nil {
 		return nil
 	}
@@ -56,6 +50,18 @@ func Schema(raw []byte) common.Schema {
 		return nil
 	}
 	return &openapi.Schema{Schema: s}
+}
+
+// standalone returns the JSON Schema raw as the rules read it: its local refs inlined, without $schema, $id and $defs.
+// False: it isn't a JSON object, or its refs don't inline.
+func standalone(raw []byte) (any, bool) {
+	var doc map[string]any
+	if json.Unmarshal(raw, &doc) != nil {
+		return nil, false
+	}
+	defs, _ := doc["$defs"].(map[string]any)
+	in := inliner{defs: defs, left: maxValues}
+	return in.inline(doc, nil)
 }
 
 // inliner inlines the local refs of a schema.

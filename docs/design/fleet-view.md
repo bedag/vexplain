@@ -64,16 +64,16 @@ lists that it has, the number of subjects that it could be about, and how those 
 ```console
 $ kubectl get evidencerows
 NAME                                             EACH                                                 SUBJECTS   CURRENT   PARTIAL   STALE   MISSING
-ch.bedag.vexplain.presence.v1alpha1              workloads,workloads.pods,workloads.pods.containers   1000       1000      0         0       0
-ch.bedag.vexplain.sbom.v1alpha1                  packages,platforms,platforms.catalogerFailures       1000       969       11        0       20
-ch.bedag.vexplain.vulnerable-packages.v1alpha1   vulnerabilities,vulnerabilities.cvss                 1000       974       6         0       20
+ch.bedag.vexplain.presence.v1              workloads,workloads.pods,workloads.pods.containers   1000       1000      0         0       0
+ch.bedag.vexplain.sbom.v1                  packages,platforms,platforms.catalogerFailures       1000       969       11        0       20
+ch.bedag.vexplain.vulnerable-packages.v1   vulnerabilities,vulnerabilities.cvss                 1000       974       6         0       20
 ```
 
 **With `type`, it is a row per record. With `each` as well, it is a row per entry of that list:**
 
 ```console
 $ kubectl get evidencerows --field-selector \
-    type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,data.packages.name=log4j-core,data.packages.version=2.14.1
+    type=ch.bedag.vexplain.sbom.v1,each=packages,data.packages.name=log4j-core,data.packages.version=2.14.1
 Warning: this search can't speak for all 1000 Images: 20 have no such record (state=Missing lists them), 11 are covered only in part (state=Partial)
 SUBJECT                                                            RESOURCES                                         STATE     PACKAGE      VERSION
 artifacts.example/team-n/calendar-sync:3.1.2@sha256:29cab0fb78df   cluster-a/registry/Deployment/calendar-sync +1    Current   log4j-core   2.14.1
@@ -81,7 +81,7 @@ artifacts.example/logging/logstash:6.4.5@sha256:cb5976fd2d26       cluster-b/reg
 ```
 
 **`get` takes a type's name,** and shows which lists and fields it has, with the names that a selector takes.
-`kubectl get evidencerow ch.bedag.vexplain.sbom.v1alpha1 -o yaml` answers:
+`kubectl get evidencerow ch.bedag.vexplain.sbom.v1 -o yaml` answers:
 
 ```yaml
 title: SBOM                                       # the schema's own title [call]
@@ -102,11 +102,11 @@ for. The short name is `er` **[call]**.
 ### 3.2 What a row holds
 
 ```yaml
-apiVersion: fleet.vexplain.bedag.ch/v1alpha1
+apiVersion: fleet.vexplain.bedag.ch/v1beta1
 kind: EvidenceRow
 metadata:
   name: scanner-b9ea17a00a6c2c04fdbdaba1612df703bcc0dfe3-86     # the record's name, and the entry's number in it
-type: ch.bedag.vexplain.sbom.v1alpha1
+type: ch.bedag.vexplain.sbom.v1
 subject: {group: vexplain.bedag.ch, kind: Image, name: "sha256:29ca…"}
 subjectName: artifacts.example/team-n/calendar-sync:3.1.2       # what people call it (section 4.2)
 source: scanner                                                 # and the record's cluster, when it came from one
@@ -206,7 +206,7 @@ So `resource.namespace=team-a` asks "what runs in team-a?" and "which SBOMs matt
 |---|---|
 | `Current` | is one that the engine relies on: its collector's heartbeat is fresh, and it is within its maximum age |
 | `Partial` | is as well, but covers less than all of its subject: its `coveragePercent` is below 100 |
-| `Stale` | settles nothing for the engine: its collector or its cluster is out of reach, or it is past its maximum age |
+| `Stale` | settles nothing for the engine: its collector or its cluster is out of reach, it is past its maximum age, or its type has a maximum age and it is dated more than 5 minutes ahead of the hub's clock |
 | `Missing` | doesn't exist, though a stream's record is about the subject, or names it among its resources |
 
 - **The engine's own code decides between current and stale,** when somebody asks, so a row and a result never
@@ -263,7 +263,7 @@ whose values belong together. The numbers here are invented, and the column NAME
 
 ```console
 $ kubectl get evidencerows --field-selector \
-    type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,by=packages.name,by=packages.type,contains.packages.name=log4j,resource.cluster!=
+    type=ch.bedag.vexplain.sbom.v1,each=packages,by=packages.name,by=packages.type,contains.packages.name=log4j,resource.cluster!=
 Warning: this search can't speak for all 1000 Images: 20 have no such record (state=Missing lists them), 11 are covered only in part (state=Partial)
 SUBJECTS   PACKAGE          TYPE           VALUES
 41         log4j-api        java-archive   packages.modularityLabel=0,packages.purl=4,packages.version=4
@@ -273,7 +273,7 @@ SUBJECTS   PACKAGE          TYPE           VALUES
 
 ```yaml
 metadata: {name: 34267c3b78b9df2a}                      # made from the values
-type: ch.bedag.vexplain.sbom.v1alpha1
+type: ch.bedag.vexplain.sbom.v1
 each: packages
 subjectCount: 38                                        # the images that hold it, each once
 valueCounts:                                            # how many different values the list's other fields have
@@ -284,7 +284,7 @@ data:
   packages: {name: log4j-core, type: java-archive}
 ```
 
-One request answers each of these, with `type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,resource.cluster!=` before
+One request answers each of these, with `type=ch.bedag.vexplain.sbom.v1,each=packages,resource.cluster!=` before
 it:
 
 | Asked | Selector |
@@ -419,11 +419,11 @@ rules:
 - apiGroups: [fleet.vexplain.bedag.ch]        # may read these two types
   resources: [evidencerows]
   verbs: [get]
-  resourceNames: [ch.bedag.vexplain.presence.v1alpha1, ch.bedag.vexplain.sbom.v1alpha1]
+  resourceNames: [ch.bedag.vexplain.presence.v1, ch.bedag.vexplain.sbom.v1]
 - apiGroups: [fleet.vexplain.bedag.ch]        # with the fields that presence keeps from models
   resources: [evidencerows/withheld]
   verbs: [get]
-  resourceNames: [ch.bedag.vexplain.presence.v1alpha1]
+  resourceNames: [ch.bedag.vexplain.presence.v1]
 ```
 
 - **The hub asks RBAC a second time,** since a list's address doesn't say which type it wants: before it reads a type's
@@ -806,16 +806,16 @@ cluster-a   Deployment/registry/calendar-sync   pass      container-cves-triage 
 4. **The kind:** `EvidenceRow` in `fleet.vexplain.bedag.ch`, its selectors, pages, columns and warnings, the check of
    the type, and the two roles.
 5. **The built-in types:** titles and `x-vexplain-wide` in their schemas; `references` in presence and in the workloads
-   collector; the namespace of each reader in config-secrets, so that a reader stands for itself. The new texts count as
-   another schema, so until every cluster runs them, rules read these types untyped, as with any change of a schema
+   collector; the namespace of each reader in config-secrets, so that a reader stands for itself. While a cluster
+   still declares the former schemas, the new ones type the rules, since they hold all that the former ones do
    ([collector API](collector-api.md), section 11). The upgrade costs, for the release notes:
    - every presence record gets new data, so each cluster writes every image again and the engine judges it once more;
    - every config-secrets record that lists a reader is written again and judged once more, as each reader now carries
      its namespace;
    - the rows of presence and of config-secrets are made again once, at the first new heartbeat, and lists of the types
      about Image and of config-secrets wait, or ask to try again, until then;
-   - collectors and hub may be upgraded in either order: a record is checked against the schema of the collector that
-     wrote it, and an older record stays valid, as `namespace` is not required.
+   - this change asks for no order between collectors and hub: a record is checked against the schema of the collector
+     that wrote it, and an older record stays valid, as `namespace` is not required.
 6. **The event `NoSchema`** in the Collector controller.
 7. **The documents:** this design's changes in the [data plane](data-plane.md), the [architecture](architecture.md) and
    the [collector API](collector-api.md); in [`docs/collectors.md`](../collectors.md), how a schema becomes a table and

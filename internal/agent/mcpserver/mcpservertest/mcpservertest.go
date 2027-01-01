@@ -63,9 +63,9 @@ const (
 	Namespace    = "vexplain-system"
 	Playbook     = "container-cves"
 	Profile      = "default"
-	FindingsType = "ch.bedag.vexplain.vulnerable-packages.v1alpha1"
-	SBOMType     = "ch.bedag.vexplain.sbom.v1alpha1"
-	PresenceType = "ch.bedag.vexplain.presence.v1alpha1"
+	FindingsType = "ch.bedag.vexplain.vulnerable-packages.v1"
+	SBOMType     = "ch.bedag.vexplain.sbom.v1"
+	PresenceType = "ch.bedag.vexplain.presence.v1"
 	Source       = "scanner"
 	// Context is the note of the case's Investigation.
 	Context = "Only images that serve HTTP/2 are affected."

@@ -117,8 +117,8 @@ const (
 	recordVerdict  = "record_verdict"
 	// The sample rules and playbook of container CVEs, as an admin applies them, the playbook's triage rule, and the
 	// label of the namespaces that the playbook matches.
-	sampleRules    = "config/samples/config_v1alpha1_rule.yaml"
-	samplePlaybook = "config/samples/config_v1alpha1_playbook.yaml"
+	sampleRules    = "config/samples/config_v1beta1_rule.yaml"
+	samplePlaybook = "config/samples/config_v1beta1_playbook.yaml"
 	sampleCVEs     = "container-cves"
 	sampleTriage   = "container-cves-triage"
 	scanLabel      = "vexplain.bedag.ch/scan"
@@ -1086,7 +1086,7 @@ spec:
 		By("starting the hub API server again on its kept store alone")
 		out, err = kubectl("", "scale", hub, "-n", hubNamespace, "--replicas=1")
 		Expect(err).NotTo(HaveOccurred(), out)
-		waitForTheAPIService(hubServer.apiService, hubServer.evidences)
+		waitForTheAPIServices(hubServer.apiServices, hubServer.evidences)
 		Expect(firstRunOf(ctx, a.Name)).To(HaveLen(len(before)))
 		for i, e := range firstRunOf(ctx, a.Name) {
 			Expect(e.Name).To(Equal(before[i].Name))

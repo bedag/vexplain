@@ -17,9 +17,11 @@ limitations under the License.
 package setup_test
 
 import (
+	"context"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
+	"errors"
 	"testing"
 	"time"
 
@@ -32,6 +34,7 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/bedag/vexplain/internal/collector/certs"
 	"github.com/bedag/vexplain/internal/controller/hub/cabundle"
@@ -42,7 +45,7 @@ var apiServiceKind = schema.GroupVersionKind{Group: "apiregistration.k8s.io", Ve
 
 // apiServers is a fake API server that knows APIServices as unstructured objects, as the manager reads them, with
 // the APIServices of the names, none of which has a caBundle.
-func apiServers(t *testing.T, names ...string) client.Client {
+func apiServers(t *testing.T, names ...string) client.WithWatch {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	require.NoError(t, clientgoscheme.AddToScheme(scheme))
@@ -78,17 +81,24 @@ func bundleOf(t *testing.T, o *unstructured.Unstructured) []byte {
 	return b
 }
 
-var bothServers = []setup.APIServer{setup.SpokeAPIServer, setup.HubAPIServer}
+var (
+	bothServers = []setup.APIServer{setup.SpokeAPIServer, setup.HubAPIServer}
+	// allAPIServices are the names of both servers' APIServices, one for each version of a group.
+	allAPIServices = []string{"v1alpha1.cluster.vexplain.bedag.ch", "v1beta1.cluster.vexplain.bedag.ch",
+		"v1alpha1.fleet.vexplain.bedag.ch", "v1beta1.fleet.vexplain.bedag.ch"}
+)
 
 func TestEnsureAPIServersSetsTheBundleOfEachAPIService(t *testing.T) {
-	c := apiServers(t, setup.SpokeAPIServer.APIService, setup.HubAPIServer.APIService)
+	c := apiServers(t, allAPIServices...)
 	authority := certs.NewAuthority(c, c, operatorNamespace, certs.CASecretName, time.Now)
 	require.NoError(t, setup.EnsureAPIServers(t.Context(), c, c, authority, bothServers))
 
 	bundle, err := authority.CABundle(t.Context())
 	require.NoError(t, err)
+	for _, name := range allAPIServices {
+		require.Equal(t, bundle, bundleOf(t, apiService(t, c, name)), name)
+	}
 	for _, s := range bothServers {
-		require.Equal(t, bundle, bundleOf(t, apiService(t, c, s.APIService)), s.APIService)
 		var secret corev1.Secret
 		require.NoError(t, c.Get(t.Context(), client.ObjectKey{Namespace: operatorNamespace, Name: s.Service + "-tls"}, &secret))
 		require.Equal(t, bundle, secret.Data["ca.crt"])
@@ -96,23 +106,30 @@ func TestEnsureAPIServersSetsTheBundleOfEachAPIService(t *testing.T) {
 }
 
 func TestEnsureAPIServersSetsARemovedBundleBack(t *testing.T) {
-	c := apiServers(t, setup.SpokeAPIServer.APIService, setup.HubAPIServer.APIService)
+	c := apiServers(t, allAPIServices...)
 	authority := certs.NewAuthority(c, c, operatorNamespace, certs.CASecretName, time.Now)
 	require.NoError(t, setup.EnsureAPIServers(t.Context(), c, c, authority, bothServers))
-	spoke, hub := apiService(t, c, setup.SpokeAPIServer.APIService), apiService(t, c, setup.HubAPIServer.APIService)
+	versions := map[string]string{}
+	for _, name := range allAPIServices {
+		versions[name] = apiService(t, c, name).GetResourceVersion()
+	}
 
 	// Nothing changed: nothing is patched.
 	require.NoError(t, setup.EnsureAPIServers(t.Context(), c, c, authority, bothServers))
-	require.Equal(t, spoke.GetResourceVersion(), apiService(t, c, setup.SpokeAPIServer.APIService).GetResourceVersion())
-	require.Equal(t, hub.GetResourceVersion(), apiService(t, c, setup.HubAPIServer.APIService).GetResourceVersion())
+	for name, version := range versions {
+		require.Equal(t, version, apiService(t, c, name).GetResourceVersion(), name)
+	}
 
-	// Applied again without its bundle, an APIService gets it back.
-	unstructured.RemoveNestedField(hub.Object, "spec", "caBundle")
-	require.NoError(t, c.Update(t.Context(), hub))
-	require.NoError(t, setup.EnsureAPIServers(t.Context(), c, c, authority, bothServers))
+	// Applied again without its bundle, an APIService gets it back, whichever version it is of.
 	bundle, err := authority.CABundle(t.Context())
 	require.NoError(t, err)
-	require.Equal(t, bundle, bundleOf(t, apiService(t, c, setup.HubAPIServer.APIService)))
+	for _, name := range allAPIServices {
+		applied := apiService(t, c, name)
+		unstructured.RemoveNestedField(applied.Object, "spec", "caBundle")
+		require.NoError(t, c.Update(t.Context(), applied))
+		require.NoError(t, setup.EnsureAPIServers(t.Context(), c, c, authority, bothServers))
+		require.Equal(t, bundle, bundleOf(t, apiService(t, c, name)), name)
+	}
 }
 
 // leafOf returns the certificate that the Secret of the name holds.
@@ -193,10 +210,36 @@ func TestEachModeEnsuresOnlyItsOwnAPIServer(t *testing.T) {
 }
 
 func TestEnsureAPIServersSkipsAnAPIServiceThatIsNotInstalled(t *testing.T) {
-	c := apiServers(t, setup.SpokeAPIServer.APIService)
-	authority := certs.NewAuthority(c, c, operatorNamespace, certs.CASecretName, time.Now)
-	require.NoError(t, setup.EnsureAPIServers(t.Context(), c, c, authority, bothServers))
-	bundle, err := authority.CABundle(t.Context())
-	require.NoError(t, err)
-	require.Equal(t, bundle, bundleOf(t, apiService(t, c, setup.SpokeAPIServer.APIService)))
+	for _, installed := range allAPIServices {
+		c := apiServers(t, installed)
+		authority := certs.NewAuthority(c, c, operatorNamespace, certs.CASecretName, time.Now)
+		require.NoError(t, setup.EnsureAPIServers(t.Context(), c, c, authority, bothServers), installed)
+		bundle, err := authority.CABundle(t.Context())
+		require.NoError(t, err)
+		require.Equal(t, bundle, bundleOf(t, apiService(t, c, installed)), installed)
+	}
+}
+
+// An APIService that can't be read keeps no other from its bundle, and the error names it.
+func TestEnsureAPIServersSetsTheOtherBundlesWhenOneFails(t *testing.T) {
+	for _, failing := range allAPIServices {
+		c := apiServers(t, allAPIServices...)
+		reader := interceptor.NewClient(c, interceptor.Funcs{
+			Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, o client.Object,
+				opts ...client.GetOption) error {
+				if key.Name == failing {
+					return errors.New("the aggregator is away")
+				}
+				return c.Get(ctx, key, o, opts...)
+			}})
+		authority := certs.NewAuthority(c, c, operatorNamespace, certs.CASecretName, time.Now)
+		require.ErrorContains(t, setup.EnsureAPIServers(t.Context(), c, reader, authority, bothServers), failing)
+		bundle, err := authority.CABundle(t.Context())
+		require.NoError(t, err)
+		for _, name := range allAPIServices {
+			if name != failing {
+				require.Equal(t, bundle, bundleOf(t, apiService(t, c, name)), "%s, while %s fails", name, failing)
+			}
+		}
+	}
 }

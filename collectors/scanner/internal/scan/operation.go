@@ -16,9 +16,9 @@ limitations under the License.
 
 // Package scan is the scanner collector: its operation scan runs a throwaway Job for an image digest,
 // and answers with two records about the image, over every platform that the fleet runs it on: its SBOM, of the core
-// type ch.bedag.vexplain.sbom.v1alpha1, which holds the union of the platforms' packages and which the vulnerabilities
+// type ch.bedag.vexplain.sbom.v1, which holds the union of the platforms' packages and which the vulnerabilities
 // collector matches, and its image contents, of the scanner's own type
-// ch.bedag.vexplain.scanner.image-contents.v1alpha1, which the rules read.
+// ch.bedag.vexplain.scanner.image-contents.v1, which the rules read.
 //
 // The operation reads the image's presence records as its inputs: they name the repositories that the image was
 // pulled from, the pods that run it, and the platforms of their nodes. A scan Job runs the collector's own image, with
@@ -316,8 +316,9 @@ func (f failure) status() error {
 
 // Invoke runs scan for an image, whose subject is named by its digest:
 //   - It reads the image's presence records, one for each cluster that runs it: the repositories that the image was
-//     pulled from, the pods that run it, and the platforms of those pods. Only a presence of a digest that a registry
-//     can serve counts. Without a repository, the scan fails with NotRunning.
+//     pulled from, the pods that run it, and the platforms of those pods. A presence of an image ID or of a reference
+//     is left out, and one of any other digest kind counts, as readPresence says. Without a repository, the scan fails
+//     with NotRunning.
 //   - It waits for a slot, while maxConcurrentScans scan Jobs of its Collector run. It reads nothing of the cluster
 //     before it has one, so that a scan that waits holds no credentials, and scans what runs once it starts.
 //   - It finds the collector's own image, which its Job runs.

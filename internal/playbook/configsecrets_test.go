@@ -41,7 +41,7 @@ import (
 // use-case, which read the collector's type, whose schema types their CEL.
 const (
 	configSecretsDir  = "../../collectors/config-secrets"
-	configSecretsType = "ch.bedag.vexplain.config-secrets.v1alpha1"
+	configSecretsType = "ch.bedag.vexplain.config-secrets.v1"
 )
 
 // documents decodes each YAML document of the file at path.

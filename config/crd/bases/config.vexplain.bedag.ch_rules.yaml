@@ -100,7 +100,7 @@ spec:
                     type:
                       description: |-
                         type is the type of the evidence, named in reverse-DNS with a version, such as
-                        ch.bedag.vexplain.scanner.image-contents.v1alpha1.
+                        ch.bedag.vexplain.scanner.image-contents.v1.
                       maxLength: 253
                       minLength: 1
                       pattern: ^[a-z0-9-]+(\.[a-z0-9-]+)+\.v[0-9]+((alpha|beta)[0-9]+)?$
@@ -126,7 +126,7 @@ spec:
               outcome:
                 description: |-
                   outcome is replaced by outcomeExpression. A rule that sets it doesn't compile, and its playbooks turn not
-                  Ready.
+                  Ready. The promise of a beta version leaves it out, and it goes with the next one.
 
                   Deprecated: use outcomeExpression.
                 enum:
@@ -146,7 +146,7 @@ spec:
               properties:
                 description: |-
                   properties is replaced by propertiesExpression. A rule that sets it doesn't compile, and its playbooks turn not
-                  Ready.
+                  Ready. The promise of a beta version leaves it out, and it goes with the next one.
 
                   Deprecated: use propertiesExpression.
                 items:

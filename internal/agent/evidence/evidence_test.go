@@ -33,7 +33,7 @@ import (
 )
 
 const (
-	vulnerablePackages = "ch.bedag.vexplain.vulnerable-packages.v1alpha1"
+	vulnerablePackages = "ch.bedag.vexplain.vulnerable-packages.v1"
 	vulnerabilityID    = "vulnerabilityID"
 	packageID          = "packageID"
 	everyLabels        = "/workloads/*/labels"

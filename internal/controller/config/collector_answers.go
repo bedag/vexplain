@@ -38,7 +38,7 @@ import (
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/ctrlutil"
 	"github.com/bedag/vexplain/internal/text"
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
 	sdkevidence "github.com/bedag/vexplain/sdk/evidence"
 )
@@ -62,8 +62,6 @@ const (
 	maxVersionLength       = 128
 	// maxQuotedLength is how much of a name that a collector chose a message repeats.
 	maxQuotedLength = 64
-	// defaultTimeout is the timeout of an operation that declares none, as the SDK has it.
-	defaultTimeout = 600 * time.Second
 )
 
 // The shapes that a status holds of a kind's group and name, as the API's schema has them.
@@ -97,7 +95,7 @@ var (
 // checkInfo returns the version of a collector's answer to GetInfo. It refuses, for UnsupportedAPIVersion, an answer
 // that doesn't list the version of the collector API that this operator speaks, and, for PackageInvalid, one without a
 // name or a version, or with a version that the status can't hold.
-func checkInfo(info *collectorv1alpha2.GetInfoResponse) (string, *refusal) {
+func checkInfo(info *collectorv1beta1.GetInfoResponse) (string, *refusal) {
 	if !slices.Contains(info.GetApiVersions(), collector.APIVersion) {
 		return "", refuse(configv1alpha1.ReasonUnsupportedAPIVersion,
 			"The collector speaks %s of the collector API, and this operator speaks %s.", spoken(info.GetApiVersions()),
@@ -121,7 +119,7 @@ func checkInfo(info *collectorv1alpha2.GetInfoResponse) (string, *refusal) {
 // seconds, as the API keeps them, so that an answer that doesn't change doesn't change the status. It refuses, for
 // PackageInvalid, an answer with more feeds than the status holds, and a feed whose name or version the status can't
 // hold.
-func feedsOf(info *collectorv1alpha2.GetInfoResponse) ([]collector.Feed, *refusal) {
+func feedsOf(info *collectorv1beta1.GetInfoResponse) ([]collector.Feed, *refusal) {
 	feeds := info.GetFeeds()
 	if len(feeds) > maxFeeds {
 		return nil, refuse(configv1alpha1.ReasonPackageInvalid,
@@ -209,7 +207,7 @@ type declarations struct {
 // Collector's schema would refuse, and one that vexplain can't use: a role, scope, moment or answer to a change that
 // this version doesn't know, a name that isn't printable, more than the status holds, a settings schema that doesn't
 // compile, or more permissions than the deployer checks. Nothing of such an answer is recorded.
-func capabilitiesOf(answer *collectorv1alpha2.GetCapabilitiesResponse, namespace string) (
+func capabilitiesOf(answer *collectorv1beta1.GetCapabilitiesResponse, namespace string) (
 	collector.Capabilities, *configv1alpha1.CollectorCapabilities, *declarations, error) {
 	declared, err := collector.CapabilitiesOf(answer)
 	if err != nil {
@@ -366,18 +364,22 @@ func producedTypesOf(produced []collector.EvidenceType) ([]configv1alpha1.Produc
 }
 
 // checkProduces refuses, for ProducesInvalid, the overrides of spec.produces that name a type that the collector
-// doesn't produce, or that no operation of it returns, and names those types. A maxAge applies to the evidence that
-// operations return: a stream writes a record only when it changes, so a maxAge would expire current records.
+// doesn't produce, or that no operation of it returns, or that set a longer maxAge than the collector declares, and
+// names those types. A maxAge applies to the evidence that operations return: a stream writes a record only when it
+// changes, so a maxAge would expire current records.
 func checkProduces(overrides []configv1alpha1.ProducedTypeOverride, capabilities *configv1alpha1.CollectorCapabilities) *refusal {
-	var unknown, streamed []string
+	var unknown, streamed, longer []string
 	for _, o := range overrides {
+		i := slices.IndexFunc(capabilities.Produces, func(p configv1alpha1.ProducedType) bool { return p.Type == o.Type })
 		switch {
-		case !slices.ContainsFunc(capabilities.Produces, func(p configv1alpha1.ProducedType) bool { return p.Type == o.Type }):
+		case i < 0:
 			unknown = append(unknown, quote(o.Type))
 		case !slices.ContainsFunc(capabilities.Operations, func(op configv1alpha1.CollectorOperation) bool {
 			return slices.Contains(op.Produces, o.Type)
 		}):
 			streamed = append(streamed, quote(o.Type))
+		case capabilities.Produces[i].MaxAgeSeconds != nil && o.MaxAgeSeconds > *capabilities.Produces[i].MaxAgeSeconds:
+			longer = append(longer, quote(o.Type))
 		}
 	}
 	switch {
@@ -388,6 +390,10 @@ func checkProduces(overrides []configv1alpha1.ProducedTypeOverride, capabilities
 		return refuse(configv1alpha1.ReasonProducesInvalid,
 			"spec.produces overrides the maxAge of %s, which no operation of the collector returns: a maxAge applies to "+
 				"the evidence that operations return.", strings.Join(streamed, ", "))
+	case len(longer) > 0:
+		return refuse(configv1alpha1.ReasonProducesInvalid,
+			"spec.produces sets the maxAge of %s longer than the collector declares. It may only shorten it, or evidence "+
+				"would count for longer than its collector stands for.", strings.Join(longer, ", "))
 	}
 	return nil
 }
@@ -449,7 +455,7 @@ func operationsOf(operations []collector.Operation) ([]configv1alpha1.CollectorO
 		}
 		timeout := op.Timeout
 		if timeout == 0 {
-			timeout = defaultTimeout
+			timeout = collector.DefaultTimeout
 		}
 		recorded = append(recorded, configv1alpha1.CollectorOperation{
 			Name: name, Subject: groupKindOf(op.Subject), Produces: produces, Consumes: consumes, When: when,

@@ -92,7 +92,7 @@ const (
 
 var (
 	opts = store.Options{History: 100, Buffer: 100}
-	// scheme is a client's: each kind at its version alone. The server's scheme also holds each kind at the internal
+	// scheme is a client's: each kind at v1alpha1 alone. The server's scheme also holds each kind at the internal
 	// version, and a typed client can't tell from it which version an object is.
 	scheme = runtime.NewScheme()
 	// databases opens a store in each database: SQLite, and the PostgreSQL of make test-postgres, without which the
@@ -101,15 +101,18 @@ var (
 		name string
 		open func(t *testing.T) store.Store
 	}{{"SQLite", newSQLite}, {"PostgreSQL", newPostgres}}
-	// modes are the two servers, each with a valid Evidence of its group.
+	// modes are the two servers, each with the resource of its group's Evidence and a valid one.
 	modes = []struct {
 		mode     server.Mode
+		resource schema.GroupResource
 		evidence func(name string, data []byte) client.Object
 		list     func() client.ObjectList
 	}{
-		{server.ModeSpoke, func(name string, data []byte) client.Object { return clusterEvidence(name, data) },
+		{server.ModeSpoke, schema.GroupResource{Group: clusterv1alpha1.SchemeGroupVersion.Group, Resource: spokeEvidences},
+			func(name string, data []byte) client.Object { return clusterEvidence(name, data) },
 			func() client.ObjectList { return &clusterv1alpha1.SpokeEvidenceList{} }},
-		{server.ModeHub, func(name string, data []byte) client.Object { return fleetEvidence(name, data) },
+		{server.ModeHub, schema.GroupResource{Group: fleetv1alpha1.SchemeGroupVersion.Group, Resource: hubEvidences},
+			func(name string, data []byte) client.Object { return fleetEvidence(name, data) },
 			func() client.ObjectList { return &fleetv1alpha1.HubEvidenceList{} }},
 	}
 )
@@ -121,17 +124,23 @@ func init() {
 
 func TestTheSpokeServesTheClusterGroup(t *testing.T) {
 	_, config := start(t, server.ModeSpoke, newSQLite(t))
-	requireServes(t, config, clusterv1alpha1.SchemeGroupVersion,
-		map[string]bool{spokeEvidences: false, resourceReports: true, clusterResourceReports: false}, nil,
-		fleetv1alpha1.SchemeGroupVersion.Group)
+	for _, version := range []string{alpha, beta} {
+		requireServes(t, config, schema.GroupVersion{Group: clusterv1alpha1.SchemeGroupVersion.Group, Version: version},
+			map[string]bool{spokeEvidences: false, resourceReports: true, clusterResourceReports: false}, nil,
+			fleetv1alpha1.SchemeGroupVersion.Group)
+	}
 }
 
 func TestTheHubServesTheFleetGroup(t *testing.T) {
 	_, config := start(t, server.ModeHub, newSQLite(t))
-	requireServes(t, config, fleetv1alpha1.SchemeGroupVersion,
-		map[string]bool{hubEvidences: false, results: false, "ledgerentries": false, heartbeats: false,
-			evidenceRows: false},
-		map[string][]string{evidenceRows: {verbGet, verbList}}, clusterv1alpha1.SchemeGroupVersion.Group)
+	for version, resources := range map[string]map[string]bool{
+		alpha: {hubEvidences: false, results: false, "ledgerentries": false, heartbeats: false, evidenceRows: false},
+		// The ledger belongs to the preview, and only vexplain reads the heartbeats.
+		beta: {hubEvidences: false, results: false, evidenceRows: false},
+	} {
+		requireServes(t, config, schema.GroupVersion{Group: fleetv1alpha1.SchemeGroupVersion.Group, Version: version},
+			resources, map[string][]string{evidenceRows: {verbGet, verbList}}, clusterv1alpha1.SchemeGroupVersion.Group)
+	}
 
 	// Nobody writes a row.
 	c, err := rest.HTTPClientFor(config)
@@ -688,16 +697,17 @@ func TestTheServerServesItsOpenAPI(t *testing.T) {
 	var v2 struct {
 		Definitions map[string]definition `json:"definitions"`
 	}
-	var v3 struct {
-		Components struct {
-			Schemas map[string]definition `json:"schemas"`
-		} `json:"components"`
-	}
 	require.NoError(t, json.Unmarshal(read(t, config, "/openapi/v2"), &v2))
-	require.NoError(t, json.Unmarshal(read(t, config, "/openapi/v3/apis/cluster.vexplain.bedag.ch/v1alpha1"), &v3))
 	name := clusterv1alpha1.SpokeEvidence{}.OpenAPIModelName()
-	for _, def := range []definition{v2.Definitions[name], v3.Components.Schemas[name]} {
-		require.Equal(t, ptr.To[int64](63), def.Properties["source"].MaxLength)
+	require.Equal(t, ptr.To[int64](63), v2.Definitions[name].Properties["source"].MaxLength)
+	for _, version := range []string{alpha, beta} {
+		var v3 struct {
+			Components struct {
+				Schemas map[string]definition `json:"schemas"`
+			} `json:"components"`
+		}
+		require.NoError(t, json.Unmarshal(read(t, config, "/openapi/v3/apis/cluster.vexplain.bedag.ch/"+version), &v3))
+		require.Equal(t, ptr.To[int64](63), v3.Components.Schemas[name].Properties["source"].MaxLength, version)
 	}
 }
 

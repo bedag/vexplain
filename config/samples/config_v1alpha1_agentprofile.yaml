@@ -22,7 +22,7 @@ spec:
       modelRef:
         name: default
   # instructions follow vexplain's contract and a playbook's instructions in every case. Without them, the
-  # agent gets the instructions that vexplain ships. Inline text, or a ConfigMap in the operator's namespace:
+  # agent gets the instructions that vexplain ships. Inline text, or a ConfigMap in the hub's namespace:
   #   instructions:
   #     configMapKeyRef:
   #       name: agent-instructions

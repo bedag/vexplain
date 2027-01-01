@@ -13,6 +13,9 @@ playbook. The [architecture](docs/design/architecture.md) has the whole picture.
 
 ## Status
 
+The kinds that work without the agent are beta, `v1beta1`, and so is the collector API. The agent and its kinds are a
+preview, `v1alpha1` ([what vexplain promises](docs/design/api-versions.md#4-what-vexplain-promises)).
+
 V1 is built layer by layer. Phase 1 laid the contracts: the `config` kinds, the Go types of the `cluster` and `fleet`
 API groups, the storage contract of the API servers, and an end-to-end harness on kind. Phase 2 added the aggregated API
 servers: the spoke's serves `cluster.vexplain.bedag.ch` in every cluster, and the hub's `fleet.vexplain.bedag.ch`. Both
@@ -56,7 +59,7 @@ for the spoke keeps the most cautious results, failures first, and its summary s
 writes each cluster's reports into that cluster. It needs Kubernetes 1.34 or later: from 1.34 the garbage collector
 never deletes a result that the engine has just given to a re-created playbook.
 
-Phase 3 moved the collectors to the collector API `vexplain.collector.v1alpha2`, and they deliver the evidence now.
+Phase 3 moved the collectors to the collector API, `vexplain.collector.v1beta1`, and they deliver the evidence now.
 vexplain checks each record that a collector delivers against what the collector declared, and writes it into the
 spoke API server of the collector's cluster. The hub copies every cluster's records into the hub API server, and asks
 the collectors' operations there, such as the scan of an image. The catalog of what the collectors declare, which the
@@ -79,8 +82,9 @@ contract and the built-in collectors.
   In `Hub` it also runs the controllers of `Spoke`, `Rule`, `Playbook` and `AgentProfile`, the workers of each Spoke,
   the engine, the collectors' operations and the triage controller, with the role `manager-hub` besides.
   `manager-role` grants nothing on the `fleet` and `triage` groups, nor on Rules, Playbooks, Spokes, ModelConfigs and
-  AgentProfiles, and gets and patches the APIService `v1alpha1.cluster.vexplain.bedag.ch` alone; `manager-hub` gets and
-  patches `v1alpha1.fleet.vexplain.bedag.ch`.
+  AgentProfiles, and gets and patches the APIServices `v1alpha1.cluster.vexplain.bedag.ch` and
+  `v1beta1.cluster.vexplain.bedag.ch` alone; `manager-hub` gets and patches `v1alpha1.fleet.vexplain.bedag.ch` and
+  `v1beta1.fleet.vexplain.bedag.ch`.
 - A `Rule` reports Ready once it compiles, and a `Playbook` once the engine has loaded the hub's evidence and compiled
   it.
 
@@ -168,6 +172,9 @@ kubectl apply -f https://github.com/bedag/vexplain/releases/download/<version>/m
 **Dashboards.** A release also carries the SOC's six dashboards for Grafana, as JSON files such as `needs-action.json`;
 [their guide](docs/dashboards.md) connects a Grafana to the hub.
 
+**Upgrading from a release before `v1beta1`.** Read [upgrading](docs/upgrading.md) first: six evidence types have new
+names, and the hub goes before the other clusters.
+
 **Upgrading from a release before the renamed kinds.** The API servers keep each object under the name of its
 resource, so an install upgraded in place keeps every object of the old resources, SBOM-sized evidence and the old
 heartbeat records among them, which no server serves or deletes any more. Once the release is applied, wipe the data
@@ -225,9 +232,11 @@ with `-b`. Run `make help` for every target.
 ## Documentation
 
 - [Architecture](docs/design/architecture.md) and the [data plane](docs/design/data-plane.md)
+- [The versions of the APIs](docs/design/api-versions.md): what you may rely on
 - [How to write a collector](docs/collectors.md), on the [collector API](docs/design/collector-api.md)
 - [Running the triage plane](docs/triage.md), on its [design](docs/design/triage-plane.md)
 - [Remote spokes](docs/remote-spokes.md), for admins who add clusters, on its [design](docs/design/remote-spokes.md)
+- [Upgrading](docs/upgrading.md), for admins who move an install to a newer release
 - [Metrics](docs/metrics.md), for admins who scrape vexplain, on its [design](docs/design/metrics.md)
 - [The fleet view](docs/fleet-view.md), for the SOC and the admins who give rights to evidence, on its
   [design](docs/design/fleet-view.md)

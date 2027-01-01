@@ -251,13 +251,13 @@
      "root_selector": "$exists($.items) ? $append([], $.items[\"${image}\" != \"*\" or resourceCount > 0])",
      "source": "url",
      "type": "json",
-     "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows",
+     "url": "/apis/fleet.vexplain.bedag.ch/v1beta1/evidencerows",
      "url_options": {
       "method": "GET",
       "params": [
        {
         "key": "fieldSelector",
-        "value": "type=ch.bedag.vexplain.sbom.v1alpha1${imageField}${namespaceField}"
+        "value": "type=ch.bedag.vexplain.sbom.v1${imageField}${namespaceField}"
        }
       ]
      }
@@ -548,13 +548,13 @@
      "root_selector": "$exists($.items) ? $append([], $.items.$merge([$, {\"Owner\": [data.workloads.labels[key = \"${owner}\"].value, data.workloads.namespaceLabels[key = \"${owner}\"].value, data.workloads.namespaceAnnotations[key = \"${owner}\"].value][0]}]))",
      "source": "url",
      "type": "json",
-     "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows",
+     "url": "/apis/fleet.vexplain.bedag.ch/v1beta1/evidencerows",
      "url_options": {
       "method": "GET",
       "params": [
        {
         "key": "fieldSelector",
-        "value": "type=ch.bedag.vexplain.presence.v1alpha1,each=workloads${imageField}${namespaceField}"
+        "value": "type=ch.bedag.vexplain.presence.v1,each=workloads${imageField}${namespaceField}"
        }
       ]
      }
@@ -793,7 +793,7 @@
      "root_selector": "$exists($.items) ? $append([], $.items[\"${image}\" = \"*\" or summary.(current + partial + stale + missing) > 0])",
      "source": "url",
      "type": "json",
-     "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows",
+     "url": "/apis/fleet.vexplain.bedag.ch/v1beta1/evidencerows",
      "url_options": {
       "method": "GET",
       "params": [
@@ -885,13 +885,13 @@
       "root_selector": "$exists($.items) ? $append([], $.items.{\"__text\": subjectName & \" (\" & $substring(subject.name, 7, 7) & \")\", \"__value\": subject.name})",
       "source": "url",
       "type": "json",
-      "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows",
+      "url": "/apis/fleet.vexplain.bedag.ch/v1beta1/evidencerows",
       "url_options": {
        "method": "GET",
        "params": [
         {
          "key": "fieldSelector",
-         "value": "type=ch.bedag.vexplain.presence.v1alpha1"
+         "value": "type=ch.bedag.vexplain.presence.v1"
         }
        ]
       }
@@ -937,13 +937,13 @@
       "root_selector": "items",
       "source": "url",
       "type": "json",
-      "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows",
+      "url": "/apis/fleet.vexplain.bedag.ch/v1beta1/evidencerows",
       "url_options": {
        "method": "GET",
        "params": [
         {
          "key": "fieldSelector",
-         "value": "type=ch.bedag.vexplain.presence.v1alpha1,each=workloads"
+         "value": "type=ch.bedag.vexplain.presence.v1,each=workloads"
         }
        ]
       }

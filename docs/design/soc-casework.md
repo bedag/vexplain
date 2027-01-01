@@ -195,7 +195,7 @@ first that holds counts:
   "playbooks": [{
     "playbook": "container-cves",
     "field": "vulnerabilityID",
-    "evidence": "ch.bedag.vexplain.vulnerable-packages.v1alpha1",
+    "evidence": "ch.bedag.vexplain.vulnerable-packages.v1",
     "groups": [
       {"state": "Open", "subjects": 12, "resources": 29, "cases": 14, "results": {"warn": 31},
        "needsAction": {"Immediate": 2},

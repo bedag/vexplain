@@ -5,7 +5,9 @@
   the Collector's status (sections 5, 7, 11 and 17), and the kinds' names (section 15). Those of 2026-12-11, from
   the owner's remote-spokes design session, were approved by the owner that day: a Collector's role (sections
   4 and 5). That of 2026-12-17, from the owner's session on the [fleet view](fleet-view.md), was approved by the
-  owner that day: that a type's schema also gives its table (section 11).
+  owner that day: that a type's schema also gives its table (section 11). Those of 2026-12-30 are from the
+  [versions of the APIs](api-versions.md): the API's version, in sections 5, 14 and 18, and the items of a
+  stream that vexplain doesn't know, in section 7.
 - **Part of:** the [architecture](architecture.md); it builds on the [data plane](data-plane.md). Statements marked
   **[call]** were the designer's proposals. The owner approved them with the design, so they stand, and they are the
   first candidates to revisit.
@@ -115,7 +117,8 @@ Kept from today:
   of workloads stay get, list and watch.
 - **Settings** are the collector's own, checked against the schema it declares and by `ValidateSettings`.
 - **Schedules** run by `Fire`, with the admin's cron overrides in `spec.triggers` (section 8).
-- **`spec.produces`** lets an admin shorten a type's maximum age.
+- **`spec.produces`** lets an admin shorten a type's maximum age, never lengthen it: the collector declares the age,
+  since it knows how long its evidence stands. Where it declares none, any age is allowed.
 
 New:
 
@@ -125,9 +128,13 @@ New:
 - **The status holds the declaration and the heartbeat:** what the collector declares, its types' schemas included,
   and the state of each of its streams (sections 7 and 11).
   A refused record is missing evidence, never a pass, and the status says why.
-- **A collector speaks the API version it declares.** `GetInfo` lists its versions, as today. This contract is
-  `vexplain.collector.v1alpha2` **[call]**: a collector that speaks only `v1alpha1` gets the condition
-  `UnsupportedAPIVersion`, rather than records that fail one by one.
+- **A collector speaks the API versions it declares.** `GetInfo` lists its versions, as today. This contract is
+  `vexplain.collector.v1beta1`: a collector whose `GetInfo` doesn't list `v1beta1`, or that serves the API under
+  another version's name alone, gets the condition `UnsupportedAPIVersion`, rather than records that fail one by one. A
+  collector built with the SDK answers under `v1alpha2` too, whose messages are the same, for a cluster that isn't
+  upgraded yet.
+- **An enum may get more values.** vexplain refuses a collector that declares a role, a scope, a `when` or an
+  `onChange` that it doesn't know. What it does with an event that it doesn't know is in section 7.
 
 ## 6. The record
 
@@ -137,7 +144,7 @@ them:
 
 | Field | Follows | |
 |---|---|---|
-| `type` | CloudEvents `type`: reverse-DNS, with a version | `ch.bedag.vexplain.presence.v1alpha1` |
+| `type` | CloudEvents `type`: reverse-DNS, with a version | `ch.bedag.vexplain.presence.v1` |
 | `source` | CloudEvents `source` | the Collector's name, set by vexplain; a collector can't set it |
 | `subject` | CloudEvents `subject` for the meaning, Gateway API's references for the shape | of one of its type's subject kinds: `group`, `kind`, `namespace`, `name`; on the hub also `cluster` |
 | `resources` | OCSF findings and OpenReports results, both `resources` | the Kubernetes objects the fact concerns, in the same shape |
@@ -148,6 +155,10 @@ them:
 
 - **The name** of the stored record derives from type, subject and source, and on the hub the cluster it came from,
   as the data plane says. Nobody chooses it.
+- **A time in the future is refused** as `Malformed` where the collector declares a maximum age of the type: one more
+  than 5 minutes ahead, by the clock of the manager that takes the record from the collector. Such a record is judged by
+  its time and that age, so one that is dated ahead would count for longer than it should, and a pass could stand on it.
+  Without a maximum age, a record is taken whatever its time, since vexplain doesn't judge it by that.
 - **Coverage** is the share of its subject that the collector could look at, as the type defines it: for the scanner,
   the share of an image's executable files that packages account for; for the secrets collector, the share of a
   ConfigMap's keys it could read. It matters wherever "nothing found" depends on how much was looked at. A type that
@@ -191,6 +202,9 @@ sequenceDiagram
   deletes the collector's records that the initial events left out, as an informer's relist does.
 - **Every new stream starts over.** There is no resume: when a stream breaks, vexplain opens a new one, and its
   initial events set the state right.
+- **An item that vexplain doesn't know ends the stream,** or the change in it would be lost and the old record would
+  stand. More types of events may follow, and more kinds of items beside an event and a feed change. A collector sends a
+  later one only when vexplain's request asks for it, as a Kubernetes client asks for bookmarks.
 - **Bookmarks are the heartbeat:** a live stream sends one at least every 30 seconds **[call]**.
 - **A collector out of reach:** when a collector's stream is down, or sends no bookmark, for longer than the
   Collector's grace (5 minutes unless it sets one **[call]**), its records count as stale until a new stream has sent
@@ -206,7 +220,7 @@ sequenceDiagram
     version: 0.3.1
     capabilities:                     # what the collector declares (section 11)
       produces:
-      - type: ch.bedag.vexplain.presence.v1alpha1
+      - type: ch.bedag.vexplain.presence.v1
         subjects: [{group: vexplain.bedag.ch, kind: Image}]
         resources: [{group: apps, kind: Deployment}]
         schema: '{"$schema": "https://json-schema.org/draft/2020-12/schema", …}'
@@ -253,7 +267,7 @@ sequenceDiagram
     graceSeconds: 300
     declaration:                      # the Collector's status.capabilities, schemas included
       produces:
-      - type: ch.bedag.vexplain.presence.v1alpha1
+      - type: ch.bedag.vexplain.presence.v1
         schema: '{…}'
     streams:
     - {role: Spoke, state: Live, since: "2026-12-09T08:00:03Z", renewTime: "2026-12-10T09:12:00Z"}
@@ -308,9 +322,9 @@ sequenceDiagram
   operations:
   - name: scan
     subject: vexplain.bedag.ch/Image
-    produces: [ch.bedag.vexplain.sbom.v1alpha1]
+    produces: [ch.bedag.vexplain.sbom.v1]
     consumes:
-    - {type: ch.bedag.vexplain.presence.v1alpha1, onChange: Ignore}
+    - {type: ch.bedag.vexplain.presence.v1, onChange: Ignore}
     when: EverySubject
     timeoutSeconds: 600
   ```
@@ -350,6 +364,8 @@ sequenceDiagram
   that run, not every image that ever ran.
 - **Concurrency:** vexplain asks a collector at most a set number of times at once, 4 unless its Collector sets
   another **[call]**.
+- **An operation's timeout**, 600 seconds when it declares none, is at most two thirds of the maximum age of what it
+  returns, or its answer could be out of date when it arrives.
 - **Operations run on the hub in V1** **[call]**. A cluster's own facts come from streams.
 
 ## 9. Schedules and feeds
@@ -378,7 +394,7 @@ sequenceDiagram
 | **Who said it** | `source` is the Collector that vexplain dialed over mutual TLS. No collector can set it, or speak for another. |
 | **Only what was declared** | A record of a type that its collector didn't declare, or about a kind that the type doesn't name, is refused. |
 | **The declared shape** | `data` must validate against the type's schema, or the record is refused **[call]**. Rules are type-checked against the same schema, so a misspelt field keeps a rule from compiling. |
-| **Current** | A record past its maximum age, or from a stream out of reach longer than its grace, counts as missing. An answer being asked again stays current until replaced, never past its maximum age. |
+| **Current** | A record past its maximum age, or from a stream out of reach longer than its grace, counts as missing. So does one of a type with a maximum age that is dated more than 5 minutes ahead of the hub's clock, until that clock is within 5 minutes of its time. A renewal of a stream that is dated ahead counts from when the hub hears of it. An answer being asked again stays current until replaced, never past its maximum age. |
 | **How much was looked at** | `coveragePercent`. A findings source that doesn't state it counts as 0. |
 | **"No" was looked for** | A negative answer is a record. A missing record is never "no". |
 | **Whole or nothing** | A record over a limit is refused, never cut. An operation's answer counts only when it is complete. |
@@ -416,9 +432,12 @@ open finding or an error, never as a false pass.
   cluster's records apart (`source` and `cluster`; the data plane says how rules see several records, section 4.2). A
   type that Collectors of two names declare is in conflict, alike or not: each reports `TypeConflict`, and no rule
   that reads it compiles until the conflict ends **[call]**. One name's Collectors may declare it differently while a
-  new version rolls out across clusters: the type then reads untyped, with the union of their subjects and resources
-  and the smallest maximum age, until they agree again, and a record that lacks a field a rule reads makes that rule
-  error for it, never pass. A change that breaks a type's readers takes a new type version, as Kubernetes serves a
+  new version rolls out across clusters: the type then has the union of their subjects and resources and the smallest
+  maximum age, and the schema that holds all that the others do, as the rules read them: with their refs inlined, and
+  whatever their `$id` and texts. That is the newest one, since a version only adds to a type ([the versions of the
+  APIs](api-versions.md), section 6). Without such a schema it reads untyped. A record that lacks a field a rule reads
+  makes that rule error for it, never pass, unless the rule asks with `has()` or an optional field, and so says itself
+  what a missing field means. A change that breaks a type's readers takes a new type version, as Kubernetes serves a
   new API version beside the old. An introduced kind declared differently is in conflict as before.
 - **Who reads it:**
   - the Playbook controller type-checks rules against the schemas, and a playbook is Ready once its findings type has
@@ -476,8 +495,9 @@ open finding or an error, never as a false pass.
 - **The conformance kit** drives a collector over gRPC and checks it against this contract, as CSI's `csi-sanity`
   does for storage drivers, as today. It also ships as a command, so that a collector in any language can run it
   against its own build **[call]**.
-- **`v1alpha2` makes no compatibility promise,** as `v1alpha1` doesn't; a version reaches `v1` together with its
-  conformance tests.
+- **`v1beta1` is beta:** within it no field goes or changes its meaning, and an enum may get more values
+  ([the versions of the APIs, section 4](api-versions.md#4-what-vexplain-promises)). The SDK has version numbers of its
+  own, and the promise doesn't cover its Go code.
 
 ## 15. With kubectl
 
@@ -519,7 +539,7 @@ open finding or an error, never as a false pass.
 
 Phase 3 builds this design, each step with its tests:
 
-1. The contract: `v1alpha2`, the SDK and the conformance kit.
+1. The contract: `v1beta1`, the SDK and the conformance kit.
 2. The record's changes in the API servers: the encoding, `binaryData`, printer columns.
 3. The collector runtime on a cluster: streams into the spoke API server, and the hub's copy of its own cluster.
 4. The catalog on the hub, in place of the stand-in.

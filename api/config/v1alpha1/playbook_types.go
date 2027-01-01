@@ -43,7 +43,7 @@ type GroupKind struct {
 // each names, in the data of the evidence of the type, is a finding, which the fields of key identify.
 type PlaybookFindings struct {
 	// type is the type of the evidence that holds the findings, named in reverse-DNS with a version,
-	// such as ch.bedag.vexplain.vulnerable-packages.v1alpha1.
+	// such as ch.bedag.vexplain.vulnerable-packages.v1.
 	// +required
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
@@ -89,8 +89,7 @@ type PlaybookRule struct {
 // PlaybookMatch says where a playbook applies: in the clusters and the namespaces whose labels its
 // selectors select. An absent selector selects everything.
 type PlaybookMatch struct {
-	// clusters selects clusters by the labels of their Spokes. The hub's own cluster has no labels, so only an empty
-	// selector, or one whose requirements a cluster without labels meets, selects it.
+	// clusters selects clusters by the labels of their Spokes. The hub's own cluster has a Spoke like any other.
 	// +optional
 	Clusters *metav1.LabelSelector `json:"clusters,omitempty"`
 	// namespaces selects namespaces by their labels.
@@ -126,6 +125,7 @@ type PlaybookSpec struct {
 	// +optional
 	Match *PlaybookMatch `json:"match,omitempty"`
 	// triage lets an agent investigate the findings that the rules leave open. Without it, the playbook has no cases.
+	// It is a preview, which may change with any release.
 	// +optional
 	Triage *PlaybookTriage `json:"triage,omitempty"`
 }
@@ -186,7 +186,7 @@ type TriageEvidence struct {
 
 // TriageEvidenceType names the records of one type that the agent may read, as a rule's input names them.
 type TriageEvidenceType struct {
-	// type is the type of the evidence, named in reverse-DNS with a version, such as ch.bedag.vexplain.sbom.v1alpha1.
+	// type is the type of the evidence, named in reverse-DNS with a version, such as ch.bedag.vexplain.sbom.v1.
 	// +required
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253

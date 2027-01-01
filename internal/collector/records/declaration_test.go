@@ -22,6 +22,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/utils/ptr"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/collector/records"
@@ -33,7 +34,13 @@ func TestADeclarationHoldsWhatTheCollectorDeclaresAndTheSpecOverrides(t *testing
 	c.Name = "workloads"
 	grace := int32(600)
 	c.Spec.GraceSeconds = &grace
-	c.Spec.Produces = []configv1alpha1.ProducedTypeOverride{{Type: presenceType, MaxAgeSeconds: 7200}}
+	const agedType, ageless = "com.example.aged.v1alpha1", "com.example.ageless.v1alpha1"
+	c.Spec.Produces = []configv1alpha1.ProducedTypeOverride{
+		{Type: presenceType, MaxAgeSeconds: 7200}, // longer than declared
+		{Type: agedType, MaxAgeSeconds: 1800},     // shorter
+		{Type: plainType, MaxAgeSeconds: 900},     // none declared
+	}
+	namespaces := []schema.GroupKind{{Kind: "Namespace"}}
 	d := &records.Declared{
 		Version: "1.2.3",
 		Feeds:   []collector.Feed{{Name: "db", Version: "v1", BuiltTime: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)}},
@@ -47,7 +54,9 @@ func TestADeclarationHoldsWhatTheCollectorDeclaresAndTheSpecOverrides(t *testing
 					Resources: []schema.GroupKind{{Group: "apps", Kind: "Deployment"}}, MaxAge: time.Hour,
 					Schema: []byte(`{"type":"object"}`),
 				},
-				{Type: plainType, Subjects: []schema.GroupKind{{Kind: "Namespace"}}},
+				{Type: plainType, Subjects: namespaces},
+				{Type: agedType, Subjects: namespaces, MaxAge: time.Hour},
+				{Type: ageless, Subjects: namespaces},
 			},
 			Operations: []collector.Operation{{
 				Name: "scan", Subject: schema.GroupKind{Group: exampleGroup, Kind: imageKind},
@@ -60,8 +69,16 @@ func TestADeclarationHoldsWhatTheCollectorDeclaresAndTheSpecOverrides(t *testing
 	stream := records.Stream{State: "Live", Since: now.Add(-time.Hour)}
 	decl := records.DeclarationOf(c, d, stream)
 	require.Equal(t, int32(600), decl.GraceSeconds)
-	require.Equal(t, int64(7200), *decl.Types[1].MaxAgeSeconds, "spec.produces overrides the declared age")
-	require.Nil(t, decl.Types[0].MaxAgeSeconds)
+	ages := map[string]*int64{}
+	for _, declared := range decl.Types {
+		ages[declared.Type] = declared.MaxAgeSeconds
+	}
+	require.Equal(t, map[string]*int64{
+		presenceType: ptr.To[int64](3600), // a longer one leaves the declared age
+		agedType:     ptr.To[int64](1800),
+		plainType:    ptr.To[int64](900),
+		ageless:      nil,
+	}, ages)
 	require.Equal(t, int64(600), decl.Operations[0].TimeoutSeconds)
 
 }

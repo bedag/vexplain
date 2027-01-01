@@ -41,9 +41,11 @@ type presenceOf struct {
 	platforms []string
 }
 
-// readPresence reads the presence records among inputs. Only a presence of a digest that a registry can serve counts:
-// that of an image that has none can't be pulled. A pod that says no platform, or one that the API can't hold, adds no
-// platform. It fails when a record's data isn't a presence, which vexplain checks against the type's schema.
+// readPresence reads the presence records among inputs. A presence of an image ID or of a reference is left out, as no
+// registry can serve it. One of any other digest kind counts, also of a later one that this scanner doesn't know, from
+// a cluster's newer collector: a pull that fails shows, a platform left out wouldn't. A pod that says no platform, or
+// one that the API can't hold, adds no platform. It fails when a record's data isn't a presence, which vexplain checks
+// against the type's schema.
 //
 // shortcut: it takes the first maxPods pods and maxRepositories repositories in sorted order, as a scan reads each pod
 // and each repository's login once; take them in the order of the pods' age if a fleet's images show a sorted pick
@@ -60,7 +62,7 @@ func readPresence(inputs []collector.Input, cluster string) (presenceOf, error) 
 		if err := json.Unmarshal(in.Data, &presence); err != nil {
 			return presenceOf{}, errors.New("an input of the presence type isn't a presence")
 		}
-		if presence.DigestKind != evidence.DigestKindRepoDigest {
+		if presence.DigestKind == evidence.DigestKindImageID || presence.DigestKind == evidence.DigestKindReference {
 			continue
 		}
 		for _, repository := range presence.Repositories {

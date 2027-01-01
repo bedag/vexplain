@@ -190,7 +190,7 @@ sequenceDiagram
 ## 6. The playbook's triage section
 
 ```yaml
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Playbook
 metadata:
   name: container-cves
@@ -201,9 +201,9 @@ spec:
       configMapKeyRef: {name: container-cves-instructions, key: instructions.md}
     evidence:
       include:                                  # in the case from the start
-      - {type: ch.bedag.vexplain.sbom.v1alpha1}
+      - {type: ch.bedag.vexplain.sbom.v1}
       onDemand:                                 # the agent may ask for it
-      - {type: ch.bedag.vexplain.presence.v1alpha1}
+      - {type: ch.bedag.vexplain.presence.v1}
     matchConditions:
     - name: only-open
       expression: case.results.warn > 0
@@ -211,11 +211,11 @@ spec:
     - name: sbom-covers-the-image
       expression: >-
         ledger.exists(e, e.kind == "Evidence" && !e.stale &&
-          e.type == "ch.bedag.vexplain.sbom.v1alpha1" && e.coveragePercent >= 90)
+          e.type == "ch.bedag.vexplain.sbom.v1" && e.coveragePercent >= 90)
       message: The SBOM covers less than 90% of the image, so a pass or a skip can't be proposed.
     - name: pass-cites-the-sbom-and-an-advisory
       expression: >-
-        proposal.cited.exists(e, e.kind == "Evidence" && e.type == "ch.bedag.vexplain.sbom.v1alpha1") &&
+        proposal.cited.exists(e, e.kind == "Evidence" && e.type == "ch.bedag.vexplain.sbom.v1") &&
         proposal.cited.exists(e, e.kind == "ToolResult" && e.tool == "advisories__fetch")
       message: A pass must cite the SBOM and an advisory page.
 ```
@@ -380,8 +380,9 @@ status:
 - **An Assessment counts only for the evidence it was made on.** While the case's current `inputHash` differs from
   the Assessment's, or can't be computed because an `include` record is missing or stale, nothing of it counts, with
   the reason `Superseded`. It counts again when the same evidence is back, so a rebuild of the data plane costs no
-  model calls **[call]**. The triage controller watches the hub's Evidence by its metadata, as the engine does, and
-  computes a hash again only when a record's digest moved.
+  model calls **[call]**. The triage controller watches the hub's Evidence by its metadata, as the engine does. It
+  computes a case's hash again when a record about its subject changed, when a Verdict that selects it or its playbook
+  changed, and every judged case's when a collector is back after an outage or declares a type differently.
 - **The labels are for selecting.** The triage controller sets the playbook, the proposal's outcome, or `NoVerdict`,
   the subject, and one label per field of the finding's key. A value that doesn't fit a label takes the short form
   that the hub's labels already use for subjects.
@@ -584,7 +585,7 @@ data:
 ### 10.4 The triage rule
 
 ```yaml
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Rule
 metadata:
   name: container-cves-triage
@@ -602,7 +603,7 @@ spec:
   messageExpression: variables.mine[0].message
   propertiesExpression: variables.mine[0].properties
 ---
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Playbook
 metadata:
   name: container-cves
@@ -946,8 +947,10 @@ submits, gives it back or runs out of the profile's time. As built:
   case that was taken and given back no longer shows an earlier judged run in its status; the ledger keeps that run.
   While the case is queued, nothing of it counts anyway, which errs towards caution.
 - **The end of waiting.** When the controller looks at an Investigation of such a profile, it withdraws each queued case
-  that the Investigation neither selects nor counts as waiting, once none of the case's results is a warn any more. A
-  case whose finding's record is gone keeps its warn, and stays.
+  that the Investigation neither selects nor counts as waiting, once none of the case's results is a warn or an error
+  any more, since an error settles nothing. A case whose finding's record is gone keeps its warn, and stays. While the
+  subject's own result is an error, the cases of its findings stay too, whatever results they have, as while an image is
+  scanned again: a finding may then be a warn where it has no result now. The Investigation counts such cases as queued.
 - **Quoting.** For a person's run, the case tools quote what others wrote, as `{"quoted": …}`: the finding, the records'
   data, search matches, the Investigation's note and what the MCP servers' tools return, since a person's agent may run
   commands. The ledger keeps the outputs as they are, so the hash of a case's input doesn't change.

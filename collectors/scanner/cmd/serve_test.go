@@ -44,7 +44,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/bedag/vexplain/collectors/scanner/internal/result"
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
 	"github.com/bedag/vexplain/sdk/evidence"
 )
@@ -278,12 +278,12 @@ func TestServeAnswersTheIdentityCallsWithoutAnyPermission(t *testing.T) {
 		grpc.WithTransportCredentials(insecure.NewCredentials()))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
-	identity := collectorv1alpha2.NewIdentityClient(conn)
+	identity := collectorv1beta1.NewIdentityClient(conn)
 
-	info, err := identity.GetInfo(ctx, &collectorv1alpha2.GetInfoRequest{})
+	info, err := identity.GetInfo(ctx, &collectorv1beta1.GetInfoRequest{})
 	require.NoError(t, err)
 	require.Equal(t, defaultName, info.GetName())
-	caps, err := identity.GetCapabilities(ctx, &collectorv1alpha2.GetCapabilitiesRequest{})
+	caps, err := identity.GetCapabilities(ctx, &collectorv1beta1.GetCapabilitiesRequest{})
 	require.NoError(t, err)
 	require.NotEmpty(t, caps.GetPermissions())
 	require.Zero(t, requests.Load(), "the collector read nothing of the cluster")
@@ -299,17 +299,17 @@ func TestServeAnswersTheIdentityCallsWithoutAnyPermission(t *testing.T) {
 	input, err := collector.Record{Type: evidence.TypePresence, Subject: image, Time: time.Now(), Data: presence}.Proto()
 	require.NoError(t, err)
 	input.Source, input.Cluster = "workloads", "cluster-a"
-	stream, err := collectorv1alpha2.NewEvidenceClient(conn).Invoke(ctx, &collectorv1alpha2.InvokeRequest{
+	stream, err := collectorv1beta1.NewEvidenceClient(conn).Invoke(ctx, &collectorv1beta1.InvokeRequest{
 		Operation: caps.GetOperations()[0].GetName(),
-		Subject:   &collectorv1alpha2.ObjectReference{Group: image.Group, Kind: image.Kind, Name: image.Name},
-		Inputs:    []*collectorv1alpha2.Record{input}, Settings: []byte(`{}`),
-		Context: &collectorv1alpha2.Context{Cluster: "cluster-a"},
+		Subject:   &collectorv1beta1.ObjectReference{Group: image.Group, Kind: image.Kind, Name: image.Name},
+		Inputs:    []*collectorv1beta1.Record{input}, Settings: []byte(`{}`),
+		Context: &collectorv1beta1.Context{Cluster: "cluster-a"},
 	})
 	require.NoError(t, err)
 	_, err = stream.Recv()
 	require.Error(t, err, "the scan reads the cluster, which refuses it")
 	require.NotZero(t, requests.Load())
-	_, err = identity.GetInfo(ctx, &collectorv1alpha2.GetInfoRequest{})
+	_, err = identity.GetInfo(ctx, &collectorv1beta1.GetInfoRequest{})
 	require.NoError(t, err, "the collector serves on")
 	select {
 	case err := <-done:

@@ -47,8 +47,8 @@ func newResults(reader client.Reader, writer client.Writer, counts *counts) engi
 	return results{reader: reader, writer: writer, counts: counts}
 }
 
-// Replace lists the results of the playbook and subject by their labels, in pages, and then creates and updates, in
-// name order, before it deletes. It leaves the results of the resources in keep as they are, but for two things: the
+// Replace lists the results of the playbook and subject by their labels, in pages, and then creates and updates
+// before it deletes. It leaves the results of the resources in keep as they are, but for two things: the
 // pass or skip of one is held open, and every one gets its labels anew, since a result stored before the labels of its
 // finding lacks them, and the API server refuses an update that leaves them out. Before it writes or deletes anything
 // else, it logs the findings that vanish while their resource is still judged. An error ends it at once, but for
@@ -64,6 +64,12 @@ func newResults(reader client.Reader, writer client.Writer, counts *counts) engi
 // is gone by its update ends the run, which lists again when it is requeued. Once it has written want and deleted the
 // rest, it counts what it left stored, a refused result as the server kept it; a Replace that ends otherwise leaves the
 // count, since the run comes again.
+//
+// The subject's own results, those without a finding, are written after the results of the findings, each group in name
+// order: an own result that no longer says that the findings can't be listed tells a reader, such as the triage
+// controller, that a finding without a result is gone, so it must not stand before the findings' results do. Only one
+// that takes a stored pass back is written before them: the pass would otherwise stand for as long as the write of a
+// finding's result fails.
 func (r results) Replace(ctx context.Context, name string, subject playbook.Ref, want []fleetv1alpha1.Result,
 	keep []engine.Kept, now time.Time) error {
 	stored, err := r.list(ctx, name, subject)
@@ -105,7 +111,19 @@ func (r results) Replace(ctx context.Context, name string, subject playbook.Ref,
 	// Before want is written: a run that fails comes again, and would no longer see what this one found new.
 	logVanished(ctx, name, subject, stored, want)
 	byName := func(a, b fleetv1alpha1.Result) int { return cmp.Compare(a.Name, b.Name) }
-	for _, w := range slices.SortedFunc(slices.Values(want), byName) {
+	turn := func(w fleetv1alpha1.Result) int {
+		old := stored[w.Name]
+		switch {
+		case len(w.Finding) > 0:
+			return 1
+		case old != nil && old.Outcome == fleetv1alpha1.OutcomePass && w.Outcome != fleetv1alpha1.OutcomePass:
+			return 0
+		default:
+			return 2
+		}
+	}
+	inTurn := func(a, b fleetv1alpha1.Result) int { return cmp.Or(cmp.Compare(turn(a), turn(b)), byName(a, b)) }
+	for _, w := range slices.SortedFunc(slices.Values(want), inTurn) {
 		if err := r.write(ctx, stored[w.Name], &w); err != nil {
 			return err
 		}

@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:vexplain:schema:ch.bedag.vexplain.scanner.image-contents.v1alpha1",
+  "$id": "urn:vexplain:schema:ch.bedag.vexplain.scanner.image-contents.v1",
   "title": "Image contents",
-  "description": "What the scanner found in the filesystem of each platform manifest of an image that it scanned. The image's SBOM is the record of the type ch.bedag.vexplain.sbom.v1alpha1, which the scan delivers beside this one. The record's coverage is the lowest, over the platforms that ran the image, of the share of the ELF files that packages own, and 0 for a platform that couldn't be scanned.",
+  "description": "What the scanner found in the filesystem of each platform manifest of an image that it scanned. The image's SBOM is the record of the type ch.bedag.vexplain.sbom.v1, which the scan delivers beside this one. The record's coverage is the lowest, over the platforms that ran the image, of the share of the ELF files that packages own, and 0 for a platform that couldn't be scanned.",
   "type": "object",
   "additionalProperties": false,
   "required": [

@@ -28,6 +28,7 @@ import (
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/rules"
+	"github.com/bedag/vexplain/sdk/evidence"
 )
 
 // MaxCombinations is the most combinations of records that one evaluation of a rule may have. Each is evaluated, and on
@@ -491,20 +492,23 @@ func (j *judgement) grow(cs combinations, b binding, about Ref, records []Record
 	return out, nil
 }
 
-// fresh says whether record r of evidenceType is current. The earliest time that a fresh record stops being current by
-// its age is when the judgement has to run again; a heartbeat that goes stale runs it again by itself.
+// fresh says whether record r of evidenceType is current. The earliest time that a record stops being current by its
+// age, or that one that is dated ahead comes to count, is when the judgement has to run again; a heartbeat that goes
+// stale runs it again by itself.
 func (j *judgement) fresh(evidenceType string, r Record) bool {
 	current, expiry := Current(evidenceType, r, j.in.Now, j.in.MaxAge, j.in.Fresh)
-	if current && !expiry.IsZero() && (j.nextExpiry.IsZero() || expiry.Before(j.nextExpiry)) {
+	if expiry.After(j.in.Now) && (j.nextExpiry.IsZero() || expiry.Before(j.nextExpiry)) {
 		j.nextExpiry = expiry
 	}
 	return current
 }
 
 // Current says whether record r of evidenceType is current at now: while fresh says that its collector has a fresh
-// heartbeat from its cluster, for the maximum age that maxAge gives, when that isn't 0. It also returns when the record
-// stops being current by its age, or stopped; zero when it has no maximum age, or its collector is out of reach. Every
-// reader of the hub's records that tells a stale one decides it here, so that a record is stale to each alike.
+// heartbeat from its cluster, for the maximum age that maxAge gives, when that isn't 0. A record with a maximum age
+// that is dated more than evidence.MaxAhead after now, which is the hub's clock, isn't current yet, or it would stay
+// so past that age. It also returns when the record stops being current by its age, or stopped, or from when one that
+// is dated ahead counts; zero when it has no maximum age, or its collector is out of reach. Every reader of the hub's
+// records that tells a stale one decides it here, so that a record is stale to each alike.
 func Current(evidenceType string, r Record, now time.Time, maxAge func(evidenceType, source string) time.Duration,
 	fresh func(source, cluster string) bool) (bool, time.Time) {
 	if !fresh(r.Source, r.Cluster) {
@@ -513,6 +517,9 @@ func Current(evidenceType string, r Record, now time.Time, maxAge func(evidenceT
 	age := maxAge(evidenceType, r.Source)
 	if age == 0 {
 		return true, time.Time{}
+	}
+	if counts := r.Time.Add(-evidence.MaxAhead); counts.After(now) {
+		return false, counts
 	}
 	expiry := r.Time.Add(age)
 	return expiry.After(now), expiry

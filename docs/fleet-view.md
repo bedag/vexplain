@@ -13,8 +13,8 @@ Without a type, the list is an overview: a row for each evidence type that you m
 ```console
 $ kubectl get evidencerows
 NAME                                  EACH         SUBJECTS   CURRENT   PARTIAL   STALE   MISSING
-ch.bedag.vexplain.presence.v1alpha1   workloads    1000       1000      0         0       0
-ch.bedag.vexplain.sbom.v1alpha1       packages     1000       969       11        0       20
+ch.bedag.vexplain.presence.v1   workloads    1000       1000      0         0       0
+ch.bedag.vexplain.sbom.v1       packages     1000       969       11        0       20
 ```
 
 `EACH` names the lists of the type's entries that you can ask for as rows (see below), and is `-` for a type without a
@@ -26,7 +26,7 @@ Each subject, such as an image, counts once, by its worst record:
 |---|---|
 | `CURRENT` | whose records the engine relies on: the collector's heartbeat is fresh, and each record is within its maximum age |
 | `PARTIAL` | whose worst record is current but covers less than all of its subject, or whose data can't be read as the schema says |
-| `STALE` | with a record that settles nothing: its collector or its cluster is out of reach, or it is past its maximum age |
+| `STALE` | with a record that settles nothing: its collector or its cluster is out of reach, it is past its maximum age, or its type has a maximum age and it is dated more than 5 minutes ahead of the hub's clock |
 | `MISSING` | without a record of the type, though a streamed record, such as an image's presence, names them |
 
 One cluster's record is enough for a subject. A type that is only asked for on request shows `-` under `MISSING`: its
@@ -59,7 +59,7 @@ A record's lists, such as the packages of an SBOM or the workloads that run an i
 the other selectors apply to the record the entry lies in:
 
 ```console
-$ kubectl get evidencerows --field-selector type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,resource.namespace=team-a
+$ kubectl get evidencerows --field-selector type=ch.bedag.vexplain.sbom.v1,each=packages,resource.namespace=team-a
 ```
 
 `-o yaml` shows the entry in `data`, with the single values around it, and `counts` says how long the record's other
@@ -80,7 +80,7 @@ read, has no lists and no `data`.
 To find what nobody looked at, ask for the gaps of a type, such as the images that have no SBOM:
 
 ```console
-$ kubectl get evidencerows --field-selector type=ch.bedag.vexplain.sbom.v1alpha1,state=Missing
+$ kubectl get evidencerows --field-selector type=ch.bedag.vexplain.sbom.v1,state=Missing
 ```
 
 To see what the hub knows about one namespace, select it without a type:
@@ -97,7 +97,7 @@ $ kubectl get evidencerows --field-selector resource.namespace=team-a
 
 ```console
 $ kubectl get evidencerows --field-selector \
-    type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,data.packages.name=log4j-core,data.packages.version=2.14.1
+    type=ch.bedag.vexplain.sbom.v1,each=packages,data.packages.name=log4j-core,data.packages.version=2.14.1
 Warning: this search can't speak for all 1000 Images: 20 have no such record (state=Missing lists them), 11 are covered only in part (state=Partial)
 ```
 
@@ -105,7 +105,7 @@ Warning: this search can't speak for all 1000 Images: 20 have no such record (st
 
 ```console
 $ kubectl get evidencerows --field-selector \
-    type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,contains.packages.name=log4j
+    type=ch.bedag.vexplain.sbom.v1,each=packages,contains.packages.name=log4j
 ```
 
 It takes the fields that `data.<path>` takes, with `=` and `!=`, and several parts narrow together. Case doesn't matter
@@ -124,7 +124,7 @@ digest selects:
 
 ```console
 $ kubectl get evidencerows --field-selector \
-    type=ch.bedag.vexplain.presence.v1alpha1,each=workloads,subject.name=sha256:<digest>
+    type=ch.bedag.vexplain.presence.v1,each=workloads,subject.name=sha256:<digest>
 ```
 
 A comma, an equals sign and a backslash in a value take a backslash before them, as the selector's syntax asks. A
@@ -132,7 +132,7 @@ package URL has an equals sign of its own:
 
 ```console
 $ kubectl get evidencerows --field-selector \
-    'type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,data.packages.purl=pkg:deb/debian/openssl@3.0.13?arch\=amd64'
+    'type=ch.bedag.vexplain.sbom.v1,each=packages,data.packages.purl=pkg:deb/debian/openssl@3.0.13?arch\=amd64'
 ```
 
 Without the backslash, the hub answers that the selector doesn't parse, and says so. A key of a map, such as a label's,
@@ -149,7 +149,7 @@ A key that no row has, such as a misspelt one, gets a warning on an empty first 
 
 ```console
 $ kubectl get evidencerows --field-selector \
-    type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,resource.cluster!=,by=packages.name,by=packages.type,contains.packages.name=log4j
+    type=ch.bedag.vexplain.sbom.v1,each=packages,resource.cluster!=,by=packages.name,by=packages.type,contains.packages.name=log4j
 Warning: this search can't speak for all 1000 Images: 20 have no such record (state=Missing lists them), 11 are covered only in part (state=Partial)
 NAME               SUBJECTS   PACKAGE          TYPE           VALUES
 fd63a57d7f8db4eb   41         log4j-api        java-archive   packages.modularityLabel=0,packages.purl=4,packages.version=4
@@ -170,7 +170,7 @@ To get each name once, whatever its type, count by the name alone:
 
 ```console
 $ kubectl get evidencerows --field-selector \
-    type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,resource.cluster!=,by=packages.name,contains.packages.name=log4j
+    type=ch.bedag.vexplain.sbom.v1,each=packages,resource.cluster!=,by=packages.name,contains.packages.name=log4j
 NAME               SUBJECTS   PACKAGE          VALUES
 1bb8b4192c9e9290   41         log4j-api        packages.modularityLabel=0,packages.purl=4,packages.type=1,packages.version=4
 24984110db5f6f73   38         log4j-core       packages.modularityLabel=0,packages.purl=4,packages.type=1,packages.version=4
@@ -182,7 +182,7 @@ each type, and their sum is the number in all, where a name of two types counts 
 
 ```console
 $ kubectl get evidencerows --field-selector \
-    type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,resource.cluster!=,by=packages.type
+    type=ch.bedag.vexplain.sbom.v1,each=packages,resource.cluster!=,by=packages.type
 NAME               SUBJECTS   TYPE           VALUES
 ed89fd8db12d7332   702        deb            packages.modularityLabel=0,packages.name=912,packages.purl=1480,packages.version=1103
 add139d32b327ff4   214        java-archive   packages.modularityLabel=0,packages.name=655,packages.purl=890,packages.version=410
@@ -266,7 +266,7 @@ rules:
 - apiGroups: [fleet.vexplain.bedag.ch]
   resources: [evidencerows]
   verbs: [get]
-  resourceNames: [ch.bedag.vexplain.presence.v1alpha1, ch.bedag.vexplain.sbom.v1alpha1]
+  resourceNames: [ch.bedag.vexplain.presence.v1, ch.bedag.vexplain.sbom.v1]
 ```
 
 A type's schema can mark fields `x-vexplain-withheld`, the labels of a workload for one. Rows, columns and the lists of
@@ -277,7 +277,7 @@ fields leave them out, and a list inside one, with its count, unless the caller 
 - apiGroups: [fleet.vexplain.bedag.ch]
   resources: [evidencerows/withheld]
   verbs: [get]
-  resourceNames: [ch.bedag.vexplain.presence.v1alpha1]
+  resourceNames: [ch.bedag.vexplain.presence.v1]
 ```
 
 `get` and `list` without names read every type. The hub asks the cluster about each type for whoever lists, by their
@@ -342,12 +342,12 @@ The first stops working after its duration (which the kube-apiserver's `--servic
 cap), so use it where something renews it for the script. The Secret's token never expires, and whoever may read Secrets
 in `monitoring` holds the role: keep it in a namespace that only the platform reads, and rotate it by deleting the
 Secret. The script sends it as `Authorization: Bearer <token>` to the hub's cluster, at
-`/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows`.
+`/apis/fleet.vexplain.bedag.ch/v1beta1/evidencerows`.
 
 Check what the account may read before the script does:
 
 ```console
-$ kubectl auth can-i get evidencerows/ch.bedag.vexplain.sbom.v1alpha1 \
+$ kubectl auth can-i get evidencerows/ch.bedag.vexplain.sbom.v1 \
     --as=system:serviceaccount:monitoring:fleet-reader
 yes
 $ kubectl get evidencerows --as=system:serviceaccount:monitoring:fleet-reader

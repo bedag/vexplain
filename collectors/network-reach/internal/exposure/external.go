@@ -95,15 +95,15 @@ const settingsSchema = `{
       }
     },
     "nodePorts": {
-      "description": "Whether something outside the cluster reaches the node ports of Services, of type NodePort or LoadBalancer: External, the default, or Internal.",
+      "description": "Whether something outside the cluster reaches the node ports of Services, of type NodePort or LoadBalancer: External, the default, or Internal. More values may follow.",
       "enum": ["External", "Internal"]
     },
     "hostPorts": {
-      "description": "Whether something outside the cluster reaches the host ports of pods, on their node's address: External, the default, or Internal. The ports of a pod on its node's network count under hostNetwork.",
+      "description": "Whether something outside the cluster reaches the host ports of pods, on their node's address: External, the default, or Internal. The ports of a pod on its node's network count under hostNetwork. More values may follow.",
       "enum": ["External", "Internal"]
     },
     "hostNetwork": {
-      "description": "Whether something outside the cluster reaches the pods on their node's network, on their node's address: External, the default, or Internal. The whole cluster reaches them whatever this says, since no policy of a pod applies to them.",
+      "description": "Whether something outside the cluster reaches the pods on their node's network, on their node's address: External, the default, or Internal. The whole cluster reaches them whatever this says, since no policy of a pod applies to them. More values may follow.",
       "enum": ["External", "Internal"]
     },
     "trustedPeers": {
@@ -155,7 +155,7 @@ const settingsSchema = `{
   }
 }`
 
-// The values of the settings nodePorts, hostPorts and hostNetwork.
+// The values of the settings nodePorts, hostPorts and hostNetwork. More values may follow.
 const (
 	settingExternal = "External"
 	settingInternal = "Internal"

@@ -31,7 +31,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
@@ -46,10 +46,10 @@ const (
 )
 
 const (
-	added    = collectorv1alpha2.EventType_EVENT_TYPE_ADDED
-	modified = collectorv1alpha2.EventType_EVENT_TYPE_MODIFIED
-	deleted  = collectorv1alpha2.EventType_EVENT_TYPE_DELETED
-	bookmark = collectorv1alpha2.EventType_EVENT_TYPE_BOOKMARK
+	added    = collectorv1beta1.EventType_EVENT_TYPE_ADDED
+	modified = collectorv1beta1.EventType_EVENT_TYPE_MODIFIED
+	deleted  = collectorv1beta1.EventType_EVENT_TYPE_DELETED
+	bookmark = collectorv1beta1.EventType_EVENT_TYPE_BOOKMARK
 )
 
 // watched returns a record of typeHello about the Deployment name, whose greeting is greeting.
@@ -72,16 +72,16 @@ func bigRecord(t *testing.T, rawBytes int) collector.Record {
 	return watched("big", base64.StdEncoding.EncodeToString(raw))
 }
 
-func watchRequest(role collectorv1alpha2.Role) *collectorv1alpha2.WatchRequest {
-	return &collectorv1alpha2.WatchRequest{
+func watchRequest(role collectorv1beta1.Role) *collectorv1beta1.WatchRequest {
+	return &collectorv1beta1.WatchRequest{
 		Role:    role,
-		Context: &collectorv1alpha2.Context{Cluster: clusterA, OperatorNamespace: operatorNamespace},
+		Context: &collectorv1beta1.Context{Cluster: clusterA, OperatorNamespace: operatorNamespace},
 	}
 }
 
 // watching serves a collector whose Watch is watch, and opens a stream of the spoke role.
 func watching(t *testing.T, watch func(ctx context.Context, sink collector.Sink) error) (
-	*testServer, grpc.ServerStreamingClient[collectorv1alpha2.WatchResponse]) {
+	*testServer, grpc.ServerStreamingClient[collectorv1beta1.WatchResponse]) {
 	t.Helper()
 	s := serveWith(t, &fakeCollector{caps: capabilities(), watch: func(ctx context.Context, _ collector.WatchRequest,
 		sink collector.Sink) error {
@@ -90,7 +90,7 @@ func watching(t *testing.T, watch func(ctx context.Context, sink collector.Sink)
 	// The calls that carry tens of MiB gzip them, which is slow under the race detector.
 	ctx, cancel := context.WithTimeout(context.Background(), bigWait)
 	t.Cleanup(cancel)
-	stream, err := s.evidenceClient().Watch(ctx, watchRequest(collectorv1alpha2.Role_ROLE_SPOKE))
+	stream, err := s.evidenceClient().Watch(ctx, watchRequest(collectorv1beta1.Role_ROLE_SPOKE))
 	require.NoError(t, err)
 	return s, stream
 }
@@ -113,7 +113,7 @@ func receiveAll[T any](stream grpc.ServerStreamingClient[T]) ([]*T, error) {
 
 // next reads the next event of a stream.
 func next(t *testing.T,
-	stream grpc.ServerStreamingClient[collectorv1alpha2.WatchResponse]) *collectorv1alpha2.WatchEvent {
+	stream grpc.ServerStreamingClient[collectorv1beta1.WatchResponse]) *collectorv1beta1.WatchEvent {
 	t.Helper()
 	item, err := stream.Recv()
 	require.NoError(t, err)
@@ -122,8 +122,8 @@ func next(t *testing.T,
 }
 
 // requireEvent checks the next event: its type, and the greeting of its record, when it has one.
-func requireEvent(t *testing.T, stream grpc.ServerStreamingClient[collectorv1alpha2.WatchResponse],
-	kind collectorv1alpha2.EventType, name, greeting string) {
+func requireEvent(t *testing.T, stream grpc.ServerStreamingClient[collectorv1beta1.WatchResponse],
+	kind collectorv1beta1.EventType, name, greeting string) {
 	t.Helper()
 	e := next(t, stream)
 	require.Equal(t, kind, e.GetType())
@@ -134,7 +134,7 @@ func requireEvent(t *testing.T, stream grpc.ServerStreamingClient[collectorv1alp
 	}
 }
 
-func requireInitialEnd(t *testing.T, stream grpc.ServerStreamingClient[collectorv1alpha2.WatchResponse]) {
+func requireInitialEnd(t *testing.T, stream grpc.ServerStreamingClient[collectorv1beta1.WatchResponse]) {
 	t.Helper()
 	e := next(t, stream)
 	require.Equal(t, bookmark, e.GetType())
@@ -346,7 +346,7 @@ func TestEveryWatchStartsOver(t *testing.T) {
 		return ctx.Err()
 	}}, collector.Options{Insecure: true})
 	for range 2 {
-		stream, err := s.evidenceClient().Watch(callContext(t), watchRequest(collectorv1alpha2.Role_ROLE_SPOKE))
+		stream, err := s.evidenceClient().Watch(callContext(t), watchRequest(collectorv1beta1.Role_ROLE_SPOKE))
 		require.NoError(t, err)
 		requireEvent(t, stream, added, "a", "one")
 		requireInitialEnd(t, stream)
@@ -355,15 +355,15 @@ func TestEveryWatchStartsOver(t *testing.T) {
 
 func TestWatchRefusesWhatTheCollectorDoesNotTake(t *testing.T) {
 	s := serve(t, &fakeCollector{caps: capabilities()})
-	cases := map[string]func(*collectorv1alpha2.WatchRequest){
-		"a role of no value": func(r *collectorv1alpha2.WatchRequest) {
-			r.Role = collectorv1alpha2.Role_ROLE_UNSPECIFIED
+	cases := map[string]func(*collectorv1beta1.WatchRequest){
+		"a role of no value": func(r *collectorv1beta1.WatchRequest) {
+			r.Role = collectorv1beta1.Role_ROLE_UNSPECIFIED
 		},
-		"settings that break it": func(r *collectorv1alpha2.WatchRequest) { r.Settings = []byte(refusedSettings) },
+		"settings that break it": func(r *collectorv1beta1.WatchRequest) { r.Settings = []byte(refusedSettings) },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
-			req := watchRequest(collectorv1alpha2.Role_ROLE_SPOKE)
+			req := watchRequest(collectorv1beta1.Role_ROLE_SPOKE)
 			mutate(req)
 			stream, err := s.evidenceClient().Watch(callContext(t), req)
 			require.NoError(t, err)
@@ -373,7 +373,7 @@ func TestWatchRefusesWhatTheCollectorDoesNotTake(t *testing.T) {
 	}
 	t.Run("a collector that doesn't watch", func(t *testing.T) {
 		s := serve(t, plainCollector{caps: collector.Capabilities{Roles: []collector.Role{collector.RoleSpoke}}})
-		stream, err := s.evidenceClient().Watch(callContext(t), watchRequest(collectorv1alpha2.Role_ROLE_SPOKE))
+		stream, err := s.evidenceClient().Watch(callContext(t), watchRequest(collectorv1beta1.Role_ROLE_SPOKE))
 		require.NoError(t, err)
 		_, err = receiveAll(stream)
 		require.Equal(t, codes.Unimplemented, status.Code(err), "%v", err)
@@ -424,7 +424,7 @@ func TestMessagesUpToTheMaximum(t *testing.T) {
 			<-ctx.Done()
 			return ctx.Err()
 		}}, collector.Options{Insecure: true})
-		stream, err := s.evidenceClient().Watch(ctx, watchRequest(collectorv1alpha2.Role_ROLE_HUB), clientLimit)
+		stream, err := s.evidenceClient().Watch(ctx, watchRequest(collectorv1beta1.Role_ROLE_HUB), clientLimit)
 		require.NoError(t, err)
 		e := next(t, stream)
 		require.Equal(t, added, e.GetType())
@@ -435,7 +435,7 @@ func TestMessagesUpToTheMaximum(t *testing.T) {
 	})
 	t.Run("a request over the maximum is refused", func(t *testing.T) {
 		s := serve(t, &fakeCollector{caps: capabilities()})
-		req := watchRequest(collectorv1alpha2.Role_ROLE_SPOKE)
+		req := watchRequest(collectorv1beta1.Role_ROLE_SPOKE)
 		req.Settings = make([]byte, collector.MaxMessageSize+1)
 		stream, err := s.evidenceClient().Watch(ctx, req)
 		require.NoError(t, err)

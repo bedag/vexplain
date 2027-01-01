@@ -23,7 +23,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 )
 
 // FireRequest is a run of one of the collector's schedules: the schedule's name, the collector's
@@ -44,8 +44,8 @@ type Firer interface {
 	Fire(ctx context.Context, req FireRequest) error
 }
 
-func (s *evidenceServer) Fire(call context.Context, req *collectorv1alpha2.FireRequest) (
-	*collectorv1alpha2.FireResponse, error) {
+func (s *evidenceServer) Fire(call context.Context, req *collectorv1beta1.FireRequest) (
+	*collectorv1beta1.FireResponse, error) {
 	if s.firer == nil {
 		return nil, status.Error(codes.Unimplemented, "the collector has no schedules")
 	}
@@ -64,5 +64,5 @@ func (s *evidenceServer) Fire(call context.Context, req *collectorv1alpha2.FireR
 	if err := callError(ctx, call, err); err != nil {
 		return nil, err
 	}
-	return &collectorv1alpha2.FireResponse{}, nil
+	return &collectorv1beta1.FireResponse{}, nil
 }

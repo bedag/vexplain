@@ -38,11 +38,11 @@ cluster.
 Every record has the same envelope. vexplain reads `subject` and `resources`; rules read `data`.
 
 ```yaml
-apiVersion: cluster.vexplain.bedag.ch/v1alpha1
-kind: SpokeEvidence                 # on the hub: fleet.vexplain.bedag.ch/v1alpha1, HubEvidence
+apiVersion: cluster.vexplain.bedag.ch/v1beta1
+kind: SpokeEvidence                 # on the hub: fleet.vexplain.bedag.ch/v1beta1, HubEvidence
 metadata:
   name: workloads-f6b60776fd36d890cd03b29706df08f82a3fcfbf   # the source, and a hash of type, subject and source
-type: ch.bedag.vexplain.presence.v1alpha1
+type: ch.bedag.vexplain.presence.v1
 source: workloads                   # the Collector that delivered it
 time: "2026-11-27T10:00:00Z"
 coveragePercent: 100                # how much of the subject it covers
@@ -92,7 +92,7 @@ status:
       key: digest of the image that runs
       scope: Fleet
     produces:
-    - type: ch.bedag.vexplain.presence.v1alpha1
+    - type: ch.bedag.vexplain.presence.v1
       subjects: [vexplain.bedag.ch/Image]    # what its records are about, one kind or more
       resources: [apps/Deployment, apps/StatefulSet, apps/DaemonSet, batch/CronJob, batch/Job, Pod]
       maxAgeSeconds: 0                       # how long a record stays current; 0: until replaced
@@ -116,30 +116,30 @@ properties ([decision 0027](../decisions/0027-rules-are-expressions.md)) and how
 ([decision 0039](../decisions/0039-a-rule-says-how-soon-to-act.md)).
 
 ```yaml
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Rule
 metadata:
   name: package-removed
 spec:
   description: The vulnerable package is removed in a later layer of the image.
   inputs:
-  - {name: contents, type: ch.bedag.vexplain.scanner.image-contents.v1alpha1}
+  - {name: contents, type: ch.bedag.vexplain.scanner.image-contents.v1}
   condition: contents.removedPackages.exists(p, p == finding.packageName)
   outcomeExpression: "'Pass'"
   messageExpression: "'the vulnerable package ' + finding.packageName + ' is removed in a later layer'"
   propertiesExpression: "{'vex.status': 'not_affected', 'vex.justification': 'component_not_present'}"
 ---
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Rule
 metadata:
   name: urgency-not-exposed                # a note: no outcome, it settles nothing
 spec:
   inputs:
-  - {name: exposure, type: ch.bedag.vexplain.exposure.v1alpha1}
+  - {name: exposure, type: ch.bedag.vexplain.exposure.v1}
   condition: "!exposure.external.exposed"
   urgencyExpression: "finding.knownExploited ? 'OutOfCycle' : 'Scheduled'"
 ---
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Rule
 metadata:
   name: read-only
@@ -178,7 +178,8 @@ spec:
   - each input by its name, standing for its record's `data`;
   - `meta.<input>`, the record's envelope: `source`, `time`, `coveragePercent`, `subject`, `resources` **[call]**. A
     renewal of an unchanged answer runs no rule, so a rule that reads `meta.<input>.time` sees the renewed time only at
-    its next run, at most a third of the maximum age later;
+    its next run, at most a third of the maximum age later. A rule that judges by the time needs a type with a maximum
+    age, since without one a record can be dated far ahead;
   - `finding`, the entry being judged, when the playbook has a findings line (section 4.2);
   - `variables.<name>`, the rule's own named expressions, as in ValidatingAdmissionPolicy;
   - standard CEL and Kubernetes' CEL libraries: lists, strings, regular expressions, IP addresses and CIDRs, URLs,
@@ -187,14 +188,16 @@ spec:
   ecosystem, such as comparing Debian package versions, is the collector's work, and arrives as a field of its
   evidence. So vexplain works the same with no built-in collectors at all.
 - **Rules are type-checked** against the schema that each producing collector declares for an input's type, so a
-  misspelt field keeps the rule from compiling. A type without a schema is read untyped **[call]**.
+  misspelt field keeps the rule from compiling. A type without a schema is read untyped **[call]**. While clusters
+  declare different schemas of a type, the one that holds all that the others do counts, and without such a one the
+  type is read untyped ([collector API](collector-api.md), section 11).
 - **Which record an input gets** follows from its type's subject kinds: the subject's record, the resource's record,
   or the record of the resource's namespace (section 6.2). For evidence about any other kind, the input says where
   its key comes from, in `key` for one record or `keys` for a list, from the finding and the inputs bound before it:
 
   ```yaml
   inputs:
-  - {name: exposure, type: ch.bedag.vexplain.exposure.v1alpha1}            # about the workload
+  - {name: exposure, type: ch.bedag.vexplain.exposure.v1}            # about the workload
   - name: answers
     type: example.reverse-proxy.answer.v1alpha1                            # about host names
     keys: exposure.external.entryPoints.map(e, e.addresses).flatten()      # the addresses this workload names
@@ -210,7 +213,9 @@ spec:
   Records that point at a resource instead, such as the RoleBindings of a Role, are a second way to pick records,
   left until a use case needs it.
 - **A rule never sees a missing input.** When a record is missing or older than its type's maximum age, the rule
-  isn't evaluated (section 6.4).
+  isn't evaluated (section 6.4). A record of a type with a maximum age that is dated more than 5 minutes ahead of the
+  hub's clock counts as missing too, until that clock is within 5 minutes of its time: its cluster's clock is wrong,
+  and the record would stay current past its age.
 - **A rule that fails while it runs,** such as on a field a record lacks, settles the finding as error and names the
   rule. A field that a record lacks fails the rule unless the rest of the expression decides without it, as CEL's
   `&&` and `||` do: `true || role.noSuchField` holds. A limit never decides that way: a rule that hits one, in any of
@@ -231,7 +236,7 @@ spec:
 A playbook is a use case. It names what is judged, where the outcome is reported, and the rules in order.
 
 ```yaml
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Playbook
 metadata:
   name: container-cves
@@ -242,7 +247,7 @@ spec:
   - {group: apps, kind: StatefulSet}
   - {group: apps, kind: DaemonSet}
   findings:                                             # each vulnerable package is a finding
-    type: ch.bedag.vexplain.vulnerable-packages.v1alpha1
+    type: ch.bedag.vexplain.vulnerable-packages.v1
     each: vulnerabilities
     key: [vulnerabilityID, packageID]
     minCoveragePercent: 90                              # below it, the image reads as partly checked [call]
@@ -258,7 +263,7 @@ spec:
   match:
     namespaces: {matchLabels: {vexplain.bedag.ch/scan: enabled}}
 ---
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Playbook
 metadata:
   name: role-review
@@ -553,7 +558,7 @@ that it can move to OpenReports once that API leaves alpha. Its kinds are vexpla
 ([decision 0023](../decisions/0023-names-say-whose-server.md)).
 
 ```yaml
-apiVersion: cluster.vexplain.bedag.ch/v1alpha1
+apiVersion: cluster.vexplain.bedag.ch/v1beta1
 kind: ResourceReport
 metadata:
   name: deployment-shop-821af51496
@@ -673,8 +678,8 @@ and `kubectl get evidencerows` (`er`) on the hub for the [fleet view](fleet-view
 reports stay as built: type, subject, source, coverage and age, and on the hub the cluster.
 
 - **Built on `k8s.io/apiserver`,** as metrics-server, Kyverno's reports-server and Kubescape's storage are. Each
-  registers through an APIService; authentication and authorization are delegated to the cluster's API server, so
-  RBAC applies as usual.
+  registers through APIServices, one for each version; authentication and authorization are delegated to the cluster's
+  API server, so RBAC applies as usual.
 - **Storage is vexplain's own,** behind the storage interface of `k8s.io/apiserver`, the route Kubescape's storage
   takes. The generic registry then gives validation, field and label selectors, and server-side apply.
 - **SQLite first, PostgreSQL later.** The SQL is what both understand, and the storage tests run against both from the
@@ -709,7 +714,7 @@ reports stay as built: type, subject, source, coverage and age, and on the hub t
 
 - With SQLite, each server runs one replica.
 - **While a server is down,** deleting a namespace in its cluster waits, and discovery reports an unavailable group;
-  both recover when it is back. Uninstalling removes the APIService first.
+  both recover when it is back. Uninstalling removes the APIServices first.
 - **Nothing in a spoke's store needs a backup, and nothing in the hub's but the ledger, which lives in a file of its
   own.** A spoke that loses its store gets its reports again from the hub and its evidence from its collectors; a hub
   that loses its store pulls and scans again. The fleet view's rows are one more file, which the hub fills again from

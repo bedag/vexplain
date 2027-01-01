@@ -27,7 +27,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 )
 
 // InvokeRequest is a run of an operation for one subject. Inputs are the subject's current records of
@@ -52,8 +52,8 @@ type Invoker interface {
 	Invoke(ctx context.Context, req InvokeRequest) ([]Record, error)
 }
 
-func (s *evidenceServer) Invoke(req *collectorv1alpha2.InvokeRequest,
-	stream grpc.ServerStreamingServer[collectorv1alpha2.InvokeResponse]) error {
+func (s *evidenceServer) Invoke(req *collectorv1beta1.InvokeRequest,
+	stream grpc.ServerStreamingServer[collectorv1beta1.InvokeResponse]) error {
 	op, ok := s.operations[req.GetOperation()]
 	if !ok {
 		return status.Errorf(codes.Unimplemented, "the collector has no operation %q", req.GetOperation())
@@ -93,7 +93,7 @@ func (s *evidenceServer) Invoke(req *collectorv1alpha2.InvokeRequest,
 		return err
 	}
 	for _, item := range items {
-		if err := stream.Send(&collectorv1alpha2.InvokeResponse{Record: item}); err != nil {
+		if err := stream.Send(&collectorv1beta1.InvokeResponse{Record: item}); err != nil {
 			return err
 		}
 	}
@@ -102,7 +102,7 @@ func (s *evidenceServer) Invoke(req *collectorv1alpha2.InvokeRequest,
 
 // answer checks an operation's answer as a whole, and returns its records as the wire carries them.
 // The messages name a record by its place and never repeat a value of it.
-func (s *evidenceServer) answer(op Operation, subject Ref, answer []Record) ([]*collectorv1alpha2.Record, error) {
+func (s *evidenceServer) answer(op Operation, subject Ref, answer []Record) ([]*collectorv1beta1.Record, error) {
 	broken := func(format string, args ...any) error {
 		return status.Errorf(codes.Internal, "the answer of operation %q breaks the contract: %s", op.Name,
 			fmt.Sprintf(format, args...))
@@ -112,7 +112,7 @@ func (s *evidenceServer) answer(op Operation, subject Ref, answer []Record) ([]*
 	}
 	limit := RecordLimit(RoleHub)
 	seen := make(map[string]bool, len(answer))
-	items := make([]*collectorv1alpha2.Record, 0, len(answer))
+	items := make([]*collectorv1beta1.Record, 0, len(answer))
 	for i, r := range answer {
 		switch {
 		case r.Subject != subject:

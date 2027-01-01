@@ -36,9 +36,9 @@ import (
 
 const (
 	// The types of evidence that the example collectors of the specs produce.
-	presenceType = "ch.bedag.vexplain.presence.v1alpha1"
-	contentsType = "ch.bedag.vexplain.scanner.image-contents.v1alpha1"
-	exposureType = "ch.bedag.vexplain.exposure.v1alpha1"
+	presenceType = "ch.bedag.vexplain.presence.v1"
+	contentsType = "ch.bedag.vexplain.scanner.image-contents.v1"
+	exposureType = "ch.bedag.vexplain.exposure.v1"
 	findingsType = "ch.bedag.vexplain.findings.v1alpha1"
 	// examplePackage is an image that a Collector may name.
 	examplePackage = "artifacts.example/vexplain/hello:0.1.0"

@@ -55,10 +55,10 @@ const (
 	imageKind     = "Image"
 	imageA        = "sha256:aa11"
 	imageB        = "sha256:bb22"
-	imageAName    = "workloads-dcb1d4897f0dc1063f70dffdfab3ea157206eb15" // the copy of the presence of image A
+	imageAName    = "workloads-949776ef07a81b6f37e152f792c65c1d8af935f0" // the copy of the presence of image A
 	cluster       = "local"
-	presenceType  = "ch.bedag.vexplain.presence.v1alpha1"
-	secretsType   = "ch.bedag.vexplain.config-secrets.v1alpha1"
+	presenceType  = "ch.bedag.vexplain.presence.v1"
+	secretsType   = "ch.bedag.vexplain.config-secrets.v1"
 )
 
 var (
@@ -72,12 +72,44 @@ type spokeSpy struct {
 	client.WithWatch
 	gets   atomic.Int64
 	getErr error // what a get answers instead of the record, when set before the copier runs
+	// hangWatch has the watches tell nothing more until it closes, when set.
+	hangWatch atomic.Pointer[chan struct{}]
+	// hangGet has the gets of one record wait until it closes, when set.
+	hangGet atomic.Pointer[hangingGet]
+}
+
+type hangingGet struct {
+	of    string
+	until chan struct{}
+}
+
+func (s *spokeSpy) Watch(ctx context.Context, list client.ObjectList, opts ...client.ListOption) (watch.Interface, error) {
+	w, err := s.WithWatch.Watch(ctx, list, opts...)
+	if err != nil {
+		return w, err
+	}
+	return watch.Filter(w, func(e watch.Event) (watch.Event, bool) {
+		if hang := s.hangWatch.Load(); hang != nil {
+			select {
+			case <-*hang:
+			case <-ctx.Done():
+			}
+		}
+		return e, true
+	}), nil
 }
 
 func (s *spokeSpy) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 	s.gets.Add(1)
 	if s.getErr != nil {
 		return s.getErr
+	}
+	if hang := s.hangGet.Load(); hang != nil && hang.of == key.Name {
+		select {
+		case <-hang.until:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 	return s.WithWatch.Get(ctx, key, obj, opts...)
 }
@@ -90,10 +122,53 @@ type hubSpy struct {
 	created []string
 	create  error         // what a create answers instead of the write; set under mu while the copier runs
 	hang    chan struct{} // while set, a create waits until it closes
+	hangOf  string        // the one record whose copy's create hangs; "": every one
 	// hangList is hang for a list, which has read what it answers by then.
 	hangList chan struct{}
+	// hangGet is hang for a get of the copies' metadata alone, or of whole copies, as hangMetadata says. gets counts those
+	// that hang.
+	hangGet      chan struct{}
+	hangMetadata bool
+	gets         atomic.Int64
 	// missesDeletes has the watches tell no delete, as one that broke before it and lists again after a new create.
 	missesDeletes bool
+	// loses is the digest that a copy has at the one write of it, or its delete, whose reply is lost: the write lands, and
+	// answers an error once lost closes.
+	loses string
+	lost  chan struct{}
+}
+
+// reply is what a write of obj that landed answers.
+func (h *hubSpy) reply(ctx context.Context, obj client.Object) error {
+	h.mu.Lock()
+	loses := h.loses != "" && obj.GetAnnotations()[records.AnnotationDigest] == h.loses
+	if loses {
+		h.loses = ""
+	}
+	h.mu.Unlock()
+	if !loses {
+		return nil
+	}
+	select {
+	case <-h.lost:
+		return errors.New("the reply was lost")
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (h *hubSpy) Update(ctx context.Context, obj client.Object, opts ...client.UpdateOption) error {
+	if err := h.WithWatch.Update(ctx, obj, opts...); err != nil {
+		return err
+	}
+	return h.reply(ctx, obj)
+}
+
+func (h *hubSpy) Delete(ctx context.Context, obj client.Object, opts ...client.DeleteOption) error {
+	if err := h.WithWatch.Delete(ctx, obj, opts...); err != nil {
+		return err
+	}
+	return h.reply(ctx, obj)
 }
 
 func (h *hubSpy) Watch(ctx context.Context, list client.ObjectList, opts ...client.ListOption) (watch.Interface, error) {
@@ -120,10 +195,32 @@ func (h *hubSpy) List(ctx context.Context, list client.ObjectList, opts ...clien
 	return err
 }
 
+func (h *hubSpy) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	err := h.WithWatch.Get(ctx, key, obj, opts...)
+	h.mu.Lock()
+	hang := h.hangGet
+	if _, metadata := obj.(*metav1.PartialObjectMetadata); metadata != h.hangMetadata {
+		hang = nil
+	}
+	h.mu.Unlock()
+	if hang != nil {
+		h.gets.Add(1)
+		select {
+		case <-hang:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return err
+}
+
 func (h *hubSpy) Create(ctx context.Context, obj client.Object, opts ...client.CreateOption) error {
 	h.mu.Lock()
 	h.created = append(h.created, obj.GetName())
 	fail, hang := h.create, h.hang
+	if h.hangOf != "" && obj.GetAnnotations()[copier.AnnotationCopyOf] != h.hangOf {
+		hang = nil
+	}
 	h.mu.Unlock()
 	if hang != nil {
 		select {
@@ -135,7 +232,10 @@ func (h *hubSpy) Create(ctx context.Context, obj client.Object, opts ...client.C
 	if fail != nil {
 		return fail
 	}
-	return h.WithWatch.Create(ctx, obj, opts...)
+	if err := h.WithWatch.Create(ctx, obj, opts...); err != nil {
+		return err
+	}
+	return h.reply(ctx, obj)
 }
 
 func (h *hubSpy) wasCreated(name string) bool {
@@ -201,6 +301,12 @@ func (e *env) put(source string, r collector.Record) *clusterv1alpha1.SpokeEvide
 	e.t.Helper()
 	ev, err := records.ClusterEvidence(r, source)
 	require.NoError(e.t, err)
+	return e.store(ev)
+}
+
+// store writes ev into the spoke, with Create or Update.
+func (e *env) store(ev *clusterv1alpha1.SpokeEvidence) *clusterv1alpha1.SpokeEvidence {
+	e.t.Helper()
 	var held clusterv1alpha1.SpokeEvidence
 	switch err := e.spoke.Get(e.t.Context(), client.ObjectKey{Name: ev.Name}, &held); {
 	case err == nil:
@@ -304,7 +410,7 @@ var fleetImage = configv1alpha1.IntroducedKind{Group: "vexplain.bedag.ch", Kind:
 var credentials = collector.Record{Type: secretsType, Time: made, Data: json.RawMessage(`{}`),
 	Subject: collector.Ref{Kind: configMapKind, Namespace: teamA, Name: appConfig}}
 
-const credentialsName = "config-secrets-ceebb900e6243f3027138167f9df14fc30904d15" // the copy of credentials
+const credentialsName = "config-secrets-f876abb2a32dc1134ca230813d2ca058aa48771f" // the copy of credentials
 
 // asCluster is the name of the copy of image A's presence about the image of the copier's cluster, which it has when
 // the heartbeats of the cluster don't introduce the images as fleet-wide.

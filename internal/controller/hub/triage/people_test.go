@@ -17,7 +17,11 @@ limitations under the License.
 package triage_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,6 +30,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -34,6 +39,7 @@ import (
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
+	"github.com/bedag/vexplain/internal/agent/evidence"
 	"github.com/bedag/vexplain/internal/agent/ledger"
 	"github.com/bedag/vexplain/internal/agent/proposal"
 	"github.com/bedag/vexplain/internal/settings"
@@ -359,6 +365,251 @@ func TestASettledCaseLeavesTheQueue(t *testing.T) {
 			}
 		})
 	}
+}
+
+// rescan is a world whose Once Investigation queued the case of the finding cve1 of the image d, which its playbook
+// lists: found is the finding's result, a warn, and own the image's own, a pass.
+type rescan struct {
+	*world
+	own, found *fleetv1alpha1.Result
+}
+
+func newRescan(t *testing.T, profile *configv1alpha1.AgentProfile, funcs interceptor.Funcs) *rescan {
+	t.Helper()
+	w := newWorld(t, investigationWith(10, nil), funcs, func(pb *configv1alpha1.Playbook) {
+		pb.Spec.Findings = &configv1alpha1.PlaybookFindings{Type: findingsType, Each: vulnerabilities,
+			Key: []string{idField}}
+		pb.Spec.Triage.MatchConditions = []configv1alpha1.MatchCondition{{Name: "findings",
+			Expression: `case.finding.vulnerabilityID != ""`}}
+	})
+	require.NoError(t, w.c.Create(t.Context(), profile))
+	w.evidence.Serve(findingsType, evidence.Type{Subjects: []schema.GroupKind{{Group: subjectGroup, Kind: subjectKind}}})
+	w.evidence.Put(findingsRecord(imageRef("d"), map[string]any{idField: cve1}))
+	r := &rescan{world: w}
+	r.own = r.create(t, nil, "d", fleetv1alpha1.OutcomePass)
+	r.found = r.create(t, map[string]string{idField: cve1}, "d", warn)
+	require.NoError(t, r.reconcile(t))
+	r.requireQueued(t, 1, 1)
+	return r
+}
+
+// create stores the result of the image d and the finding of the key, or the image's own for a nil key, on a workload.
+func (r *rescan) create(t *testing.T, key map[string]string, on string,
+	outcome fleetv1alpha1.Outcome) *fleetv1alpha1.Result {
+	t.Helper()
+	res := resultOf(reservedPlaybook, imageRef("d"), key, workload(on), outcome)
+	res.Name, res.Labels = fleetv1alpha1.ResultName(res.Playbook, res.Subject, res.Finding, res.Resource),
+		res.DerivedLabels()
+	require.NoError(t, r.c.Create(t.Context(), &res))
+	return &res
+}
+
+// become gives the stored result the outcome.
+func (r *rescan) become(t *testing.T, res *fleetv1alpha1.Result, outcome fleetv1alpha1.Outcome) {
+	t.Helper()
+	res.Outcome, res.Properties = outcome, nil
+	require.NoError(t, r.c.Update(t.Context(), res))
+}
+
+// begin takes the finding's result away and makes the image's own an error, as when the image is scanned again.
+func (r *rescan) begin(t *testing.T) {
+	t.Helper()
+	r.own.Outcome = fleetv1alpha1.OutcomeError
+	r.own.Properties = map[string]string{fleetv1alpha1.PropertyReason: fleetv1alpha1.ReasonFindingsMissing}
+	require.NoError(t, r.c.Update(t.Context(), r.own))
+	require.NoError(t, r.c.Delete(t.Context(), r.found))
+}
+
+// requireQueued checks that the Investigation's queued cases wait in the queue, queued of them, of which the last pass
+// matched the number matched, that the Investigation counts them all and says how many it didn't match, and that it
+// isn't complete.
+func (w *world) requireQueued(t *testing.T, matched, queued int32) {
+	t.Helper()
+	var list triagev1alpha1.AssessmentList
+	require.NoError(t, w.c.List(t.Context(), &list))
+	require.Len(t, list.Items, int(queued))
+	for i := range list.Items {
+		require.Nil(t, list.Items[i].DeletionTimestamp, "a case leaves the queue")
+		require.Equal(t, triagev1alpha1.ReasonQueued, readyOf(&list.Items[i]).Reason)
+	}
+	inv := w.investigation(t)
+	require.Nil(t, inv.Status.CompletionTime, "the Investigation is complete")
+	require.Equal(t, matched, ptr.Deref(inv.Status.Cases.Matched, -1), "matched")
+	require.Equal(t, queued, ptr.Deref(inv.Status.Cases.Queued, -1), "queued")
+	message := meta.FindStatusCondition(inv.Status.Conditions, configv1alpha1.ConditionReady).Message
+	require.Contains(t, message, fmt.Sprintf("%d cases matched: %d queued", matched, matched))
+	if queued > matched {
+		require.Contains(t, message, fmt.Sprintf("; %d more queued, but not matched now", queued-matched))
+	} else {
+		require.NotContains(t, message, "not matched now")
+	}
+}
+
+// requireDone checks that no case is left in the queue, and that the Investigation is complete.
+func (w *world) requireDone(t *testing.T) {
+	t.Helper()
+	var list triagev1alpha1.AssessmentList
+	require.NoError(t, w.c.List(t.Context(), &list))
+	for i := range list.Items { // it goes once the controller has deleted its ledger
+		require.NotNil(t, list.Items[i].DeletionTimestamp, "a settled case stays in the queue")
+	}
+	inv := w.investigation(t)
+	require.NotNil(t, inv.Status.CompletionTime, "the Investigation isn't complete")
+	require.Equal(t, ptr.To[int32](0), inv.Status.Cases.Queued)
+}
+
+// A queued case whose finding has no result any more waits while the image's own result is an error, as while the image
+// is scanned again: nothing then says that the finding is gone, and the Once Investigation that queued the case isn't
+// complete, and counts it. Once the findings are listed without it, or no result is left of the image, a case of
+// people's agents leaves the queue, and the Investigation completes. A model's runner finds out by itself that its case
+// is settled.
+func TestAQueuedCaseWaitsWhileItsFindingsCantBeListed(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		profile *configv1alpha1.AgentProfile
+		// then is the outcome of the image's own result once the findings are listed again; "": the image has none.
+		then   fleetv1alpha1.Outcome
+		leaves bool
+	}{
+		{name: "people's agents, then a pass", profile: interactiveProfile("default"),
+			then: fleetv1alpha1.OutcomePass, leaves: true},
+		{name: "people's agents, then a low coverage", profile: interactiveProfile("default"), then: warn, leaves: true},
+		{name: "people's agents, then the image is gone", profile: interactiveProfile("default"), leaves: true},
+		{name: "a model's runner", profile: agentProfile("default", 2, 60), then: fleetv1alpha1.OutcomePass},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRescan(t, tc.profile, interceptor.Funcs{})
+			r.begin(t)
+			require.NoError(t, r.reconcile(t))
+			r.requireQueued(t, 0, 1)
+
+			if tc.then == "" {
+				require.NoError(t, r.c.Delete(t.Context(), r.own))
+			} else {
+				r.become(t, r.own, tc.then)
+			}
+			require.NoError(t, r.reconcile(t))
+			if tc.leaves {
+				r.requireDone(t)
+			} else {
+				r.requireQueued(t, 0, 1)
+			}
+		})
+	}
+}
+
+// A finding's results on other workloads don't close its queued case while the image's own result is an error, whether
+// they are new ones, written before the rest, or stored ones of a workload that isn't judged for now: the finding may
+// still be a warn elsewhere. Once the findings are listed and none of its results is a warn, the case leaves.
+func TestAQueuedCaseWaitsForTheResultsOnEveryWorkload(t *testing.T) {
+	for _, tc := range []struct{ other, then fleetv1alpha1.Outcome }{
+		{other: fleetv1alpha1.OutcomePass, then: fleetv1alpha1.OutcomePass},
+		{other: fleetv1alpha1.OutcomeFail, then: warn}, // the image's own warn, for a low coverage
+	} {
+		t.Run(string(tc.other)+" elsewhere", func(t *testing.T) {
+			r := newRescan(t, interactiveProfile("default"), interceptor.Funcs{})
+			r.begin(t)
+			r.create(t, r.found.Finding, "e", tc.other)
+			require.NoError(t, r.reconcile(t))
+			r.requireQueued(t, 0, 1)
+
+			r.become(t, r.own, tc.then)
+			require.NoError(t, r.reconcile(t))
+			r.requireDone(t)
+		})
+	}
+}
+
+// A queued case whose finding's result is an error, as when its rule fails or hits a limit, waits, though the image's
+// own result is a pass: an error settles nothing. It leaves once the rule answers.
+func TestAQueuedCaseWaitsWhileTheResultOfItsFindingIsAnError(t *testing.T) {
+	r := newRescan(t, interactiveProfile("default"), interceptor.Funcs{})
+	r.become(t, r.found, fleetv1alpha1.OutcomeError)
+	require.NoError(t, r.reconcile(t))
+	r.requireQueued(t, 0, 1)
+
+	r.become(t, r.found, fleetv1alpha1.OutcomeFail)
+	require.NoError(t, r.reconcile(t))
+	r.requireDone(t)
+}
+
+// The scan of an image can end while a pass looks at its queued case: the results are written after the pass listed
+// those of the finding, none or a pass on another workload, and before it reads the image's own, which is then a pass.
+// The finding is still a warn, so the case stays, and the next pass matches it and charges nothing. It stays as well
+// when the finding's new result is an error.
+func TestAQueuedCaseStaysWhenItsScanEndsDuringAPass(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		elsewhere bool // the finding has a pass on another workload already
+		found     fleetv1alpha1.Outcome
+		matched   int32
+	}{
+		{name: "with a warn", found: warn, matched: 1},
+		{name: "with a warn beside a pass", elsewhere: true, found: warn, matched: 1},
+		{name: "with an error", found: fleetv1alpha1.OutcomeError},
+	} {
+		t.Run(tc.name, func(t *testing.T) { requireStaysWhenTheScanEnds(t, tc.elsewhere, tc.found, tc.matched) })
+	}
+}
+
+func requireStaysWhenTheScanEnds(t *testing.T, elsewhere bool, found fleetv1alpha1.Outcome, matched int32) {
+	t.Helper()
+	var r *rescan
+	ends := false // the scan ends after the next list of the finding's results
+	r = newRescan(t, interactiveProfile("default"), interceptor.Funcs{
+		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+			if err := c.List(ctx, list, opts...); err != nil {
+				return err
+			}
+			selector := (&client.ListOptions{}).ApplyOptions(opts).LabelSelector
+			if _, results := list.(*fleetv1alpha1.ResultList); !ends || !results ||
+				!strings.Contains(selector.String(), cve1) {
+				return nil
+			}
+			ends = false
+			r.found.ResourceVersion, r.found.Outcome = "", found
+			r.own.Outcome, r.own.Properties = fleetv1alpha1.OutcomePass, nil
+			return errors.Join(c.Create(ctx, r.found), c.Update(ctx, r.own))
+		},
+	})
+	r.begin(t)
+	if elsewhere {
+		r.create(t, r.found.Finding, "e", fleetv1alpha1.OutcomePass)
+	}
+	ends = true
+
+	require.NoError(t, r.reconcile(t))
+	require.False(t, ends, "the scan didn't end during the pass")
+	r.requireQueued(t, 0, 1)
+
+	require.NoError(t, r.reconcile(t))
+	r.requireQueued(t, matched, 1)
+	require.Equal(t, ptr.To[int32](1), r.investigation(t).Status.Cases.Charged)
+}
+
+// A queued case about the subject itself, under a playbook without findings, waits while the subject's result is an
+// error, as while the playbook isn't Ready, and leaves once the result is a pass.
+func TestAQueuedCaseOfASubjectWaitsWhileItsResultIsAnError(t *testing.T) {
+	w := newWorld(t, investigationWith(10, nil), interceptor.Funcs{})
+	require.NoError(t, w.c.Create(t.Context(), interactiveProfile("default")))
+	require.NoError(t, w.reconcile(t))
+	w.requireQueued(t, 3, 3)
+	become := func(outcome fleetv1alpha1.Outcome) {
+		var list fleetv1alpha1.ResultList
+		require.NoError(t, w.c.List(t.Context(), &list))
+		for i := range list.Items {
+			list.Items[i].Outcome = outcome
+			require.NoError(t, w.c.Update(t.Context(), &list.Items[i]))
+		}
+	}
+
+	become(fleetv1alpha1.OutcomeError)
+	require.NoError(t, w.reconcile(t))
+	w.requireQueued(t, 0, 3)
+
+	become(fleetv1alpha1.OutcomePass)
+	require.NoError(t, w.reconcile(t))
+	w.requireDone(t)
 }
 
 // Only a person's agent gives a case back: a runner's submission that says so is no decision, whatever it proposes,

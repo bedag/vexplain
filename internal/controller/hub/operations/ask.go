@@ -37,7 +37,7 @@ import (
 	"github.com/bedag/vexplain/internal/catalog"
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/playbook"
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
@@ -46,8 +46,6 @@ const (
 	// follows, and lastRetry at most.
 	firstRetry = time.Minute
 	lastRetry  = time.Hour
-	// defaultTimeout is how long an operation that declares no timeout may take.
-	defaultTimeout = 600 * time.Second
 )
 
 // askKey names an ask: a collector's operation about a subject, of which one runs at a time.
@@ -310,19 +308,24 @@ func (r *Runtime) inputsOf(op catalog.Operation, subject playbook.Ref, now time.
 	return names, ""
 }
 
-// fresh says whether rec is current at now, as the engine's runs read it: while its collector has a fresh heartbeat
-// from its cluster, for its maximum age, when that isn't 0.
+// fresh says whether rec is current at now, by the hub's clock, as the engine's runs read it. One that is dated ahead
+// comes to count by time alone, which the next heartbeat, a minute later at most while a collector lives, considers:
+// an operation that waits for it is asked then. One that was answered meanwhile without it, on another record of its
+// type, takes it in at its renewal, or at the next compare if the operation consumes the type with Ask, the gap that
+// compare documents for stale inputs.
 func (r *Runtime) fresh(rec playbook.Record, now time.Time) bool {
-	maxAge := r.opts.Catalog.MaxAge(rec.Type, rec.Source)
-	return r.opts.Catalog.Fresh(rec.Source, rec.Cluster, now) && (maxAge == 0 || rec.Time.Add(maxAge).After(now))
+	current, _ := playbook.Current(rec.Type, rec, now, r.opts.Catalog.MaxAge,
+		func(source, cluster string) bool { return r.opts.Catalog.Fresh(source, cluster, now) })
+	return current
 }
 
-// streamed says whether a stream record is about subject: one of a type that no operation of its source produces.
-// r.mu is held.
+// streamed says whether a stream record is about subject: one that is no answer, of a type that no operation of its
+// source produces. An answer stays one when nothing says so any more, as while its collector is away, or once the
+// collector gives the type under another name. r.mu is held.
 func (r *Runtime) streamed(ops []catalog.Operation, subject playbook.Ref) bool {
 	for name := range r.bySubject[subject] {
 		rec := r.records[name]
-		if !slices.ContainsFunc(ops, func(op catalog.Operation) bool {
+		if !isAnswer(rec) && !slices.ContainsFunc(ops, func(op catalog.Operation) bool {
 			return op.Collector == rec.Source && slices.Contains(op.Produces, rec.Type)
 		}) {
 			return true
@@ -546,15 +549,15 @@ func (r *Runtime) question(k askKey) (question, bool) {
 // request returns the InvokeRequest of q about k's subject, its inputs read whole, and the stamp of those of a type
 // that q's operation is asked again for; nil when one of them went meanwhile.
 func (r *Runtime) request(ctx context.Context, k askKey, q question, settings []byte) (
-	*collectorv1alpha2.InvokeRequest, string, error) {
+	*collectorv1beta1.InvokeRequest, string, error) {
 	cluster, err := r.opts.Context(ctx)
 	if err != nil {
 		return nil, "", fmt.Errorf("read the context of the cluster: %w", err)
 	}
 	s := k.subject
-	req := &collectorv1alpha2.InvokeRequest{
+	req := &collectorv1beta1.InvokeRequest{
 		Operation: k.operation, Settings: settings, Context: cluster,
-		Subject: &collectorv1alpha2.ObjectReference{Cluster: s.Cluster, Group: s.Group, Kind: s.Kind,
+		Subject: &collectorv1beta1.ObjectReference{Cluster: s.Cluster, Group: s.Group, Kind: s.Kind,
 			Namespace: s.Namespace, Name: s.Name},
 	}
 	var asking []string
@@ -592,7 +595,7 @@ func (r *Runtime) request(ctx context.Context, k askKey, q question, settings []
 // shortcut: an input is read decoded and encoded again, which holds several times its JSON in memory for the length of
 // the ask, as many times at once as the collector takes asks; send the JSON that the hub stores, or its gzip, when
 // inputs of several MiB, such as SBOMs, make the manager's memory tight.
-func inputOf(rec playbook.Record) (*collectorv1alpha2.Record, error) {
+func inputOf(rec playbook.Record) (*collectorv1beta1.Record, error) {
 	r, err := recordOf(rec)
 	if err != nil {
 		return nil, err

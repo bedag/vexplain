@@ -431,6 +431,39 @@ func TestAMissingOrStaleInputDoesntSettle(t *testing.T) {
 	})
 }
 
+// A record that is dated more than 5 minutes ahead would stay current past its maximum age, so it isn't current until
+// the clock is within 5 minutes of its time. Without a maximum age, a record's time says nothing of whether it is
+// current.
+func TestARecordFromTheFutureIsNotCurrent(t *testing.T) {
+	const maxAge = 24 * time.Hour
+	for _, tc := range []struct {
+		name    string
+		ahead   time.Duration
+		maxAge  time.Duration
+		current bool
+		changes time.Time
+	}{
+		{"an hour ahead, with a maximum age", time.Hour, maxAge, false, now.Add(55 * time.Minute)},
+		{"4 minutes ahead, with a maximum age", 4 * time.Minute, maxAge, true, now.Add(4*time.Minute + maxAge)},
+		{"an hour ahead, without a maximum age", time.Hour, 0, true, time.Time{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			at := func(clock time.Time) (bool, time.Time) {
+				return playbook.Current(playbooktest.Attest, playbook.Record{Source: "attest", Time: now.Add(tc.ahead)}, clock,
+					func(string, string) time.Duration { return tc.maxAge }, func(string, string) bool { return true })
+			}
+			current, changes := at(now)
+			require.Equal(t, tc.current, current)
+			require.Equal(t, tc.changes, changes)
+			if !tc.current {
+				current, changes = at(changes)
+				require.True(t, current, "it counts from then")
+				require.Equal(t, now.Add(tc.ahead+tc.maxAge), changes, "until its maximum age")
+			}
+		})
+	}
+}
+
 func TestNotesAlwaysRunAndTheFirstToSetAKeyKeepsIt(t *testing.T) {
 	want := viewerPasses
 	want.Properties = urgentThenCalm()

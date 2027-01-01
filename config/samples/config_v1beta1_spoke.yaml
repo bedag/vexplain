@@ -1,4 +1,4 @@
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Spoke
 metadata:
   labels:

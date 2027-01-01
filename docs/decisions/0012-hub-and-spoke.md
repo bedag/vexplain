@@ -27,7 +27,7 @@
 - **The hub's controllers have a package tree and a role of their own.** Rule, Playbook, Spoke, the engine, the
   workers of each Spoke and the triage controller run only in the hub's manager, under the role `manager-hub`. The
   spoke's manager runs the OperatorConfig controller and its Collector deployer under `manager-role`, and holds no hub
-  rights. Each manager sets the CA bundle of its own APIService only.
+  rights. Each manager sets the CA bundle of its own APIServices only.
 - **The hub connects out; spokes never call the hub.** The hub watches each spoke's evidence, reports, namespaces and
   Collectors, and writes its reports; its credential on a spoke allows that and the renewal of its own token, nothing
   else.

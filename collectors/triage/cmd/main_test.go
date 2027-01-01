@@ -42,7 +42,7 @@ import (
 	"k8s.io/klog/v2"
 
 	"github.com/bedag/vexplain/collectors/triage/internal/server"
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
 	"github.com/bedag/vexplain/sdk/conformance"
 )
@@ -155,8 +155,8 @@ func (r *running) capabilities(t *testing.T) collector.Capabilities {
 	defer func() { _ = conn.Close() }()
 	ctx, cancel := context.WithTimeout(t.Context(), wait)
 	defer cancel()
-	resp, err := collectorv1alpha2.NewIdentityClient(conn).GetCapabilities(ctx,
-		&collectorv1alpha2.GetCapabilitiesRequest{}, grpc.WaitForReady(true))
+	resp, err := collectorv1beta1.NewIdentityClient(conn).GetCapabilities(ctx,
+		&collectorv1beta1.GetCapabilitiesRequest{}, grpc.WaitForReady(true))
 	require.NoError(t, err)
 	caps, err := collector.CapabilitiesOf(resp)
 	require.NoError(t, err)

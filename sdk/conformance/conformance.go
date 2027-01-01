@@ -30,16 +30,17 @@ limitations under the License.
 //	}
 //
 // The suite checks that:
-//   - GetInfo has a name, a version and v1alpha2, and every feed has a name and a version.
+//   - GetInfo has a name, a version and v1beta1, and every feed has a name and a version.
 //   - GetCapabilities answers, collector.CapabilitiesOf accepts the declaration, and the settings schema compiles.
 //   - The Target's Settings pass the schema and ValidateSettings, and its InvalidSettings, when it has any,
 //     don't.
 //   - A collector that watches starts each Watch, for each of its roles, with ADDED events (and MODIFIED and
 //     DELETED ones of the records that it carried), and reaches a BOOKMARK with initial_events_end within a
-//     minute. Every record passes the Checker, a bookmark follows within Target.BookmarkWithin, and a second Watch
-//     starts over from the current records.
-//   - Each of the Target's Invocations answers with records that pass the Checker, are about its subject and are of
-//     types that the operation produces, or with a status other than OK.
+//     minute. Every record passes the Checker's Check and its CheckTime, which refuses a date ahead where the type
+//     has a maximum age, a bookmark follows within Target.BookmarkWithin, and a second Watch starts over from the
+//     current records. No item up to that bookmark is one that vexplain doesn't know, since it ends the stream there.
+//   - Each of the Target's Invocations answers with records that pass both checks too, are about its subject and are
+//     of types that the operation produces, or with a status other than OK.
 //   - A collector with schedules answers Fire for each of them within 10 seconds, and refuses a schedule that it
 //     doesn't declare with InvalidArgument.
 //   - A collector that produces the presence type applies the scope, leaves out vexplain's own pods, and gives the
@@ -70,7 +71,7 @@ import (
 	"google.golang.org/grpc/status"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
 	"github.com/bedag/vexplain/sdk/evidence"
 )
@@ -181,12 +182,12 @@ type session struct {
 	lim      limits
 	bookmark time.Duration
 	conn     *grpc.ClientConn
-	identity collectorv1alpha2.IdentityClient
-	stream   collectorv1alpha2.EvidenceClient
+	identity collectorv1beta1.IdentityClient
+	stream   collectorv1beta1.EvidenceClient
 
 	// answer is what GetCapabilities returned, and caps what collector.CapabilitiesOf made of it. checker is set
 	// only for a declaration that CapabilitiesOf accepts: without it, no record can be checked.
-	answer  *collectorv1alpha2.GetCapabilitiesResponse
+	answer  *collectorv1beta1.GetCapabilitiesResponse
 	caps    collector.Capabilities
 	checker *collector.Checker
 	// settings is the compiled schema of the settings. It is nil without one, and when it doesn't compile.
@@ -248,8 +249,8 @@ func connect(r Reporter, target Target, lim limits) *session {
 		lim:      lim,
 		bookmark: cmp.Or(target.BookmarkWithin, defaultBookmarkWithin),
 		conn:     conn,
-		identity: collectorv1alpha2.NewIdentityClient(conn),
-		stream:   collectorv1alpha2.NewEvidenceClient(conn),
+		identity: collectorv1beta1.NewIdentityClient(conn),
+		stream:   collectorv1beta1.NewEvidenceClient(conn),
 	}
 }
 
@@ -285,7 +286,7 @@ func (s *session) infoChecks(r Reporter) {
 			r.Errorf("GetInfo has no version, and vexplain refuses a collector without one")
 		}
 		if !slices.Contains(info.GetApiVersions(), collector.APIVersion) {
-			r.Errorf("GetInfo lists the API versions %q, and not %s: vexplain uses the newest version that both sides speak",
+			r.Errorf("GetInfo lists the API versions %q, and not %s, and vexplain refuses a collector that doesn't list it",
 				info.GetApiVersions(), collector.APIVersion)
 		}
 	})
@@ -302,11 +303,11 @@ func (s *session) infoChecks(r Reporter) {
 	})
 }
 
-func (s *session) getInfo(r Reporter) *collectorv1alpha2.GetInfoResponse {
+func (s *session) getInfo(r Reporter) *collectorv1beta1.GetInfoResponse {
 	r.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), s.lim.call)
 	defer cancel()
-	info, err := s.identity.GetInfo(ctx, &collectorv1alpha2.GetInfoRequest{}, callOptions()...)
+	info, err := s.identity.GetInfo(ctx, &collectorv1beta1.GetInfoRequest{}, callOptions()...)
 	if err != nil {
 		r.Fatalf("GetInfo: %s", describe(err))
 	}
@@ -319,7 +320,7 @@ func (s *session) capabilityChecks(r Reporter) {
 		r.Helper()
 		ctx, cancel := context.WithTimeout(context.Background(), s.lim.call)
 		defer cancel()
-		answer, err := s.identity.GetCapabilities(ctx, &collectorv1alpha2.GetCapabilitiesRequest{}, callOptions()...)
+		answer, err := s.identity.GetCapabilities(ctx, &collectorv1beta1.GetCapabilitiesRequest{}, callOptions()...)
 		if err != nil {
 			r.Fatalf("GetCapabilities: %s", describe(err))
 		}
@@ -415,7 +416,7 @@ func (s *session) settingsProblems(r Reporter, settings []byte) []string {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), s.lim.call)
 	defer cancel()
-	resp, err := s.identity.ValidateSettings(ctx, &collectorv1alpha2.ValidateSettingsRequest{Settings: settings},
+	resp, err := s.identity.ValidateSettings(ctx, &collectorv1beta1.ValidateSettingsRequest{Settings: settings},
 		callOptions()...)
 	if err != nil {
 		r.Fatalf("ValidateSettings: %s", describe(err))
@@ -457,7 +458,7 @@ type received struct {
 	err    error
 }
 
-func decode(n int, p *collectorv1alpha2.Record) received {
+func decode(n int, p *collectorv1beta1.Record) received {
 	r, err := collector.RecordOf(p)
 	return received{n: n, record: r, err: err}
 }
@@ -471,11 +472,12 @@ func (e received) String() string {
 		subject.Group+"/"+subject.Kind+"/"+subject.Namespace+"/"+subject.Name, "/"))
 }
 
-// refusal says why the Checker, or the decoding before it, refuses a record: nil for a valid one.
+// refusal says why vexplain would refuse a record: its decoding fails, the Checker refuses it, or its type has a
+// maximum age and it is dated ahead, by the clock of the machine that runs the suite. nil for a valid one.
 func (s *session) refusal(e received) *collector.Refusal {
 	err := e.err
 	if err == nil {
-		err = s.checker.Check(e.record)
+		err = cmp.Or(s.checker.Check(e.record), s.checker.CheckTime(e.record, time.Now()))
 	}
 	var refused *collector.Refusal
 	switch {
@@ -519,8 +521,8 @@ func (s *session) recordChecks(r Reporter, records []received) {
 }
 
 // contextProto converts the context of a target to the message of the API.
-func contextProto(c collector.Context) *collectorv1alpha2.Context {
-	return &collectorv1alpha2.Context{
+func contextProto(c collector.Context) *collectorv1beta1.Context {
+	return &collectorv1beta1.Context{
 		Cluster:           c.Cluster,
 		OperatorNamespace: c.OperatorNamespace,
 		OwnPodLabel:       c.OwnPodLabel,
@@ -529,15 +531,15 @@ func contextProto(c collector.Context) *collectorv1alpha2.Context {
 	}
 }
 
-func refProto(ref collector.Ref) *collectorv1alpha2.ObjectReference {
-	return &collectorv1alpha2.ObjectReference{
+func refProto(ref collector.Ref) *collectorv1beta1.ObjectReference {
+	return &collectorv1beta1.ObjectReference{
 		Cluster: ref.Cluster, Group: ref.Group, Kind: ref.Kind, Namespace: ref.Namespace, Name: ref.Name,
 	}
 }
 
 // roleName is how a check names a role, such as spoke.
 func roleName(role collector.Role) string {
-	return strings.ToLower(strings.TrimPrefix(collectorv1alpha2.Role(role).String(), "ROLE_"))
+	return strings.ToLower(strings.TrimPrefix(collectorv1beta1.Role(role).String(), "ROLE_"))
 }
 
 // watchRoles returns the roles that the collector takes, each once.
@@ -600,7 +602,7 @@ func (s *session) watchChecksFor(r Reporter, role collector.Role) {
 
 // watching is a Watch that the suite reads: what it sent until initial_events_end, and the stream to go on with.
 type watching struct {
-	stream grpc.ServerStreamingClient[collectorv1alpha2.WatchResponse]
+	stream grpc.ServerStreamingClient[collectorv1beta1.WatchResponse]
 	cancel context.CancelFunc
 	timer  *time.Timer
 	ctx    context.Context
@@ -628,8 +630,8 @@ func (s *session) open(role collector.Role) *watching {
 func (s *session) openWith(role collector.Role, c collector.Context, settings json.RawMessage) *watching {
 	ctx, cancel := context.WithCancel(context.Background())
 	w := &watching{ctx: ctx, cancel: cancel, lim: s.lim, timer: time.AfterFunc(s.lim.initial, cancel)}
-	req := &collectorv1alpha2.WatchRequest{
-		Role: collectorv1alpha2.Role(role), Settings: settings, Context: contextProto(c),
+	req := &collectorv1beta1.WatchRequest{
+		Role: collectorv1beta1.Role(role), Settings: settings, Context: contextProto(c),
 	}
 	var err error
 	if w.stream, err = s.stream.Watch(ctx, req, callOptions()...); err != nil {
@@ -656,18 +658,23 @@ func (s *session) openWith(role collector.Role, c collector.Context, settings js
 		}
 		event := item.GetEvent()
 		if event == nil {
-			w.order = append(w.order, "a feed change came before initial_events_end, and it comes after")
+			problem := "a feed change came before initial_events_end, and it comes after"
+			if item.GetFeedChange() == nil {
+				problem = "an item that is neither an event nor a feed change came before initial_events_end, and " +
+					"vexplain doesn't know it"
+			}
+			w.order = append(w.order, problem)
 			continue
 		}
 		switch event.GetType() {
-		case collectorv1alpha2.EventType_EVENT_TYPE_BOOKMARK:
+		case collectorv1beta1.EventType_EVENT_TYPE_BOOKMARK:
 			if event.GetInitialEventsEnd() {
 				return w
 			}
 			w.order = append(w.order, "a BOOKMARK without initial_events_end came before it")
 			continue
-		case collectorv1alpha2.EventType_EVENT_TYPE_ADDED, collectorv1alpha2.EventType_EVENT_TYPE_MODIFIED,
-			collectorv1alpha2.EventType_EVENT_TYPE_DELETED:
+		case collectorv1beta1.EventType_EVENT_TYPE_ADDED, collectorv1beta1.EventType_EVENT_TYPE_MODIFIED,
+			collectorv1beta1.EventType_EVENT_TYPE_DELETED:
 		default:
 			w.order = append(w.order, fmt.Sprintf("an event of the type %s came before initial_events_end", event.GetType()))
 			continue
@@ -675,11 +682,11 @@ func (s *session) openWith(role collector.Role, c collector.Context, settings js
 		got := decode(len(w.records)+1, event.GetRecord())
 		at := key{got.record.Type, got.record.Subject}
 		name := strings.TrimPrefix(event.GetType().String(), "EVENT_TYPE_")
-		if event.GetType() != collectorv1alpha2.EventType_EVENT_TYPE_ADDED && !carried[at] {
+		if event.GetType() != collectorv1beta1.EventType_EVENT_TYPE_ADDED && !carried[at] {
 			w.order = append(w.order, fmt.Sprintf("%s is a %s for a record that the stream doesn't carry, and only ADDED "+
 				"comes first", got, name))
 		}
-		if event.GetType() == collectorv1alpha2.EventType_EVENT_TYPE_DELETED {
+		if event.GetType() == collectorv1beta1.EventType_EVENT_TYPE_DELETED {
 			delete(carried, at)
 			continue // a DELETED record has a type and a subject alone
 		}
@@ -688,7 +695,8 @@ func (s *session) openWith(role collector.Role, c collector.Context, settings js
 	}
 }
 
-// awaitBookmark reads the stream until a bookmark comes, and says why none did within the time.
+// awaitBookmark reads the stream until a bookmark comes, and says why none did within the time, or which item that
+// vexplain doesn't know came first: vexplain ends the stream there.
 func (w *watching) awaitBookmark(within time.Duration) string {
 	w.timer.Reset(within)
 	for {
@@ -701,8 +709,21 @@ func (w *watching) awaitBookmark(within time.Duration) string {
 				"%s", within, collector.BookmarkInterval)
 		case err != nil:
 			return "the stream failed before a BOOKMARK came: " + describe(err)
-		case item.GetEvent().GetType() == collectorv1alpha2.EventType_EVENT_TYPE_BOOKMARK:
+		case item.GetFeedChange() != nil:
+			continue
+		case item.GetEvent() == nil:
+			return "an item that is neither an event nor a feed change came, and vexplain ends the stream there"
+		}
+		switch kind := item.GetEvent().GetType(); kind {
+		case collectorv1beta1.EventType_EVENT_TYPE_BOOKMARK:
 			return ""
+		case collectorv1beta1.EventType_EVENT_TYPE_ADDED, collectorv1beta1.EventType_EVENT_TYPE_MODIFIED,
+			collectorv1beta1.EventType_EVENT_TYPE_DELETED:
+		case collectorv1beta1.EventType_EVENT_TYPE_UNSPECIFIED:
+			return "an event without a type came, and vexplain ends the stream there"
+		default:
+			return fmt.Sprintf("an event of the type %s came, which vexplain doesn't know, and it ends the stream there",
+				kind)
 		}
 	}
 }
@@ -722,7 +743,7 @@ func (s *session) invoke(r Reporter, inv Invocation) {
 		r.Fatalf("the collector declares no operation %q, and the Target's Invocation calls it", inv.Operation)
 	}
 	op := s.caps.Operations[i]
-	req := &collectorv1alpha2.InvokeRequest{
+	req := &collectorv1beta1.InvokeRequest{
 		Operation: inv.Operation,
 		Subject:   refProto(inv.Subject),
 		Settings:  s.target.Settings,
@@ -742,7 +763,7 @@ func (s *session) invoke(r Reporter, inv Invocation) {
 	stream, err := s.stream.Invoke(ctx, req, callOptions()...)
 	var records []received
 	for err == nil {
-		var item *collectorv1alpha2.InvokeResponse
+		var item *collectorv1beta1.InvokeResponse
 		if item, err = stream.Recv(); err == nil {
 			records = append(records, decode(len(records)+1, item.GetRecord()))
 		}
@@ -814,7 +835,7 @@ func (s *session) fireChecks(r Reporter) {
 func (s *session) fire(schedule string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), s.lim.fire)
 	defer cancel()
-	_, err := s.stream.Fire(ctx, &collectorv1alpha2.FireRequest{
+	_, err := s.stream.Fire(ctx, &collectorv1beta1.FireRequest{
 		Schedule: schedule,
 		Settings: s.target.Settings,
 		Context:  contextProto(s.target.Context),

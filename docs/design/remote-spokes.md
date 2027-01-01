@@ -102,7 +102,7 @@ A Spoke is cluster-scoped, named after its cluster, and holds exactly one creden
 
 ```yaml
 # A remote cluster: its admin gives the first token, in a Secret on the hub.
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Spoke
 metadata:
   name: cluster-b
@@ -111,7 +111,7 @@ spec:
   credentialsSecretRef: {name: cluster-b-credentials}   # server, ca.crt, token
 ---
 # The hub's own cluster: declared by config/default, under the cluster's name (section 10).
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Spoke
 metadata:
   name: cluster-a

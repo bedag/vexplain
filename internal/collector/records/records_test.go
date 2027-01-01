@@ -36,7 +36,7 @@ import (
 )
 
 const (
-	presenceType = "ch.bedag.vexplain.presence.v1alpha1"
+	presenceType = "ch.bedag.vexplain.presence.v1"
 	plainType    = "ch.bedag.vexplain.plain.v1alpha1"
 	imageKind    = "Image"
 	exampleGroup = "vexplain.example"
@@ -66,7 +66,7 @@ func evidenceKind(t *testing.T, kinds []registry.Kind) registry.Kind {
 func TestClusterEvidenceIsIdentifiedAndDigested(t *testing.T) {
 	e, err := records.ClusterEvidence(presence(), "workloads")
 	require.NoError(t, err)
-	require.Equal(t, "workloads-fe72dfbdee4b4a63c548c1f8ba58bad2ba917ce1", e.Name)
+	require.Equal(t, "workloads-57baf0bec82374ae60a943052bc2af00e8cd45f6", e.Name)
 	require.Equal(t, "workloads", e.Labels[clusterv1alpha1.LabelSource])
 	require.Regexp(t, "^[0-9a-f]{64}$", e.Annotations[records.AnnotationDigest])
 	require.Empty(t, registry.Validate(evidenceKind(t, cluster.Kinds()), e))
@@ -86,7 +86,7 @@ func TestClusterEvidenceIsIdentifiedAndDigested(t *testing.T) {
 func TestFleetEvidenceNamesItsCluster(t *testing.T) {
 	e, err := records.FleetEvidence(presence(), "workloads", "local")
 	require.NoError(t, err)
-	require.Equal(t, "workloads-dcb1d4897f0dc1063f70dffdfab3ea157206eb15", e.Name)
+	require.Equal(t, "workloads-949776ef07a81b6f37e152f792c65c1d8af935f0", e.Name)
 	require.Equal(t, "local", e.Labels["fleet.vexplain.bedag.ch/cluster"])
 	require.Equal(t, "workloads", e.Labels["fleet.vexplain.bedag.ch/source"])
 	require.Empty(t, registry.Validate(evidenceKind(t, fleet.Kinds()), e))

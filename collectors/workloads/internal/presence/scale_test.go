@@ -33,7 +33,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 )
 
 // The measurement of presence at scale: 200 Deployments in 20 namespaces, each with 10 pods of two
@@ -135,15 +135,15 @@ func TestPresenceAtScale(t *testing.T) {
 
 	// The operator counts the size of each message of the initial records, in protocol buffers: a record each, and
 	// the bookmark that ends them.
-	size := proto.Size(&collectorv1alpha2.WatchResponse{Item: &collectorv1alpha2.WatchResponse_Event{
-		Event: &collectorv1alpha2.WatchEvent{Type: collectorv1alpha2.EventType_EVENT_TYPE_BOOKMARK, InitialEventsEnd: true},
+	size := proto.Size(&collectorv1beta1.WatchResponse{Item: &collectorv1beta1.WatchResponse_Event{
+		Event: &collectorv1beta1.WatchEvent{Type: collectorv1beta1.EventType_EVENT_TYPE_BOOKMARK, InitialEventsEnd: true},
 	}})
 	largest := 0
 	for _, r := range snapshot {
 		wire, err := r.Proto()
 		require.NoError(t, err)
-		message := proto.Size(&collectorv1alpha2.WatchResponse{Item: &collectorv1alpha2.WatchResponse_Event{
-			Event: &collectorv1alpha2.WatchEvent{Type: collectorv1alpha2.EventType_EVENT_TYPE_ADDED, Record: wire},
+		message := proto.Size(&collectorv1beta1.WatchResponse{Item: &collectorv1beta1.WatchResponse_Event{
+			Event: &collectorv1beta1.WatchEvent{Type: collectorv1beta1.EventType_EVENT_TYPE_ADDED, Record: wire},
 		}})
 		size += message
 		largest = max(largest, message)

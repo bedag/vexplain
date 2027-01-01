@@ -94,7 +94,7 @@ const (
 )
 
 // PropertyReason is the property in which the engine says, in a word, why a subject's own result, the one without a
-// finding, doesn't pass, as a condition's reason does beside its message.
+// finding, doesn't pass, as a condition's reason does beside its message. More reasons may follow.
 const PropertyReason = "reason"
 
 // The reasons of a subject's own result. With the first four it is a warn: the findings are judged, and there could be

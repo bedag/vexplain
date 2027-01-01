@@ -218,7 +218,7 @@ const (
 // The schemas of the tools' own arguments; newTool adds the case to each.
 const (
 	schemaObject     = `{"type": "object", "additionalProperties": false}`
-	schemaType       = `{"type": "string", "minLength": 1, "maxLength": 253, "description": "A type of evidence that the case's playbook names, such as ch.bedag.vexplain.sbom.v1alpha1."}`
+	schemaType       = `{"type": "string", "minLength": 1, "maxLength": 253, "description": "A type of evidence that the case's playbook names, such as ch.bedag.vexplain.sbom.v1."}`
 	queryEvidenceArg = `{"type": "object", "additionalProperties": false, "required": ["type"], "properties": {
   "type": ` + schemaType + `,
   "key": {"type": "string", "minLength": 1, "maxLength": 1024, "description": "The name that the playbook's key gives for the type. It is never needed, and no other name is taken."}}}`

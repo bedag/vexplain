@@ -123,7 +123,7 @@ type ReportResult struct {
 	// +k8s:validation:maxProperties=521
 	// +k8s:validation:additionalProperties:maxLength=1024
 	Properties map[string]string `json:"properties,omitempty"`
-	// timestamp is when the result was made.
+	// timestamp is when the result last changed.
 	// +optional
 	Timestamp *metav1.Timestamp `json:"timestamp,omitempty"`
 }

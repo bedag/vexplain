@@ -70,7 +70,7 @@ import (
 	"github.com/bedag/vexplain/internal/engine"
 	"github.com/bedag/vexplain/internal/playbook"
 	"github.com/bedag/vexplain/internal/playbook/playbooktest"
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
@@ -91,9 +91,9 @@ const (
 
 // The types of the tests, and the schema of an SBOM: the packages that the image holds.
 const (
-	presence           = "ch.bedag.vexplain.presence.v1alpha1"
-	sbom               = "ch.bedag.vexplain.sbom.v1alpha1"
-	vulnerablePackages = "ch.bedag.vexplain.vulnerable-packages.v1alpha1"
+	presence           = "ch.bedag.vexplain.presence.v1"
+	sbom               = "ch.bedag.vexplain.sbom.v1"
+	vulnerablePackages = "ch.bedag.vexplain.vulnerable-packages.v1"
 	sbomSchema         = `{"type": "object", "required": ["packages"],
 		"properties": {"packages": {"type": "array", "items": {"type": "string"}}}}`
 )
@@ -119,7 +119,7 @@ var (
 	// t0 is when the clock of the tests starts, in whole seconds, which a stored time keeps.
 	t0 = time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
 	// clusterContext is what the runtime's Context answers.
-	clusterContext = &collectorv1alpha2.Context{Cluster: local, OperatorNamespace: "vexplain-system"}
+	clusterContext = &collectorv1beta1.Context{Cluster: local, OperatorNamespace: "vexplain-system"}
 	// unavailable is how an ask fails where a test needs it to.
 	unavailable = status.Error(codes.Unavailable, "the registry doesn't answer")
 )
@@ -332,7 +332,7 @@ func envOf(t *testing.T, cs ...hubCollector) *env {
 	e.runtime = operations.New(operations.Options{
 		Pool: e.invoker, Catalog: e.catalog, Bodies: hub.NewBodies(api), Store: e.store,
 		Collectors: collectorsOf(t, cs...),
-		Context: func(ctx context.Context) (*collectorv1alpha2.Context, error) {
+		Context: func(ctx context.Context) (*collectorv1beta1.Context, error) {
 			e.mu.Lock()
 			defer e.mu.Unlock()
 			e.asks = append(e.asks, ctx)
@@ -628,9 +628,9 @@ type fakeInvoker struct {
 	calls []*call
 }
 
-func (f *fakeInvoker) Invoke(ctx context.Context, name string, req *collectorv1alpha2.InvokeRequest) (
-	grpc.ServerStreamingClient[collectorv1alpha2.InvokeResponse], error) {
-	c := &call{ctx: ctx, collector: name, req: req, records: make(chan *collectorv1alpha2.Record),
+func (f *fakeInvoker) Invoke(ctx context.Context, name string, req *collectorv1beta1.InvokeRequest) (
+	grpc.ServerStreamingClient[collectorv1beta1.InvokeResponse], error) {
+	c := &call{ctx: ctx, collector: name, req: req, records: make(chan *collectorv1beta1.Record),
 		ended: make(chan error, 1)}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -659,15 +659,15 @@ type call struct {
 	grpc.ClientStream // the runtime calls Recv alone
 	ctx               context.Context
 	collector         string
-	req               *collectorv1alpha2.InvokeRequest
-	records           chan *collectorv1alpha2.Record
+	req               *collectorv1beta1.InvokeRequest
+	records           chan *collectorv1beta1.Record
 	ended             chan error
 }
 
-func (c *call) Recv() (*collectorv1alpha2.InvokeResponse, error) {
+func (c *call) Recv() (*collectorv1beta1.InvokeResponse, error) {
 	select {
 	case r := <-c.records:
-		return &collectorv1alpha2.InvokeResponse{Record: r}, nil
+		return &collectorv1beta1.InvokeResponse{Record: r}, nil
 	case err := <-c.ended:
 		if err == nil {
 			return nil, io.EOF
@@ -1017,9 +1017,13 @@ func TestARefusedRecordRefusesTheWholeAnswer(t *testing.T) {
 		{"that breaks its type's schema", brokenSBOM, "SchemaViolation: the data breaks the schema at /packages (type)"},
 		{"the second of its type", licensesOf(image, "Apache-2.0"),
 			"Malformed: the record is the answer's second of its type"},
+		{"from the future", at(sbomOf(image, "openssl"), t0.Add(time.Hour)),
+			"Malformed: the record's time is more than 5 minutes in the future"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newEnv(t, collectorOf(scanner, licensing(scannerDeclared())))
+			d := licensing(scannerDeclared())
+			d.Capabilities.Produces[0].MaxAge = 24 * time.Hour // the SBOM's, without which any date is taken
+			e := newEnv(t, collectorOf(scanner, d))
 			e.runs(t, image)
 
 			e.invoker.call(t, 0).answer(t, licensesOf(image, "MIT"), tc.record)
@@ -1034,6 +1038,26 @@ func TestARefusedRecordRefusesTheWholeAnswer(t *testing.T) {
 			require.Empty(t, e.from(t, scanner), "a record of the answer is stored")
 		})
 	}
+}
+
+// An admin gives the SBOM a maximum age, where the scanner declares none. The scanner's Checker knows only what the
+// scanner declares, so an answer that is dated ahead is taken and stored. The hub knows the age: the answer doesn't
+// count, nothing that waits for the SBOM goes on, and the ask fails and is asked again after its backoff.
+func TestAnAnswerFromTheFutureDoesntCountUnderAnAdminsMaximumAge(t *testing.T) {
+	c := collectorOf(scanner, scannerDeclared())
+	c.Spec.Produces = []configv1alpha1.ProducedTypeOverride{{Type: sbom, MaxAgeSeconds: 86400}}
+	e := newEnv(t, c, collectorOf(vulnerabilities, vulnerabilitiesDeclared()))
+	e.runtime.Ask(sbom, image)
+	e.runs(t, image)
+
+	e.invoker.call(t, 0).answer(t, at(sbomOf(image, "openssl"), t0.Add(time.Hour)))
+
+	e.waitWhy(t, sbom, image, "scan of scanner failed: Internal: the answer is stale on arrival: it holds no fresh "+
+		"record of "+sbom)
+	e.stored(t, e.nameOf(scanner, sbom, image))
+	require.Empty(t, e.runtime.Refused(scanner))
+	e.requireCalls(t, 1)
+	e.waitRetry(t, time.Minute)
 }
 
 // An ask that fails is asked again after a minute, twice as long after each failure that follows, and an hour at most.
@@ -1145,6 +1169,29 @@ func TestAnInputThatWentIsWaitedFor(t *testing.T) {
 
 	e.waitWhy(t, sbom, image, "scan of scanner waits for "+presence)
 	require.Zero(t, e.invoker.count())
+}
+
+// An input of a type with a maximum age that is dated ahead, as a cluster whose clock runs ahead gives it, counts as
+// missing until the hub's clock is within 5 minutes of its time: the operation is asked at the next heartbeat then.
+func TestAnInputFromTheFutureIsWaitedFor(t *testing.T) {
+	d := workloadsDeclared()
+	d.Capabilities.Produces[0].MaxAge = 24 * time.Hour
+	e := newEnv(t, collectorOf(scanner, scannerDeclared()))
+	ahead := beatOf(collectorOf(workloads, d), local)
+	ahead.Declaration.GraceSeconds = 7200
+	e.catalog.Put(ahead, t0)
+	copied, err := records.FleetEvidence(at(presenceOf(image), t0.Add(time.Hour)), workloads, local)
+	require.NoError(t, err)
+	require.NoError(t, e.api.Create(t.Context(), copied))
+	require.Never(t, func() bool { return e.invoker.count() > 0 }, quiet, poll, "asked with an input from the future")
+	e.waitWhy(t, sbom, image, "scan of scanner waits for "+presence)
+
+	e.clock.Step(55 * time.Minute)
+	scans := beatOf(collectorOf(scanner, scannerDeclared()), "")
+	scans.Time = e.clock.Now()
+	e.catalog.Put(scans, e.clock.Now())
+	e.runtime.Beat(scanner, "", e.clock.Now())
+	require.Equal(t, image, e.invoker.call(t, 0).subject())
 }
 
 // An answer that leaves out a type deletes the earlier record of it before it writes its own: a write that fails after
@@ -1420,7 +1467,7 @@ func TestAFailureNamesItsStatusInTheFindings(t *testing.T) {
 	rt = operations.New(operations.Options{
 		Pool: invoker, Catalog: h.Catalog(), Bodies: hub.NewBodies(api), Store: hub.NewStore(api, api),
 		Collectors: collectorsOf(t, scanning, matching),
-		Context:    func(context.Context) (*collectorv1alpha2.Context, error) { return clusterContext, nil },
+		Context:    func(context.Context) (*collectorv1beta1.Context, error) { return clusterContext, nil },
 		Readers:    h.Readers, Queue: h.Queue,
 	})
 	for _, c := range []hubCollector{scanning, matching} {
@@ -1438,7 +1485,7 @@ func TestAFailureNamesItsStatusInTheFindings(t *testing.T) {
 
 	invoker.call(t, 0).end(status.Error(codes.NotFound, "manifest unknown"))
 
-	const why = "match of vulnerabilities waits for ch.bedag.vexplain.sbom.v1alpha1: scan of scanner failed: " +
+	const why = "match of vulnerabilities waits for ch.bedag.vexplain.sbom.v1: scan of scanner failed: " +
 		"NotFound: manifest unknown"
 	require.EventuallyWithT(t, func(collect *assert.CollectT) {
 		var list fleetv1alpha1.ResultList

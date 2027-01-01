@@ -85,7 +85,8 @@ type Options struct {
 	// looks at the Investigations and the running cases. A test passes a fake one.
 	Clock clock.WithTicker
 	// RecordChanges tells of the subjects, by their label values, whose records changed, so that their judged cases look
-	// again at whether their evidence is current: the Changed of the evidence.Hub that Evidence is. Nil: none is told.
+	// again at whether their evidence is current, and with "" has every judged case look: the Changed of the evidence.Hub
+	// that Evidence is. Nil: none is told.
 	RecordChanges <-chan string
 }
 

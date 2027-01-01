@@ -351,7 +351,7 @@ Check it by impersonation, which needs no token:
 ```console
 $ kubectl auth can-i list results.fleet.vexplain.bedag.ch --as=grafana:someone --as-group=grafana:soc
 yes
-$ kubectl auth can-i get evidencerows/ch.bedag.vexplain.config-secrets.v1alpha1 --as=grafana:someone \
+$ kubectl auth can-i get evidencerows/ch.bedag.vexplain.config-secrets.v1 --as=grafana:someone \
     --as-group=grafana:soc
 no
 $ kubectl auth can-i list results.fleet.vexplain.bedag.ch --as=grafana:someone --as-group=grafana:other

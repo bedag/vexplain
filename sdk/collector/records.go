@@ -26,7 +26,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 )
 
 const (
@@ -85,8 +85,8 @@ type Input struct {
 }
 
 // Proto is the record as the wire carries it. It gzips data above CompressAbove.
-func (r Record) Proto() (*collectorv1alpha2.Record, error) {
-	p := &collectorv1alpha2.Record{
+func (r Record) Proto() (*collectorv1beta1.Record, error) {
+	p := &collectorv1beta1.Record{
 		Type:            r.Type,
 		Subject:         refProto(r.Subject),
 		CoveragePercent: r.CoveragePercent,
@@ -115,7 +115,7 @@ func (r Record) Proto() (*collectorv1alpha2.Record, error) {
 // RecordOf decodes a record that a collector sent. It refuses, with a *Refusal, a set source, which
 // only vexplain sets (InputOf takes it), an encoding other than "" and "gzip", and gzipped data
 // that decodes past MaxDataBytes.
-func RecordOf(p *collectorv1alpha2.Record) (Record, error) {
+func RecordOf(p *collectorv1beta1.Record) (Record, error) {
 	if p.GetSource() != "" {
 		return Record{}, &Refusal{Reason: ReasonSourceSet, Message: "a collector leaves the source of a record out"}
 	}
@@ -124,7 +124,7 @@ func RecordOf(p *collectorv1alpha2.Record) (Record, error) {
 
 // InputOf decodes a record that vexplain sends as an input of an operation, with its source and
 // cluster.
-func InputOf(p *collectorv1alpha2.Record) (Input, error) {
+func InputOf(p *collectorv1beta1.Record) (Input, error) {
 	record, err := decode(p)
 	if err != nil {
 		return Input{}, err
@@ -132,7 +132,7 @@ func InputOf(p *collectorv1alpha2.Record) (Input, error) {
 	return Input{Record: record, Source: p.GetSource(), Cluster: p.GetCluster()}, nil
 }
 
-func decode(p *collectorv1alpha2.Record) (Record, error) {
+func decode(p *collectorv1beta1.Record) (Record, error) {
 	r := Record{
 		Type:            p.GetType(),
 		Subject:         refOf(p.GetSubject()),
@@ -173,13 +173,13 @@ func readCapped(r io.Reader) ([]byte, error) {
 	return data, nil
 }
 
-func refProto(r Ref) *collectorv1alpha2.ObjectReference {
-	return &collectorv1alpha2.ObjectReference{
+func refProto(r Ref) *collectorv1beta1.ObjectReference {
+	return &collectorv1beta1.ObjectReference{
 		Cluster: r.Cluster, Group: r.Group, Kind: r.Kind, Namespace: r.Namespace, Name: r.Name,
 	}
 }
 
-func refOf(p *collectorv1alpha2.ObjectReference) Ref {
+func refOf(p *collectorv1beta1.ObjectReference) Ref {
 	return Ref{
 		Cluster: p.GetCluster(), Group: p.GetGroup(), Kind: p.GetKind(), Namespace: p.GetNamespace(), Name: p.GetName(),
 	}

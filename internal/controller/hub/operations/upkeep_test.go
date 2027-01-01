@@ -32,8 +32,9 @@ import (
 	"github.com/bedag/vexplain/internal/controller/hub"
 	"github.com/bedag/vexplain/internal/controller/hub/operations"
 	"github.com/bedag/vexplain/internal/engine"
+	"github.com/bedag/vexplain/internal/evidenceschema"
 	"github.com/bedag/vexplain/internal/playbook"
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
@@ -432,6 +433,58 @@ func TestAnAnswerThatIsntWholeGoesADayAfterItsSubjectsLastStreamRecord(t *testin
 	e.requireCalls(t, 2)
 }
 
+// An answer that the hub still holds under a type's former name isn't a stream record, though no operation produces its
+// type any more: a day after the image's presence went, the image's answers go. The former one stays, for an admin to
+// delete.
+func TestAFormerAnswerKeepsNoAnswer(t *testing.T) {
+	e := newEnv(t, collectorOf(scanner, scannerDeclared()), collectorOf(vulnerabilities, vulnerabilitiesDeclared()))
+	former := sbomOf(image, "openssl")
+	former.Type = evidenceschema.FormerType(sbom)
+	formerName, _, err := e.store.Put(t.Context(), scanner, former, "", scanned())
+	require.NoError(t, err)
+	ran := e.runs(t, image)
+	e.answerCalls(t, 0, 2)
+	e.stored(t, e.nameOf(vulnerabilities, vulnerablePackages, image))
+
+	require.NoError(t, e.api.Delete(t.Context(), ran))
+	e.waitWhy(t, sbom, image, "scan of scanner waits for "+presence)
+	e.waitDeadline(t)
+	e.clock.Step(24 * time.Hour)
+
+	require.Eventually(t, func() bool {
+		_, scanned := e.get(t, e.nameOf(scanner, sbom, image))
+		_, matched := e.get(t, e.nameOf(vulnerabilities, vulnerablePackages, image))
+		return !scanned && !matched
+	}, wait, poll, "the answers about the image that stopped stay after a day")
+	require.Equal(t, []string{formerName}, e.from(t, scanner))
+	e.requireCalls(t, 2)
+}
+
+// An answer isn't a stream record while its collector is away either, though the catalog then leaves its operations
+// out: match's answer about an image that stopped running goes after a day, beside the SBOM of a scanner that went away
+// meanwhile. The SBOM stays until the scanner is back.
+func TestAnAnswerOfACollectorThatIsAwayKeepsNoAnswer(t *testing.T) {
+	scanning, matching := collectorOf(scanner, scannerDeclared()), collectorOf(vulnerabilities, vulnerabilitiesDeclared())
+	scanning.Spec.GraceSeconds = ptr.To[int32](300)
+	e := newEnv(t, scanning, matching)
+	ran := e.runs(t, image)
+	e.answerCalls(t, 0, 2)
+	e.stored(t, e.nameOf(vulnerabilities, vulnerablePackages, image))
+	require.NoError(t, e.api.Delete(t.Context(), ran))
+	e.waitWhy(t, sbom, image, "scan of scanner waits for "+presence)
+
+	e.clock.Step(6 * time.Minute)
+	e.catalog.Tick(e.clock.Now())
+	e.renews(matching) // every subject is considered again, without the scanner's operations
+	e.waitDeadline(t)
+	e.clock.Step(24 * time.Hour)
+
+	require.Eventually(t, func() bool { return len(e.from(t, vulnerabilities)) == 0 }, wait, poll,
+		"the answer about the image that stopped stays after a day")
+	require.Equal(t, []string{e.nameOf(scanner, sbom, image)}, e.from(t, scanner))
+	e.requireCalls(t, 2)
+}
+
 // An answer of an operation of every subject isn't asked again at two thirds of its maximum age once no stream record
 // is about its subject, also when a heartbeat considers every subject again: match's answer about an image that
 // stopped running, whose SBOM stays.
@@ -673,7 +726,8 @@ func (e *env) requireStamped(t *testing.T, subject playbook.Ref, built time.Time
 
 // The answers of a collector are as old as the oldest database that an answer in use rests on: of three answers with
 // two databases, the older one's time. Once the answer that rests on it is renewed, or its image runs nowhere any more,
-// the newer one's.
+// the newer one's. An answer under a type's former name, which its collector no longer gives, is in use no more. While
+// the collector is away, nothing says which types it gives, so its answers count on.
 func TestTheOldestDatabaseInUseCounts(t *testing.T) {
 	// moved has two of the three answers asked again with newerDB, and returns the env.
 	moved := func(t *testing.T) *env {
@@ -702,6 +756,31 @@ func TestTheOldestDatabaseInUseCounts(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, e.api.Delete(t.Context(), ran))
 		e.waitBuilt(t, newerDB.BuiltTime)
+	})
+	t.Run("under a former name", func(t *testing.T) {
+		e := moved(t)
+		former := vulnerableOf(imageOf(0))
+		former.Type = evidenceschema.FormerType(vulnerablePackages)
+		_, _, err := e.store.Put(t.Context(), vulnerabilities, former, "", map[string]string{
+			records.AnnotationInputs: inputsDigest(), records.AnnotationFeeds: feedsOf(olderDB),
+			records.AnnotationFeedsBuilt: olderDB.BuiltTime.Format(time.RFC3339),
+		})
+		require.NoError(t, err)
+		// The index tells of the records in order, so that the scan of another image comes once the runtime holds the
+		// former answer.
+		e.runs(t, imageOf(3))
+		e.answerCalls(t, 8, 10)
+		e.runtime.Feed(vulnerabilities, newerDB, []collector.Ref{collector.Ref(imageOf(0))})
+		e.answerCalls(t, 10, 11)
+		e.requireStamped(t, imageOf(0), newerDB.BuiltTime)
+		e.waitBuilt(t, newerDB.BuiltTime)
+	})
+	t.Run("while its collector is away", func(t *testing.T) {
+		e := moved(t)
+		e.clock.Step((grace + 1) * time.Second)
+		e.catalog.Tick(e.clock.Now())
+		require.Empty(t, e.catalog.Operations())
+		e.waitBuilt(t, olderDB.BuiltTime)
 	})
 }
 
@@ -759,7 +838,7 @@ func TestAfterARestartTheStampsSayIt(t *testing.T) {
 	second := operations.New(operations.Options{
 		Pool: invoker, Catalog: e.catalog, Bodies: hub.NewBodies(e.api), Store: e.store,
 		Collectors: collectorsOf(t),
-		Context:    func(context.Context) (*collectorv1alpha2.Context, error) { return clusterContext, nil },
+		Context:    func(context.Context) (*collectorv1beta1.Context, error) { return clusterContext, nil },
 		Readers:    func(string, playbook.Ref) []engine.Key { return nil },
 		Queue:      func([]engine.Key) {},
 		Clock:      e.clock,

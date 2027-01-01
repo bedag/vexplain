@@ -19,14 +19,14 @@ package secrets
 import _ "embed"
 
 // Type is the type of the collector's records, about a ConfigMap: what it found in the ConfigMap's keys.
-const Type = "ch.bedag.vexplain.config-secrets.v1alpha1"
+const Type = "ch.bedag.vexplain.config-secrets.v1"
 
 // typeSchema is the JSON Schema of Type's data, which the collector declares.
 //
-//go:embed schema/ch.bedag.vexplain.config-secrets.v1alpha1.json
+//go:embed schema/ch.bedag.vexplain.config-secrets.v1.json
 var typeSchema []byte
 
-// How a workload's pods read a key of a ConfigMap.
+// How a workload's pods read a key of a ConfigMap. More values may follow.
 const (
 	// ViaEnv is an environment variable that takes the key's value.
 	ViaEnv = "env"
@@ -48,7 +48,7 @@ type ConfigSecrets struct {
 type SuspiciousKey struct {
 	Key string `json:"key"`
 	// Detectors are the IDs of gitleaks' rules that matched the value, read with the key as an assignment, key=value,
-	// sorted.
+	// sorted. They can change with gitleaks' version.
 	Detectors []string `json:"detectors"`
 	// SuspiciousName says that the key's name alone looks like a credential's.
 	SuspiciousName bool `json:"suspiciousName"`

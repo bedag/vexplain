@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:vexplain:schema:ch.bedag.vexplain.sbom.v1alpha1",
+  "$id": "urn:vexplain:schema:ch.bedag.vexplain.sbom.v1",
   "title": "SBOM",
-  "description": "An image's package inventory: the union of the packages of every platform that ran it at the scan, each package with its ID, name, version, type, purl, CPEs and the platforms that it was found on, and what the scan found for each platform, scanned or not. The record's coverage is the lowest of the platforms'.",
+  "description": "An image's package inventory: the union of the packages of every platform that ran it at the scan, each package with its ID, name, version, type, purl, CPEs and the platforms that it was found on, and what the scan found for each platform, scanned or not. The record's coverage is the lowest of the platforms'. What it measures is its producer's: for vexplain's scanner, the share of the image's program files (ELF) that its packages own, 100 without any.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -158,7 +158,7 @@
       ],
       "properties": {
         "format": {
-          "description": "The document's format, in Syft's names. Grype reads all three.",
+          "description": "The document's format, in Syft's names. Grype reads all three. More values may follow.",
           "enum": [
             "syft-json",
             "cyclonedx-json",

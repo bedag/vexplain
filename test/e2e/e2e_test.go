@@ -33,7 +33,7 @@ import (
 )
 
 const (
-	outcomeWithoutMessage = `apiVersion: config.vexplain.bedag.ch/v1alpha1
+	outcomeWithoutMessage = `apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Rule
 metadata:
   name: e2e-outcome-without-message
@@ -41,7 +41,7 @@ spec:
   condition: "true"
   outcomeExpression: "'Fail'"
 `
-	ruleNamedTwice = `apiVersion: config.vexplain.bedag.ch/v1alpha1
+	ruleNamedTwice = `apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Playbook
 metadata:
   name: e2e-rule-twice
