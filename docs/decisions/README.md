@@ -58,3 +58,4 @@ One short file per decision, numbered in order.
 | [0048](0048-find-by-a-part-and-count.md) | The hub finds a value by a part of it, and counts who holds it |
 | [0049](0049-beta-is-what-works-without-the-agent.md) | What works without the agent is beta, and is served beside the version before |
 | [0050](0050-a-types-version-counts-its-schemas.md) | The number in an evidence type's name counts its schemas |
+| [0054](0054-a-vanished-finding-is-logged.md) | A finding that vanishes leaves a line in the hub's log |
