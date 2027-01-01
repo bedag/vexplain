@@ -80,11 +80,11 @@ the reason `UnsupportedAPIVersion`, rather than records that fail one by one.
 
 ## The Collector resource
 
-A `Collector` (`config.vexplain.bedag.ch/v1alpha1`, cluster-scoped) installs one collector, as a Crossplane `Provider`
+A `Collector` (`config.vexplain.bedag.ch/v1beta1`, cluster-scoped) installs one collector, as a Crossplane `Provider`
 installs a provider ([the design's section 5](design/collector-api.md#5-the-package-and-the-collector-resource)).
 
 ```yaml
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Collector
 metadata:
   name: hello
@@ -619,8 +619,9 @@ A Rule states what it concludes as CEL: `outcomeExpression` gives `Pass`, `Fail`
 - **A subject that the engine couldn't judge, or only in part,** has a result of its own, without a finding, whose
   property `reason` says why in a word, as a Kubernetes condition does beside its message: `CoverageBelowMinimum`,
   `CoverageUnknown`, `SourceStale` or `LabelsUnknown` on a warn, and `FindingsStale`, `FindingsMissing`,
-  `FindingsMalformed` or `PlaybookNotReady` on an error. A report or a dashboard can group by it. A site's
-  rule may still write a property `reason` of its own, and a dashboard over all results then mixes both. At an upgrade
+  `FindingsMalformed` or `PlaybookNotReady` on an error. More reasons may follow. A report or a dashboard can
+  group by it. A site's rule may still write a property `reason` of its own, and a dashboard over all results then mixes
+  both. At an upgrade
   from a version without `reason`, these results and their reports are written once more, with a new time: their
   reports' timestamps, and how long they have been open, start again.
 
@@ -912,7 +913,7 @@ maximum age.
   of presence's pods, with a rule such as this one, ahead of the rules that would pass:
 
   ```yaml
-  apiVersion: config.vexplain.bedag.ch/v1alpha1
+  apiVersion: config.vexplain.bedag.ch/v1beta1
   kind: Rule
   metadata:
     name: platform-not-scanned

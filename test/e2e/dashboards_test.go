@@ -140,7 +140,7 @@ subjects:
 	})
 
 	It("gives the dashboard role the owners of the presence rows, and a role without withheld fields none", func() {
-		rows := "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows?fieldSelector=" + url.QueryEscape(
+		rows := "/apis/fleet.vexplain.bedag.ch/v1beta1/evidencerows?fieldSelector=" + url.QueryEscape(
 			"type="+evidence.TypePresence+",each=workloads,resource.namespace="+teamD)
 		owners := func(g Gomega, as ...string) []evidence.KeyValue {
 			out, err := getRaw(rows, as...)
@@ -168,7 +168,7 @@ subjects:
 			query := url.Values{"limit": {strconv.Itoa(limit)},
 				"fieldSelector": {"type=" + evidence.TypeSBOM + ",each=packages," + selector}}
 			out, err := utils.RunStdout(exec.Command("kubectl", "get", "--raw",
-				"/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows?"+query.Encode(),
+				"/apis/fleet.vexplain.bedag.ch/v1beta1/evidencerows?"+query.Encode(),
 				"--as=grafana:someone", "--as-group="+dashboardsGroup))
 			if err != nil {
 				return list, err

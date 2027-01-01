@@ -202,7 +202,7 @@ The hub's manager must reach the cluster's kube-apiserver at its address, direct
    that the playbooks' cluster match reads:
 
    ```yaml
-   apiVersion: config.vexplain.bedag.ch/v1alpha1
+   apiVersion: config.vexplain.bedag.ch/v1beta1
    kind: Spoke
    metadata:
      name: cluster-b
@@ -254,7 +254,7 @@ Name it in your overlay's patches, so that applying the install again keeps it:
 
 ```yaml
 - patch: |-
-    apiVersion: config.vexplain.bedag.ch/v1alpha1
+    apiVersion: config.vexplain.bedag.ch/v1beta1
     kind: Collector
     metadata:
       name: scanner
@@ -338,7 +338,8 @@ Uninstall in this order, as `make undeploy` does:
 ```sh
 kubectl delete spokes --all
 kubectl delete collectors --all
-kubectl delete apiservices v1alpha1.cluster.vexplain.bedag.ch v1alpha1.fleet.vexplain.bedag.ch
+kubectl delete apiservices v1alpha1.cluster.vexplain.bedag.ch v1beta1.cluster.vexplain.bedag.ch \
+  v1alpha1.fleet.vexplain.bedag.ch v1beta1.fleet.vexplain.bedag.ch
 kubectl delete -k my-vexplain/
 ```
 
@@ -347,7 +348,8 @@ in the checkout does the rest, or by hand:
 
 ```sh
 kubectl --context cluster-b delete collectors --all
-kubectl --context cluster-b delete apiservices v1alpha1.cluster.vexplain.bedag.ch
+kubectl --context cluster-b delete apiservices v1alpha1.cluster.vexplain.bedag.ch \
+  v1beta1.cluster.vexplain.bedag.ch
 kubectl --context cluster-b delete -k cluster-b/
 ```
 

@@ -72,7 +72,7 @@ type EvidenceRow struct {
 	// +k8s:validation:minLength=1
 	// +k8s:validation:maxLength=63
 	Cluster *string `json:"cluster,omitempty"`
-	// state says how far the record can be relied on, or that there is none.
+	// state says how far the record can be relied on, or that there is none. More values may follow.
 	// +optional
 	State *EvidenceState `json:"state,omitempty"`
 	// time is when the record was made.

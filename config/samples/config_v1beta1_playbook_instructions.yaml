@@ -8,7 +8,7 @@ metadata:
   # a ConfigMap in the operator's namespace, or inline up to 16 KiB. The agent reads them after vexplain's contract
   # and before the AgentProfile's, and they can't change the contract. Edit the text to fit your platform.
   name: container-cves-instructions
-  namespace: vexplain-system
+  namespace: vexplain-hub
 data:
   instructions.md: |
     # Container CVEs

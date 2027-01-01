@@ -40,7 +40,7 @@ limitations under the License.
 //
 // The authority also gives each API server a serving certificate, in the Secret <service>-tls of its Service
 // in the operator's namespace, for a server only, and the Deployment of the API server mounts it. The manager
-// sets the authority's certificate as the caBundle of the API server's APIService, so the aggregator trusts the
+// sets the authority's certificate as the caBundle of the API server's APIServices, so the aggregator trusts the
 // authority for the API servers.
 //
 // Every key is ECDSA on P-256. The authority is valid for 10 years, and the certificates that it issues

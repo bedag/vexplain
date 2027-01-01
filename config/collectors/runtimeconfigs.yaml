@@ -3,7 +3,7 @@
 #
 # The vulnerabilities collector keeps a vulnerability database of a few GiB, so this gives it the memory that matching
 # against it takes, a volume claim that keeps the database across restarts, and a volume for its temporary files.
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: CollectorRuntimeConfig
 metadata:
   name: vulnerabilities

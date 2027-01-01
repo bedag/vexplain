@@ -466,11 +466,13 @@ func (s *Storage) fits(o store.Object) error {
 	return nil
 }
 
-// decode decodes o into the empty object into, at o's version.
+// decode decodes o into the empty object into, at o's version. The bytes name the API version that is stored, and the
+// object names none: an answer names the one that was asked for, but an item of a list would keep the stored one.
 func (s *Storage) decode(o store.Object, into runtime.Object) error {
 	if _, _, err := s.codec.Decode(o.Data, nil, into); err != nil {
 		return apistorage.NewCorruptObjError(s.keyOf(o.Key), err)
 	}
+	into.GetObjectKind().SetGroupVersionKind(schema.GroupVersionKind{})
 	return versioner.UpdateObject(into, o.ResourceVersion)
 }
 

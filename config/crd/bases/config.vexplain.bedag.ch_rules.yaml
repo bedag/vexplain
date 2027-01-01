@@ -126,7 +126,7 @@ spec:
               outcome:
                 description: |-
                   outcome is replaced by outcomeExpression. A rule that sets it doesn't compile, and its playbooks turn not
-                  Ready.
+                  Ready. The promise of a beta version leaves it out, and it goes with the next one.
 
                   Deprecated: use outcomeExpression.
                 enum:
@@ -146,7 +146,7 @@ spec:
               properties:
                 description: |-
                   properties is replaced by propertiesExpression. A rule that sets it doesn't compile, and its playbooks turn not
-                  Ready.
+                  Ready. The promise of a beta version leaves it out, and it goes with the next one.
 
                   Deprecated: use propertiesExpression.
                 items:

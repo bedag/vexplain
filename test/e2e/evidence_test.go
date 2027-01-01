@@ -45,11 +45,13 @@ const (
 	sbomType = "example.sbom.v1alpha1"
 )
 
-// waitForTheAPIService waits until kube-apiserver finds the aggregated API server of apiService available, and then
-// until its discovery names resource, which it learns a moment later, and the server answers.
-func waitForTheAPIService(apiService, resource string) {
-	out, err := kubectl("", "wait", "--for=condition=Available", apiService, "--timeout=180s")
-	Expect(err).NotTo(HaveOccurred(), out)
+// waitForTheAPIServices waits until kube-apiserver finds the aggregated API server available under each of its
+// apiServices, and then until its discovery names resource, which it learns a moment later, and the server answers.
+func waitForTheAPIServices(apiServices []string, resource string) {
+	for _, apiService := range apiServices {
+		out, err := kubectl("", "wait", "--for=condition=Available", apiService, "--timeout=180s")
+		Expect(err).NotTo(HaveOccurred(), out)
+	}
 	Eventually(func() error {
 		_, err := kubectl("", "get", resource)
 		return err

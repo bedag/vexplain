@@ -155,7 +155,7 @@ var _ = BeforeSuite(func() {
 
 	By("waiting until the aggregator finds both API servers available")
 	for _, s := range apiServers {
-		waitForTheAPIService(s.apiService, s.evidences)
+		waitForTheAPIServices(s.apiServices, s.evidences)
 	}
 	startStandIns()
 })

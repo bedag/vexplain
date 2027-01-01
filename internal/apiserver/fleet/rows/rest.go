@@ -259,10 +259,15 @@ func (s *storage) authorize(ctx context.Context, evidenceType, subresource strin
 	if s.authorizer == nil {
 		return true, nil
 	}
-	user, _ := genericapirequest.UserFrom(ctx) // as the handler chain asks, also for a request without a user
+	// As the handler chain asks: in the version that the request names, and also for a request without a user.
+	user, _ := genericapirequest.UserFrom(ctx)
+	version := fleetv1alpha1.SchemeGroupVersion.Version
+	if info, ok := genericapirequest.RequestInfoFrom(ctx); ok {
+		version = info.APIVersion
+	}
 	decision, _, err := s.authorizer.Authorize(ctx, authorizer.AttributesRecord{User: user, Verb: verbGet,
-		APIGroup: resource.Group, APIVersion: fleetv1alpha1.SchemeGroupVersion.Version, Resource: resource.Resource,
-		Subresource: subresource, Name: evidenceType, ResourceRequest: true})
+		APIGroup: resource.Group, APIVersion: version, Resource: resource.Resource, Subresource: subresource,
+		Name: evidenceType, ResourceRequest: true})
 	if decision != authorizer.DecisionAllow && err != nil {
 		return false, apierrors.NewInternalError(err)
 	}

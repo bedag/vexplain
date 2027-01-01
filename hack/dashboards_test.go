@@ -242,6 +242,18 @@ func TestTheDashboardsAreTheSix(t *testing.T) {
 	}
 }
 
+func TestEveryRequestNamesTheBetaVersion(t *testing.T) {
+	asked := 0
+	for file, d := range readDashboards(t) {
+		for _, r := range hubRequests(d) {
+			asked++
+			require.True(t, strings.HasPrefix(r.path, "/apis/fleet.vexplain.bedag.ch/v1beta1/"),
+				"%s, %s asks %s", file, r.where, r.path)
+		}
+	}
+	require.NotZero(t, asked, "no request was found, and the test would pass for nothing")
+}
+
 func TestNoPanelListsResultsWithoutALabelSelector(t *testing.T) {
 	lists := 0
 	for file, d := range readDashboards(t) {

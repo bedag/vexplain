@@ -67,7 +67,7 @@ A rule that settles a finding says in one more line how soon somebody has to act
 that hold credentials, for example:
 
 ```yaml
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Rule
 metadata:
   name: config-secret-known-format
@@ -133,7 +133,7 @@ the hub rewrite all results of that cluster, and again when the collector is bac
 Two notes give it. They replace the sample `exposed-to-internet`, which set the property `urgency` to `high`.
 
 ```yaml
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Rule
 metadata:
   name: urgency-not-exposed
@@ -146,7 +146,7 @@ spec:
   condition: "!exposure.external.exposed"
   urgencyExpression: "finding.knownExploited ? 'OutOfCycle' : 'Scheduled'"
 ---
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Rule
 metadata:
   name: urgency
@@ -234,7 +234,7 @@ neither changes vexplain:
   internet:
 
 ```yaml
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Rule
 metadata:
   name: urgency-not-published
@@ -264,7 +264,7 @@ A rule in front ranks by anything else it can read in the same way. One with the
 collector says:
 
 ```yaml
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Rule
 metadata:
   name: urgency-shop-cve-2026-0001

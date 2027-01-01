@@ -376,7 +376,7 @@ func schema_vexplain_api_cluster_v1alpha1_ReportResult(ref common.ReferenceCallb
 					},
 					"timestamp": {
 						SchemaProps: spec.SchemaProps{
-							Description: "timestamp is when the result was made.",
+							Description: "timestamp is when the result last changed.",
 							Ref:         ref(v1.Timestamp{}.OpenAPIModelName()),
 						},
 					},
@@ -1514,7 +1514,7 @@ func schema_vexplain_api_fleet_v1alpha1_EvidenceRow(ref common.ReferenceCallback
 					},
 					"state": {
 						SchemaProps: spec.SchemaProps{
-							Description: "state says how far the record can be relied on, or that there is none.\n\nPossible enum values:\n - `\"Current\"` is a record that is up to date and whole.\n - `\"Missing\"` is a subject that has no record.\n - `\"Partial\"` is a record whose collector could not see all it was asked for.\n - `\"Stale\"` is a record whose collector has stopped renewing it.",
+							Description: "state says how far the record can be relied on, or that there is none. More values may follow.\n\nPossible enum values:\n - `\"Current\"` is a record that is up to date and whole.\n - `\"Missing\"` is a subject that has no record.\n - `\"Partial\"` is a record whose collector could not see all it was asked for.\n - `\"Stale\"` is a record whose collector has stopped renewing it.",
 							Type:        []string{"string"},
 							Format:      "",
 							Enum:        []interface{}{"Current", "Missing", "Partial", "Stale"},

@@ -1,6 +1,6 @@
 # The rules of the config-secrets playbook, each reading what the config-secrets collector found in a ConfigMap. The
 # playbook runs them in this order, and the first that holds settles the ConfigMap.
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Rule
 metadata:
   name: config-secret-known-format
@@ -15,7 +15,7 @@ spec:
     ' (' + k.detectors.join(', ') + ')').join(', ')
   urgencyExpression: "'Immediate'"
 ---
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Rule
 metadata:
   name: config-secret-suspicious-name
@@ -28,7 +28,7 @@ spec:
   messageExpression: >-
     'a key is named like a credential: ' + secrets.keys.filter(k, k.suspiciousName).map(k, k.key).join(', ')
 ---
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Rule
 metadata:
   name: config-secret-clean

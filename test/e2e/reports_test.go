@@ -348,7 +348,7 @@ var _ = Describe("Phase 5: reports", Label("storage"), Ordered, func() {
 			out, err = kubectl("", "rollout", "status", d, "-n", hubNamespace, "--timeout=180s")
 			Expect(err).NotTo(HaveOccurred(), out)
 		}
-		waitForTheAPIService(hubServer.apiService, hubServer.evidences)
+		waitForTheAPIServices(hubServer.apiServices, hubServer.evidences)
 		var findings clusterv1alpha1.SpokeEvidence
 		Expect(k8s.Get(ctx, client.ObjectKey{Name: packagesOfDD44.Name}, &findings)).To(Succeed())
 		findings.CoveragePercent = ptr.To[int32](60)
@@ -395,7 +395,7 @@ var _ = Describe("Phase 5: reports", Label("storage"), Ordered, func() {
 		applyTheInstall()
 		out, err = kubectl("", "rollout", "status", spoke, "-n", spokeServer.namespace, "--timeout=180s")
 		Expect(err).NotTo(HaveOccurred(), out)
-		waitForTheAPIService(spokeServer.apiService, spokeServer.evidences)
+		waitForTheAPIServices(spokeServer.apiServices, spokeServer.evidences)
 
 		// The records of the collector e2e went with the store, and the copier deletes their copies: the collector
 		// writes them again, as the stream runtime writes a record. Its heartbeat is in the hub, which kept it.

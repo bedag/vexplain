@@ -17,6 +17,14 @@ resources:
 # +kubebuilder:scaffold:crdkustomizeresource
 
 patches:
+# These kinds are served as v1beta1 too, with the same schema.
+- target:
+    kind: CustomResourceDefinition
+    name: (rules|playbooks|collectors|collectorruntimeconfigs|operatorconfigs|spokes)\.config\.vexplain\.bedag\.ch
+  patch: |-
+    - {op: copy, from: /spec/versions/0, path: /spec/versions/1}
+    - {op: replace, path: /spec/versions/1/name, value: v1beta1}
+    - {op: replace, path: /spec/versions/1/storage, value: false}
 # [WEBHOOK] To enable webhook, uncomment all the sections with [WEBHOOK] prefix.
 # patches here are for enabling the conversion webhook for each CRD
 # +kubebuilder:scaffold:crdkustomizewebhookpatch

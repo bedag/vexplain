@@ -164,7 +164,7 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 
 	// The samples read only what the built-in collectors make, so on a plain install each one turns Ready.
 	It("turns every sample rule and playbook Ready", func() {
-		samples := []string{"config/samples/config_v1alpha1_rule.yaml", "config/samples/config_v1alpha1_playbook.yaml"}
+		samples := []string{"config/samples/config_v1beta1_rule.yaml", "config/samples/config_v1beta1_playbook.yaml"}
 		files := make([]string, 0, 2*len(samples))
 		for _, f := range samples {
 			DeferCleanup(kubectl, "", "delete", "--ignore-not-found", "-f", f)

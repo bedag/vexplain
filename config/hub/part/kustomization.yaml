@@ -21,7 +21,7 @@ components:
 patches:
 - patch: |-
     $patch: delete
-    apiVersion: config.vexplain.bedag.ch/v1alpha1
+    apiVersion: config.vexplain.bedag.ch/v1beta1
     kind: Collector
     metadata:
       name: removed
@@ -30,7 +30,7 @@ patches:
     name: workloads
 - patch: |-
     $patch: delete
-    apiVersion: config.vexplain.bedag.ch/v1alpha1
+    apiVersion: config.vexplain.bedag.ch/v1beta1
     kind: Collector
     metadata:
       name: removed
@@ -39,7 +39,7 @@ patches:
     name: network-reach
 - patch: |-
     $patch: delete
-    apiVersion: config.vexplain.bedag.ch/v1alpha1
+    apiVersion: config.vexplain.bedag.ch/v1beta1
     kind: Collector
     metadata:
       name: removed

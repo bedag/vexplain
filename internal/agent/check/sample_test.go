@@ -35,7 +35,7 @@ import (
 // copies: the sample is read as the API server reads a manifest, with no field that the type doesn't know.
 func sampleTriage(t *testing.T) *configv1alpha1.PlaybookTriage {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "config", "samples", "config_v1alpha1_playbook.yaml"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "config", "samples", "config_v1beta1_playbook.yaml"))
 	require.NoError(t, err)
 	for doc := range strings.SplitSeq(string(data), "\n---\n") {
 		var playbook configv1alpha1.Playbook

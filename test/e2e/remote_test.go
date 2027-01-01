@@ -561,9 +561,10 @@ func joinClusterB() {
 	out, err := kubectl("", onSpoke("wait", "--for=condition=Established", "crd", "--all", "--timeout=60s")...)
 	Expect(err).NotTo(HaveOccurred(), out)
 	apply("test/e2e/config-b", onSpoke()...)
-	out, err = kubectl("", onSpoke("wait", "--for=condition=Available",
-		"apiservice/v1alpha1.cluster.vexplain.bedag.ch", "--timeout=300s")...)
-	Expect(err).NotTo(HaveOccurred(), out)
+	for _, apiService := range spokeServer.apiServices {
+		out, err = kubectl("", onSpoke("wait", "--for=condition=Available", apiService, "--timeout=300s")...)
+		Expect(err).NotTo(HaveOccurred(), out)
+	}
 
 	By("putting cluster-b's address, CA bundle and a token of " + owntoken.Account + " there into the admin's " +
 		"Secret on the hub")

@@ -38,8 +38,8 @@ cluster.
 Every record has the same envelope. vexplain reads `subject` and `resources`; rules read `data`.
 
 ```yaml
-apiVersion: cluster.vexplain.bedag.ch/v1alpha1
-kind: SpokeEvidence                 # on the hub: fleet.vexplain.bedag.ch/v1alpha1, HubEvidence
+apiVersion: cluster.vexplain.bedag.ch/v1beta1
+kind: SpokeEvidence                 # on the hub: fleet.vexplain.bedag.ch/v1beta1, HubEvidence
 metadata:
   name: workloads-f6b60776fd36d890cd03b29706df08f82a3fcfbf   # the source, and a hash of type, subject and source
 type: ch.bedag.vexplain.presence.v1alpha1
@@ -116,7 +116,7 @@ properties ([decision 0027](../decisions/0027-rules-are-expressions.md)) and how
 ([decision 0039](../decisions/0039-a-rule-says-how-soon-to-act.md)).
 
 ```yaml
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Rule
 metadata:
   name: package-removed
@@ -129,7 +129,7 @@ spec:
   messageExpression: "'the vulnerable package ' + finding.packageName + ' is removed in a later layer'"
   propertiesExpression: "{'vex.status': 'not_affected', 'vex.justification': 'component_not_present'}"
 ---
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Rule
 metadata:
   name: urgency-not-exposed                # a note: no outcome, it settles nothing
@@ -139,7 +139,7 @@ spec:
   condition: "!exposure.external.exposed"
   urgencyExpression: "finding.knownExploited ? 'OutOfCycle' : 'Scheduled'"
 ---
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Rule
 metadata:
   name: read-only
@@ -231,7 +231,7 @@ spec:
 A playbook is a use case. It names what is judged, where the outcome is reported, and the rules in order.
 
 ```yaml
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Playbook
 metadata:
   name: container-cves
@@ -258,7 +258,7 @@ spec:
   match:
     namespaces: {matchLabels: {vexplain.bedag.ch/scan: enabled}}
 ---
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Playbook
 metadata:
   name: role-review
@@ -550,7 +550,7 @@ that it can move to OpenReports once that API leaves alpha. Its kinds are vexpla
 ([decision 0023](../decisions/0023-names-say-whose-server.md)).
 
 ```yaml
-apiVersion: cluster.vexplain.bedag.ch/v1alpha1
+apiVersion: cluster.vexplain.bedag.ch/v1beta1
 kind: ResourceReport
 metadata:
   name: deployment-shop-821af51496
@@ -670,8 +670,8 @@ and `kubectl get evidencerows` (`er`) on the hub for the [fleet view](fleet-view
 reports stay as built: type, subject, source, coverage and age, and on the hub the cluster.
 
 - **Built on `k8s.io/apiserver`,** as metrics-server, Kyverno's reports-server and Kubescape's storage are. Each
-  registers through an APIService; authentication and authorization are delegated to the cluster's API server, so
-  RBAC applies as usual.
+  registers through APIServices, one for each version; authentication and authorization are delegated to the cluster's
+  API server, so RBAC applies as usual.
 - **Storage is vexplain's own,** behind the storage interface of `k8s.io/apiserver`, the route Kubescape's storage
   takes. The generic registry then gives validation, field and label selectors, and server-side apply.
 - **SQLite first, PostgreSQL later.** The SQL is what both understand, and the storage tests run against both from the
@@ -706,7 +706,7 @@ reports stay as built: type, subject, source, coverage and age, and on the hub t
 
 - With SQLite, each server runs one replica.
 - **While a server is down,** deleting a namespace in its cluster waits, and discovery reports an unavailable group;
-  both recover when it is back. Uninstalling removes the APIService first.
+  both recover when it is back. Uninstalling removes the APIServices first.
 - **Nothing in a spoke's store needs a backup, and nothing in the hub's but the ledger, which lives in a file of its
   own.** A spoke that loses its store gets its reports again from the hub and its evidence from its collectors; a hub
   that loses its store pulls and scans again. The fleet view's rows are one more file, which the hub fills again from

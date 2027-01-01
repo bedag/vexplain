@@ -736,6 +736,32 @@ func TestTheInstallShipsOnlyTheConfigAndTriageGroups(t *testing.T) {
 	}
 }
 
+// The kinds that vexplain promises are served as v1beta1 beside v1alpha1, with one schema, since Kubernetes converts
+// between the two by changing the version's name alone. What is stored stays v1alpha1, and so do the preview's kinds.
+func TestTheKindsThatVexplainPromisesHaveTwoVersions(t *testing.T) {
+	alpha, both := []string{"v1alpha1"}, []string{"v1alpha1", "v1beta1"}
+	objects := render(t, installDefault)
+	got := map[string][]string{}
+	for _, name := range kinds(objects, kindCRD) {
+		crd := as[apiextensionsv1.CustomResourceDefinition](t, objects[kindCRD+"/"+name])
+		first := crd.Spec.Versions[0]
+		for i, version := range crd.Spec.Versions {
+			got[name] = append(got[name], version.Name)
+			require.True(t, version.Served, "%s: %s", name, version.Name)
+			// The first is v1alpha1, as the names below say.
+			require.Equal(t, i == 0, version.Storage, "%s: %s", name, version.Name)
+			version.Name, version.Storage = first.Name, first.Storage
+			require.Equal(t, first, version, name)
+		}
+	}
+	require.Equal(t, map[string][]string{
+		"rules." + groupConfig: both, "playbooks." + groupConfig: both, "operatorconfigs." + groupConfig: both,
+		"spokes." + groupConfig: both, "collectors." + groupConfig: both, "collectorruntimeconfigs." + groupConfig: both,
+		"agentprofiles." + groupConfig: alpha, "modelconfigs." + groupConfig: alpha, "mcpservers." + groupConfig: alpha,
+		"investigations." + groupTriage: alpha, "assessments." + groupTriage: alpha, "verdicts." + groupTriage: alpha,
+	}, got)
+}
+
 // The AgentProfile controller runs in the hub's manager, so manager-hub holds its rules on the profiles, which it
 // creates the default of and whose status it writes. manager-role holds none of them, so a spoke's manager, which binds
 // that role alone, holds none either.
@@ -1037,6 +1063,15 @@ func TestTheSampleOfTheSOCsBindingsBindsTheInstallsRoles(t *testing.T) {
 	require.NoError(t, yaml.Unmarshal(raw, &samples))
 	require.NotEmpty(t, samples.Resources)
 	require.NotContains(t, samples.Resources, "rbac_v1_soc_bindings.yaml")
+}
+
+// A sample Secret under the name that the guide has people create would replace their model's key with a placeholder.
+func TestNoApplyOfTheSamplesWritesASecret(t *testing.T) {
+	objects := render(t, "samples")
+	require.NotEmpty(t, objects)
+	for key := range objects {
+		require.False(t, strings.HasPrefix(key, "Secret/"), "the samples apply %s", key)
+	}
 }
 
 // actsForPeopleFile is the component's ClusterRole, relative to config/rbac as rolesIn reads it.
@@ -1424,9 +1459,9 @@ func TestTheManagerAndVexplainAgentNameTheSameMCPServer(t *testing.T) {
 	}
 }
 
-// Each manager reads and patches its own API server's APIService to set its caBundle, and no other: manager-role holds
-// the spoke's alone, and manager-hub the hub's.
-func TestTheSpokesRoleHoldsNoRightOnTheHubsAPIService(t *testing.T) {
+// Each manager reads and patches its own API server's two APIServices to set their caBundle, and no other: manager-role
+// holds the spoke's alone, and manager-hub the hub's.
+func TestTheSpokesRoleHoldsNoRightOnTheHubsAPIServices(t *testing.T) {
 	got := map[string][]string{}
 	for name, role := range managerRoles(t) {
 		for _, rule := range role.Rules {
@@ -1437,8 +1472,8 @@ func TestTheSpokesRoleHoldsNoRightOnTheHubsAPIService(t *testing.T) {
 		}
 	}
 	require.Equal(t, map[string][]string{
-		"ClusterRole/manager-role": {"v1alpha1.cluster.vexplain.bedag.ch"},
-		"ClusterRole/manager-hub":  {"v1alpha1.fleet.vexplain.bedag.ch"},
+		"ClusterRole/manager-role": {"v1alpha1.cluster.vexplain.bedag.ch", "v1beta1.cluster.vexplain.bedag.ch"},
+		"ClusterRole/manager-hub":  {"v1alpha1.fleet.vexplain.bedag.ch", "v1beta1.fleet.vexplain.bedag.ch"},
 	}, got)
 }
 
@@ -1464,7 +1499,8 @@ const (
 // renderedAPIService is the part of an APIService that the tests read, so that they need no aggregator library.
 type renderedAPIService struct {
 	Spec struct {
-		Service struct {
+		Group, Version string
+		Service        struct {
 			Name, Namespace string
 		}
 		GroupPriorityMinimum  int32
@@ -1495,10 +1531,11 @@ func TestEachInstallRunsItsAPIServerMode(t *testing.T) {
 			_, container := serverOf(t, objects, name)
 			require.Contains(t, container.Args, mode, "%s: %s", dir, name)
 		}
-		require.Len(t, kinds(objects, kindAPIService), len(servers), dir)
+		require.Len(t, kinds(objects, kindAPIService), 2*len(servers), dir)
 	}
-	require.Equal(t, []string{"v1alpha1." + groupHub}, kinds(render(t, installHub), kindAPIService))
-	require.Equal(t, []string{"v1alpha1." + groupSpoke}, kinds(render(t, installSpoke), kindAPIService))
+	require.Equal(t, []string{"v1alpha1." + groupHub, "v1beta1." + groupHub}, kinds(render(t, installHub), kindAPIService))
+	require.Equal(t, []string{"v1alpha1." + groupSpoke, "v1beta1." + groupSpoke},
+		kinds(render(t, installSpoke), kindAPIService))
 }
 
 // SQLite takes one writer and its volume one pod, so each server runs one pod that is replaced only after the old one
@@ -1592,19 +1629,24 @@ func TestEachAPIServerHasTheLimitsOfItsMode(t *testing.T) {
 }
 
 // The manager issues each server's certificate under the Secret and the Service that its constants name, and sets the
-// APIService's caBundle: the install has to serve and register under those names, each in its part's namespace.
+// caBundle of its APIServices: the install has to serve and register under those names, each in its part's namespace.
+// Both versions have one priority, by which Kubernetes puts the beta version first.
 func TestTheManagerSignsWhatTheAPIServersServe(t *testing.T) {
 	objects := render(t, installDefault)
 	for server, namespace := range map[setup.APIServer]string{setup.SpokeAPIServer: spokeNamespace, setup.HubAPIServer: hubNamespace} {
 		service := server.Service
 		require.Contains(t, objects, "Service/"+service)
 		require.Equal(t, namespace, namespaceOf(objects["Service/"+service]))
-		require.Contains(t, objects, "APIService/"+server.APIService)
-		spec := as[renderedAPIService](t, objects["APIService/"+server.APIService]).Spec
-		require.Equal(t, service, spec.Service.Name)
-		require.Equal(t, namespace, spec.Service.Namespace)
-		require.EqualValues(t, 1000, spec.GroupPriorityMinimum)
-		require.EqualValues(t, 15, spec.VersionPriority)
+		require.Len(t, server.APIServices(), 2)
+		for _, name := range server.APIServices() {
+			require.Contains(t, objects, "APIService/"+name)
+			spec := as[renderedAPIService](t, objects["APIService/"+name]).Spec
+			require.Equal(t, name, spec.Version+"."+spec.Group)
+			require.Equal(t, service, spec.Service.Name, name)
+			require.Equal(t, namespace, spec.Service.Namespace, name)
+			require.EqualValues(t, 1000, spec.GroupPriorityMinimum, name)
+			require.EqualValues(t, 15, spec.VersionPriority, name)
+		}
 
 		deployment, _ := serverOf(t, objects, service)
 		var secrets []string

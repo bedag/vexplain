@@ -1,5 +1,5 @@
-# The container CVEs that the built-in collectors find, judged by the sample rules in config_v1alpha1_rule.yaml.
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+# The container CVEs that the built-in collectors find, judged by the sample rules in config_v1beta1_rule.yaml.
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Playbook
 metadata:
   name: container-cves

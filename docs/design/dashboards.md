@@ -332,7 +332,7 @@ Image [ ▾]    Package contains [log4j]    Package type [All ▾]    Namespace 
 ### 4.1 Infinity, and nothing of vexplain's own
 
 The hub's API is a Kubernetes API, so Grafana reaches it as kubectl does: at the kube-apiserver of the hub's cluster,
-under `/apis/fleet.vexplain.bedag.ch/v1alpha1/`, which passes the request on to the hub API server. Grafana's Infinity
+under `/apis/fleet.vexplain.bedag.ch/v1beta1/`, which passes the request on to the hub API server. Grafana's Infinity
 data source, maintained by Grafana Labs, reads JSON from such an address. Its backend parser takes the list's `items`
 as rows and a path into each item as a column, such as `resource.namespace`. **[call]** No plugin of vexplain's own
 and no service in between: both would be one more thing to ship and run, and a service in between would be a second
@@ -340,7 +340,7 @@ door beside the hub. Kueue documents the same way for its visibility API.
 
 ```json
 {"type": "json", "source": "url", "parser": "backend",
- "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/results",
+ "url": "/apis/fleet.vexplain.bedag.ch/v1beta1/results",
  "url_options": {"params": [{"key": "labelSelector",
    "value": "fleet.vexplain.bedag.ch/needs-action=Immediate${clusterLabel}${namespaceLabel}"}]},
  "root_selector": "items",
@@ -542,7 +542,7 @@ cluster otherwise:
 - **The data source** is Infinity with `oauthPassThru`, the hub's kube-apiserver as its URL and its certificate
   authority, and **allowed hosts set to that kube-apiserver alone** **[call]**, so that no dashboard sends a person's
   token elsewhere. A path in allowed hosts is no boundary: Infinity compares the beginning of the string, and on kind
-  a request for `/apis/fleet.vexplain.bedag.ch/v1alpha1/../../../api/v1/configmaps` passed it and reached the
+  a request for `/apis/fleet.vexplain.bedag.ch/v1beta1/../../../api/v1/configmaps` passed it and reached the
   kube-apiserver, which refused it as `grafana:carol`, a platform admin with kubectl. The prefix and RBAC are the
   boundary.
 - **Viewers can't change what a dashboard asks** **[call]**: the SOC are Viewers, and the dashboards are provisioned so

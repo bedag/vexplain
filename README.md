@@ -13,6 +13,9 @@ playbook. The [architecture](docs/design/architecture.md) has the whole picture.
 
 ## Status
 
+The kinds that work without the agent are beta, `v1beta1`. The agent and its kinds are a preview, `v1alpha1`
+([what vexplain promises](docs/design/api-versions.md#4-what-vexplain-promises)).
+
 V1 is built layer by layer. Phase 1 laid the contracts: the `config` kinds, the Go types of the `cluster` and `fleet`
 API groups, the storage contract of the API servers, and an end-to-end harness on kind. Phase 2 added the aggregated API
 servers: the spoke's serves `cluster.vexplain.bedag.ch` in every cluster, and the hub's `fleet.vexplain.bedag.ch`. Both
@@ -79,8 +82,9 @@ contract and the built-in collectors.
   In `Hub` it also runs the controllers of `Spoke`, `Rule`, `Playbook` and `AgentProfile`, the workers of each Spoke,
   the engine, the collectors' operations and the triage controller, with the role `manager-hub` besides.
   `manager-role` grants nothing on the `fleet` and `triage` groups, nor on Rules, Playbooks, Spokes, ModelConfigs and
-  AgentProfiles, and gets and patches the APIService `v1alpha1.cluster.vexplain.bedag.ch` alone; `manager-hub` gets and
-  patches `v1alpha1.fleet.vexplain.bedag.ch`.
+  AgentProfiles, and gets and patches the APIServices `v1alpha1.cluster.vexplain.bedag.ch` and
+  `v1beta1.cluster.vexplain.bedag.ch` alone; `manager-hub` gets and patches `v1alpha1.fleet.vexplain.bedag.ch` and
+  `v1beta1.fleet.vexplain.bedag.ch`.
 - A `Rule` reports Ready once it compiles, and a `Playbook` once the engine has loaded the hub's evidence and compiled
   it.
 

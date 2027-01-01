@@ -1,7 +1,7 @@
 # The playbook of secrets in configuration: it judges each ConfigMap by what the config-secrets collector found in it,
 # and reports the result on the ConfigMap and on the workloads that read it. A ConfigMap that no rule settles, as one
 # with keys the collector couldn't read, stays open as a warning.
-apiVersion: config.vexplain.bedag.ch/v1alpha1
+apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Playbook
 metadata:
   name: config-secrets

@@ -8,6 +8,7 @@ rules:
   - apiregistration.k8s.io
   resourceNames:
   - v1alpha1.cluster.vexplain.bedag.ch
+  - v1beta1.cluster.vexplain.bedag.ch
   resources:
   - apiservices
   verbs:

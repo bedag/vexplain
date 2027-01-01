@@ -84,8 +84,9 @@ type apiServer struct {
 	// deployment is the server's Deployment, in namespace, its part's.
 	deployment, namespace string
 	// pods are the labels of its pods.
-	pods         client.MatchingLabels
-	apiService   string
+	pods client.MatchingLabels
+	// apiServices are its APIServices, one for each version of its group.
+	apiServices  []string
 	groupVersion string
 	// evidences is the resource of its Evidence, as kubectl names it.
 	evidences string
@@ -102,20 +103,22 @@ const componentLabel = "app.kubernetes.io/component"
 
 var (
 	spokeServer = apiServer{
-		deployment:   "vexplain-spoke-apiserver",
-		namespace:    spokeNamespace,
-		pods:         client.MatchingLabels{componentLabel: "spoke-apiserver"},
-		apiService:   "apiservice/v1alpha1.cluster.vexplain.bedag.ch",
+		deployment: "vexplain-spoke-apiserver",
+		namespace:  spokeNamespace,
+		pods:       client.MatchingLabels{componentLabel: "spoke-apiserver"},
+		apiServices: []string{"apiservice/v1alpha1.cluster.vexplain.bedag.ch",
+			"apiservice/v1beta1.cluster.vexplain.bedag.ch"},
 		groupVersion: clusterv1alpha1.SchemeGroupVersion.String(),
 		evidences:    "spokeevidences.cluster.vexplain.bedag.ch",
 		listKind:     "SpokeEvidenceList",
 		list:         &clusterv1alpha1.SpokeEvidenceList{},
 	}
 	hubServer = apiServer{
-		deployment:   "vexplain-hub-apiserver",
-		namespace:    hubNamespace,
-		pods:         client.MatchingLabels{componentLabel: "hub-apiserver"},
-		apiService:   "apiservice/v1alpha1.fleet.vexplain.bedag.ch",
+		deployment: "vexplain-hub-apiserver",
+		namespace:  hubNamespace,
+		pods:       client.MatchingLabels{componentLabel: "hub-apiserver"},
+		apiServices: []string{"apiservice/v1alpha1.fleet.vexplain.bedag.ch",
+			"apiservice/v1beta1.fleet.vexplain.bedag.ch"},
 		groupVersion: fleetv1alpha1.SchemeGroupVersion.String(),
 		evidences:    "hubevidences.fleet.vexplain.bedag.ch",
 		listKind:     "HubEvidenceList",
@@ -188,7 +191,7 @@ var _ = Describe("Phase 2: the API servers", Label("storage"), Ordered, func() {
 			Expect(err).NotTo(HaveOccurred(), out)
 			out, err = kubectl("", "rollout", "status", "deployment/"+s.deployment, "-n", s.namespace, "--timeout=180s")
 			Expect(err).NotTo(HaveOccurred(), out)
-			waitForTheAPIService(s.apiService, s.evidences)
+			waitForTheAPIServices(s.apiServices, s.evidences)
 			Expect(reflect.DeepEqual(getData(s.evidences, nameOf(s, "sbom")), sbom)).To(BeTrue(),
 				"%s gives other data than it stored before the restart", s.deployment)
 		}
@@ -403,7 +406,7 @@ var _ = Describe("Phase 2: the API servers", Label("storage"), Ordered, func() {
 // about the Deployment shop there.
 func report(ns string) string {
 	return fmt.Sprintf(`---
-apiVersion: cluster.vexplain.bedag.ch/v1alpha1
+apiVersion: cluster.vexplain.bedag.ch/v1beta1
 kind: ResourceReport
 metadata:
   name: deployment-shop
