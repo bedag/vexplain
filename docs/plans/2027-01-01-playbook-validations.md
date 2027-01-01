@@ -420,7 +420,8 @@ Recorder events.EventRecorder
 
   > - **The playbook's triage section was wrong while cases ran:** some may have ended without a verdict, and they aren't
   >   handed out again, since their evidence is the same. Delete their Assessments, and start an Investigation if the last
-  >   one is done. This also takes the cases that the agent gave up for another reason:
+  >   one is done. Their ledgers go with them, so if you want to know why a case failed, read its ledger first. The
+  >   command also takes the cases that the agent gave up for another reason:
   >
   >   ```sh
   >   kubectl delete assessments \
