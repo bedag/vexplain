@@ -35,12 +35,10 @@ import (
 	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 )
 
-// apiServices are the services of the collector API, under both their names, whose calls the metrics count.
+// apiServices are the services of the collector API, whose calls the metrics count.
 var apiServices = []string{
 	collectorv1beta1.Identity_ServiceDesc.ServiceName,
 	collectorv1beta1.Evidence_ServiceDesc.ServiceName,
-	formerName(collectorv1beta1.Identity_ServiceDesc.ServiceName),
-	formerName(collectorv1beta1.Evidence_ServiceDesc.ServiceName),
 }
 
 // newHealthService is the standard gRPC health service. It answers SERVING for the server as a whole,

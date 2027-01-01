@@ -54,8 +54,7 @@ const (
 // Identity describes a collector.
 type IdentityClient interface {
 	// GetInfo returns the collector's name and version, and the versions of this API that it speaks.
-	// vexplain asks under v1beta1, and refuses a collector that doesn't list it. The vexplain of a
-	// cluster that isn't upgraded yet asks under v1alpha2, and refuses one that doesn't list that.
+	// vexplain asks under v1beta1, and refuses a collector that doesn't list it.
 	GetInfo(ctx context.Context, in *GetInfoRequest, opts ...grpc.CallOption) (*GetInfoResponse, error)
 	// GetCapabilities says what the collector does: the roles it takes, the kinds it introduces, the
 	// evidence it produces and consumes, its operations, the schema of its settings and the
@@ -110,8 +109,7 @@ func (c *identityClient) ValidateSettings(ctx context.Context, in *ValidateSetti
 // Identity describes a collector.
 type IdentityServer interface {
 	// GetInfo returns the collector's name and version, and the versions of this API that it speaks.
-	// vexplain asks under v1beta1, and refuses a collector that doesn't list it. The vexplain of a
-	// cluster that isn't upgraded yet asks under v1alpha2, and refuses one that doesn't list that.
+	// vexplain asks under v1beta1, and refuses a collector that doesn't list it.
 	GetInfo(context.Context, *GetInfoRequest) (*GetInfoResponse, error)
 	// GetCapabilities says what the collector does: the roles it takes, the kinds it introduces, the
 	// evidence it produces and consumes, its operations, the schema of its settings and the

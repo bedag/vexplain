@@ -31,8 +31,7 @@ import "google/protobuf/timestamp.proto";
 // Identity describes a collector.
 service Identity {
   // GetInfo returns the collector's name and version, and the versions of this API that it speaks.
-  // vexplain asks under v1beta1, and refuses a collector that doesn't list it. The vexplain of a
-  // cluster that isn't upgraded yet asks under v1alpha2, and refuses one that doesn't list that.
+  // vexplain asks under v1beta1, and refuses a collector that doesn't list it.
   rpc GetInfo(GetInfoRequest) returns (GetInfoResponse);
 
   // GetCapabilities says what the collector does: the roles it takes, the kinds it introduces, the

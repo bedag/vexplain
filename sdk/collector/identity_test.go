@@ -39,7 +39,7 @@ func TestGetInfoSpeaksV1beta1AndListsTheFeeds(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, collectorName, info.GetName())
 	require.Equal(t, collectorVersion, info.GetVersion())
-	require.Equal(t, []string{"v1beta1", "v1alpha2"}, info.GetApiVersions())
+	require.Equal(t, []string{"v1beta1"}, info.GetApiVersions())
 	require.Equal(t, "v1beta1", collector.APIVersion)
 	require.Len(t, info.GetFeeds(), 2)
 	require.Equal(t, "vulnerability-db", info.GetFeeds()[0].GetName())

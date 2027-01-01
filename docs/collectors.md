@@ -77,12 +77,6 @@ field goes or changes its meaning, and an enum may get more values. vexplain ref
 scope, a `when` or an `onChange` that it doesn't know, and ends a stream at an item that it doesn't know
 ([streams](#streams)).
 
-**A collector answers under two names.** gRPC finds a service by its full name, which holds the version. vexplain asks
-under `v1beta1`, and the vexplain of a cluster that isn't upgraded yet under `v1alpha2`, with the same messages. A
-collector built with the SDK serves both, and `GetInfo` lists both. One in another language that runs in such a cluster
-registers its services under both names too, and lists both versions in `GetInfo`: the vexplain of that cluster refuses
-an answer without `v1alpha2`.
-
 Every `Watch`, `Invoke` and `Fire` carries the collector's settings and vexplain's **context** of the cluster, so that
 a collector keeps no configuration of its own: the cluster's name, the operator's namespace, the label of vexplain's
 own pods, which counts only in that namespace, and the OperatorConfig's `spec.scope` and `spec.ownerAttribution`, as
