@@ -34,8 +34,8 @@ type podRef struct{ namespace, name string }
 type presenceOf struct {
 	// repositories are the repositories that the image was pulled from, sorted, maxRepositories at most.
 	repositories []string
-	// pods are the pods of the collector's own cluster that run the image, sorted, maxPods at most: the pods whose
-	// pull secrets the collector can read.
+	// pods are the pods of the collector's own cluster that run the image, maxPods at most: the pods whose pull
+	// secrets the collector can read. The pods of CronJobs come after all others, sorted within each part.
 	pods []podRef
 	// platforms are the platforms of the pods of every cluster, sorted: the platforms that the fleet runs the image on.
 	platforms []string
@@ -47,12 +47,15 @@ type presenceOf struct {
 // one that the API can't hold, adds no platform. It fails when a record's data isn't a presence, which vexplain checks
 // against the type's schema.
 //
-// shortcut: it takes the first maxPods pods and maxRepositories repositories in sorted order, as a scan reads each pod
-// and each repository's login once; take them in the order of the pods' age if a fleet's images show a sorted pick
+// The pods of CronJobs come after all others, since the presence keeps the last pod of each CronJob also once it is
+// gone: sorted among the rest, they could take every place from the pods that exist.
+//
+// shortcut: it takes the first maxPods pods and maxRepositories repositories in this order, as a scan reads each pod
+// and each repository's login once; take them in the order of the pods' age if a fleet's images show such a pick
 // failing to pull.
 func readPresence(inputs []collector.Input, cluster string) (presenceOf, error) {
 	repositories := map[string]bool{}
-	pods := map[podRef]bool{}
+	pods := map[podRef]bool{} // whether the pod is a CronJob's
 	platforms := map[string]bool{}
 	for _, in := range inputs {
 		if in.Type != evidence.TypePresence {
@@ -69,9 +72,10 @@ func readPresence(inputs []collector.Input, cluster string) (presenceOf, error) 
 			repositories[repository] = true
 		}
 		for _, workload := range presence.Workloads {
+			cronJob := workload.APIGroup == "batch" && workload.Kind == "CronJob"
 			for _, pod := range workload.Pods {
 				if in.Cluster == cluster {
-					pods[podRef{workload.Namespace, pod.Name}] = true
+					pods[podRef{workload.Namespace, pod.Name}] = cronJob
 				}
 				if validPlatform(pod.Platform) {
 					platforms[pod.Platform] = true
@@ -82,6 +86,12 @@ func readPresence(inputs []collector.Input, cluster string) (presenceOf, error) 
 	found := presenceOf{
 		repositories: slices.Sorted(maps.Keys(repositories)), platforms: slices.Sorted(maps.Keys(platforms)),
 		pods: slices.SortedFunc(maps.Keys(pods), func(a, b podRef) int {
+			if pods[a] != pods[b] {
+				if pods[a] {
+					return 1
+				}
+				return -1
+			}
 			return strings.Compare(a.namespace+"/"+a.name, b.namespace+"/"+b.name)
 		}),
 	}

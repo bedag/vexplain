@@ -1141,6 +1141,26 @@ func TestTheScanTakesTheCredentialsOnlyOfPodsThatRunTheDigest(t *testing.T) {
 	require.Equal(t, []string{linuxAMD64, linuxARM64}, argsOf(f.runner.ran()[0], "--platform"))
 }
 
+// The pods of CronJobs that the presence still names once they are gone don't keep the scan from a pod that exists,
+// whose pull secrets it needs.
+func TestTheScanFindsALivePodBehindTheGonePodsOfCronJobs(t *testing.T) {
+	f := newFixture(t, newRunner(scanned), runningPod(appPod0, amd64Node, repository, digest))
+	gone := make([]podOn, 16)
+	for i := range gone {
+		gone[i] = podOn{"aaa-" + string(rune('a'+i)), linuxAMD64}
+	}
+	cron := presenceFrom(clusterName, evidence.DigestKindRepoDigest, []string{repository}, gone...)
+	cron.Data = bytes.Replace(cron.Data, []byte(`"Deployment"`), []byte(`"CronJob"`), 1)
+	cron.Data = bytes.Replace(cron.Data, []byte(`"apps"`), []byte(`"batch"`), 1)
+	req := request("")
+	req.Inputs = append(withPresence([]string{repository}, podAMD64), cron)
+
+	_, err := f.scanner.Invoke(t.Context(), req)
+
+	require.NoError(t, err)
+	require.Equal(t, []string{"team-a/app-0 " + repository}, f.credentials.calls)
+}
+
 // An image that can't be scanned fails at once, while every slot is taken: the checks that read nothing of the cluster
 // come before the wait for a slot.
 func TestAnImageThatCantBeScannedFailsWhileEverySlotIsTaken(t *testing.T) {
