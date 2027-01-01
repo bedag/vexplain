@@ -19,36 +19,14 @@ when it suits you. The commands on this page run on the hub's cluster, unless a 
      than 5 minutes ahead where its type has a maximum age, and an operation that may take longer than two thirds of
      the maximum age of what it returns.
    - Every cluster that runs the collector `workloads` gets one more volume claim,
-     `vexplain-collector-workloads-state`, of 1 GiB. Where the cluster has no default storage class, name one in your
-     overlay, or the collector `workloads` doesn't start again and nothing in that cluster passes. What you set in the
-     runtime config `default`, such as a node pool or a proxy, you set in `workloads` too, which this collector now
-     uses. A claim that is already `Pending` is deleted first, since its class can't be changed. This patch of an
-     overlay names the class:
-
-     ```yaml
-     patches:
-     - target: {kind: PersistentVolumeClaim, name: vexplain-collector-workloads-state}
-       patch: |-
-         - op: add
-           path: /spec/storageClassName
-           value: <class>
-     ```
-
-     To do without the volume, these take `runtimeConfigRef` out of the Collector and leave the claim out:
-
-     ```yaml
-     patches:
-     - target: {kind: Collector, name: workloads}
-       patch: |-
-         - op: remove
-           path: /spec/runtimeConfigRef
-     - patch: |-
-         $patch: delete
-         apiVersion: v1
-         kind: PersistentVolumeClaim
-         metadata:
-           name: vexplain-collector-workloads-state
-     ```
+     `vexplain-collector-workloads-state`, of 1 GiB. Decide for each such cluster
+     ([the volume](#the-volume-of-the-collector-workloads)):
+     - which storage class the claim takes, where the cluster has no default one, or to do without the volume. A claim
+       without a class stays `Pending`: the collector `workloads` doesn't start again, and nothing in that cluster
+       passes.
+     - what you carry from the runtime config `default` into `workloads`, which this collector now uses. If you skip it
+       where `default` holds something that the pod needs to start, such as a pull secret or a node pool, the collector
+       doesn't start again either, and nothing in that cluster passes.
    - A Collector whose `spec.produces` sets a longer maximum age than its collector declares won't be Ready: shorten it.
    - Where Jobs get their owner from a label, set it on the Job, and not on its pod template alone. This holds where a
      Job has labels of its own: Kubernetes copies those of the pod template to a Job that has none.
@@ -81,6 +59,9 @@ when it suits you. The commands on this page run on the hub's cluster, unless a 
      - A patch that is written as an object has to say `config.vexplain.bedag.ch/v1beta1`. If it fails with
        `no matches for Id`, either this version or the release in `resources` is still the earlier one.
 
+     Where this cluster runs the collector `workloads`, add
+     [what its volume takes](#the-volume-of-the-collector-workloads).
+
      Look for your changes and for the images of the new release in what `kubectl kustomize <overlay>` prints.
    - If you use a GitOps tool, put all of this into Git now, with the new release where the tool applies it. The tool
      stays paused.
@@ -111,7 +92,8 @@ when it suits you. The commands on this page run on the hub's cluster, unless a 
      done once none is left. What failed says why. Then switch the agent on again, in your manifests too.
 3. **Each other cluster,** with `kubectl` on that cluster. Its manager keeps running:
    - If a GitOps tool applies the release there, pause it, unless it is paused already.
-   - Point the cluster's overlay at the new release and change it as the hub's. Look for the cluster's name in what
+   - Point the cluster's overlay at the new release, change it as the hub's and add
+     [what the volume takes](#the-volume-of-the-collector-workloads). Look for the cluster's name in what
      `kubectl kustomize` prints: nothing tells you later that the name is `local` again. Put it into Git if you use a
      GitOps tool.
    - The cluster's own manifests need the new names only where the `spec.produces` of a collector of your own has one.
@@ -142,6 +124,62 @@ This prints each line that has a former name, with its file:
 
 ```sh
 grep -rnE 'ch\.bedag\.vexplain\.(config-secrets|exposure|presence|sbom|scanner\.image-contents|vulnerable-packages)\.v1alpha1' <folder>
+```
+
+### The volume of the collector `workloads`
+
+What follows goes into the overlay together with the new release: in point 2 for the hub's cluster, where it runs the
+collector, and in point 3 for each other cluster. The earlier release refuses it.
+
+Where the cluster has no default storage class, name one:
+
+```yaml
+patches:
+- target: {kind: PersistentVolumeClaim, name: vexplain-collector-workloads-state}
+  patch: |-
+    - op: add
+      path: /spec/storageClassName
+      value: <class>
+```
+
+A claim that is `Pending` without a class takes this one. One that names a wrong class is deleted first, since its class
+can't be changed:
+
+```sh
+kubectl delete pvc -n vexplain-system vexplain-collector-workloads-state
+```
+
+To do without the volume, take `runtimeConfigRef` out of the Collector and leave the claim out:
+
+```yaml
+patches:
+- target: {kind: Collector, name: workloads}
+  patch: |-
+    - op: remove
+      path: /spec/runtimeConfigRef
+- patch: |-
+    $patch: delete
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: vexplain-collector-workloads-state
+```
+
+A CronJob without a pod then loses its findings at each restart of the collector, until its next run. A claim that is
+already in the cluster stays until you delete it by hand, with the command above.
+
+With the volume, set in the runtime config `workloads` what the collector needs from `default`. kustomize replaces a
+list in this object: a patch that lists `containers` has to repeat the mount of `/state`, or the collector keeps nothing
+across a restart, which only its log says. A JSON patch adds to the container instead, here for a proxy:
+
+```yaml
+patches:
+- target: {kind: CollectorRuntimeConfig, name: workloads}
+  patch: |-
+    - op: add
+      path: /spec/deploymentTemplate/spec/template/spec/containers/0/env
+      value:
+      - {name: HTTPS_PROXY, value: <proxy>}
 ```
 
 ### The CRDs alone
@@ -205,12 +243,12 @@ As long as point 5 of the upgrade waits, nothing is scanned again on the way bac
 3. The other clusters that you upgraded go first, since the earlier hub doesn't know the new names. Apply
    [the CRDs alone](#the-crds-alone) there, those of the earlier release, without the wait, since they don't serve
    `v1beta1`. If you or a tool apply with `--server-side`, [clear the new version](#clear-the-new-version) next. Then
-   apply the earlier release, and start the tool again, as in point 2 of the upgrade. Once the earlier release runs, the
-   claim and the runtime config `workloads` can be deleted, where the cluster has them.
+   apply the earlier release, and start the tool again, as in point 2 of the upgrade. Once it runs,
+   [delete the volume of `workloads`](#delete-the-volume-of-workloads), where the cluster has it.
 4. On the hub, stop the manager as in point 2 of the upgrade. Apply the earlier CRDs in the same way, clear the new
    version if you need to, and apply your manifests by hand. Then apply the earlier release and start the tool again, as
-   in that point too, and import the earlier dashboards. Once the earlier release runs, the claim and the runtime config
-   `workloads` can be deleted, where the cluster has them.
+   in that point too, and import the earlier dashboards. Once it runs,
+   [delete the volume of `workloads`](#delete-the-volume-of-workloads), where the cluster has it.
 5. Delete what was scanned under the new names, by [the command above](#what-was-scanned-under-the-former-names) with
    the labels `0107eab22f44f76c041ad99bcb153ca66145a05c`, `6bc9f5ce4e890928678df559a2f225f420822c27` and
    `10999163db67a5a80dea59e188d27b1a0bbb7ac1`.
@@ -242,6 +280,15 @@ As long as point 5 of the upgrade waits, nothing is scanned again on the way bac
 For up to 6 hours, `kubectl` remembers that the cluster served `v1beta1`. Until then, a command without the group, such
 as `kubectl patch operatorconfig`, can fail with "the server could not find the requested resource".
 `kubectl api-resources` makes it look again.
+
+#### Delete the volume of `workloads`
+
+The earlier release uses neither the claim nor the runtime config `workloads`:
+
+```sh
+kubectl delete pvc --ignore-not-found -n vexplain-system vexplain-collector-workloads-state
+kubectl delete collectorruntimeconfigs.v1alpha1.config.vexplain.bedag.ch --ignore-not-found workloads
+```
 
 #### Clear the new version
 

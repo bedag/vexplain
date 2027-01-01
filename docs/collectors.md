@@ -883,17 +883,26 @@ maximum age.
 - It keeps the last pod of each CronJob in a file on the claim `vexplain-collector-workloads-state`, so that the image
   of a CronJob stays between two runs. A finished pod that is older than the one it keeps doesn't count. A lost file
   fills again from the pods in the cluster and from every later run, so it needs no backup.
-- **When its node dies:** The volume stays with the node until the node is back or is deleted, and the collector doesn't
-  start elsewhere. Past the Collector's grace, nothing that rests on presence passes in this cluster. Delete the Node
-  object if the node won't come back. Or run the collector without its file for now:
+- **When its node dies,** the volume stays with the node until the node is back or its Node object is deleted. Until
+  then the collector doesn't start elsewhere, and past the Collector's grace nothing that rests on presence passes in
+  this cluster. A drain with volumes that are local to a node does the same until the node takes pods again.
+  - If the node won't come back, delete its Node object.
+  - To run the collector meanwhile without its file, take the reference to its runtime config out:
 
-  ```sh
-  kubectl patch collectors.config.vexplain.bedag.ch workloads --type=merge -p '{"spec":{"runtimeConfigRef":null}}'
-  ```
+    ```sh
+    kubectl patch collectors.config.vexplain.bedag.ch workloads --type=merge -p '{"spec":{"runtimeConfigRef":null}}'
+    ```
 
-  It then uses the runtime config `default`, and CronJobs without a pod have no findings until their next run. Apply the
-  install again to go back. A tool that keeps the install as Git says puts the reference back, so there it is taken out
-  in Git. A drain with volumes that are local to a node does the same until the node takes pods again.
+    It then uses the runtime config `default`, and CronJobs without a pod have no findings until their next run. A tool
+    that keeps the install as Git says puts the reference back, so there take it out in Git.
+  - Once the node is back, apply the install again.
+  - Where volumes are local to a node and the node won't come back, deleting the Node object frees nothing, and the
+    install alone brings back the same claim. After the two steps above, delete the claim, then apply the install again.
+    The file fills again by itself.
+
+    ```sh
+    kubectl delete pvc -n vexplain-system vexplain-collector-workloads-state
+    ```
 - It takes no settings: what it reports follows the context's scope and owner attribution.
 
 ### network-reach
