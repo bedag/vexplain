@@ -9,7 +9,7 @@
   the advisories server, and who gives a collector its rights.
 - **Decisions:** [0055](../decisions/0055-the-agents-servers-have-a-namespace-of-their-own.md) for the namespace,
   [0056](../decisions/0056-only-the-scanner-reads-secrets-of-other-namespaces.md) for the Secrets of other namespaces,
-  [0057](../decisions/0057-whoever-installs-a-collector-binds-its-rights.md) for the collectors' rights.
+  [0058](../decisions/0058-whoever-installs-a-collector-binds-its-rights.md) for the collectors' rights.
 
 ## 1. In one paragraph
 
@@ -233,7 +233,7 @@ address that people use stays, since the Ingress keeps its host name.
 | A namespace for the Secrets alone, with a setting for it | the programs stay where they are | a setting that few use | the owner found it too much |
 | **Whoever installs a collector binds its rights** | vexplain holds none of them; an admin can read them in one file; fewer settings | that file has to be applied at an update too | the owner's pick |
 | vexplain grants them, without the deny list | a collector needs no file for it | any collector gets what a built-in one has, and both managers hold it all | dropped |
-| vexplain binds roles that the install brings | the same | both managers still have to hold all of it | dropped |
+| vexplain binds roles that the install brings | the same | both managers hold all of it, or may bind it to any account, their own too | dropped |
 | **The right on pull secrets bound to the scanner by the install** | nothing to add for teams' images; both managers lose it | the right no longer follows the Collector | the owner's idea, chosen |
 | A scanner that uses only the admin's logins | no right on other namespaces at all | every private image on the hub's cluster loses its findings until an admin adds a login for it | dropped; an admin can still choose it |
 | The managers keep the right | nothing changes | a mistake in either can read every Secret of the cluster | dropped |

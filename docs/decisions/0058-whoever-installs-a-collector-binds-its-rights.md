@@ -1,4 +1,4 @@
-# 0057 Whoever installs a collector binds its rights
+# 0058 Whoever installs a collector binds its rights
 
 - **Status:** Accepted on 2027-01-01, the owner's pick of three ways.
 - **Design:** [who can read which Secrets](../design/secrets.md), section 6.
@@ -33,7 +33,8 @@ every ConfigMap.
   counting, and a pass that rests on them stands until the collector starts again.
 
 **Considered:** vexplain goes on granting, without the deny list; vexplain binds roles that the install brings. The
-design says why not, in section 10.
+design says why not, in section 10. A check in vexplain for rights that a collector holds and doesn't declare was left
+out, since both managers would have to read every role and binding of the cluster for it.
 
 **Precedents:** the Prometheus Operator, where an admin binds the role of the Prometheus pods; Crossplane, which granted
 what a provider asked for and took that out in version 2; the OpenTelemetry Operator's chart, which by default doesn't

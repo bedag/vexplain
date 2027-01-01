@@ -27,7 +27,7 @@ certificate authority.
 - Whoever composes an install of the parts names a third one.
 
 **Considered:** the Secrets named in the Roles; a namespace for the Secrets alone; a namespace for each program. The
-design says why not, in section 9.
+design says why not, in section 10.
 
 **Precedents:** Tekton runs its resolvers, which fetch from outside, in a namespace of their own. Cilium's agent reads
 Secrets only in a namespace made for them.

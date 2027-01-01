@@ -62,4 +62,4 @@ One short file per decision, numbered in order.
 | [0054](0054-a-vanished-finding-is-logged.md) | A finding that vanishes leaves a line in the hub's log |
 | [0055](0055-the-agents-servers-have-a-namespace-of-their-own.md) | The agent's servers have a namespace of their own, with their Secrets |
 | [0056](0056-only-the-scanner-reads-secrets-of-other-namespaces.md) | Only the scanner reads Secrets of other namespaces |
-| [0057](0057-whoever-installs-a-collector-binds-its-rights.md) | Whoever installs a collector binds its rights; vexplain grants none |
+| [0058](0058-whoever-installs-a-collector-binds-its-rights.md) | Whoever installs a collector binds its rights; vexplain grants none |
