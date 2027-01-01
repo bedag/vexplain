@@ -34,9 +34,9 @@ holds. So the install grants the right to the scanner itself, and both managers 
 - Keeping the Secrets of `vexplain-mcp` and `vexplain-agent` from each other. One namespace holds both.
 - Holding back somebody who has taken over the hub's manager (section 7).
 - The other clusters. vexplain holds no right there on Secrets of other namespaces, today either.
-- **Moving an install that exists** **[plan]**. This comes before the first release candidate, and an install from
-  before it is removed and installed again. Later, such a change would need steps that copy the Secrets and delete the
-  former programs, since `kubectl apply` deletes nothing.
+- **Moving an install that exists.** Until version 1, every install can be removed and made again, as the owner decided
+  on 2027-01-01. That deletes everything in it, people's decisions and the ledger too. From then on, such a change would
+  need steps that copy the Secrets and delete the former programs, since `kubectl apply` deletes nothing.
 
 ## 3. Who reads which Secrets on the hub's cluster
 
@@ -139,8 +139,8 @@ The image then has no findings, and its result is an error. This lists such imag
 kubectl get results.fleet.vexplain.bedag.ch -l fleet.vexplain.bedag.ch/finding=none | awk 'NR == 1 || $4 == "error"'
 ```
 
-**From the first release candidate on,** version 1 promises what the settings of the built-in collectors do ([the
-versions of the APIs](api-versions.md#4-what-vexplain-promises)). Teams' pull secrets are the default then.
+**Version 1 promises what the settings of the built-in collectors do** ([the versions of the
+APIs](api-versions.md#4-what-vexplain-promises)). Teams' pull secrets are the default then.
 
 ## 7. Limits
 
