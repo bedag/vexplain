@@ -462,11 +462,11 @@ var _ = Describe("ModelConfigReconciler", func() {
 				},
 			}).Build()
 		return &models.ModelConfigReconciler{
-			Client:            fakeClient,
-			Scheme:            fakeClient.Scheme(),
-			OperatorNamespace: operatorNamespace,
-			Recorder:          recorder,
-			HTTPClient:        llmServer.Client(),
+			Client:     fakeClient,
+			Scheme:     fakeClient.Scheme(),
+			Namespace:  operatorNamespace,
+			Recorder:   recorder,
+			HTTPClient: llmServer.Client(),
 		}
 	}
 
@@ -787,7 +787,7 @@ var _ = Describe("ModelConfigReconciler.Reconcile of an unreachable endpoint", f
 			WithObjects(obj, apiKeySecret(name, "key-of-"+name, usable)).
 			WithStatusSubresource(&configv1alpha1.ModelConfig{}).Build()
 		reconciler := &models.ModelConfigReconciler{
-			Client: fakeClient, Scheme: fakeClient.Scheme(), OperatorNamespace: operatorNamespace,
+			Client: fakeClient, Scheme: fakeClient.Scheme(), Namespace: operatorNamespace,
 			Recorder: events.NewFakeRecorder(10), HTTPClient: llmServer.Client(), Now: func() time.Time { return at },
 		}
 		request := ctrl.Request{NamespacedName: client.ObjectKey{Name: name}}
@@ -837,7 +837,7 @@ var _ = Describe("ModelConfigReconciler.Reconcile of an unreachable endpoint", f
 			WithObjects(obj, apiKeySecret(name, "key-of-"+name, usable)).
 			WithStatusSubresource(&configv1alpha1.ModelConfig{}).Build()
 		reconciler := &models.ModelConfigReconciler{
-			Client: fakeClient, Scheme: fakeClient.Scheme(), OperatorNamespace: operatorNamespace,
+			Client: fakeClient, Scheme: fakeClient.Scheme(), Namespace: operatorNamespace,
 			Recorder: events.NewFakeRecorder(10), HTTPClient: llmServer.Client(), Now: func() time.Time { return at },
 		}
 		request := ctrl.Request{NamespacedName: client.ObjectKey{Name: name}}
@@ -885,7 +885,7 @@ var _ = Describe("ModelConfigReconciler.Reconcile of a ModelConfig with a caBund
 				WithStatusSubresource(&configv1alpha1.ModelConfig{}).Build()
 			// No HTTP client of the test's: the probe's own is the one that the bundle sets up.
 			reconciler := &models.ModelConfigReconciler{Client: fakeClient, Scheme: fakeClient.Scheme(),
-				OperatorNamespace: operatorNamespace, Recorder: events.NewFakeRecorder(10)}
+				Namespace: operatorNamespace, Recorder: events.NewFakeRecorder(10)}
 			request := ctrl.Request{NamespacedName: client.ObjectKey{Name: name}}
 
 			_, err := reconciler.Reconcile(ctx, request)

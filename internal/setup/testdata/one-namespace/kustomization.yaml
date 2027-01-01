@@ -1,40 +1,35 @@
-# Both parts of the default install in one namespace, vexplain, as an adopter may put them. Both parts ship a
-# Namespace, so one goes, and the namespaces that the install took from the accounts are set again: kustomize sets the
-# namespace of a Spoke's field and of a binding's subject that it doesn't resolve by name only where told.
+# All parts of the default install in one namespace, vexplain, as an adopter may put them, with what a release carries
+# as monitoring.yaml. Each part ships a Namespace, so two go, and the namespaces that the install took from the accounts
+# are set again: kustomize sets the namespace of any other field, and of a binding's subject that it doesn't resolve by
+# name, only where told.
 namespace: vexplain
-
 resources:
 - ../../../../config/default
-
+- ../../../../config/monitoring
 patches:
-- target:
-    kind: Namespace
-    name: vexplain-hub
+- target: {kind: Namespace, name: vexplain-system|vexplain-triage}
   patch: |-
     $patch: delete
     apiVersion: v1
     kind: Namespace
     metadata:
       name: removed
-
 replacements:
-- source:
-    kind: ServiceAccount
-    name: vexplain-hub
-    fieldPath: metadata.namespace
+- source: {kind: ServiceAccount, name: vexplain-hub-controller-manager, fieldPath: metadata.namespace}
   targets:
-  - select:
-      kind: Spoke
-      name: local
-    fieldPaths:
-    - spec.inCluster.serviceAccountRef.namespace
-- source:
-    kind: ServiceAccount
-    name: vexplain-hub-controller-manager
-    fieldPath: metadata.namespace
-  targets:
-  - select:
-      kind: RoleBinding
-      name: vexplain-hub-own-token
-    fieldPaths:
-    - subjects.0.namespace
+  - select: {kind: RoleBinding, labelSelector: app.kubernetes.io/name=vexplain}
+    fieldPaths: [subjects.0.namespace]
+  - select: {kind: ClusterRoleBinding, labelSelector: app.kubernetes.io/name=vexplain}
+    fieldPaths: [subjects.0.namespace]
+  - select: {kind: Spoke, name: local}
+    fieldPaths: [spec.inCluster.serviceAccountRef.namespace]
+  - select: {kind: Deployment, name: vexplain-hub-controller-manager}
+    fieldPaths: ["spec.template.spec.containers.[name=manager].env.[name=TRIAGE_NAMESPACE].value"]
+  - select: {kind: Deployment, name: vexplain-mcp}
+    fieldPaths: ["spec.template.spec.containers.[name=mcp].env.[name=HUB_NAMESPACE].value"]
+  - select: {kind: Deployment, name: vexplain-agent}
+    fieldPaths: ["spec.template.spec.containers.[name=agent].env.[name=HUB_NAMESPACE].value"]
+  - select: {kind: NetworkPolicy, name: vexplain-allow-manager-to-agent}
+    fieldPaths: ["spec.ingress.0.from.0.namespaceSelector.matchLabels.[kubernetes.io/metadata.name]"]
+  - select: {kind: ServiceMonitor, name: vexplain-hub-triage}
+    fieldPaths: [spec.namespaceSelector.matchNames.0]

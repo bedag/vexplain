@@ -38,8 +38,8 @@ var defaultLines = map[string]string{"hub": "../../../prometheus-hub", "spoke": 
 
 const httpsPort = "https"
 
-// renderMonitoring renders the default install with the [PROMETHEUS] line of each part in lines switched on, with the
-// kustomize that the Makefile pins, on a copy of config/ so that the working tree stays as it is. It returns the
+// renderMonitoring renders the default install with the [PROMETHEUS] line of each manager in lines switched on, with
+// the kustomize that the Makefile pins, on a copy of config/ so that the working tree stays as it is. It returns the
 // rendered objects by kind and name.
 func renderMonitoring(t *testing.T, lines map[string]string) map[string]map[string]any {
 	t.Helper()
@@ -103,7 +103,7 @@ func at(t *testing.T, object any, path ...any) any {
 
 // TestTheMonitoringRendersWithoutAFile checks that what config/prometheus ships reads its token from a Secret rather
 // than from a file of the scraper's pod, which managed Prometheus setups refuse, and that every reference between the
-// objects names the prefixed objects that each part makes, in its own namespace.
+// objects names the prefixed objects that each manager's part makes, in its own namespace.
 func TestTheMonitoringRendersWithoutAFile(t *testing.T) {
 	objects := renderMonitoring(t, defaultLines)
 	kinds := slices.Sorted(maps.Keys(objects))
@@ -118,7 +118,7 @@ func TestTheMonitoringRendersWithoutAFile(t *testing.T) {
 			require.Equal(t, namespace, at(t, objects["ServiceMonitor/"+prefix+name], "metadata", "namespace"))
 		}
 		monitor := objects["ServiceMonitor/"+prefix+"controller-manager"]
-		// Its part's manager alone, should both parts share a namespace.
+		// Its part's manager alone, should the parts share a namespace.
 		require.Equal(t, part.component, at(t, monitor, "spec", "selector", "matchLabels", "app.kubernetes.io/component"))
 		require.Equal(t, "https", at(t, monitor, "spec", "endpoints", 0, "scheme"))
 		require.Equal(t, prefix+"metrics-scraper-token",
@@ -172,7 +172,7 @@ func TestTheHubsTriageServersAreScrapedWithTheHubsToken(t *testing.T) {
 }
 
 // TestEachServiceMonitorFindsItsServices checks, over the same render, that the selector and the port of each
-// ServiceMonitor match exactly the Services that it is for.
+// ServiceMonitor match exactly the Services that it is for, in the namespaces that it names, and else in its own.
 func TestEachServiceMonitorFindsItsServices(t *testing.T) {
 	objects := renderMonitoring(t, defaultLines)
 	for monitorName, want := range map[string]struct {
@@ -186,7 +186,10 @@ func TestEachServiceMonitorFindsItsServices(t *testing.T) {
 	} {
 		monitor := objects["ServiceMonitor/"+monitorName]
 		var spec struct {
-			Selector  metav1.LabelSelector `json:"selector"`
+			Selector          metav1.LabelSelector `json:"selector"`
+			NamespaceSelector struct {
+				MatchNames []string `json:"matchNames"`
+			} `json:"namespaceSelector"`
 			Endpoints []struct {
 				Port string `json:"port"`
 			} `json:"endpoints"`
@@ -196,11 +199,15 @@ func TestEachServiceMonitorFindsItsServices(t *testing.T) {
 		require.NoError(t, yaml.Unmarshal(raw, &spec))
 		selector, err := metav1.LabelSelectorAsSelector(&spec.Selector)
 		require.NoError(t, err)
+		namespaces := spec.NamespaceSelector.MatchNames
+		if len(namespaces) == 0 {
+			namespaces = []string{at(t, monitor, "metadata", "namespace").(string)}
+		}
 
 		var found []string
 		for key, object := range objects {
 			name, isService := strings.CutPrefix(key, "Service/")
-			if !isService || at(t, object, "metadata", "namespace") != at(t, monitor, "metadata", "namespace") {
+			if !isService || !slices.Contains(namespaces, at(t, object, "metadata", "namespace").(string)) {
 				continue
 			}
 			var service corev1.Service

@@ -103,9 +103,10 @@ const (
 )
 
 // The Authority reads its own Secret and the TLS Secrets that it issues through the API reader, because
-// the manager's cache holds no Secret, and creates and updates them in the operator's namespace. The marker grants
-// nothing in the namespace of a Service that EnsureServerIn is for. Markers generate no bindings:
-// config/manager/manager_secrets_rolebinding.yaml binds the Role.
+// the manager's cache holds no Secret, and creates and updates them in the operator's namespace, and those of
+// EnsureServerIn in the namespace that it is given. For that one this marker grants nothing: the hub's manager holds
+// the role manager-triage there, from the markers of internal/remote/triageaccess. Markers generate no bindings:
+// config/manager/manager_secrets_rolebinding.yaml binds the Role of this one.
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;create;update,namespace=vexplain-system
 
 // Authority is the certificate authority of the collectors and of the API servers, which a process of the operator loads

@@ -61,7 +61,7 @@ const (
 	authorKey = "triage.vexplain.bedag.ch/author"
 	// resInvestigations is the resource of the Investigations.
 	resInvestigations = "investigations"
-	// investigator is the people's role that may start and stop Investigations, as config/mcp names it.
+	// investigator is the people's role that may start and stop Investigations, as config/triage/people names it.
 	investigator = "soc-investigator"
 	// http2 is the note of the tests.
 	http2 = "Only images that serve HTTP/2."

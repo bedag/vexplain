@@ -1,7 +1,7 @@
-# The hub's own cluster, as a component of the install that runs both parts on it: the Spoke local, and the grant that
-# lets the hub's manager request the token of vexplain-hub there. The replacements take the namespaces from the two
-# accounts, as the parts set them, so that they are written once. An overlay that moves a part afterwards, as one that
-# puts both parts in one namespace, sets them again.
+# The hub's own cluster, as a component of the install that runs the hub's part and the spoke's on it: the Spoke local,
+# and the grant that lets the hub's manager request the token of vexplain-hub there. The replacements take the
+# namespaces from the two accounts, as the parts set them, so that they are written once. An overlay that moves a part
+# afterwards, as one that puts all parts in one namespace, sets them again.
 apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component
 

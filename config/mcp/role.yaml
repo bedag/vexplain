@@ -89,12 +89,11 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: mcp
-  namespace: vexplain-hub
+  namespace: vexplain-triage
 rules:
 - apiGroups:
   - ""
   resources:
-  - configmaps
   - secrets
   verbs:
   - list

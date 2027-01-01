@@ -101,11 +101,11 @@ func ServerOf(name string) string {
 	return server
 }
 
-// The gateway reads the MCPServers, and the Secrets of their headers in the operator's namespace, from a cache, which
+// The gateway reads the MCPServers, and the Secrets of their headers in vexplain-mcp's namespace, from a cache, which
 // lists and watches them and sends no get. RBAC can't select by label, so the role reaches every Secret of that
 // namespace; the cache asks for those that carry the label of the headers alone.
 // +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=mcpservers,verbs=list;watch
-// +kubebuilder:rbac:groups="",resources=secrets,verbs=list;watch,namespace=vexplain-hub
+// +kubebuilder:rbac:groups="",resources=secrets,verbs=list;watch,namespace=vexplain-triage
 
 // Gateway reaches the MCP servers that the cluster's MCPServers register. It keeps no session and no header.
 type Gateway struct {
@@ -115,9 +115,10 @@ type Gateway struct {
 	authorityFile string
 }
 
-// New returns a gateway that reads the MCPServers through c, and their headers' Secrets in operatorNamespace.
-func New(c client.Client, operatorNamespace string) *Gateway {
-	return &Gateway{client: c, namespace: operatorNamespace}
+// New returns a gateway that reads the MCPServers through c, and their headers' Secrets in namespace,
+// vexplain-mcp's own.
+func New(c client.Client, namespace string) *Gateway {
+	return &Gateway{client: c, namespace: namespace}
 }
 
 // TrustAuthority makes the gateway check the certificate of an MCPServer that names no caBundle against the PEM bundle
@@ -345,8 +346,8 @@ type headerError struct{ reason string }
 
 func (e *headerError) Error() string { return e.reason }
 
-// headers returns the headers that every request to the server carries, each value read now from its Secret in the
-// operator's namespace. A Secret without the label is not read for a header, whatever it holds: the label is the
+// headers returns the headers that every request to the server carries, each value read now from its Secret in
+// vexplain-mcp's namespace. A Secret without the label is not read for a header, whatever it holds: the label is the
 // admin's word that vexplain-mcp may send the value. A cache that holds the labelled Secrets alone can't tell a
 // missing Secret from one without the label, so the error names both.
 func (g *Gateway) headers(ctx context.Context, server *configv1alpha1.MCPServer) (http.Header, error) {

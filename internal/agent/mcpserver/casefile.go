@@ -360,9 +360,9 @@ func (s *Server) caseOf(ctx context.Context, r *run) (cases.Case, error) {
 	return c, nil
 }
 
-// The instructions' ConfigMaps are the operator namespace's, and the Investigation that handed a case out is in any
-// namespace: both are read from the cache, which lists and watches them and sends no get.
-// +kubebuilder:rbac:groups="",resources=configmaps,verbs=list;watch,namespace=vexplain-hub
+// The instructions' ConfigMaps are the operator namespace's, the hub's, and the Investigation that handed a case out is
+// in any namespace: both are read from the cache, which lists and watches them and sends no get. The role on the
+// ConfigMaps is in another namespace than vexplain-mcp, so its marker is in internal/remote/triageaccess.
 // +kubebuilder:rbac:groups=triage.vexplain.bedag.ch,resources=investigations,verbs=list;watch
 
 // instructions returns the four texts of the case. Text that a ConfigMap should hold and doesn't is an error, and

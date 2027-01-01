@@ -46,12 +46,16 @@ spec:
         # The servers that vexplain ships, such as the advisories server, show a certificate of vexplain's own
         # authority, and their MCPServers name no caBundle.
         - --authority-bundle-file=/etc/vexplain/ca/ca.crt
-        - --operator-namespace=$(POD_NAMESPACE)
+        - --operator-namespace=$(HUB_NAMESPACE)
+        - --namespace=$(POD_NAMESPACE)
         env:
         - name: POD_NAMESPACE
           valueFrom:
             fieldRef:
               fieldPath: metadata.namespace
+        # The hub's namespace, with the ConfigMaps of the instructions: config/components/triage sets it.
+        - name: HUB_NAMESPACE
+          value: vexplain-hub
         # The soft limit of the Go runtime's memory, below the container's limit.
         - name: GOMEMLIMIT
           value: 400MiB

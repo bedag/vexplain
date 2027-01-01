@@ -83,9 +83,9 @@ const (
 type ModelConfigReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
-	// OperatorNamespace is the namespace of the operator, the only one in which a ModelConfig's
-	// Secret can be.
-	OperatorNamespace string
+	// Namespace is the namespace of vexplain-agent, the only one in which a ModelConfig's Secret
+	// can be.
+	Namespace string
 	// Recorder records the ModelUnavailable event.
 	Recorder events.EventRecorder
 	// HTTPClient is the HTTP client of the probes. Nil means the default client of the llm
@@ -361,13 +361,13 @@ func (r *ModelConfigReconciler) clientConfig(ctx context.Context, obj *configv1a
 	}, nil
 }
 
-// The API keys are read from the cache of CacheOptions, which holds only the Secrets of the operator's namespace that
+// The API keys are read from the cache of CacheOptions, which holds only the Secrets of vexplain-agent's namespace that
 // carry the label, so the rule is a Role in that namespace, and the cache lists and watches and sends no get. A rule
 // can't name a label, so the role reaches every Secret of the namespace, and the cache's selector keeps the others out
 // of the process.
-// +kubebuilder:rbac:groups="",resources=secrets,verbs=list;watch,namespace=vexplain-hub
+// +kubebuilder:rbac:groups="",resources=secrets,verbs=list;watch,namespace=vexplain-triage
 
-// apiKey reads the API key that ref names from its Secret in the operator's namespace. The key is
+// apiKey reads the API key that ref names from its Secret in vexplain-agent's namespace. The key is
 // an llm.Secret from the moment it is read, so that it never enters a log line, a condition, an
 // event or an error.
 //
@@ -378,7 +378,7 @@ func (r *ModelConfigReconciler) clientConfig(ctx context.Context, obj *configv1a
 // would load Secrets that no ModelConfig may use. The label is checked here too, so that the rule
 // holds even if the cache options change.
 func (r *ModelConfigReconciler) apiKey(ctx context.Context, ref configv1beta1.SecretKeyRef) (llm.Secret, error) {
-	key := client.ObjectKey{Namespace: r.OperatorNamespace, Name: ref.Name}
+	key := client.ObjectKey{Namespace: r.Namespace, Name: ref.Name}
 	var secret corev1.Secret
 	if err := r.Get(ctx, key, &secret); err != nil {
 		if apierrors.IsNotFound(err) {
@@ -436,7 +436,7 @@ func probeInterval(spec *configv1alpha1.ModelConfigSpec) time.Duration {
 func seconds(n int32) time.Duration { return time.Duration(n) * time.Second }
 
 // modelConfigsFor maps a Secret to the requests of the ModelConfigs that name it. The
-// cache of CacheOptions holds only the Secrets of the operator's namespace, and a request does no more than start
+// cache of CacheOptions holds only the Secrets of vexplain-agent's namespace, and a request does no more than start
 // a probe, which reads the Secret from that namespace alone.
 func (r *ModelConfigReconciler) modelConfigsFor(ctx context.Context, secret client.Object) []reconcile.Request {
 	// There are a few ModelConfigs at most, so a list costs less than an index to keep.
@@ -474,15 +474,15 @@ func (r *ModelConfigReconciler) NewController(c cache.Cache, opts controller.Opt
 }
 
 // CacheOptions returns the options of a cache for the ModelConfig controller. Its cache of Secrets holds only the
-// Secrets of operatorNamespace that carry the label vexplain.bedag.ch/llm-api-key=true, the keys of the ModelConfigs,
+// Secrets of namespace that carry the label vexplain.bedag.ch/llm-api-key=true, the keys of the ModelConfigs,
 // and no other Secret, so that their values stay out of memory.
 //
-// operatorNamespace must not be empty: to a cache, "" means every namespace.
-func CacheOptions(operatorNamespace string) cache.Options {
+// namespace must not be empty: to a cache, "" means every namespace.
+func CacheOptions(namespace string) cache.Options {
 	return cache.Options{
 		ByObject: map[client.Object]cache.ByObject{
 			&corev1.Secret{}: {
-				Namespaces: map[string]cache.Config{operatorNamespace: {}},
+				Namespaces: map[string]cache.Config{namespace: {}},
 				Label:      labels.SelectorFromSet(labels.Set{configv1alpha1.LLMAPIKeyLabel: "true"}),
 			},
 		},

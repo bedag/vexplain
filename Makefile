@@ -83,6 +83,9 @@ HUB_ACCESS_PACKAGES = ./internal/remote/hubaccess
 # So has the hub's access to its own cluster: the token of vexplain-hub there, which only the install that declares the
 # hub's own Spoke grants the hub's manager, in config/rbac/own-token.
 OWN_TOKEN_PACKAGES = ./internal/remote/owntoken
+# And so has what one part of the hub's install needs in another's namespace, in config/rbac/triage-access: the hub's
+# manager among the triage plane's servers, manager-triage, and vexplain-mcp in the hub's namespace, mcp-instructions.
+TRIAGE_ACCESS_PACKAGES = ./internal/remote/triageaccess
 # The API servers run with a ServiceAccount of their own, so their markers make their own role too, apiserver in
 # config/apiserver/base, which the manager doesn't hold.
 APISERVER_PACKAGES = ./internal/apiserver/...
@@ -96,7 +99,7 @@ MCP_PACKAGES = ./cmd/mcp ./internal/agent/mcpserver ./internal/agent/gateway
 # So does vexplain-agent: the markers of its binary, of the ModelConfig controller that it runs and of its runner make
 # its own role, agent in config/agent, which the manager doesn't hold, so that no other part reads the model's key.
 AGENT_PACKAGES = ./cmd/agent ./internal/agent/models ./internal/agent/runner
-MANAGER_PACKAGES = $(shell go list ./... | grep -vxF "$$(go list $(HUB_ACCESS_PACKAGES) $(OWN_TOKEN_PACKAGES) $(APISERVER_PACKAGES) $(HUB_PACKAGES) $(MCP_PACKAGES) $(AGENT_PACKAGES))" | paste -sd ';' -)
+MANAGER_PACKAGES = $(shell go list ./... | grep -vxF "$$(go list $(HUB_ACCESS_PACKAGES) $(OWN_TOKEN_PACKAGES) $(TRIAGE_ACCESS_PACKAGES) $(APISERVER_PACKAGES) $(HUB_PACKAGES) $(MCP_PACKAGES) $(AGENT_PACKAGES))" | paste -sd ';' -)
 
 .PHONY: manifests
 manifests: controller-gen ## Generate WebhookConfiguration, ClusterRole and CustomResourceDefinition objects.
@@ -105,6 +108,7 @@ manifests: controller-gen ## Generate WebhookConfiguration, ClusterRole and Cust
 	"$(CONTROLLER_GEN)" rbac:roleName=manager-hub paths="$(shell go list $(HUB_PACKAGES) | paste -sd ';' -)" output:rbac:artifacts:config=config/rbac/hub
 	"$(CONTROLLER_GEN)" rbac:roleName=hub-reader paths="$(HUB_ACCESS_PACKAGES)" output:rbac:artifacts:config=config/rbac/hub-access
 	"$(CONTROLLER_GEN)" rbac:roleName=hub-own-token paths="$(OWN_TOKEN_PACKAGES)" output:rbac:artifacts:config=config/rbac/own-token
+	"$(CONTROLLER_GEN)" rbac:roleName=manager-triage paths="$(TRIAGE_ACCESS_PACKAGES)" output:rbac:artifacts:config=config/rbac/triage-access
 	"$(CONTROLLER_GEN)" rbac:roleName=apiserver paths="$(APISERVER_PACKAGES)" output:rbac:artifacts:config=config/apiserver/base
 	"$(CONTROLLER_GEN)" rbac:roleName=mcp paths="$(shell go list $(MCP_PACKAGES) | paste -sd ';' -)" output:rbac:artifacts:config=config/mcp
 	"$(CONTROLLER_GEN)" rbac:roleName=agent paths="$(shell go list $(AGENT_PACKAGES) | paste -sd ';' -)" output:rbac:artifacts:config=config/agent

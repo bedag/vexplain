@@ -1,6 +1,7 @@
-# The hub's part of an install, in the namespace vexplain-hub: the hub's manager in Hub mode, the hub API server, the
-# triage plane, and the Collectors of the role Hub, the scanner, the vulnerabilities collector, with its runtime config
-# and its volume claim, and the triage collector. config/hub and config/default include it.
+# The hub's part of an install, in the namespace vexplain-hub: the hub's manager in Hub mode, the hub API server, what
+# people need to write Investigations and Verdicts, and the Collectors of the role Hub, the scanner, the vulnerabilities
+# collector, with its runtime config and its volume claim, and the triage collector. config/hub and config/default
+# include it. vexplain-mcp, vexplain-agent and the advisories server are a part of their own, config/triage/part.
 namespace: vexplain-hub
 
 # Each directory gives its objects their prefix: manager vexplain-hub-, servers vexplain-.
@@ -8,14 +9,10 @@ resources:
 - manager
 - servers
 
-# Components run in their order, once the resources above are gathered: defaults adds the built-in collectors under
-# their own names, registration the MCPServer of the advisories server under its own, and manager-urls gives the
-# manager the servers' namespace and the addresses of vexplain-mcp and vexplain-agent. The namespace above,
-# and the patches below, apply to all.
+# The component runs once the resources above are gathered: defaults adds the built-in collectors under their own names.
+# The namespace above, and the patches below, apply to all.
 components:
 - ../../default/defaults
-- ../../advisories/registration
-- ../../triage/manager-urls
 
 # The Collectors of the role Spoke, and the runtime config and claim of the workloads collector, run in the spoke's
 # part, by name, so that a new default has to be named here to stay out.

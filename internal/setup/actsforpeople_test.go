@@ -50,7 +50,7 @@ const (
 	socGroup = "idp:soc"
 	socSpace = "soc"
 	// mcpUser is vexplain-mcp's account, as the component's binding names it.
-	mcpUser = "system:serviceaccount:" + hubNamespace + ":" + mcpName
+	mcpUser = "system:serviceaccount:" + triageNamespace + ":" + mcpName
 	// robot is a ServiceAccount of the SOC, which holds the people's roles.
 	robotName = "robot"
 	robot     = "system:serviceaccount:" + socSpace + ":" + robotName
@@ -236,7 +236,7 @@ func TestTheComponentActsForPeopleAlone(t *testing.T) {
 		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "other"}})
 	apply(t, admin, "components/mcp-acts-for-people/clusterrole.yaml")
 	apply(t, admin, "components/mcp-acts-for-people/clusterrolebinding.yaml")
-	apply(t, admin, "mcp/people-roles.yaml")
+	apply(t, admin, "triage/people/people-roles.yaml")
 	soc := []rbacv1.Subject{
 		{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: socGroup},
 		{Kind: rbacv1.ServiceAccountKind, Name: robotName, Namespace: socSpace},
@@ -346,7 +346,7 @@ func TestTheAuthorIsWhoWrote(t *testing.T) {
 	require.NoError(t, as(alice).Create(ctx, oldInvestigation))
 	require.NoError(t, as(alice).Create(ctx, oldVerdict))
 
-	apply(t, admin, "mcp/author.yaml")
+	apply(t, admin, "triage/people/author.yaml")
 	// The API server takes a moment to load the policy: a dry run says when it has.
 	require.Eventually(t, func() bool {
 		probe := verdict("probe")

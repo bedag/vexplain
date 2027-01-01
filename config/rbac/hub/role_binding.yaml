@@ -1,7 +1,7 @@
 # Binds the namespaced Role that controller-gen generates from the hub's markers with namespace=vexplain-hub: the
 # Secrets of the spokes, the admin's, which the Spoke controller reads, and the hub's own, which holds the hub's token
-# for the spoke and which it creates and renews, and the ConfigMap vexplain-ca, in which the hub's manager publishes its
-# authority's certificate for the callers of the triage plane's servers. Markers generate no bindings, and
+# for the spoke and which it creates and renews, the ConfigMaps of the AgentProfiles' instructions, and the tokens of
+# the hub's manager's own account, which it hands cases out with. Markers generate no bindings, and
 # cluster_role_binding.yaml binds only the ClusterRole.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

@@ -113,11 +113,11 @@ var _ = BeforeSuite(func() {
 	k8sClient, k8sManager = env.Client, env.Manager
 	modelConfigs = env.StartManager(models.CacheOptions(operatorNamespace), func(mgr ctrl.Manager) error {
 		return (&models.ModelConfigReconciler{
-			Client:            mgr.GetClient(),
-			Scheme:            mgr.GetScheme(),
-			OperatorNamespace: operatorNamespace,
-			Recorder:          mgr.GetEventRecorder("vexplain"),
-			HTTPClient:        llmServer.Client(),
+			Client:     mgr.GetClient(),
+			Scheme:     mgr.GetScheme(),
+			Namespace:  operatorNamespace,
+			Recorder:   mgr.GetEventRecorder("vexplain"),
+			HTTPClient: llmServer.Client(),
 			// The controller's grace for an unreachable endpoint runs on the deployer's clock.
 			Now: clock.now,
 		}).SetupWithManager(mgr)

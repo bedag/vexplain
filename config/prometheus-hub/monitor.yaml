@@ -1,6 +1,7 @@
 # vexplain-mcp and vexplain-agent serve their metrics as the manager does, over TLS with a certificate that they sign
-# themselves, on the port metrics, for the token of the Secret of ../prometheus. The selector has no matchLabels, to
-# which the hub's part would add its own component.
+# themselves, on the port metrics, for the token of the Secret of ../prometheus. A ServiceMonitor can read a token only
+# from its own namespace, so this one stays beside it in the hub's, and names the namespace of the two servers. The
+# selector has no matchLabels, to which the hub's part would add its own component.
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
@@ -20,6 +21,9 @@ spec:
         key: token
     tlsConfig:
       insecureSkipVerify: true
+  namespaceSelector:
+    matchNames:
+    - vexplain-triage
   selector:
     matchExpressions:
     - key: app.kubernetes.io/component

@@ -1,0 +1,10 @@
+# The namespace of the triage plane's servers, with the Secrets that an admin writes for them.
+apiVersion: v1
+kind: Namespace
+metadata:
+  labels:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/managed-by: kustomize
+    # The namespace admits only pods that meet the restricted Pod Security Standard, as the three servers' do.
+    pod-security.kubernetes.io/enforce: restricted
+  name: system

@@ -1,0 +1,10 @@
+# What people need to write Investigations and Verdicts, with the names before the install's prefix: the people's roles,
+# which nothing binds, and the admission policy that records who wrote an Investigation or a Verdict, whose binding
+# kustomizeconfig.yaml keeps on the policy's prefixed name. It belongs to the hub, whose part names it, so a hub without
+# the triage plane's servers has it too.
+resources:
+- people-roles.yaml
+- author.yaml
+
+configurations:
+- kustomizeconfig.yaml
