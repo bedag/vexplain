@@ -92,6 +92,8 @@ flowchart LR
 - **One connection crosses the namespaces directly:** the hub's manager hands the cases to `vexplain-agent`, whose
   network policy lets in that manager's pods from the hub's namespace alone. Everything else between the parts goes
   through the Kubernetes API.
+- **A Prometheus that scrapes vexplain has to see this namespace too.** The ServiceMonitor for the three programs stays
+  beside its token in `vexplain-hub`, and points to `vexplain-triage`.
 - **A hub without the agent leaves the part out.** Its manager then hands out no case and writes none of the
   certificates. The people's roles for Investigations and Verdicts, and the policy that records who wrote one, belong to
   the hub, so they stay **[plan]**.
@@ -149,7 +151,9 @@ APIs](api-versions.md#4-what-vexplain-promises)). Teams' pull secrets are the de
   write a token of that account into a Secret. Both worked when tried. The spoke's manager really loses the right, as
   long as the hub has a namespace of its own.
 - **The hub's manager can create a Secret under any name in `vexplain-triage`,** and read none but the three there.
-  Whoever takes it over before those three exist can have Kubernetes write a token of `vexplain-agent` into one of them.
+  Whoever takes it over before those three exist can have Kubernetes write a token of `vexplain-agent` into one of them,
+  and read every Secret there with it. Where the scanner has its binding, the point above already reaches these Secrets
+  by their names.
 - **A scanner under another name or another account needs a binding of its own.** The right no longer follows the
   Collector.
 - **Whoever removes the scanner removes its binding too.**
