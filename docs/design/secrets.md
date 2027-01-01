@@ -28,15 +28,17 @@ holds. So the install grants the right to the scanner itself, and both managers 
 - An admin gives a Secret any name, as today.
 - A team's private image is scanned as today, with no login to add.
 - Nothing here moves a result towards pass: a right or a Secret that is missing ends as an error.
+- A newer version can be applied over this one. The install holds no Secret, so it overwrites nobody's keys, and the
+  names stay.
 
 **Non-goals**
 
 - Keeping the Secrets of `vexplain-mcp` and `vexplain-agent` from each other. One namespace holds both.
 - Holding back somebody who has taken over the hub's manager (section 7).
 - The other clusters. vexplain holds no right there on Secrets of other namespaces, today either.
-- **Moving an install that exists.** Until version 1, every install can be removed and made again, as the owner decided
-  on 2027-01-01. That deletes everything in it, people's decisions and the ledger too. From then on, such a change would
-  need steps that copy the Secrets and delete the former programs, since `kubectl apply` deletes nothing.
+- **Moving an install from before this change.** Until version 1, every install can be removed and made again, as the
+  owner decided on 2027-01-01. That deletes everything in it, people's decisions and the ledger too. From then on, such
+  a change would need steps that copy the Secrets and delete the former programs, since `kubectl apply` deletes nothing.
 
 ## 3. Who reads which Secrets on the hub's cluster
 
@@ -96,7 +98,7 @@ flowchart LR
   beside its token in `vexplain-hub`, and points to `vexplain-triage`.
 - **A hub without the agent leaves the part out.** Its manager then hands out no case and writes none of the
   certificates. The people's roles for Investigations and Verdicts, and the policy that records who wrote one, belong to
-  the hub, so they stay **[plan]**.
+  the hub, so they stay. The owner approved this on 2027-01-01.
 
 ## 5. Other names, and everything in one namespace
 
@@ -226,7 +228,8 @@ what it may not read and the order of the repositories on a cluster, the end-to-
 `vulnerabilities` and `network-reach` collectors, sign-in through an Ingress, a real Prometheus, and a GitOps tool.
 
 **The build tests:** the end-to-end suite in the new layout, and on kind a first install of two clusters by the guides,
-everything in one namespace, names of one's own, and vexplain removed and installed again, as the plan lists it.
+everything in one namespace, names of one's own, a newer version over the install, and vexplain removed and installed
+again, as the plan lists it.
 
 ## 11. Size, and the documents that change
 
