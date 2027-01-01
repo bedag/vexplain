@@ -64,8 +64,9 @@ The measure is Kubernetes' [deprecation policy](https://kubernetes.io/docs/refer
 - Within a version no field goes, changes its meaning or gets stricter. Optional fields may be added, and new values
   where the description says that more may follow.
 - The same holds for what people build on it: the variables and functions that a rule may use, the fields of the
-  evidence types, the settings of the built-in collectors, and the labels and properties that the guides name. A rule
-  that works today works after an upgrade.
+  evidence types, the settings of the built-in collectors, the labels and properties that the guides name, and the names
+  that their own bindings use: the accounts and roles `vexplain-collector-<name>`, the role
+  `vexplain-scanner-pull-secrets`, and the managers' namespaces. A rule that works today works after an upgrade.
 - vexplain may add properties of its own to a result, and never uses a name with a dot. So give yours one, such as
   `vex.status`.
 - A change that would break this comes as a new version beside the old one. The old one is served for 9 more months or 3

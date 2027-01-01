@@ -310,8 +310,8 @@ files, the first adds some 180 lines, the second takes out some 600 more than it
   the collector template's `README.md`, who gives a collector its rights.
 - **Designs:** [the architecture](architecture.md), sections 5, 11 and 12; [the triage plane](triage-plane.md),
   sections 15, 16 and 21; [remote spokes](remote-spokes.md), sections 3 and 10; [the collector API](collector-api.md),
-  section 5; [CronJobs](cronjobs.md), sections 6 and 7; decision [0012](../decisions/0012-hub-and-spoke.md), its status
-  line.
+  section 5; [CronJobs](cronjobs.md), sections 6 and 7; [the versions of the APIs](api-versions.md), section 4, the names
+  that stay, already with this design; decision [0012](../decisions/0012-hub-and-spoke.md), its status line.
 - **The Helm chart, when it comes:** a value for the namespace's name and one for not creating it, one switch for the
   whole part, and a value that leaves the scanner's binding out. Each built-in collector comes with its account, its
   role and its binding, and one that is switched off takes them along. An uninstall keeps the namespace, since an
