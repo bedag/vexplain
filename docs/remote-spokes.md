@@ -337,15 +337,31 @@ kubectl patch spoke cluster-b --subresource=status --type=merge -p '{"status":{"
 
 ## Uninstalling
 
+**Uninstalling the hub deletes for good** every rule, playbook, Investigation, Assessment and Verdict, everything else
+of vexplain's own kinds, such as AgentProfiles, and the ledger. **Back up before the first command,** since deleting an
+Assessment already deletes its entries in the ledger:
+
+- the ledger, as [what to back up](triage.md#what-to-back-up) says;
+- the objects, unless Git or a backup of etcd has them. Applying this file later doesn't bring back what is under
+  `status`, such as what the agent proposed in an Assessment:
+
+  ```sh
+  kubectl get rules,playbooks,investigations,assessments,verdicts -A -o yaml > vexplain-backup.yaml
+  ```
+
 Uninstall in this order, as `make undeploy` does:
 
-1. the `Spoke`s, while the hub's manager and both API servers run, since a `Spoke`'s finalizer needs them;
-2. the Collectors, while their managers and API servers run, since a Collector's finalizer deletes its records
+1. the Investigations and then the Assessments, while the hub's manager and API server run, since their finalizers need
+   them. One that is left behind keeps its CRD from going, and the next install then loses that CRD;
+2. the `Spoke`s, while the hub's manager and both API servers run, since a `Spoke`'s finalizer needs them;
+3. the Collectors, while their managers and API servers run, since a Collector's finalizer deletes its records
    through its API server;
-3. the APIServices, since deleting a namespace waits while an APIService names a server that is gone;
-4. the rest.
+4. the APIServices, since deleting a namespace waits while an APIService names a server that is gone;
+5. the rest.
 
 ```sh
+kubectl delete investigations --all --all-namespaces
+kubectl delete assessments --all
 kubectl delete spokes --all
 kubectl delete collectors --all
 kubectl delete apiservices v1alpha1.cluster.vexplain.bedag.ch v1beta1.cluster.vexplain.bedag.ch \
@@ -353,8 +369,8 @@ kubectl delete apiservices v1alpha1.cluster.vexplain.bedag.ch v1beta1.cluster.ve
 kubectl delete -k my-vexplain/
 ```
 
-For a remote cluster, delete its `Spoke` on the hub first. On the cluster, `make undeploy DEPLOY_CONFIG=../cluster-b`
-in the checkout does the rest, or by hand:
+A remote cluster has no Investigations and no Assessments. Delete its `Spoke` on the hub first. On the cluster,
+`make undeploy DEPLOY_CONFIG=../cluster-b` in the checkout does the rest, or by hand:
 
 ```sh
 kubectl --context cluster-b delete collectors --all
