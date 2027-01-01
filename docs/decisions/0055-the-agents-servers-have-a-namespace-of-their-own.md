@@ -14,8 +14,8 @@ certificate authority.
 
 - **`vexplain-mcp`, `vexplain-agent` and the advisories server run in `vexplain-triage`,** and the Secrets that an admin
   writes for them lie there. An admin can choose another name, or one namespace for everything, as for hub and spoke.
-- **Neither holds a right on a Secret of the hub's namespace.** `vexplain-mcp` reads the ConfigMaps of the instructions
-  there, which stay the hub's.
+- **Neither can read a Secret of the hub's namespace.** `vexplain-mcp` reads the ConfigMaps of the instructions there,
+  which stay the hub's.
 - **The hub's manager writes the three servers' certificates and its authority's certificate into that namespace.** It
   reads and changes those by name, and no other Secret there.
 - **A hub runs without this part.** What people need to write Investigations and Verdicts belongs to the hub.

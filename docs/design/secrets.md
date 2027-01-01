@@ -10,7 +10,7 @@
   the advisories server, and who gives a collector its permissions.
 - **Decisions:** [0055](../decisions/0055-the-agents-servers-have-a-namespace-of-their-own.md) for the namespace,
   [0056](../decisions/0056-only-the-scanner-reads-secrets-of-other-namespaces.md) for the Secrets of other namespaces,
-  [0058](../decisions/0058-whoever-installs-a-collector-binds-its-rights.md) for the collectors' permissions.
+  [0058](../decisions/0058-whoever-installs-a-collector-binds-its-permissions.md) for the collectors' permissions.
 
 ## 1. In short
 
@@ -342,7 +342,7 @@ again, as the plan lists it.
 
 Three pull requests: the namespace, the collectors' permissions with their own check, and the scanner's. Without
 documents, tests and generated files, the first adds some 180 lines, the second takes out some 900 more than it adds,
-and the third adds some 70. The check itself takes some 110 lines in the SDK, and a line in each of the four built-in
+and the third adds some 70. The check itself takes some 140 lines in the SDK, and a line in each of the four built-in
 collectors that watch.
 
 - **Guides:** `docs/remote-spokes.md`, on namespaces, private registries and uninstalling. `docs/triage.md`, every
