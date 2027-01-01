@@ -229,10 +229,6 @@ func TestMatches(t *testing.T) {
 	}
 }
 
-// An empty exclude selector matches every object, so it would take the whole cluster out of the
-// analysis. The CRD schema rejects it, but a client that skips the schema can still deliver one,
-// and New must refuse it: nothing is analysed on a guess about what the admin meant. An exclude
-// that is absent is another matter, and removes nothing, as the rows of TestMatches show.
 func TestMatchesNamespaceReadsTheNamespaceSelectorsAlone(t *testing.T) {
 	selective := &scope.Scope{IncludeNamespaces: equals(team, "a"), ExcludeNamespaces: equals(tier, off)}
 	podsAlone := &scope.Scope{IncludePods: equals(app, web), ExcludePods: equals(app, debug)}
@@ -258,6 +254,10 @@ func TestMatchesNamespaceReadsTheNamespaceSelectorsAlone(t *testing.T) {
 	}
 }
 
+// An empty exclude selector matches every object, so it would take the whole cluster out of the
+// analysis. The CRD schema rejects it, but a client that skips the schema can still deliver one,
+// and New must refuse it: nothing is analysed on a guess about what the admin meant. An exclude
+// that is absent is another matter, and removes nothing, as the rows of TestMatches show.
 func TestNewRejectsAnEmptyExclude(t *testing.T) {
 	// The ways to write a selector without terms. The CRD schema calls each of them empty.
 	noTerms := &metav1.LabelSelector{}

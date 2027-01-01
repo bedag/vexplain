@@ -631,9 +631,9 @@ func (s *WithoutDigest) Describe(ch chan<- *prometheus.Desc) {
 	ch <- s.cronJobs
 }
 
-// Collect gives the values of the gauges for each cluster that a Watch runs for, and of the first for each reason, from the newest Watch
-// for the cluster. A cluster that can't be a label's value, which isn't UTF-8, gives none, where a panic would stop
-// every scrape.
+// Collect gives the values of the gauges for each cluster that a Watch runs for, and of the first for each reason, from
+// the newest Watch for the cluster. A cluster that can't be a label's value, which isn't UTF-8, gives none, where a
+// panic would stop every scrape.
 func (s *WithoutDigest) Collect(ch chan<- prometheus.Metric) {
 	s.mu.Lock()
 	newest := map[string]uint64{}
@@ -655,7 +655,8 @@ func (s *WithoutDigest) Collect(ch chan<- prometheus.Metric) {
 				ch <- metric
 			}
 		}
-		metric, err := prometheus.NewConstMetric(s.cronJobs, prometheus.GaugeValue, float64(values[cluster].cronJobs), cluster)
+		metric, err := prometheus.NewConstMetric(s.cronJobs, prometheus.GaugeValue, float64(values[cluster].cronJobs),
+			cluster)
 		if err == nil {
 			ch <- metric
 		}
