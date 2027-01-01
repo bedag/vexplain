@@ -22,6 +22,7 @@ package fleetclient
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"time"
 
@@ -34,16 +35,17 @@ import (
 	toolscache "k8s.io/client-go/tools/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 )
 
 // New returns an uncached client of the API at config, with mapper as its RESTMapper, whose scheme holds the kinds of
-// the fleet group at v1alpha1 alone: the report builder and the copier read and write the Results, the reports and the
-// heartbeats through it, and vexplain-mcp reads the evidence, the heartbeats and the ledger. The API server's own
-// scheme also holds the internal version, from which a typed client can't tell an object's version.
+// the fleet group alone, each at its own version: the report builder and the copier read and write the Results, the
+// reports and the heartbeats through it, and vexplain-mcp reads the evidence, the heartbeats and the ledger. The API
+// server's own scheme also holds the internal version, from which a typed client can't tell an object's version.
 func New(config *rest.Config, mapper meta.RESTMapper) (client.WithWatch, error) {
 	scheme := runtime.NewScheme()
-	if err := fleetv1alpha1.AddToScheme(scheme); err != nil {
+	if err := errors.Join(fleetv1alpha1.AddToScheme(scheme), fleetv1beta1.AddToScheme(scheme)); err != nil {
 		return nil, err
 	}
 	return client.NewWithWatch(config, client.Options{Scheme: scheme, Mapper: mapper})

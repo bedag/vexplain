@@ -76,8 +76,8 @@ var (
 	}
 )
 
-// newCodec returns the codec of the cluster group as an API server has it: its scheme holds the group at v1alpha1
-// and at the internal version, with the same Go types, and the codec stores objects at v1alpha1.
+// newCodec returns the codec of the cluster group as an API server has it: its scheme holds the group at v1beta1 and
+// at the internal version, with the same Go types, and the codec stores objects at v1beta1.
 func newCodec() runtime.Codec {
 	scheme := runtime.NewScheme()
 	utilruntime.Must(clusterv1beta1.AddToScheme(scheme))

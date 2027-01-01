@@ -23,6 +23,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 
 	clusterv1beta1 "github.com/bedag/vexplain/api/cluster/v1beta1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/remote"
 )
 
@@ -31,6 +32,7 @@ func TestNewClientsShareOneConnectionAndOneDiscovery(t *testing.T) {
 	require.NoError(t, err)
 
 	require.NoError(t, clients.Kube.List(ctx, &corev1.NamespaceList{}))
+	require.True(t, clients.Kube.Scheme().Recognizes(configv1beta1.GroupVersion.WithKind("Collector")))
 	// The envtest API server serves no cluster group: the cluster client is checked by its scheme.
 	require.True(t, clients.Cluster.Scheme().Recognizes(clusterv1beta1.SchemeGroupVersion.WithKind("SpokeEvidence")))
 	require.False(t, clients.Cluster.Scheme().Recognizes(corev1.SchemeGroupVersion.WithKind("Namespace")))

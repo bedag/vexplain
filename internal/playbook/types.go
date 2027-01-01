@@ -105,7 +105,7 @@ type Places interface {
 // Readiness is what a plan's Playbook reports: whether it is Ready, why, and the rules that nothing feeds.
 type Readiness struct {
 	Ready   bool
-	Reason  string   // configv1alpha1.Reason…
+	Reason  string   // configv1beta1.Reason…
 	Message string   // what the reason means for this playbook
 	Unfed   []string // sorted rule names
 }

@@ -22,7 +22,6 @@ package registry
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"maps"
 	"reflect"
 	"slices"
@@ -49,13 +48,12 @@ import (
 	"github.com/bedag/vexplain/internal/apiserver/openapi"
 )
 
-// BetaVersion is the version that serves the kinds that vexplain promises, beside the version that is stored.
-const BetaVersion = "v1beta1"
-
 // Kind is what the registry needs of a kind that an API server serves.
 type Kind struct {
 	// Resource is the kind's resource, such as spokeevidences in cluster.vexplain.bedag.ch.
 	Resource schema.GroupResource
+	// Version is the version that the kind is served and stored in, such as v1beta1.
+	Version string
 	// Singular is the resource's singular name, such as spokeevidence.
 	Singular string
 	// ShortNames are the resource's short names for kubectl, such as sev; nil when it has none.
@@ -92,8 +90,6 @@ type Kind struct {
 	CreateOnly bool
 	// Kept says that the kind's objects live in the server's kept store, which a wipe of its other store leaves alone.
 	Kept bool
-	// Beta says that vexplain promises the kind, so BetaVersion serves it too.
-	Beta bool
 }
 
 // Validate returns what is wrong with obj, an object of k: against k's OpenAPI definition, its name as a DNS
@@ -200,12 +196,12 @@ func NewStore(k Kind, typer runtime.ObjectTyper, options generic.RESTOptionsGett
 	return store, nil
 }
 
-// AddInternalKinds registers each kind's types as gv's internal version too: the same Go types, which the scheme
-// converts by copying. A kind with Fields also accepts those as field selectors at gv, besides the metadata ones.
-func AddInternalKinds(scheme *runtime.Scheme, gv schema.GroupVersion, kinds []Kind) {
-	internal := schema.GroupVersion{Group: gv.Group, Version: runtime.APIVersionInternal}
+// AddInternalKinds registers each kind's types as its group's internal version too: the same Go types, which the scheme
+// converts by copying. A kind with Fields also accepts those as field selectors, besides the metadata ones.
+func AddInternalKinds(scheme *runtime.Scheme, kinds []Kind) {
 	for _, k := range kinds {
-		scheme.AddKnownTypes(internal, k.New(), k.NewList())
+		gv := schema.GroupVersion{Group: k.Resource.Group, Version: k.Version}
+		scheme.AddKnownTypes(schema.GroupVersion{Group: gv.Group, Version: runtime.APIVersionInternal}, k.New(), k.NewList())
 		if k.Fields == nil {
 			continue
 		}
@@ -222,51 +218,24 @@ func AddInternalKinds(scheme *runtime.Scheme, gv schema.GroupVersion, kinds []Ki
 	}
 }
 
-// AddBetaKinds registers the types of the beta kinds at BetaVersion of group too: the Go types that they have at the
-// stored version, with the field selectors that AddInternalKinds gives them there. It returns that group version.
-func AddBetaKinds(scheme *runtime.Scheme, group string, kinds []Kind) schema.GroupVersion {
-	gv := schema.GroupVersion{Group: group, Version: BetaVersion}
-	kinds = slices.DeleteFunc(slices.Clone(kinds), func(k Kind) bool { return !k.Beta })
-	for _, k := range kinds {
-		scheme.AddKnownTypes(gv, k.New(), k.NewList())
-	}
-	metav1.AddToGroupVersion(scheme, gv)
-	AddInternalKinds(scheme, gv, kinds)
-	return gv
-}
-
-// APIGroupInfo returns gv's group with each kind's registry at gv.Version, and the storages of others, by their
-// resources, which keep nothing in options; others may be nil. BetaVersion serves the same storages, without those of
-// the kinds that aren't beta: a kind has one, whichever version a request names. The group offers the media types of
-// codecs but protobuf, which the kinds don't implement: a client that asks for protobuf first, as the cluster's
-// controllers do, gets JSON, where the server would fail to encode a response that holds the objects.
-func APIGroupInfo(gv schema.GroupVersion, kinds []Kind, others map[string]rest.Storage, scheme *runtime.Scheme,
-	codecs serializer.CodecFactory, options generic.RESTOptionsGetter) (*genericapiserver.APIGroupInfo, error) {
-	info := genericapiserver.NewDefaultAPIGroupInfo(gv.Group, scheme, metav1.ParameterCodec, codecs)
+// APIGroupInfo returns group with each kind's registry at the kind's version. The group offers the media types of codecs
+// but protobuf, which the kinds don't implement: a client that asks for protobuf first, as the cluster's controllers do,
+// gets JSON, where the server would fail to encode a response that holds the objects.
+func APIGroupInfo(group string, kinds []Kind, scheme *runtime.Scheme, codecs serializer.CodecFactory,
+	options generic.RESTOptionsGetter) (*genericapiserver.APIGroupInfo, error) {
+	info := genericapiserver.NewDefaultAPIGroupInfo(group, scheme, metav1.ParameterCodec, codecs)
 	info.NegotiatedSerializer = withoutProtobuf{codecs}
-	resources := maps.Clone(others)
-	if resources == nil {
-		resources = make(map[string]rest.Storage, len(kinds))
-	}
 	for _, k := range kinds {
-		if _, ok := resources[k.Resource.Resource]; ok {
-			return nil, fmt.Errorf("%s is served twice", k.Resource)
-		}
 		s, err := NewStore(k, scheme, options)
 		if err != nil {
 			return nil, err
 		}
-		resources[k.Resource.Resource] = withShortNames(s, k.ShortNames)
-	}
-	info.VersionedResourcesStorageMap[gv.Version] = resources
-	beta := maps.Clone(resources)
-	for _, k := range kinds {
-		if !k.Beta {
-			delete(beta, k.Resource.Resource)
+		served := info.VersionedResourcesStorageMap[k.Version]
+		if served == nil {
+			served = map[string]rest.Storage{}
+			info.VersionedResourcesStorageMap[k.Version] = served
 		}
-	}
-	if len(beta) > 0 {
-		info.VersionedResourcesStorageMap[BetaVersion] = beta
+		served[k.Resource.Resource] = withShortNames(s, k.ShortNames)
 	}
 	return &info, nil
 }

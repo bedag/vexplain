@@ -74,7 +74,7 @@ func playbook(t *testing.T, name string, kind schema.GroupKind, triaged bool) un
 	if triaged {
 		triage = `, "triage": {"agentProfileRef": {"name": "soc"}}`
 	}
-	return *object(t, `{"apiVersion": "config.vexplain.bedag.ch/v1alpha1", "kind": "Playbook",
+	return *object(t, `{"apiVersion": "config.vexplain.bedag.ch/v1beta1", "kind": "Playbook",
 		"metadata": {"name": %q}, "spec": {"subject": %s%s}}`,
 		name, subjectJSON(t, collector.Ref{Group: kind.Group, Kind: kind.Kind}), triage)
 }

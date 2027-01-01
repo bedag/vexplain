@@ -95,9 +95,9 @@ func TestAClusterReportIsAboutAClusterScopedResource(t *testing.T) {
 	requireOne(t, validate(t, r), field.ErrorTypeForbidden, scopeNS, "a ClusterResourceReport is about a cluster-scoped resource")
 }
 
-// The examples of the data plane's design, as the tests of api/cluster/v1alpha1 hold them.
+// The examples of the data plane's design, as the tests of api/cluster/v1beta1 hold them.
 const evidenceExample = `
-apiVersion: cluster.vexplain.bedag.ch/v1alpha1
+apiVersion: cluster.vexplain.bedag.ch/v1beta1
 kind: SpokeEvidence
 metadata:
   name: 3f9c
@@ -113,7 +113,7 @@ data: {}
 `
 
 const reportExample = `
-apiVersion: cluster.vexplain.bedag.ch/v1alpha1
+apiVersion: cluster.vexplain.bedag.ch/v1beta1
 kind: ResourceReport
 metadata:
   name: deployment-shop-821af51496

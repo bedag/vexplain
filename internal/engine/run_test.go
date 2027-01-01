@@ -173,7 +173,7 @@ func resultMeta(name, pb, subject, resource string, finding map[string]string) m
 		Name:   name,
 		Labels: derived,
 		OwnerReferences: []metav1.OwnerReference{{
-			APIVersion: "config.vexplain.bedag.ch/v1alpha1", Kind: "Playbook", Name: pb, UID: types.UID(pb + "-uid"),
+			APIVersion: "config.vexplain.bedag.ch/v1beta1", Kind: "Playbook", Name: pb, UID: types.UID(pb + "-uid"),
 		}},
 	}
 }

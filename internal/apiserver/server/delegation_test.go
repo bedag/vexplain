@@ -69,7 +69,7 @@ func TestTheSpokeServerTakesABearerTokenDirectly(t *testing.T) {
 		"a token that nobody issued":   {"not-a-token", http.StatusUnauthorized},
 		"an account without a binding": {other, http.StatusForbidden},
 	} {
-		status, _, _ := getAs(t, loopback, tc.token, "/apis/cluster.vexplain.bedag.ch/v1alpha1/spokeevidences")
+		status, _, _ := getAs(t, loopback, tc.token, "/apis/cluster.vexplain.bedag.ch/v1beta1/spokeevidences")
 		require.Equal(t, tc.status, status, name)
 	}
 }

@@ -106,7 +106,7 @@ func (f Fleet) Result(c, i int) fleetv1beta1.Result {
 	r.UID = types.UID(fmt.Sprintf("%08x-0000-4000-8000-%012x", c, i))
 	r.ResourceVersion = strconv.Itoa(1_000_000 + c*1_000_000 + i)
 	r.CreationTimestamp = r.Time
-	r.OwnerReferences = []metav1.OwnerReference{{APIVersion: "config.vexplain.bedag.ch/v1alpha1", Kind: "Playbook",
+	r.OwnerReferences = []metav1.OwnerReference{{APIVersion: "config.vexplain.bedag.ch/v1beta1", Kind: "Playbook",
 		Name: f.Playbook, UID: "6f1f2a8e-0000-4000-8000-000000000001", BlockOwnerDeletion: ptr.To(true), Controller: ptr.To(true)}}
 	return r
 }

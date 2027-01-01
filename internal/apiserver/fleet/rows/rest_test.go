@@ -265,7 +265,7 @@ func TestAnAuthorizerThatFailsIsAnError(t *testing.T) {
 // The right to a type is asked for in the version that the request names, as the handler chain asks: an authorizer may
 // go by it.
 func TestTheRightToATypeIsAskedForInTheRequestsVersion(t *testing.T) {
-	const beta = "v1beta1"
+	const version = "v1" // not the one that the rows fall back to
 	records, heartbeats := fixture(t, time.Now())
 	var versions []string
 	_, st := served(t, records, heartbeats, authorizer.AuthorizerFunc(func(_ context.Context, a authorizer.Attributes) (
@@ -273,10 +273,10 @@ func TestTheRightToATypeIsAskedForInTheRequestsVersion(t *testing.T) {
 		versions = append(versions, a.GetAPIVersion())
 		return authorizer.DecisionAllow, "", nil
 	}))
-	ctx := genericapirequest.WithRequestInfo(t.Context(), &genericapirequest.RequestInfo{APIVersion: beta})
+	ctx := genericapirequest.WithRequestInfo(t.Context(), &genericapirequest.RequestInfo{APIVersion: version})
 	_, err := st.(rest.Getter).Get(ctx, sdkevidence.TypeSBOM, &metav1.GetOptions{})
 	require.NoError(t, err)
-	require.Equal(t, []string{beta, beta}, versions) // for the type, and for its withheld fields
+	require.Equal(t, []string{version, version}, versions) // for the type, and for its withheld fields
 }
 
 func TestAType(t *testing.T) {

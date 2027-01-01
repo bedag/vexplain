@@ -684,7 +684,7 @@ func buildSpoke(checkout string) {
 }
 
 // installSpoke loads the images of a spoke, as built last, into cluster-b, and applies the spoke's install of checkout
-// there, on top of an earlier one if there is one. It returns once the spoke API server serves v1alpha1, which every
+// there, on top of an earlier one if there is one. It returns once the spoke API server serves v1beta1, which every
 // version has.
 func installSpoke(checkout string) {
 	for variable := range spokeImages {
@@ -698,7 +698,7 @@ func installSpoke(checkout string) {
 	Expect(err).NotTo(HaveOccurred(), out)
 	apply(filepath.Join(checkout, "test/e2e/config-b"), onSpoke()...)
 	out, err = kubectl("", onSpoke("wait", "--for=condition=Available",
-		"apiservice/v1alpha1.cluster.vexplain.bedag.ch", "--timeout=300s")...)
+		"apiservice/v1beta1.cluster.vexplain.bedag.ch", "--timeout=300s")...)
 	Expect(err).NotTo(HaveOccurred(), out)
 }
 

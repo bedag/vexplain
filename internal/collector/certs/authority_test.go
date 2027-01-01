@@ -753,7 +753,7 @@ func TestAServerCertificateIsRenewedWith30DaysLeft(t *testing.T) {
 	owned := e.secret(t, certs.SecretName(workloads))
 	owned.Labels = map[string]string{"vexplain.bedag.ch/collector": workloads}
 	owned.OwnerReferences = []metav1.OwnerReference{{
-		APIVersion:         "config.vexplain.bedag.ch/v1alpha1",
+		APIVersion:         "config.vexplain.bedag.ch/v1beta1",
 		Kind:               "Collector",
 		Name:               workloads,
 		UID:                "uid-workloads",

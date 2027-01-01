@@ -124,10 +124,10 @@ func run(resultsPath, messagesPath, kubeconfig string, workers, limit int, dryRu
 	}
 	cfg.QPS, cfg.Burst = 1000, 2000 // the hub API server bounds itself, and answers 429 where it must
 	scheme := runtime.NewScheme()
-	if err := fleetv1alpha1.AddToScheme(scheme); err != nil {
+	if err := fleetv1beta1.AddToScheme(scheme); err != nil {
 		return err
 	}
-	if err := configv1alpha1.AddToScheme(scheme); err != nil {
+	if err := configv1beta1.AddToScheme(scheme); err != nil {
 		return err
 	}
 	c, err := client.New(cfg, client.Options{Scheme: scheme})

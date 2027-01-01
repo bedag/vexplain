@@ -557,7 +557,7 @@ func TestAPlanNamesItsPlaybook(t *testing.T) {
 	plan := roleReview().compile(t)
 	require.Equal(t, "role-review", plan.Name())
 	require.Equal(t, metav1.OwnerReference{
-		APIVersion: "config.vexplain.bedag.ch/v1alpha1", Kind: "Playbook", Name: "role-review", UID: "role-review-uid",
+		APIVersion: "config.vexplain.bedag.ch/v1beta1", Kind: "Playbook", Name: "role-review", UID: "role-review-uid",
 	}, plan.Owner())
 	require.Equal(t, playbooktest.Role, plan.Subject())
 	require.False(t, plan.MatchesClusters())

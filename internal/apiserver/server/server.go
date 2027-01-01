@@ -40,7 +40,6 @@ import (
 	"k8s.io/apiserver/pkg/endpoints/handlers/responsewriters"
 	openapinamer "k8s.io/apiserver/pkg/endpoints/openapi"
 	genericapirequest "k8s.io/apiserver/pkg/endpoints/request"
-	"k8s.io/apiserver/pkg/registry/rest"
 	genericapiserver "k8s.io/apiserver/pkg/server"
 	"k8s.io/apiserver/pkg/server/healthz"
 	genericoptions "k8s.io/apiserver/pkg/server/options"
@@ -317,16 +316,15 @@ func (o *Options) Rows(s store.Store) *rows.Rows {
 // opened again, so its pod is restarted, and its clients list again.
 func New(mode Mode, config *genericapiserver.RecommendedConfig, maxListBytes int64, s, kept store.Store, r *rows.Rows) (
 	*genericapiserver.GenericAPIServer, error) {
-	var gv schema.GroupVersion
 	var kinds []registry.Kind
 	var evidence schema.GroupResource
 	switch mode {
 	case ModeSpoke:
-		gv, kinds = clusterv1beta1.SchemeGroupVersion, cluster.Kinds()
-		evidence = schema.GroupResource{Group: gv.Group, Resource: "spokeevidences"}
+		kinds = cluster.Kinds()
+		evidence = clusterv1beta1.SchemeGroupVersion.WithResource("spokeevidences").GroupResource()
 	case ModeHub:
-		gv, kinds = fleetv1beta1.SchemeGroupVersion, fleet.Kinds()
-		evidence = schema.GroupResource{Group: gv.Group, Resource: "hubevidences"}
+		kinds = fleet.Kinds()
+		evidence = fleetv1beta1.SchemeGroupVersion.WithResource("hubevidences").GroupResource()
 	default:
 		return nil, fmt.Errorf("unknown mode %q", mode)
 	}
@@ -360,20 +358,21 @@ func New(mode Mode, config *genericapiserver.RecommendedConfig, maxListBytes int
 	if err != nil {
 		return nil, err
 	}
-	var others map[string]rest.Storage
+	info, err := registry.APIGroupInfo(evidence.Group, kinds, Scheme, Codecs,
+		storage.RESTOptionsGetter{Store: s, Kept: kept, KeptResources: keptResources,
+			Codec:          Codecs.LegacyCodec(Scheme.PrioritizedVersionsForGroup(evidence.Group)...),
+			MaxObjectBytes: config.MaxRequestBodyBytes, MaxListBytes: maxListBytes})
+	if err != nil {
+		return nil, err
+	}
 	if r != nil {
-		others = map[string]rest.Storage{"evidencerows": r.REST(config.Authorization.Authorizer)}
+		info.VersionedResourcesStorageMap[fleetv1beta1.SchemeGroupVersion.Version]["evidencerows"] =
+			r.REST(config.Authorization.Authorizer)
 		// The rows stop at their Close, once the server has stopped and every list has rolled its snapshot back.
 		srv.AddPostStartHookOrDie("evidence-rows", func(hook genericapiserver.PostStartHookContext) error {
 			go r.Run(context.WithoutCancel(hook))
 			return nil
 		})
-	}
-	info, err := registry.APIGroupInfo(gv, kinds, others, Scheme, Codecs,
-		storage.RESTOptionsGetter{Store: s, Kept: kept, KeptResources: keptResources, Codec: Codecs.LegacyCodec(gv),
-			MaxObjectBytes: config.MaxRequestBodyBytes, MaxListBytes: maxListBytes})
-	if err != nil {
-		return nil, err
 	}
 	if err := srv.InstallAPIGroup(info); err != nil {
 		return nil, err

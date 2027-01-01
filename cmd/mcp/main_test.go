@@ -96,8 +96,8 @@ func TestTheServerWaitsForEveryKindThatACallReads(t *testing.T) {
 	for _, kind := range cached {
 		kinds = append(kinds, fmt.Sprintf("%T", kind))
 	}
-	require.ElementsMatch(t, []string{"*v1alpha1.AgentProfile", "*v1alpha1.Playbook", "*v1alpha1.MCPServer",
-		"*v1alpha1.OperatorConfig", "*v1alpha1.Rule", "*v1alpha1.Spoke", "*v1alpha1.Investigation", "*v1.ConfigMap",
+	require.ElementsMatch(t, []string{"*v1alpha1.AgentProfile", "*v1beta1.Playbook", "*v1alpha1.MCPServer",
+		"*v1beta1.OperatorConfig", "*v1beta1.Rule", "*v1beta1.Spoke", "*v1alpha1.Investigation", "*v1.ConfigMap",
 		"*v1.Secret"}, kinds)
 }
 

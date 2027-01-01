@@ -100,12 +100,12 @@ func Kinds() []registry.Kind {
 	group := v1beta1.SchemeGroupVersion.Group
 	return []registry.Kind{{
 		Resource:   schema.GroupResource{Group: group, Resource: "spokeevidences"},
+		Version:    v1beta1.SchemeGroupVersion.Version,
 		Singular:   "spokeevidence",
 		ShortNames: []string{"sev"},
 		New:        func() runtime.Object { return &v1beta1.SpokeEvidence{} },
 		NewList:    func() runtime.Object { return &v1beta1.SpokeEvidenceList{} },
 		Definition: v1beta1.SpokeEvidence{}.OpenAPIModelName(),
-		Beta:       true,
 		StandIn: func(obj runtime.Object) (runtime.Object, field.ErrorList) {
 			e := *obj.(*v1beta1.SpokeEvidence)
 			var errs field.ErrorList
@@ -143,13 +143,13 @@ func Kinds() []registry.Kind {
 		},
 	}, {
 		Resource:   schema.GroupResource{Group: group, Resource: "resourcereports"},
+		Version:    v1beta1.SchemeGroupVersion.Version,
 		Singular:   "resourcereport",
 		ShortNames: []string{"rr"},
 		Namespaced: true,
 		New:        func() runtime.Object { return &v1beta1.ResourceReport{} },
 		NewList:    func() runtime.Object { return &v1beta1.ResourceReportList{} },
 		Definition: v1beta1.ResourceReport{}.OpenAPIModelName(),
-		Beta:       true,
 		Fields:     func(obj runtime.Object) fields.Set { return scopeFields(obj.(*v1beta1.ResourceReport).Scope) },
 		Invariants: func(obj runtime.Object) field.ErrorList {
 			// A report in another namespace than its resource's would show that namespace's findings to the viewers of
@@ -164,12 +164,12 @@ func Kinds() []registry.Kind {
 		Columns: reportColumns,
 	}, {
 		Resource:   schema.GroupResource{Group: group, Resource: "clusterresourcereports"},
+		Version:    v1beta1.SchemeGroupVersion.Version,
 		Singular:   "clusterresourcereport",
 		ShortNames: []string{"crr"},
 		New:        func() runtime.Object { return &v1beta1.ClusterResourceReport{} },
 		NewList:    func() runtime.Object { return &v1beta1.ClusterResourceReportList{} },
 		Definition: v1beta1.ClusterResourceReport{}.OpenAPIModelName(),
-		Beta:       true,
 		Fields:     func(obj runtime.Object) fields.Set { return scopeFields(obj.(*v1beta1.ClusterResourceReport).Scope) },
 		Invariants: func(obj runtime.Object) field.ErrorList {
 			r := obj.(*v1beta1.ClusterResourceReport)
@@ -197,12 +197,11 @@ func rowKeys(results []v1beta1.ReportResult) field.ErrorList {
 	return errs
 }
 
-// Install adds the group to scheme at v1alpha1, at v1beta1 and at the internal version, and prefers v1beta1.
+// Install adds the group to scheme at v1beta1 and at the internal version.
 func Install(scheme *runtime.Scheme) error {
 	if err := v1beta1.AddToScheme(scheme); err != nil {
 		return err
 	}
-	registry.AddInternalKinds(scheme, v1beta1.SchemeGroupVersion, Kinds())
-	beta := registry.AddBetaKinds(scheme, v1beta1.SchemeGroupVersion.Group, Kinds())
-	return scheme.SetVersionPriority(beta, v1beta1.SchemeGroupVersion)
+	registry.AddInternalKinds(scheme, Kinds())
+	return scheme.SetVersionPriority(v1beta1.SchemeGroupVersion)
 }

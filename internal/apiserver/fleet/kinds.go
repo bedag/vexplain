@@ -19,6 +19,7 @@ limitations under the License.
 package fleet
 
 import (
+	"errors"
 	"regexp"
 	"strings"
 	"time"
@@ -50,12 +51,12 @@ func Kinds() []registry.Kind {
 	group := v1beta1.SchemeGroupVersion.Group
 	return []registry.Kind{{
 		Resource:   schema.GroupResource{Group: group, Resource: "hubevidences"},
+		Version:    v1beta1.SchemeGroupVersion.Version,
 		Singular:   "hubevidence",
 		ShortNames: []string{"hev"},
 		New:        func() runtime.Object { return &v1beta1.HubEvidence{} },
 		NewList:    func() runtime.Object { return &v1beta1.HubEvidenceList{} },
 		Definition: v1beta1.HubEvidence{}.OpenAPIModelName(),
-		Beta:       true,
 		StandIn: func(obj runtime.Object) (runtime.Object, field.ErrorList) {
 			e := *obj.(*v1beta1.HubEvidence)
 			var errs field.ErrorList
@@ -115,11 +116,11 @@ func Kinds() []registry.Kind {
 		},
 	}, {
 		Resource:   schema.GroupResource{Group: group, Resource: "results"},
+		Version:    v1beta1.SchemeGroupVersion.Version,
 		Singular:   "result",
 		New:        func() runtime.Object { return &v1beta1.Result{} },
 		NewList:    func() runtime.Object { return &v1beta1.ResultList{} },
 		Definition: v1beta1.Result{}.OpenAPIModelName(),
-		Beta:       true,
 		Invariants: func(obj runtime.Object) field.ErrorList {
 			r := obj.(*v1beta1.Result)
 			var errs field.ErrorList
@@ -193,6 +194,7 @@ func Kinds() []registry.Kind {
 		},
 	}, {
 		Resource:   schema.GroupResource{Group: group, Resource: "ledgerentries"},
+		Version:    v1alpha1.SchemeGroupVersion.Version,
 		Singular:   "ledgerentry",
 		New:        func() runtime.Object { return &v1alpha1.LedgerEntry{} },
 		NewList:    func() runtime.Object { return &v1alpha1.LedgerEntryList{} },
@@ -263,6 +265,7 @@ func Kinds() []registry.Kind {
 		},
 	}, {
 		Resource:   schema.GroupResource{Group: group, Resource: "collectorheartbeats"},
+		Version:    v1alpha1.SchemeGroupVersion.Version,
 		Singular:   "collectorheartbeat",
 		New:        func() runtime.Object { return &v1alpha1.CollectorHeartbeat{} },
 		NewList:    func() runtime.Object { return &v1alpha1.CollectorHeartbeatList{} },
@@ -310,24 +313,20 @@ func nilIfEmpty(s string) any {
 	return s
 }
 
-// Install adds the group to scheme at v1alpha1 and at the internal version, and the beta kinds and the rows at v1beta1
-// too. It prefers v1beta1.
+// Install adds the group to scheme at the version of each kind, and at the internal version. It prefers v1beta1.
 func Install(scheme *runtime.Scheme) error {
-	if err := v1alpha1.AddToScheme(scheme); err != nil {
+	if err := errors.Join(v1beta1.AddToScheme(scheme), v1alpha1.AddToScheme(scheme)); err != nil {
 		return err
 	}
-	registry.AddInternalKinds(scheme, v1beta1.SchemeGroupVersion, Kinds())
-	beta := registry.AddBetaKinds(scheme, v1beta1.SchemeGroupVersion.Group, Kinds())
+	registry.AddInternalKinds(scheme, Kinds())
 	// The rows are no stored kind, so Kinds leaves them out; their storage is read-only and comes with their server.
-	for _, gv := range []schema.GroupVersion{beta, {Group: beta.Group, Version: runtime.APIVersionInternal}} {
-		scheme.AddKnownTypes(gv, &v1beta1.EvidenceRow{}, &v1beta1.EvidenceRowList{})
-	}
+	beta := v1beta1.SchemeGroupVersion
+	scheme.AddKnownTypes(schema.GroupVersion{Group: beta.Group, Version: runtime.APIVersionInternal},
+		&v1beta1.EvidenceRow{}, &v1beta1.EvidenceRowList{})
 	// Every field selector reaches the rows' storage, which says itself what it can't choose by, metadata.name included.
-	for _, gv := range []schema.GroupVersion{beta, v1beta1.SchemeGroupVersion} {
-		if err := scheme.AddFieldLabelConversionFunc(gv.WithKind("EvidenceRow"),
-			func(label, value string) (string, string, error) { return label, value, nil }); err != nil {
-			return err
-		}
+	if err := scheme.AddFieldLabelConversionFunc(beta.WithKind("EvidenceRow"),
+		func(label, value string) (string, string, error) { return label, value, nil }); err != nil {
+		return err
 	}
-	return scheme.SetVersionPriority(beta, v1beta1.SchemeGroupVersion)
+	return scheme.SetVersionPriority(beta, v1alpha1.SchemeGroupVersion)
 }

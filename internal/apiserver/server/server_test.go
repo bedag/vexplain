@@ -93,7 +93,7 @@ const (
 
 var (
 	opts = store.Options{History: 100, Buffer: 100}
-	// scheme is a client's: each kind at v1alpha1 alone. The server's scheme also holds each kind at the internal
+	// scheme is a client's: each kind at its version alone. The server's scheme also holds each kind at the internal
 	// version, and a typed client can't tell from it which version an object is.
 	scheme = runtime.NewScheme()
 	// databases opens a store in each database: SQLite, and the PostgreSQL of make test-postgres, without which the
@@ -126,22 +126,20 @@ func init() {
 
 func TestTheSpokeServesTheClusterGroup(t *testing.T) {
 	_, config := start(t, server.ModeSpoke, newSQLite(t))
-	for _, version := range []string{alpha, beta} {
-		requireServes(t, config, schema.GroupVersion{Group: clusterv1beta1.SchemeGroupVersion.Group, Version: version},
-			map[string]bool{spokeEvidences: false, resourceReports: true, clusterResourceReports: false}, nil,
-			fleetv1beta1.SchemeGroupVersion.Group)
-	}
+	requireServes(t, config, clusterv1beta1.SchemeGroupVersion,
+		map[string]bool{spokeEvidences: false, resourceReports: true, clusterResourceReports: false}, nil,
+		fleetv1beta1.SchemeGroupVersion.Group)
 }
 
 func TestTheHubServesTheFleetGroup(t *testing.T) {
 	_, config := start(t, server.ModeHub, newSQLite(t))
-	for version, resources := range map[string]map[string]bool{
-		alpha: {hubEvidences: false, results: false, "ledgerentries": false, heartbeats: false, evidenceRows: false},
+	for gv, resources := range map[schema.GroupVersion]map[string]bool{
+		fleetv1beta1.SchemeGroupVersion: {hubEvidences: false, results: false, evidenceRows: false},
 		// The ledger belongs to the preview, and only vexplain reads the heartbeats.
-		beta: {hubEvidences: false, results: false, evidenceRows: false},
+		fleetv1alpha1.SchemeGroupVersion: {"ledgerentries": false, heartbeats: false},
 	} {
-		requireServes(t, config, schema.GroupVersion{Group: fleetv1beta1.SchemeGroupVersion.Group, Version: version},
-			resources, map[string][]string{evidenceRows: {verbGet, verbList}}, clusterv1beta1.SchemeGroupVersion.Group)
+		requireServes(t, config, gv, resources, map[string][]string{evidenceRows: {verbGet, verbList}},
+			clusterv1beta1.SchemeGroupVersion.Group)
 	}
 
 	// Nobody writes a row.
@@ -149,7 +147,7 @@ func TestTheHubServesTheFleetGroup(t *testing.T) {
 	require.NoError(t, err)
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost,
 		config.Host+"/apis/"+fleetv1beta1.SchemeGroupVersion.String()+"/"+evidenceRows,
-		strings.NewReader(`{"apiVersion":"fleet.vexplain.bedag.ch/v1alpha1","kind":"EvidenceRow","metadata":{"name":"x"},"type":"x"}`))
+		strings.NewReader(`{"apiVersion":"fleet.vexplain.bedag.ch/v1beta1","kind":"EvidenceRow","metadata":{"name":"x"},"type":"x"}`))
 	require.NoError(t, err)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.Do(req)
@@ -702,15 +700,13 @@ func TestTheServerServesItsOpenAPI(t *testing.T) {
 	require.NoError(t, json.Unmarshal(read(t, config, "/openapi/v2"), &v2))
 	name := clusterv1beta1.SpokeEvidence{}.OpenAPIModelName()
 	require.Equal(t, ptr.To[int64](63), v2.Definitions[name].Properties["source"].MaxLength)
-	for _, version := range []string{alpha, beta} {
-		var v3 struct {
-			Components struct {
-				Schemas map[string]definition `json:"schemas"`
-			} `json:"components"`
-		}
-		require.NoError(t, json.Unmarshal(read(t, config, "/openapi/v3/apis/cluster.vexplain.bedag.ch/"+version), &v3))
-		require.Equal(t, ptr.To[int64](63), v3.Components.Schemas[name].Properties["source"].MaxLength, version)
+	var v3 struct {
+		Components struct {
+			Schemas map[string]definition `json:"schemas"`
+		} `json:"components"`
 	}
+	require.NoError(t, json.Unmarshal(read(t, config, "/openapi/v3/apis/"+clusterv1beta1.SchemeGroupVersion.String()), &v3))
+	require.Equal(t, ptr.To[int64](63), v3.Components.Schemas[name].Properties["source"].MaxLength)
 }
 
 // A store that refuses writes does so until it is opened again: the server is neither ready nor live, so that its pod

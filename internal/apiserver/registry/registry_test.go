@@ -60,12 +60,14 @@ var groups = []struct {
 	gv      schema.GroupVersion
 	install func(*runtime.Scheme) error
 	kinds   []registry.Kind
-	scopes  map[string]bool // resource: namespaced
+	scopes  map[string]bool // version/resource: namespaced
 }{
 	{clusterv1beta1.SchemeGroupVersion, cluster.Install, cluster.Kinds(),
-		map[string]bool{"spokeevidences": false, "resourcereports": true, "clusterresourcereports": false}},
+		map[string]bool{"v1beta1/spokeevidences": false, "v1beta1/resourcereports": true,
+			"v1beta1/clusterresourcereports": false}},
 	{fleetv1beta1.SchemeGroupVersion, fleet.Install, fleet.Kinds(),
-		map[string]bool{"hubevidences": false, "results": false, "ledgerentries": false, "collectorheartbeats": false}},
+		map[string]bool{"v1beta1/hubevidences": false, "v1beta1/results": false, "v1alpha1/ledgerentries": false,
+			"v1alpha1/collectorheartbeats": false}},
 }
 
 // kindOf returns the kind, of either group, that obj is.
@@ -246,10 +248,7 @@ func TestInstallRegistersTheExternalAndTheInternalKinds(t *testing.T) {
 		for _, k := range g.kinds {
 			for _, obj := range []runtime.Object{k.New(), k.NewList()} {
 				name := reflect.TypeOf(obj).Elem().Name()
-				want := []schema.GroupVersionKind{g.gv.WithKind(name), internal.WithKind(name)}
-				if k.Beta {
-					want = append(want, schema.GroupVersionKind{Group: g.gv.Group, Version: registry.BetaVersion, Kind: name})
-				}
+				want := []schema.GroupVersionKind{{Group: g.gv.Group, Version: k.Version, Kind: name}, internal.WithKind(name)}
 				gvks, _, err := scheme.ObjectKinds(obj)
 				require.NoError(t, err, name)
 				require.ElementsMatch(t, want, gvks, name)
@@ -258,35 +257,22 @@ func TestInstallRegistersTheExternalAndTheInternalKinds(t *testing.T) {
 	}
 }
 
-func TestAPIGroupInfoServesEachKindAtItsVersions(t *testing.T) {
+func TestAPIGroupInfoServesEachKindAtItsVersion(t *testing.T) {
 	for _, g := range groups {
 		scheme := runtime.NewScheme()
 		require.NoError(t, g.install(scheme))
 		codecs := serializer.NewCodecFactory(scheme)
 		options := storage.RESTOptionsGetter{Store: store.NewMemory(store.Options{History: 100, Buffer: 100}),
 			Codec: codecs.LegacyCodec(g.gv)}
-		info, err := registry.APIGroupInfo(g.gv, g.kinds, nil, scheme, codecs, options)
+		info, err := registry.APIGroupInfo(g.gv.Group, g.kinds, scheme, codecs, options)
 		require.NoError(t, err)
 		scopes := map[string]bool{}
-		for resource, s := range info.VersionedResourcesStorageMap[g.gv.Version] {
-			scopes[resource] = s.(rest.Scoper).NamespaceScoped()
+		for version, resources := range info.VersionedResourcesStorageMap {
+			for resource, s := range resources {
+				scopes[version+"/"+resource] = s.(rest.Scoper).NamespaceScoped()
+			}
 		}
 		require.Equal(t, g.scopes, scopes, g.gv.String())
-		// Both versions share a kind's one storage, with its watches and its bounds. DeepEqual never takes two for the
-		// same, since they hold functions.
-		for _, k := range g.kinds {
-			var want rest.Storage
-			if k.Beta {
-				want = info.VersionedResourcesStorageMap[g.gv.Version][k.Resource.Resource]
-			}
-			got := info.VersionedResourcesStorageMap[registry.BetaVersion][k.Resource.Resource]
-			require.True(t, reflect.DeepEqual(want, got), k.Resource)
-		}
-
-		// Another storage under a kind's resource would hide one of the two.
-		_, err = registry.APIGroupInfo(g.gv, g.kinds, map[string]rest.Storage{g.kinds[0].Resource.Resource: nil}, scheme,
-			codecs, options)
-		require.ErrorContains(t, err, "served twice")
 	}
 }
 

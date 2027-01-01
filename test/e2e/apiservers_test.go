@@ -103,11 +103,10 @@ const componentLabel = "app.kubernetes.io/component"
 
 var (
 	spokeServer = apiServer{
-		deployment: "vexplain-spoke-apiserver",
-		namespace:  spokeNamespace,
-		pods:       client.MatchingLabels{componentLabel: "spoke-apiserver"},
-		apiServices: []string{"apiservice/v1alpha1.cluster.vexplain.bedag.ch",
-			"apiservice/v1beta1.cluster.vexplain.bedag.ch"},
+		deployment:   "vexplain-spoke-apiserver",
+		namespace:    spokeNamespace,
+		pods:         client.MatchingLabels{componentLabel: "spoke-apiserver"},
+		apiServices:  []string{"apiservice/v1beta1.cluster.vexplain.bedag.ch"},
 		groupVersion: clusterv1beta1.SchemeGroupVersion.String(),
 		evidences:    "spokeevidences.cluster.vexplain.bedag.ch",
 		listKind:     "SpokeEvidenceList",

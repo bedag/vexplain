@@ -42,7 +42,7 @@ const (
 
 func TestResultKeepsItsShape(t *testing.T) {
 	apitest.RequireRoundTrip(t, `
-apiVersion: fleet.vexplain.bedag.ch/v1alpha1
+apiVersion: fleet.vexplain.bedag.ch/v1beta1
 kind: Result
 metadata:
   name: r1
@@ -65,7 +65,7 @@ time: "2026-11-27T10:00:00Z"
 
 func TestEvidenceKeepsItsCluster(t *testing.T) {
 	apitest.RequireRoundTrip(t, `
-apiVersion: fleet.vexplain.bedag.ch/v1alpha1
+apiVersion: fleet.vexplain.bedag.ch/v1beta1
 kind: HubEvidence
 metadata:
   name: 3f9c
@@ -109,15 +109,19 @@ time: "2026-11-28T12:00:00Z"
 }
 
 func TestAddToSchemeRegistersEveryKind(t *testing.T) {
-	apitest.RequireKinds(t, v1beta1.SchemeGroupVersion, v1alpha1.AddToScheme, v1beta1.AddToScheme, map[string]runtime.Object{
+	apitest.RequireKinds(t, v1beta1.SchemeGroupVersion, v1beta1.AddToScheme, map[string]runtime.Object{
 		"HubEvidence":     &v1beta1.HubEvidence{},
 		"HubEvidenceList": &v1beta1.HubEvidenceList{},
 		"Result":          &v1beta1.Result{},
 		"ResultList":      &v1beta1.ResultList{},
-		"LedgerEntry":     &v1alpha1.LedgerEntry{},
-		"LedgerEntryList": &v1alpha1.LedgerEntryList{},
 		"EvidenceRow":     &v1beta1.EvidenceRow{},
 		"EvidenceRowList": &v1beta1.EvidenceRowList{},
+	})
+	apitest.RequireKinds(t, v1alpha1.SchemeGroupVersion, v1alpha1.AddToScheme, map[string]runtime.Object{
+		"LedgerEntry":            &v1alpha1.LedgerEntry{},
+		"LedgerEntryList":        &v1alpha1.LedgerEntryList{},
+		"CollectorHeartbeat":     &v1alpha1.CollectorHeartbeat{},
+		"CollectorHeartbeatList": &v1alpha1.CollectorHeartbeatList{},
 	})
 }
 

@@ -1027,7 +1027,7 @@ func (s unlisted) Held(context.Context, string) (map[string]string, error) { ret
 // Forget fails, and is tried again.
 func TestForgetPassesAStoreWhoseAPIIsntServed(t *testing.T) {
 	evidenceKind := schema.GroupKind{Group: clusterv1beta1.SchemeGroupVersion.Group, Kind: "SpokeEvidence"}
-	notServed := &meta.NoKindMatchError{GroupKind: evidenceKind, SearchedVersions: []string{"v1alpha1"}}
+	notServed := &meta.NoKindMatchError{GroupKind: evidenceKind, SearchedVersions: []string{"v1beta1"}}
 	failed := &apiutil.ErrResourceDiscoveryFailed{
 		clusterv1beta1.SchemeGroupVersion: &meta.NoResourceMatchError{
 			PartialResource: clusterv1beta1.SchemeGroupVersion.WithResource("spokeevidences")},

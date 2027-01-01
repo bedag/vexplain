@@ -102,9 +102,9 @@ func TestAnEvidenceHoldsOneClustersRecord(t *testing.T) {
 	}
 }
 
-// resultExample is the Result of the test of its shape in api/fleet/v1alpha1.
+// resultExample is the Result of the test of its shape in api/fleet/v1beta1.
 const resultExample = `
-apiVersion: fleet.vexplain.bedag.ch/v1alpha1
+apiVersion: fleet.vexplain.bedag.ch/v1beta1
 kind: Result
 metadata:
   name: r1

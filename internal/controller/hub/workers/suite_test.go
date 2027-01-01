@@ -49,6 +49,7 @@ import (
 
 	clusterv1beta1 "github.com/bedag/vexplain/api/cluster/v1beta1"
 	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/apiserver/server"
 	"github.com/bedag/vexplain/internal/apiserver/server/servertest"
@@ -159,10 +160,10 @@ var _ = BeforeSuite(func() {
 
 // hubMapper knows the kinds of the hub API server that the workers read and write.
 func hubMapper() meta.RESTMapper {
-	m := meta.NewDefaultRESTMapper([]schema.GroupVersion{fleetv1beta1.SchemeGroupVersion})
-	for _, kind := range []string{"HubEvidence", "Result", "CollectorHeartbeat"} {
-		m.Add(fleetv1beta1.SchemeGroupVersion.WithKind(kind), meta.RESTScopeRoot)
-	}
+	m := meta.NewDefaultRESTMapper([]schema.GroupVersion{fleetv1beta1.SchemeGroupVersion, fleetv1alpha1.SchemeGroupVersion})
+	m.Add(fleetv1beta1.SchemeGroupVersion.WithKind("HubEvidence"), meta.RESTScopeRoot)
+	m.Add(fleetv1beta1.SchemeGroupVersion.WithKind("Result"), meta.RESTScopeRoot)
+	m.Add(fleetv1alpha1.SchemeGroupVersion.WithKind("CollectorHeartbeat"), meta.RESTScopeRoot)
 	return m
 }
 

@@ -35,8 +35,9 @@ import (
 
 const (
 	fKind, fName, fSource, fSubject, fTime = "kind", "name", "source", "subject", "time"
-	clusterPkg                             = "ch.bedag.vexplain.cluster.v1alpha1."
-	fleetPkg                               = "ch.bedag.vexplain.fleet.v1alpha1."
+	clusterPkg                             = "ch.bedag.vexplain.cluster.v1beta1."
+	fleetPkg                               = "ch.bedag.vexplain.fleet.v1beta1."
+	previewPkg                             = "ch.bedag.vexplain.fleet.v1alpha1."
 )
 
 func definitions() map[string]common.OpenAPIDefinition {
@@ -60,9 +61,9 @@ var requiredFields = map[string][]string{
 	fleetPkg + "ObjectRef":               {fKind, fName},
 	fleetPkg + "HubEvidence":             evidenceRequired,
 	fleetPkg + "Result":                  {"playbook", fSubject, "resource", "outcome", fTime},
-	fleetPkg + "LedgerEntry":             {"assessment", "attempt", "id", "entryKind", "callResult", fTime},
-	fleetPkg + "LedgerRecord":            evidenceRequired,
-	fleetPkg + "CollectorHeartbeat":      {"cluster", "collector", "graceSeconds"},
+	previewPkg + "LedgerEntry":           {"assessment", "attempt", "id", "entryKind", "callResult", fTime},
+	previewPkg + "LedgerRecord":          evidenceRequired,
+	previewPkg + "CollectorHeartbeat":    {"cluster", "collector", "graceSeconds"},
 	fleetPkg + "EvidenceRow":             {"type"},
 }
 
@@ -88,12 +89,12 @@ func TestTheTypeOfEvidenceFollowsTheSDKsPattern(t *testing.T) {
 	for pkg, kind := range evidenceKinds {
 		require.Equal(t, evidence.TypePattern, defs[pkg+kind].Schema.Properties["type"].Pattern, pkg)
 	}
-	require.Equal(t, evidence.TypePattern, defs[fleetPkg+"LedgerRecord"].Schema.Properties["type"].Pattern)
+	require.Equal(t, evidence.TypePattern, defs[previewPkg+"LedgerRecord"].Schema.Properties["type"].Pattern)
 }
 
 func TestEveryStringListAndMapOfTheGroupsHasABound(t *testing.T) {
 	for name, def := range definitions() {
-		if !strings.HasPrefix(name, clusterPkg) && !strings.HasPrefix(name, fleetPkg) {
+		if !strings.HasPrefix(name, "ch.bedag.vexplain.cluster.") && !strings.HasPrefix(name, "ch.bedag.vexplain.fleet.") {
 			continue
 		}
 		_, hasMeta := def.Schema.Properties["metadata"]
@@ -102,7 +103,7 @@ func TestEveryStringListAndMapOfTheGroupsHasABound(t *testing.T) {
 			case hasMeta && (prop == "apiVersion" || prop == "kind"), strings.HasSuffix(name, "List") && prop == "items":
 			case prop == "binaryData":
 				// The request limit bounds it: no schema bound could stop a request before the body is read.
-			case name == fleetPkg+"LedgerEntry" && prop == "output":
+			case name == previewPkg+"LedgerEntry" && prop == "output":
 				// The kind's invariants bound it, by its bytes, where a schema would count its characters in base64.
 			case s.Type.Contains("string"):
 				require.True(t, s.MaxLength != nil || len(s.Enum) > 0, "%s.%s needs maxLength or enum", name, prop)

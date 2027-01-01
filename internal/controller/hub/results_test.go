@@ -501,7 +501,7 @@ func TestReplaceLabelsAnewWhatItKeeps(t *testing.T) {
 			c := hubOver(t, s)
 			// An upgraded hub holds results with the managed fields that it stored them with.
 			stale := []metav1.ManagedFieldsEntry{{
-				Manager: "kubectl", Operation: metav1.ManagedFieldsOperationUpdate, APIVersion: "fleet.vexplain.bedag.ch/v1alpha1",
+				Manager: "kubectl", Operation: metav1.ManagedFieldsOperationUpdate, APIVersion: "fleet.vexplain.bedag.ch/v1beta1",
 				FieldsType: "FieldsV1", FieldsV1: &metav1.FieldsV1{Raw: []byte("{}")},
 			}}
 			for _, r := range []fleetv1beta1.Result{passed, failed, warned} {
@@ -607,7 +607,7 @@ func hubOver(t *testing.T, s store.Store) client.WithWatch {
 	return clientOf(t, servertest.Start(t, server.ModeHub, s))
 }
 
-// clientOf returns a client of the hub API server of config. Its scheme holds the fleet group at v1alpha1 alone: the
+// clientOf returns a client of the hub API server of config. Its scheme holds the served versions alone: the
 // server's own also holds the internal version, and a typed client can't tell from it which version an object is.
 func clientOf(t *testing.T, config *rest.Config) client.WithWatch {
 	t.Helper()
