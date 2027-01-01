@@ -23,7 +23,8 @@ that rested on them stood.
 - **A collector's health check fails while it can't read its source.** For a collector that watches Kubernetes objects,
   the SDK reads one object of each kind at every check. The author adds one line for it. vexplain checks every 30
   seconds. While the check fails, it opens no stream from the collector and asks it for nothing, and the collector's
-  records are stale once its grace is over.
+  records are stale once its grace is over. After a failure the check passes again only once the collector's watches
+  have started again, since until then it holds its old records.
 
 ## Consequences
 

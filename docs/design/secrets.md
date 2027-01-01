@@ -164,6 +164,8 @@ object of each kind that the collector watches before it answers, and leaves out
 - **If a read fails, the collector is `CollectorFailing`,** with the API server's message. vexplain closes its stream,
   and its records count as stale once its grace is over, 300 seconds by default. The findings that rest on them are then
   held open, so no old pass stands.
+- **After a failure, it is healthy again only once its own watches have started again.** That can take a minute longer.
+  Until then the collector holds its old records, and vexplain would take them for current ones.
 - **This is a health check, and it controls nothing.** An author can leave the line out, just as any program can give a
   wrong answer to a readiness probe. The old records of such a collector then go on counting after a failure. What a
   collector may do is up to the role that an admin binds, and whether it tells the truth is up to its author. So an
@@ -219,8 +221,8 @@ APIs](api-versions.md#4-what-vexplain-promises)). Teams' pull secrets are the de
   along. A built-in collector comes back with the next `kubectl apply` of the install.
 - **An update that needs more permissions needs its file too.** Until that is applied, the collector is
   `CollectorFailing`, and `VexplainNotReady` reports it after 15 minutes.
-- **When a collector can read again, an old record can count for up to a minute more,** until its watches have caught
-  up. So an old pass that was already held open can come back for that time. In the trial it was 32 seconds.
+- **Right after a repair, an old record can still count for a moment,** if vexplain asks while the first answer to the
+  collector's watch is still coming in.
 - **A collector's health now depends on its cluster's API server.** When that restarts, all collectors there can become
   `CollectorFailing` at once, and they send all their records again afterwards. Within the grace, no result changes.
 - **Whoever may write a `Collector` or a `CollectorRuntimeConfig` can run an image of their own with a collector's
@@ -331,8 +333,12 @@ A collector that can't read its cluster any more:
 - **The four others that ran** stayed healthy all the while. Those that watch had the check too.
 - **Three collectors at once, with the API server restarted:** `config-secrets` had lost its binding, `workloads` its
   token and `network-reach` its network. Seven seconds later none of the three was ready, and each said why. The pass
-  was gone 112 seconds after the failure, with a grace of 120. After the repair it came back for 32 seconds, and then
-  the result was right. `workloads`, whose token was refused, was ready again only with a new pod.
+  was gone 112 seconds after the failure, with a grace of 120. `workloads`, whose token was refused, was ready again
+  only with a new pod.
+- **After the repair, the old pass came back for 32 seconds** in that trial, since the check didn't wait for the watches
+  yet. Now it does, and in the same trial the result went from held open straight to the right warning.
+  `config-secrets` was healthy again after 76 seconds. Against an API server alone it took 20 seconds once its
+  permission was back, and one second once its network was. Both times its first stream held the new record.
 - **Against an API server alone:** a token that is refused, and a collector that never had its permission, fail the
   check too. Connections that break every few seconds don't.
 - **A collector that sends everything again:** 10,000 unchanged records of 1 KB took the manager half a second, and it
@@ -352,7 +358,7 @@ again, as the plan lists it.
 
 Three pull requests: the namespace, the collectors' permissions with their own check, and the scanner's. Without
 documents, tests and generated files, the first adds some 180 lines, the second takes out some 900 more than it adds,
-and the third adds some 70. The check itself takes some 140 lines in the SDK, and a line in each of the four built-in
+and the third adds some 70. The check itself takes some 180 lines in the SDK, and a line in each of the four built-in
 collectors that watch.
 
 - **Guides:** `docs/remote-spokes.md`, on namespaces, private registries and uninstalling. `docs/triage.md`, every
