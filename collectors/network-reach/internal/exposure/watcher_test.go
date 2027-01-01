@@ -230,6 +230,20 @@ func TestAChangedTemplateCountsAtOnce(t *testing.T) {
 		dataOf(t, sink.nextChange(t, subject, 0)).External)
 }
 
+// A CronJob without a pod that is deleted loses its record: its template no longer counts.
+func TestADeletedCronJobLosesItsRecord(t *testing.T) {
+	ns := newNamespace(t, nil).Name
+	cj := cronJobOf(ns, web)
+	create(t, cj)
+	subject := cronJobSubject(ns, web)
+	sink := watch(t, newWatcher(t), "")
+	require.True(t, sink.mentions(t, subject))
+
+	remove(t, cj)
+
+	require.Equal(t, change{deleted: &subject}, sink.nextChange(t, subject, 0))
+}
+
 // A context or settings that the collector can't read fully are refused before the snapshot: a scope applied in part
 // could report workloads that it leaves out, and settings read in part could count as internal what isn't.
 func TestAWatchRefusesAContextOrSettingsThatItCantRead(t *testing.T) {

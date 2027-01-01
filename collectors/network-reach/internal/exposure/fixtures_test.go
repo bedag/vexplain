@@ -339,7 +339,7 @@ func cached(t *testing.T, obj client.Object) {
 	}, wait, tick, "the cache holds %T %s", obj, client.ObjectKeyFromObject(obj))
 }
 
-// remove deletes obj, a pod or a Service, at once, and waits until the cache no longer holds it.
+// remove deletes obj, a pod, a CronJob or a Service, at once, and waits until the cache no longer holds it.
 func remove(t *testing.T, obj client.Object) {
 	t.Helper()
 	c, informers := startAPI(t)
