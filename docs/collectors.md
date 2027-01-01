@@ -908,12 +908,13 @@ maximum age.
 
 #### CronJobs
 
-A CronJob has findings from its first run until it is deleted, also while none of its pods exist. They are those
-of the image that ran last.
+A CronJob keeps the findings of its image from its first run until it is deleted, also while none of its pods exist.
+They are those of the image that ran last. What `config-secrets` finds stays on the ConfigMap, and is on the CronJob
+only while a pod exists.
 
 - **After a fix,** the findings go with the next run. To see it sooner, start one: `kubectl create job
-  --from=cronjob/<name> <name>-now`. This really runs the job, such as a backup, a cleanup or a mailing, with all
-  its effects. Waiting for the next run is fine.
+  --from=cronjob/<name> <name>-now`. This really runs the job, such as a backup, a cleanup or a mailing, with all its
+  effects. Or wait for the next run, which uses the new image.
 - **A suspended CronJob keeps its findings.** They go with one run of a newer image, or when it is deleted.
 - **A CronJob that never ran has no findings,** since nothing says which image its tag stands for. The gauge
   `vexplain_cronjobs_without_image` counts them, and the collector's log names them.
@@ -928,8 +929,9 @@ of the image that ran last.
   selects a pod by a label that the Job controller adds, such as `job-name`, matches only while a pod exists. So does a
   Service without a selector whose EndpointSlices name the pod. A CronJob that is reached only that way counts as not
   reached between its runs, and its urgency can be lower then. A policy that selects by such a label alone never narrows
-  the reach, since the template counts too. The same holds for what an admission webhook adds to a pod, such as a label
-  or a port.
+  the reach, since the template counts too. What an admission webhook adds to a pod, such as a label or a port, isn't in
+  the template, so it too counts only while a pod exists. A way in that the template no longer opens counts until the
+  pods of earlier runs are gone, finished ones too.
 - An exposed CronJob counts as a way to other workloads between its runs too, for their `indirect`.
 - It reads Kubernetes NetworkPolicies and Cilium's two policy kinds. Where another policy engine allows more, a
   workload's reach may be wider than reported: `unseen` names SIG Network's admin and cluster network policies and

@@ -152,8 +152,8 @@ reached from outside ([0040](../decisions/0040-a-vulnerability-follows-ssvc.md))
 attack can be automated would read `Immediate` for that reason alone.
 
 All that it reads of a pod is also in the CronJob's pod template: labels, service account, host network and host ports.
-So it judges the template as one more pod, always, beside those that exist. Nothing is kept, and a changed template
-counts at once.
+So it judges the template as one more pod, always, beside those that exist. Nothing is kept. What a changed template
+opens counts at once. What it no longer opens counts until the pods of earlier runs are gone, finished ones too.
 
 - It reads CronJobs in the whole cluster, which needs `list` and `watch` on `cronjobs`. The operator's ceiling for
   collectors holds both already.
@@ -193,9 +193,9 @@ counts at once.
 - **Teams** get a report for each CronJob in their namespace.
 - **The start page** says in the description of "Immediate: vulnerabilities": "A fixed version (for a CronJob, after its
   next run), a Verdict (pass or skip) or a lower urgency removes it."
-- **The guide says how to finish after a fix** without waiting for the next run:
-  `kubectl create job --from=cronjob/<name> <name>-now`. It also says that this really runs the job, such as a backup, a
-  cleanup or a mailing, with all its effects, and that waiting for the next run is fine.
+- **The guide says how to finish after a fix** without waiting for the next run: `kubectl create job
+  --from=cronjob/<name> <name>-now`. It also says that this really runs the job, such as a backup, a cleanup or a
+  mailing, with all its effects, and that the next run does the same.
 - **The guide says how a suspended CronJob loses its findings:** by one run with a newer image, or when it is deleted.
 - **No alert's rule changes.**
 
