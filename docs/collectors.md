@@ -924,9 +924,12 @@ of the image that ran last.
   whether something outside the cluster reaches it, through which entry points, how far its ingress policies let the
   rest of the cluster reach it and what set that, whether an exposed workload reaches it one hop away, and what the
   collector couldn't evaluate.
-- It judges a CronJob by its pod template too, so its reach is known while no pod exists. A selector on a label that
-  Kubernetes adds to a Job's pods, such as `job-name`, matches only while a pod exists. The same holds for what an
-  admission webhook adds to a pod, such as a label or a port.
+- It judges a CronJob by its pod template too, so its reach is known while no pod exists. A Service or a policy that
+  selects a pod by a label that the Job controller adds, such as `job-name`, matches only while a pod exists. So does a
+  Service without a selector whose EndpointSlices name the pod. A CronJob that is reached only that way counts as not
+  reached between its runs, and its urgency can be lower then. A policy that selects by such a label alone never narrows
+  the reach, since the template counts too. The same holds for what an admission webhook adds to a pod, such as a label
+  or a port.
 - An exposed CronJob counts as a way to other workloads between its runs too, for their `indirect`.
 - It reads Kubernetes NetworkPolicies and Cilium's two policy kinds. Where another policy engine allows more, a
   workload's reach may be wider than reported: `unseen` names SIG Network's admin and cluster network policies and

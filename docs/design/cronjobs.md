@@ -160,7 +160,9 @@ counts at once.
 - Its cache keeps those fields of a CronJob and drops the rest, such as the environment variables of the template.
 - A host port of a CronJob without a pod has no node yet, so its address is unknown. It counts as exposed all the same.
 - A Service or a policy that selects a pod by a label that the Job controller adds, such as `job-name`, matches only
-  while a pod exists.
+  while a pod exists. So does a Service without a selector whose EndpointSlices name the pod. A CronJob that is reached
+  only that way counts as not reached between its runs, and its urgency can be lower then. A policy that selects by such
+  a label alone never narrows the reach, since the template counts too.
 
 ## 7. Limits
 
@@ -182,7 +184,9 @@ counts at once.
   still work. An image that was scanned stays scanned until something has every image scanned again, as the new names of
   the evidence types do in the same release. An image that needs the pod's pull secret then fails while no pod exists,
   and reads as not judged until the next run. Whether the scanner goes on using the pods' pull secrets is a decision of
-  its own, which the plan of this build looks at again.
+  its own, which the plan of this build looks at again. The scanner reads at most 16 pods of an image for their pull
+  secrets, those of CronJobs last, since they may be gone. On an image that only CronJobs run, 16 that are gone can
+  still come before one that exists.
 
 ## 8. What people see
 
