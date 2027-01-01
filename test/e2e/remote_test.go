@@ -702,9 +702,7 @@ func installSpoke(checkout string) {
 	Expect(err).NotTo(HaveOccurred(), out)
 }
 
-// waitForSpokeAPIServices waits until cluster-b serves every version of the spoke API server's group. An earlier
-// install may not have them all: its API server doesn't serve a newer one, and its manager puts no CA into the newer
-// one's APIService.
+// waitForSpokeAPIServices waits until cluster-b serves the spoke API server's group.
 func waitForSpokeAPIServices() {
 	for _, apiService := range spokeServer.apiServices {
 		out, err := kubectl("", onSpoke("wait", "--for=condition=Available", apiService, "--timeout=300s")...)
@@ -719,7 +717,6 @@ func waitForSpokeAPIServices() {
 func joinClusterB() {
 	if spokeCheckout == "" {
 		installSpoke(".")
-		waitForSpokeAPIServices()
 	} else {
 		buildSpoke(spokeCheckout)
 		installSpoke(spokeCheckout)
