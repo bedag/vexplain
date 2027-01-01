@@ -306,9 +306,9 @@ func nodeAddresses() []string {
 }
 
 // cached waits until the cache holds obj as the API server last returned it, in the form that the collector reads
-// it in: whole for a pod, a node, a Service, an EndpointSlice, an Ingress and a NetworkPolicy, as metadata for a
-// namespace, a ReplicaSet and a Job, and unstructured for a kind of the Gateway API. The informer of the form is the
-// one that the collector's Watches share. An object of a kind that the collector doesn't read, such as an
+// it in: typed for a pod, a CronJob, a node, a Service, an EndpointSlice, an Ingress and a NetworkPolicy, as metadata
+// for a namespace, a ReplicaSet and a Job, and unstructured for a kind of the Gateway API. The informer of the form is
+// the one that the collector's Watches share. An object of a kind that the collector doesn't read, such as an
 // IngressClass, it holds whole.
 func cached(t *testing.T, obj client.Object) {
 	t.Helper()
@@ -407,6 +407,40 @@ func deploymentOf(t *testing.T, namespace, name string, changes ...func(*corev1.
 	}
 	return collector.Ref{Group: appsGroup, Kind: deploymentKind, Namespace: namespace, Name: name}
 }
+
+// cronJobOf returns a CronJob of the name in namespace, whose pod template is labelled app: name, without creating it.
+func cronJobOf(namespace, name string) *batchv1.CronJob {
+	return &batchv1.CronJob{
+		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name},
+		Spec: batchv1.CronJobSpec{Schedule: "0 3 * * *", JobTemplate: batchv1.JobTemplateSpec{
+			Spec: batchv1.JobSpec{Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{appLabel: name}},
+				Spec: corev1.PodSpec{
+					RestartPolicy: corev1.RestartPolicyNever,
+					Containers:    []corev1.Container{{Name: name, Image: image}},
+				},
+			}},
+		}},
+	}
+}
+
+// cronJob creates the CronJob of cronJobOf, its pod template as change makes it, and no Job and no pod of it. It
+// returns the subject of the CronJob.
+func cronJob(t *testing.T, namespace, name string, change func(*corev1.PodTemplateSpec)) collector.Ref {
+	t.Helper()
+	cj := cronJobOf(namespace, name)
+	change(&cj.Spec.JobTemplate.Spec.Template)
+	create(t, cj)
+	return cronJobSubject(namespace, name)
+}
+
+// cronJobSubject is the subject of a CronJob.
+func cronJobSubject(namespace, name string) collector.Ref {
+	return collector.Ref{Group: batchv1.GroupName, Kind: "CronJob", Namespace: namespace, Name: name}
+}
+
+// asItIs leaves the pod template of a CronJob as cronJob makes it.
+func asItIs(*corev1.PodTemplateSpec) {}
 
 // controlledBy is the owner reference of an object that obj controls.
 func controlledBy(obj client.Object, apiVersion, kind string) metav1.OwnerReference {

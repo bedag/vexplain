@@ -24,6 +24,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -31,6 +32,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/rand"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
 	"github.com/bedag/vexplain/sdk/collector"
@@ -791,6 +793,78 @@ func TestAHostPortNamesTheNodesOfEveryPod(t *testing.T) {
 		},
 		Unchecked: []string{evidence.UncheckedNoAddress},
 	}, sink.inSnapshot(t, pending).External)
+}
+
+// A CronJob is reached as its pod template says, in a namespace without a single pod: through a Service that selects
+// the template's labels, and on its node's address by a host port, whose node isn't known yet, or by its node's
+// network. One that nothing exposes has a record that says so.
+func TestACronJobIsReachedAsItsTemplateSays(t *testing.T) {
+	ns := newNamespace(t, nil).Name
+	behind := cronJob(t, ns, web, asItIs)
+	svc := service(t, ns, web, corev1.ServiceTypeNodePort, web, nil, true)
+	withPort := cronJob(t, ns, "host-port", func(template *corev1.PodTemplateSpec) {
+		template.Spec.Containers[0].Ports = []corev1.ContainerPort{{ContainerPort: 8080, HostPort: 8080}}
+	})
+	onNode := cronJob(t, ns, "host-network", func(template *corev1.PodTemplateSpec) {
+		template.Spec.HostNetwork = true
+	})
+	alone := cronJob(t, ns, "alone", asItIs)
+
+	sink := watch(t, newWatcher(t), "")
+
+	for _, tc := range []struct {
+		about collector.Ref
+		want  evidence.ExternalExposure
+	}{
+		{behind, exposedThrough(entryPoint(serviceRef(ns, web), svc.Spec.Ports[0].NodePort, tcp, nodeAddresses()...))},
+		{withPort, exposedUnchecked(evidence.UncheckedNoAddress)},
+		{onNode, exposedUnchecked(evidence.UncheckedHostNetwork)},
+		{alone, notExposed},
+	} {
+		require.Equal(t, tc.want, sink.inSnapshot(t, tc.about).External, tc.about.Name)
+	}
+}
+
+// A CronJob has one and the same record before its pod comes, while it is there, with the labels that the Job
+// controller adds, and once it is gone: a Watch that runs all along sends no change about it.
+func TestACronJobHasOneRecordWithItsPodAndWithout(t *testing.T) {
+	ns := newNamespace(t, nil).Name
+	subject := cronJob(t, ns, web, asItIs)
+	service(t, ns, web, corev1.ServiceTypeNodePort, web, nil, true)
+	createPolicy(t, ns, web, ingressFrom(web, networkingv1.NetworkPolicyPeer{NamespaceSelector: &metav1.LabelSelector{},
+		PodSelector: selecting("client")}))
+	c, _ := startAPI(t)
+	var cj batchv1.CronJob
+	require.NoError(t, c.Get(t.Context(), client.ObjectKey{Namespace: ns, Name: web}, &cj))
+	w := newWatcher(t)
+	allAlong := watch(t, w, "")
+	record := func() string {
+		records := watch(t, newWatcher(t), "").recordsAbout(subject)
+		require.Len(t, records, 1)
+		return string(records[0].Data)
+	}
+	before := record()
+	require.True(t, allAlong.inSnapshot(t, subject).External.Exposed)
+	_, computed := stableBuilds(t, w)
+
+	job := &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: web + "-29000000",
+			OwnerReferences: []metav1.OwnerReference{controlledBy(&cj, "batch/v1", "CronJob")}},
+		Spec: cj.Spec.JobTemplate.Spec,
+	}
+	create(t, job)
+	pod := podOf(ns, job.Name+"-x2k4p", map[string]string{appLabel: web, batchv1.JobNameLabel: job.Name})
+	pod.OwnerReferences = []metav1.OwnerReference{controlledBy(job, "batch/v1", "Job")}
+	create(t, pod)
+	require.Equal(t, before, record(), "while the pod is there")
+	_, withPod := stableBuilds(t, w)
+	require.Greater(t, withPod, computed, "the pod's namespace is computed again")
+
+	remove(t, pod)
+	require.Equal(t, before, record(), "once the pod is gone")
+	_, without := stableBuilds(t, w)
+	require.Greater(t, without, withPod, "the pod's namespace is computed again")
+	require.Empty(t, allAlong.changesAbout(subject))
 }
 
 // A Service with external IPs is reached on them, whatever its type, and exposes the pods that it backs: each of its
