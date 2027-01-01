@@ -30,6 +30,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/agent/evidence"
 	"github.com/bedag/vexplain/internal/agent/ledger"
 	"github.com/bedag/vexplain/internal/agent/mcpserver"
@@ -73,7 +74,7 @@ func atOnce(t *testing.T, s *mcpservertest.Served, n int, tool string, args map[
 // between its look at the ledger and its writes, which is where two calls of one run cross.
 type slow struct{ evidence.Reader }
 
-func (r slow) Records(ctx context.Context, evidenceType string, subject fleetv1alpha1.ObjectRef) ([]evidence.Record, error) {
+func (r slow) Records(ctx context.Context, evidenceType string, subject fleetv1beta1.ObjectRef) ([]evidence.Record, error) {
 	time.Sleep(20 * time.Millisecond)
 	return r.Reader.Records(ctx, evidenceType, subject)
 }

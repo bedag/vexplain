@@ -38,6 +38,7 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/catalog"
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/evidenceschema"
@@ -84,7 +85,7 @@ func (h *Hub) NeedLeaderElection() bool {
 	return h.changes != nil
 }
 
-// Changed sends the label value of the subject, as the record's fleetv1alpha1.LabelSubject holds it, of every record that
+// Changed sends the label value of the subject, as the record's fleetv1beta1.LabelSubject holds it, of every record that
 // was written or deleted, for the triage controller's superseding: a record created, whose data, subject, resources or
 // coverage changed, or that went, and never a renewal. It reads no record for it. It sends "" when a collector counts
 // again, or what is declared of a type changed, since either can change what any case reads though no record did. It must
@@ -146,7 +147,7 @@ func heartbeatList() client.ObjectList { return &fleetv1alpha1.CollectorHeartbea
 // metadataList returns a list of the records' metadata alone: a record's data can be bulky.
 func metadataList() client.ObjectList {
 	l := &metav1.PartialObjectMetadataList{}
-	l.SetGroupVersionKind(fleetv1alpha1.SchemeGroupVersion.WithKind("HubEvidenceList"))
+	l.SetGroupVersionKind(fleetv1beta1.SchemeGroupVersion.WithKind("HubEvidenceList"))
 	return l
 }
 
@@ -272,7 +273,7 @@ func (h *Hub) tell(ctx context.Context, obj any) {
 	if !ok {
 		return
 	}
-	if subject, ok := m.Labels[fleetv1alpha1.LabelSubject]; ok {
+	if subject, ok := m.Labels[fleetv1beta1.LabelSubject]; ok {
 		h.send(ctx, subject)
 	}
 }
@@ -301,17 +302,17 @@ const recordPage = 500
 // Records returns the hub's records of the type about the subject, sorted by cluster, each with its data decoded and
 // without the details that the type's schemas mark, and, when it is stale, when it went stale: exactly when the engine
 // counts it as missing. Its error is ErrNotSynced until the Hub holds every heartbeat.
-func (h *Hub) Records(ctx context.Context, evidenceType string, subject fleetv1alpha1.ObjectRef) ([]Record, error) {
+func (h *Hub) Records(ctx context.Context, evidenceType string, subject fleetv1beta1.ObjectRef) ([]Record, error) {
 	if !h.synced.Load() {
 		return nil, ErrNotSynced
 	}
 	// In pages: the hub API server answers a list without a limit only when it fits in one page, and a record can be
 	// large.
-	var items []fleetv1alpha1.HubEvidence
+	var items []fleetv1beta1.HubEvidence
 	for next := ""; ; {
-		var page fleetv1alpha1.HubEvidenceList
+		var page fleetv1beta1.HubEvidenceList
 		if err := h.hub.List(ctx, &page, client.MatchingLabels{
-			fleetv1alpha1.LabelSubject: subject.LabelValue(), fleetv1alpha1.LabelType: fleetv1alpha1.TypeLabelValue(evidenceType),
+			fleetv1beta1.LabelSubject: subject.LabelValue(), fleetv1beta1.LabelType: fleetv1beta1.TypeLabelValue(evidenceType),
 		}, client.Limit(recordPage), client.Continue(next)); err != nil {
 			return nil, err
 		}

@@ -55,7 +55,7 @@ const (
 // The resources that the collector reads, which it declares as its permissions.
 var (
 	PlaybookResource = schema.GroupVersionResource{
-		Group: "config.vexplain.bedag.ch", Version: "v1alpha1", Resource: "playbooks",
+		Group: "config.vexplain.bedag.ch", Version: "v1beta1", Resource: "playbooks",
 	}
 	AssessmentResource = schema.GroupVersionResource{
 		Group: "triage.vexplain.bedag.ch", Version: "v1alpha1", Resource: "assessments",

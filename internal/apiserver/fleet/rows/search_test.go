@@ -33,6 +33,7 @@ import (
 	"k8s.io/utils/ptr"
 
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/evidenceschema"
 	sdkevidence "github.com/bedag/vexplain/sdk/evidence"
 )
@@ -65,7 +66,7 @@ const (
 
 // searched returns the fixture with an SBOM of ff66 besides, whose package zlib has two platforms and busybox no
 // version.
-func searched(t *testing.T, now time.Time) ([]fleetv1alpha1.HubEvidence, []fleetv1alpha1.CollectorHeartbeat) {
+func searched(t *testing.T, now time.Time) ([]fleetv1beta1.HubEvidence, []fleetv1alpha1.CollectorHeartbeat) {
 	t.Helper()
 	records, beats := fixture(t, now)
 	e := hubRecord(t, "", sdkevidence.TypeSBOM, scanner, imageRef(ff66), sdkevidence.SBOM{
@@ -92,7 +93,7 @@ func idsOf(t *testing.T, st rest.Storage, terms string) []any {
 
 // meaning is list with each row's data written anew from what it means, so that two lists compare by their values and
 // not by how their JSON is written.
-func meaning(t *testing.T, list *fleetv1alpha1.EvidenceRowList) *fleetv1alpha1.EvidenceRowList {
+func meaning(t *testing.T, list *fleetv1beta1.EvidenceRowList) *fleetv1beta1.EvidenceRowList {
 	t.Helper()
 	out := list.DeepCopy()
 	for _, row := range out.Items {
@@ -109,7 +110,7 @@ func meaning(t *testing.T, list *fleetv1alpha1.EvidenceRowList) *fleetv1alpha1.E
 }
 
 // requireSameRows checks that got holds the rows of want, their data compared by what it means.
-func requireSameRows(t *testing.T, want, got *fleetv1alpha1.EvidenceRowList, msg string) {
+func requireSameRows(t *testing.T, want, got *fleetv1beta1.EvidenceRowList, msg string) {
 	t.Helper()
 	require.Equal(t, meaning(t, want), meaning(t, got), msg)
 }
@@ -135,7 +136,7 @@ type search struct {
 
 // searchesOf returns what data.<path> can ask of table, by path: each field that isn't JSON, with each key of a map,
 // and for each the values that records hold there, an empty one and one that nothing has.
-func searchesOf(records []fleetv1alpha1.HubEvidence, evidenceType string, table evidenceschema.Table) map[string]search {
+func searchesOf(records []fleetv1beta1.HubEvidence, evidenceType string, table evidenceschema.Table) map[string]search {
 	out := map[string]search{}
 	add := func(path string, list int, v any) {
 		s, ok := out[path]
@@ -482,8 +483,8 @@ func TestASearchReturnsHitsAlone(t *testing.T) {
 	_, st := served(t, records, beats, nil)
 	exposure := "type=" + sdkevidence.TypeExposure
 	// cluster-a's Deployment team-b/cart is a missing subject of exposure, and has no entry.
-	require.True(t, slices.ContainsFunc(rowsOf(t, st, exposure).Items, func(row fleetv1alpha1.EvidenceRow) bool {
-		return *row.State == fleetv1alpha1.EvidenceMissing
+	require.True(t, slices.ContainsFunc(rowsOf(t, st, exposure).Items, func(row fleetv1beta1.EvidenceRow) bool {
+		return *row.State == fleetv1beta1.EvidenceMissing
 	}))
 	for _, search := range []string{"each=widenedBy", "each=widenedBy,data.widenedBy.kind=NetworkPolicy",
 		"data.internalReach!=Nowhere", "data.internalReach=", "contains.internalReach=names"} {
@@ -491,7 +492,7 @@ func TestASearchReturnsHitsAlone(t *testing.T) {
 			selector := join(exposure, search, state)
 			list := rowsOf(t, st, selector)
 			for _, row := range list.Items {
-				require.NotEqual(t, fleetv1alpha1.EvidenceMissing, *row.State, selector)
+				require.NotEqual(t, fleetv1beta1.EvidenceMissing, *row.State, selector)
 			}
 			require.NotNil(t, list.Summary.Missing, selector)
 			require.Positive(t, *list.Summary.Missing, selector)
@@ -635,7 +636,7 @@ func TestASearchSaysWhatItCantSpeakFor(t *testing.T) {
 	require.Empty(t, w)
 
 	// Nothing is missing or partial where every subject is current.
-	_, st = served(t, []fleetv1alpha1.HubEvidence{sbomOf(t, aa11, 100)}, beats, nil)
+	_, st = served(t, []fleetv1beta1.HubEvidence{sbomOf(t, aa11, 100)}, beats, nil)
 	_, w, err = listed(t, st, search, 0, "")
 	require.NoError(t, err)
 	require.Empty(t, w)

@@ -24,13 +24,13 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 )
 
 // WithRuleIndex adds to b the field index of the playbooks by the Rules that they name, which the Playbook controller
 // adds to the manager's cache, and through which a Rule's change reaches the playbooks that name it.
 func WithRuleIndex(b *fake.ClientBuilder) *fake.ClientBuilder {
-	return b.WithIndex(&configv1alpha1.Playbook{}, ruleIndex, rulesNamed)
+	return b.WithIndex(&configv1beta1.Playbook{}, ruleIndex, rulesNamed)
 }
 
 // PlaybooksNaming is the map function of the Playbook controller's watch of Rules: the requests of the playbooks that

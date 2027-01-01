@@ -29,7 +29,7 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 )
 
 const (
@@ -46,18 +46,18 @@ type Effective struct {
 	ClusterName string
 	// Scope selects which pods are analysed. Nil means every pod. Load doesn't check that the
 	// selectors parse: whoever builds a matcher from them gets that error.
-	Scope *configv1alpha1.Scope
+	Scope *configv1beta1.Scope
 	// OwnerAttribution holds the allowlists of the labels and annotations that are copied to say whom
 	// to inform about a workload. They are empty unless the OperatorConfig names keys: nothing is
 	// copied by default. Load doesn't check the keys again: the CRD schema sees to their form.
-	OwnerAttribution configv1alpha1.OwnerAttribution
+	OwnerAttribution configv1beta1.OwnerAttribution
 	// PermissionsMode says whether the operator grants the permissions that collectors declare, or
 	// only checks them. It is never empty.
-	PermissionsMode configv1alpha1.PermissionsMode
+	PermissionsMode configv1beta1.PermissionsMode
 	// DeniedPermissions are the permissions that no collector gets. It is DefaultDeniedPermissions
 	// when the OperatorConfig sets no list, and an empty, non-nil list when the admin sets one that
 	// is empty, which denies nothing.
-	DeniedPermissions []configv1alpha1.PermissionRule
+	DeniedPermissions []configv1beta1.PermissionRule
 	// AgentDisabled says that the agent must do no work: spec.agent.state is Disabled, or a state that this version of
 	// the operator doesn't know, since an unknown value never means "go".
 	AgentDisabled bool
@@ -68,19 +68,19 @@ type Effective struct {
 // so a collector that may get Secrets in the operator's namespace by name could read the key of the
 // collectors' certificate authority, in the Secret vexplain-collector-ca. Load returns a copy, so a
 // caller may change what it gets.
-var DefaultDeniedPermissions = []configv1alpha1.PermissionRule{
+var DefaultDeniedPermissions = []configv1beta1.PermissionRule{
 	{APIGroups: []string{""}, Resources: []string{"secrets"}, Verbs: []string{"list", "watch"}},
 }
 
 // defaults returns the settings of an operator that has no OperatorConfig.
 func defaults() Effective {
-	denied := make([]configv1alpha1.PermissionRule, len(DefaultDeniedPermissions))
+	denied := make([]configv1beta1.PermissionRule, len(DefaultDeniedPermissions))
 	for i := range DefaultDeniedPermissions {
 		DefaultDeniedPermissions[i].DeepCopyInto(&denied[i])
 	}
 	return Effective{
 		ClusterName:       DefaultClusterName,
-		PermissionsMode:   configv1alpha1.PermissionsModeGrant,
+		PermissionsMode:   configv1beta1.PermissionsModeGrant,
 		DeniedPermissions: denied,
 	}
 }
@@ -89,7 +89,7 @@ func defaults() Effective {
 // When the object is absent it returns the defaults. Any other error is returned, so a failed
 // read is never mistaken for an unconfigured operator.
 func Load(ctx context.Context, r client.Reader) (Effective, error) {
-	var operatorConfig configv1alpha1.OperatorConfig
+	var operatorConfig configv1beta1.OperatorConfig
 	if err := r.Get(ctx, client.ObjectKey{Name: ConfigName}, &operatorConfig); err != nil {
 		if apierrors.IsNotFound(err) {
 			return defaults(), nil
@@ -114,7 +114,7 @@ func Load(ctx context.Context, r client.Reader) (Effective, error) {
 		// A nil list is absent and keeps the default. An empty one is the admin's choice to deny
 		// nothing, and the copy stays non-nil.
 		if policy.DeniedPermissions != nil {
-			denied := make([]configv1alpha1.PermissionRule, len(policy.DeniedPermissions))
+			denied := make([]configv1beta1.PermissionRule, len(policy.DeniedPermissions))
 			for i := range policy.DeniedPermissions {
 				policy.DeniedPermissions[i].DeepCopyInto(&denied[i])
 			}
@@ -122,10 +122,10 @@ func Load(ctx context.Context, r client.Reader) (Effective, error) {
 		}
 	}
 	if agent := operatorConfig.Spec.Agent; agent != nil {
-		state := ptr.Deref(agent.State, configv1alpha1.AgentStateEnabled)
+		state := ptr.Deref(agent.State, configv1beta1.AgentStateEnabled)
 		// The API server defaults an absent state. A client that skips the schema, such as a fake client, can return an
 		// empty one.
-		effective.AgentDisabled = state != configv1alpha1.AgentStateEnabled && state != ""
+		effective.AgentDisabled = state != configv1beta1.AgentStateEnabled && state != ""
 	}
 	return effective, nil
 }

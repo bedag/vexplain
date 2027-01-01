@@ -25,9 +25,10 @@ import (
 	"github.com/onsi/gomega/types"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 )
 
 // The specs of the config kinds' schemas share these helpers. The kinds are cluster-scoped, so every
@@ -107,7 +108,8 @@ func refusedWith(parts ...string) types.GomegaMatcher {
 // exactly that on the wire.
 func rawObject(kind, name string, spec map[string]any) *unstructured.Unstructured {
 	obj := &unstructured.Unstructured{Object: map[string]any{specField: spec}}
-	obj.SetGroupVersionKind(configv1alpha1.GroupVersion.WithKind(kind))
+	group := schema.GroupKind{Group: configv1beta1.GroupVersion.Group, Kind: kind}
+	obj.SetGroupVersionKind(k8sClient.Scheme().VersionsForGroupKind(group)[0].WithKind(kind))
 	obj.SetName(name)
 	return obj
 }

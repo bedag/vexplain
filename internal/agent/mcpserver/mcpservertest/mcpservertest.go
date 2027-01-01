@@ -48,7 +48,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/evidence"
@@ -90,7 +92,7 @@ func FindingKey() map[string]string {
 // Setup is what a served case starts from. A test changes it before Serve serves it.
 type Setup struct {
 	Assessment    *triagev1alpha1.Assessment
-	Playbook      *configv1alpha1.Playbook
+	Playbook      *configv1beta1.Playbook
 	Profile       *configv1alpha1.AgentProfile
 	Investigation *triagev1alpha1.Investigation
 	// Objects are more objects of the Kubernetes API and of the hub: ConfigMaps and Results.
@@ -99,7 +101,7 @@ type Setup struct {
 	Records []evidence.Record
 	Types   map[string]evidence.Type
 	// Rows are the hub's evidence as rows, those of entries. The hub has a type's rows only where one is of the type.
-	Rows []fleetv1alpha1.EvidenceRow
+	Rows []fleetv1beta1.EvidenceRow
 	// Options changes what the server is built over, after the fixture filled it in: a Forwarder, or a Reader or a
 	// Ledger around the fixture's own.
 	Options func(*mcpserver.Options)
@@ -120,20 +122,20 @@ func Default() *Setup {
 			PlaybookRef: triagev1alpha1.PlaybookReference{Name: Playbook}, MaxCases: 50, Context: ptr.To(Context)},
 	}
 	setup := &Setup{
-		Playbook: &configv1alpha1.Playbook{
+		Playbook: &configv1beta1.Playbook{
 			ObjectMeta: metav1.ObjectMeta{Name: Playbook},
-			Spec: configv1alpha1.PlaybookSpec{
-				Subject: configv1alpha1.GroupKind{Group: ptr.To(subject.Group), Kind: subject.Kind},
-				Findings: &configv1alpha1.PlaybookFindings{
+			Spec: configv1beta1.PlaybookSpec{
+				Subject: configv1beta1.GroupKind{Group: ptr.To(subject.Group), Kind: subject.Kind},
+				Findings: &configv1beta1.PlaybookFindings{
 					Type: FindingsType, Each: "vulnerabilities", Key: []string{"vulnerabilityID", "packageID"}},
-				Triage: &configv1alpha1.PlaybookTriage{
-					AgentProfileRef: configv1alpha1.AgentProfileReference{Name: Profile},
-					Instructions:    &configv1alpha1.Instructions{Inline: ptr.To("Check whether the fix is installed.")},
-					Evidence: &configv1alpha1.TriageEvidence{
-						Include:  []configv1alpha1.TriageEvidenceType{{Type: SBOMType}},
-						OnDemand: []configv1alpha1.TriageEvidenceType{{Type: PresenceType}},
+				Triage: &configv1beta1.PlaybookTriage{
+					AgentProfileRef: configv1beta1.AgentProfileReference{Name: Profile},
+					Instructions:    &configv1beta1.Instructions{Inline: ptr.To("Check whether the fix is installed.")},
+					Evidence: &configv1beta1.TriageEvidence{
+						Include:  []configv1beta1.TriageEvidenceType{{Type: SBOMType}},
+						OnDemand: []configv1beta1.TriageEvidenceType{{Type: PresenceType}},
 					},
-					Validations: []configv1alpha1.TriageValidation{{
+					Validations: []configv1beta1.TriageValidation{{
 						Name:       "pass-cites-the-sbom",
 						Expression: `proposal.cited.exists(e, e.kind == "Evidence" && !e.stale && e.type == "` + SBOMType + `")`,
 						Message:    "A pass must cite the SBOM.",
@@ -146,7 +148,7 @@ func Default() *Setup {
 			Spec: configv1alpha1.AgentProfileSpec{
 				Runner: configv1alpha1.AgentRunner{Type: configv1alpha1.RunnerBuiltin,
 					Builtin: &configv1alpha1.BuiltinRunner{ModelRef: configv1alpha1.ModelConfigReference{Name: Profile}}},
-				Instructions: &configv1alpha1.Instructions{Inline: ptr.To("Write for an operator on call.")},
+				Instructions: &configv1beta1.Instructions{Inline: ptr.To("Write for an operator on call.")},
 			},
 		},
 		Investigation: investigation,
@@ -161,7 +163,7 @@ func Default() *Setup {
 				AgentProfile: ptr.To(Profile),
 				InvestigationRef: &triagev1alpha1.InvestigationReference{
 					Namespace: investigation.Namespace, Name: investigation.Name, UID: string(investigation.UID)},
-				Conditions: []metav1.Condition{{Type: configv1alpha1.ConditionReady, Status: metav1.ConditionFalse,
+				Conditions: []metav1.Condition{{Type: configv1beta1.ConditionReady, Status: metav1.ConditionFalse,
 					Reason: triagev1alpha1.ReasonRunning, LastTransitionTime: metav1.NewTime(Start)}},
 			},
 		},
@@ -184,12 +186,12 @@ func Default() *Setup {
 		},
 	}
 	for _, name := range []string{"web", "api"} {
-		result := &fleetv1alpha1.Result{
-			Playbook: Playbook, Subject: ref, Finding: key, Outcome: fleetv1alpha1.OutcomeWarn, Time: metav1.NewTime(Start),
-			Resource: fleetv1alpha1.ObjectRef{Cluster: ptr.To("cluster-a"), Group: ptr.To("apps"), Kind: "Deployment",
+		result := &fleetv1beta1.Result{
+			Playbook: Playbook, Subject: ref, Finding: key, Outcome: fleetv1beta1.OutcomeWarn, Time: metav1.NewTime(Start),
+			Resource: fleetv1beta1.ObjectRef{Cluster: ptr.To("cluster-a"), Group: ptr.To("apps"), Kind: "Deployment",
 				Namespace: ptr.To("shop"), Name: name},
 		}
-		result.Name = fleetv1alpha1.ResultName(Playbook, result.Subject, key, result.Resource)
+		result.Name = fleetv1beta1.ResultName(Playbook, result.Subject, key, result.Resource)
 		result.Labels = result.DerivedLabels()
 		setup.Objects = append(setup.Objects, result)
 	}
@@ -225,10 +227,10 @@ type caller struct {
 
 // withRows returns c, whose lists of evidence rows answer as the hub's do: those of rows that the field selector
 // chooses, two a page. The fake client chooses by a field only with an index.
-func withRows(c client.WithWatch, rows []fleetv1alpha1.EvidenceRow) client.WithWatch {
+func withRows(c client.WithWatch, rows []fleetv1beta1.EvidenceRow) client.WithWatch {
 	return interceptor.NewClient(c, interceptor.Funcs{
 		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
-			into, ok := list.(*fleetv1alpha1.EvidenceRowList)
+			into, ok := list.(*fleetv1beta1.EvidenceRowList)
 			if !ok {
 				return c.List(ctx, list, opts...)
 			}
@@ -240,7 +242,7 @@ func withRows(c client.WithWatch, rows []fleetv1alpha1.EvidenceRow) client.WithW
 			}
 			asked, _ := selector.RequiresExactMatch("type")
 			known := false
-			var chosen []fleetv1alpha1.EvidenceRow
+			var chosen []fleetv1beta1.EvidenceRow
 			for _, row := range rows {
 				held := fields.Set{"type": row.Type, "each": *row.Each}
 				known = known || row.Type == asked
@@ -278,7 +280,7 @@ func Serve(t *testing.T, prepare ...func(*Setup)) *Served {
 	}
 	scheme := runtime.NewScheme()
 	for _, add := range []func(*runtime.Scheme) error{
-		corev1.AddToScheme, configv1alpha1.AddToScheme, triagev1alpha1.AddToScheme, fleetv1alpha1.AddToScheme,
+		corev1.AddToScheme, configv1alpha1.AddToScheme, configv1beta1.AddToScheme, triagev1alpha1.AddToScheme, fleetv1alpha1.AddToScheme, fleetv1beta1.AddToScheme,
 	} {
 		require.NoError(t, add(scheme))
 	}

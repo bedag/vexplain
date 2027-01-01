@@ -22,7 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 )
@@ -37,7 +37,7 @@ func assessment(inForce metav1.ConditionStatus, inForceReason, readyReason strin
 	}
 	if readyReason != "" {
 		a.Status.Conditions = append(a.Status.Conditions, metav1.Condition{
-			Type: configv1alpha1.ConditionReady, Status: metav1.ConditionFalse, Reason: readyReason})
+			Type: configv1beta1.ConditionReady, Status: metav1.ConditionFalse, Reason: readyReason})
 	}
 	return a
 }

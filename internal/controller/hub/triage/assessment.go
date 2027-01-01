@@ -39,6 +39,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/source"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
@@ -104,7 +105,7 @@ func registerAssessments(mgr ctrl.Manager, o Options, q *queues) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&triagev1alpha1.Assessment{}).
 		// The agent's switch, and a profile that becomes ready, concern the running and queued cases.
-		Watches(&configv1alpha1.OperatorConfig{}, handler.EnqueueRequestsFromMapFunc(r.looks),
+		Watches(&configv1beta1.OperatorConfig{}, handler.EnqueueRequestsFromMapFunc(r.looks),
 			builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Watches(&configv1alpha1.AgentProfile{}, handler.EnqueueRequestsFromMapFunc(r.looks)).
 		// An Investigation that is disabled or deleted no longer wants its cases.
@@ -115,7 +116,7 @@ func registerAssessments(mgr ctrl.Manager, o Options, q *queues) error {
 		Watches(&triagev1alpha1.Verdict{}, both(r.assessmentsOfVerdicts), builder.WithPredicates(decisive)).
 		// A playbook's triage section says what a case's current evidence is, so its change decides each of the
 		// playbook's Assessments again.
-		Watches(&configv1alpha1.Playbook{}, handler.EnqueueRequestsFromMapFunc(r.assessmentsOfPlaybook),
+		Watches(&configv1beta1.Playbook{}, handler.EnqueueRequestsFromMapFunc(r.assessmentsOfPlaybook),
 			builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		WatchesRawSource(source.Channel(events, &handler.EnqueueRequestForObject{})).
 		// One Assessment at a time, so that two hand-outs never count the running cases at once. The worker never waits
@@ -412,7 +413,7 @@ func (r *assessments) profile(ctx context.Context, name string) (*configv1alpha1
 // profileNameOf returns the name of the AgentProfile that the case's playbook hands its cases to; "" when the playbook
 // is gone or has no triage section.
 func (r *assessments) profileNameOf(ctx context.Context, a *triagev1alpha1.Assessment) (string, error) {
-	var pb configv1alpha1.Playbook
+	var pb configv1beta1.Playbook
 	switch err := r.Get(ctx, client.ObjectKey{Name: a.Spec.PlaybookRef.Name}, &pb); {
 	case apierrors.IsNotFound(err):
 		return "", nil

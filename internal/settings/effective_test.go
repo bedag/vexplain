@@ -33,6 +33,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/settings"
 )
 
@@ -42,6 +43,7 @@ func newScheme(t *testing.T) *runtime.Scheme {
 	scheme := runtime.NewScheme()
 	require.NoError(t, clientgoscheme.AddToScheme(scheme))
 	require.NoError(t, configv1alpha1.AddToScheme(scheme))
+	require.NoError(t, configv1beta1.AddToScheme(scheme))
 	return scheme
 }
 
@@ -52,8 +54,8 @@ func newClient(t *testing.T, objs ...client.Object) client.Client {
 	return fake.NewClientBuilder().WithScheme(newScheme(t)).WithObjects(objs...).Build()
 }
 
-func operatorConfig(name string, spec configv1alpha1.OperatorConfigSpec) *configv1alpha1.OperatorConfig {
-	return &configv1alpha1.OperatorConfig{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: spec}
+func operatorConfig(name string, spec configv1beta1.OperatorConfigSpec) *configv1beta1.OperatorConfig {
+	return &configv1beta1.OperatorConfig{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: spec}
 }
 
 func namespace(name, uid string) *corev1.Namespace {
@@ -61,10 +63,10 @@ func namespace(name, uid string) *corev1.Namespace {
 }
 
 func TestLoadReadsSpec(t *testing.T) {
-	scope := &configv1alpha1.Scope{
+	scope := &configv1beta1.Scope{
 		ExcludeNamespaces: &metav1.LabelSelector{MatchLabels: map[string]string{"team": "team-a"}},
 	}
-	c := newClient(t, operatorConfig("default", configv1alpha1.OperatorConfigSpec{
+	c := newClient(t, operatorConfig("default", configv1beta1.OperatorConfigSpec{
 		ClusterName: ptr.To("cluster-a"),
 		Scope:       scope,
 	}))
@@ -81,7 +83,7 @@ func TestLoadReadsSpec(t *testing.T) {
 // skips the CRD schema, such as a fake client, can read an object without one, and Load gives it the same default.
 func TestLoadDefaultsTheClusterName(t *testing.T) {
 	config := func(name string, clusterName *string) []client.Object {
-		return []client.Object{operatorConfig(name, configv1alpha1.OperatorConfigSpec{ClusterName: clusterName})}
+		return []client.Object{operatorConfig(name, configv1beta1.OperatorConfigSpec{ClusterName: clusterName})}
 	}
 	for name, objs := range map[string][]client.Object{
 		"no object at all":          nil,
@@ -104,9 +106,9 @@ func TestLoadDefaultsTheClusterName(t *testing.T) {
 func TestLoadDefaultsOwnerAttribution(t *testing.T) {
 	for name, objs := range map[string][]client.Object{
 		"without an OperatorConfig": nil,
-		"without allowlists":        {operatorConfig("default", configv1alpha1.OperatorConfigSpec{})},
-		"with empty ones": {operatorConfig("default", configv1alpha1.OperatorConfigSpec{
-			OwnerAttribution: &configv1alpha1.OwnerAttribution{},
+		"without allowlists":        {operatorConfig("default", configv1beta1.OperatorConfigSpec{})},
+		"with empty ones": {operatorConfig("default", configv1beta1.OperatorConfigSpec{
+			OwnerAttribution: &configv1beta1.OwnerAttribution{},
 		})},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -121,12 +123,12 @@ func TestLoadDefaultsOwnerAttribution(t *testing.T) {
 }
 
 func TestLoadReadsOwnerAttribution(t *testing.T) {
-	attribution := configv1alpha1.OwnerAttribution{
+	attribution := configv1beta1.OwnerAttribution{
 		NamespaceLabels:      []string{"team", "example.com/owner"},
 		NamespaceAnnotations: []string{"contact"},
 		WorkloadLabels:       []string{"app.kubernetes.io/part-of"},
 	}
-	c := newClient(t, operatorConfig("default", configv1alpha1.OperatorConfigSpec{
+	c := newClient(t, operatorConfig("default", configv1beta1.OperatorConfigSpec{
 		OwnerAttribution: &attribution,
 	}))
 
@@ -186,41 +188,41 @@ func TestClusterIDFailsWithoutUID(t *testing.T) {
 func TestLoadDefaultsCollectorPolicy(t *testing.T) {
 	for name, objs := range map[string][]client.Object{
 		"without an OperatorConfig": nil,
-		"without a policy":          {operatorConfig("default", configv1alpha1.OperatorConfigSpec{})},
-		"with an empty policy": {operatorConfig("default", configv1alpha1.OperatorConfigSpec{
-			Collectors: &configv1alpha1.CollectorPolicy{},
+		"without a policy":          {operatorConfig("default", configv1beta1.OperatorConfigSpec{})},
+		"with an empty policy": {operatorConfig("default", configv1beta1.OperatorConfigSpec{
+			Collectors: &configv1beta1.CollectorPolicy{},
 		})},
 	} {
 		t.Run(name, func(t *testing.T) {
 			eff, err := settings.Load(t.Context(), newClient(t, objs...))
 
 			require.NoError(t, err)
-			require.Equal(t, configv1alpha1.PermissionsModeGrant, eff.PermissionsMode)
+			require.Equal(t, configv1beta1.PermissionsModeGrant, eff.PermissionsMode)
 			require.Equal(t, settings.DefaultDeniedPermissions, eff.DeniedPermissions)
 		})
 	}
 }
 
 func TestDefaultDeniedPermissionsDeniesListingAndWatchingSecrets(t *testing.T) {
-	require.Equal(t, []configv1alpha1.PermissionRule{
+	require.Equal(t, []configv1beta1.PermissionRule{
 		{APIGroups: []string{""}, Resources: []string{"secrets"}, Verbs: []string{"list", "watch"}},
 	}, settings.DefaultDeniedPermissions)
 }
 
 func TestLoadReadsCollectorPolicy(t *testing.T) {
-	denied := []configv1alpha1.PermissionRule{
+	denied := []configv1beta1.PermissionRule{
 		{APIGroups: []string{"apps"}, Resources: []string{"*"}, Verbs: []string{"*"}},
 	}
-	c := newClient(t, operatorConfig("default", configv1alpha1.OperatorConfigSpec{
-		Collectors: &configv1alpha1.CollectorPolicy{
-			Permissions: ptr.To(configv1alpha1.PermissionsModeCheck), DeniedPermissions: denied,
+	c := newClient(t, operatorConfig("default", configv1beta1.OperatorConfigSpec{
+		Collectors: &configv1beta1.CollectorPolicy{
+			Permissions: ptr.To(configv1beta1.PermissionsModeCheck), DeniedPermissions: denied,
 		},
 	}))
 
 	eff, err := settings.Load(t.Context(), c)
 
 	require.NoError(t, err)
-	require.Equal(t, configv1alpha1.PermissionsModeCheck, eff.PermissionsMode)
+	require.Equal(t, configv1beta1.PermissionsModeCheck, eff.PermissionsMode)
 	require.Equal(t, denied, eff.DeniedPermissions)
 }
 
@@ -229,14 +231,14 @@ func TestLoadReadsCollectorPolicy(t *testing.T) {
 // stores an object, so an interceptor sets it on what Get returns.
 func TestLoadKeepsAnEmptyDenyListApartFromAnAbsentOne(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(newScheme(t)).
-		WithObjects(operatorConfig("default", configv1alpha1.OperatorConfigSpec{})).
+		WithObjects(operatorConfig("default", configv1beta1.OperatorConfigSpec{})).
 		WithInterceptorFuncs(interceptor.Funcs{Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object,
 			opts ...client.GetOption) error {
 			if err := c.Get(ctx, key, obj, opts...); err != nil {
 				return err
 			}
-			obj.(*configv1alpha1.OperatorConfig).Spec.Collectors = &configv1alpha1.CollectorPolicy{
-				DeniedPermissions: []configv1alpha1.PermissionRule{},
+			obj.(*configv1beta1.OperatorConfig).Spec.Collectors = &configv1beta1.CollectorPolicy{
+				DeniedPermissions: []configv1beta1.PermissionRule{},
 			}
 			return nil
 		}}).Build()
@@ -263,21 +265,21 @@ func TestLoadDoesNotShareTheDefaultDenyList(t *testing.T) {
 
 // An unknown state never means "go": only an absent state, or Enabled, leaves the agent enabled.
 func TestTheAgentIsEnabledUnlessTheConfigDisablesIt(t *testing.T) {
-	state := func(s configv1alpha1.AgentState) *configv1alpha1.AgentSettings {
-		return &configv1alpha1.AgentSettings{State: ptr.To(s)}
+	state := func(s configv1beta1.AgentState) *configv1beta1.AgentSettings {
+		return &configv1beta1.AgentSettings{State: ptr.To(s)}
 	}
 	for name, tt := range map[string]struct {
 		objs     []client.Object
 		disabled bool
 	}{
 		"no OperatorConfig": {},
-		"without agent":     {objs: []client.Object{operatorConfig("default", configv1alpha1.OperatorConfigSpec{})}},
+		"without agent":     {objs: []client.Object{operatorConfig("default", configv1beta1.OperatorConfigSpec{})}},
 		"Enabled": {objs: []client.Object{operatorConfig("default",
-			configv1alpha1.OperatorConfigSpec{Agent: state(configv1alpha1.AgentStateEnabled)})}},
+			configv1beta1.OperatorConfigSpec{Agent: state(configv1beta1.AgentStateEnabled)})}},
 		"Disabled": {objs: []client.Object{operatorConfig("default",
-			configv1alpha1.OperatorConfigSpec{Agent: state(configv1alpha1.AgentStateDisabled)})}, disabled: true},
+			configv1beta1.OperatorConfigSpec{Agent: state(configv1beta1.AgentStateDisabled)})}, disabled: true},
 		"an unknown state": {objs: []client.Object{operatorConfig("default",
-			configv1alpha1.OperatorConfigSpec{Agent: state("Paused")})}, disabled: true},
+			configv1beta1.OperatorConfigSpec{Agent: state("Paused")})}, disabled: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			eff, err := settings.Load(t.Context(), newClient(t, tt.objs...))

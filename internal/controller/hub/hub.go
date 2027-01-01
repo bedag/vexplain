@@ -38,8 +38,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/catalog"
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/controller/hub/clusters"
@@ -133,7 +134,7 @@ type heldBeat struct {
 // Beat is the last sign of life of a collector, as its heartbeat says.
 type Beat struct {
 	Cluster, Collector string
-	Role               configv1alpha1.CollectorRole
+	Role               configv1beta1.CollectorRole
 	// Time is the oldest renewal of its streams, or when the heartbeat was made if that is later.
 	Time time.Time
 }
@@ -373,7 +374,7 @@ func (h *Hub) watch(ctx context.Context) ([]toolscache.InformerSynced, error) {
 	if !h.watchSpokes {
 		return []toolscache.InformerSynced{beatsSynced, recordsSynced}, nil
 	}
-	spokesSynced, err := h.handle(ctx, &configv1alpha1.Spoke{}, h.spokeEvents())
+	spokesSynced, err := h.handle(ctx, &configv1beta1.Spoke{}, h.spokeEvents())
 	if err != nil {
 		return nil, fmt.Errorf("watch the Spokes: %w", err)
 	}
@@ -401,7 +402,7 @@ func (h *Hub) spokeEvents() toolscache.ResourceEventHandler {
 	return toolscache.ResourceEventHandlerFuncs{
 		AddFunc: changed,
 		UpdateFunc: func(old, obj any) {
-			if old.(*configv1alpha1.Spoke).Generation != obj.(*configv1alpha1.Spoke).Generation {
+			if old.(*configv1beta1.Spoke).Generation != obj.(*configv1beta1.Spoke).Generation {
 				changed(obj)
 			}
 		},
@@ -529,7 +530,7 @@ func (h *Hub) beat(ctx context.Context, b *fleetv1alpha1.CollectorHeartbeat) {
 		last = made
 	}
 	h.beats.Store(b.Name, heldBeat{version: b.ResourceVersion, names: names, beat: Beat{Cluster: b.Cluster,
-		Collector: b.Collector, Role: configv1alpha1.CollectorRole(b.Labels[fleetv1alpha1.LabelRole]), Time: last}})
+		Collector: b.Collector, Role: configv1beta1.CollectorRole(b.Labels[fleetv1alpha1.LabelRole]), Time: last}})
 }
 
 // forget takes the entries of the heartbeat of name out of the catalog, once it went.
@@ -577,7 +578,7 @@ func (h *Hub) ticked() catalog.Changes {
 func (h *Hub) changed(ctx context.Context, c catalog.Changes) {
 	for _, name := range slices.Concat(h.engine.PlaybooksReading(c.Types), h.engine.PlaybooksNaming(c.Kinds)) {
 		select {
-		case h.changes <- event.GenericEvent{Object: &configv1alpha1.Playbook{ObjectMeta: metav1.ObjectMeta{Name: name}}}:
+		case h.changes <- event.GenericEvent{Object: &configv1beta1.Playbook{ObjectMeta: metav1.ObjectMeta{Name: name}}}:
 		case <-ctx.Done():
 			return
 		}
@@ -665,12 +666,12 @@ func (h *Hub) run(ctx context.Context, k engine.Key) (time.Duration, error) {
 // run of each subject that they name. A read that fails starts again from its beginning.
 func (h *Hub) readStored(ctx context.Context, s stored) (time.Duration, error) {
 	h.counts.begin(s)
-	if err := fleetclient.ListResults(ctx, h.reader, func(page []fleetv1alpha1.Result) {
+	if err := fleetclient.ListResults(ctx, h.reader, func(page []fleetv1beta1.Result) {
 		h.counts.add(s, page)
 		for _, r := range page {
 			h.runs.Add(engine.Key{Playbook: s.playbook, Subject: playbook.RefOf(r.Subject)})
 		}
-	}, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: s.playbook}); err != nil {
+	}, client.MatchingLabels{fleetv1beta1.LabelPlaybook: s.playbook}); err != nil {
 		return 0, fmt.Errorf("list the results of the playbook %s: %w", s.playbook, err)
 	}
 	// The runs of the subjects that the read named are queued: the judging of the playbook starts over with its counts.
@@ -731,14 +732,14 @@ func atLeast(held, version string) bool {
 // cache whole.
 func evidenceMetadata() *metav1.PartialObjectMetadata {
 	m := &metav1.PartialObjectMetadata{}
-	m.SetGroupVersionKind(fleetv1alpha1.SchemeGroupVersion.WithKind("HubEvidence"))
+	m.SetGroupVersionKind(fleetv1beta1.SchemeGroupVersion.WithKind("HubEvidence"))
 	return m
 }
 
 // evidenceList returns a list of Evidence metadata, as the hub lists its records.
 func evidenceList() *metav1.PartialObjectMetadataList {
 	l := &metav1.PartialObjectMetadataList{}
-	l.SetGroupVersionKind(fleetv1alpha1.SchemeGroupVersion.WithKind("HubEvidenceList"))
+	l.SetGroupVersionKind(fleetv1beta1.SchemeGroupVersion.WithKind("HubEvidenceList"))
 	return l
 }
 

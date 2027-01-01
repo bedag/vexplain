@@ -36,6 +36,7 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/evidence"
@@ -175,7 +176,7 @@ func (r *reconciler) pass(ctx context.Context, inv *triagev1alpha1.Investigation
 		ready(metav1.ConditionFalse, hold{reason: reasonInvalidMatchConditions, message: invalid.Error(), progress: conditions.Stalled})
 		return nil
 	case errors.As(err, &unparsed):
-		ready(metav1.ConditionFalse, hold{reason: configv1alpha1.ReasonInvalid,
+		ready(metav1.ConditionFalse, hold{reason: configv1beta1.ReasonInvalid,
 			message: fmt.Sprintf("The selector selects nothing: %v", unparsed), progress: conditions.Stalled})
 		return nil
 	case err != nil:
@@ -319,8 +320,8 @@ func skipReason(err error) string {
 }
 
 // playbookOf returns the Investigation's playbook, or a hold for a playbook that doesn't exist.
-func (r *reconciler) playbookOf(ctx context.Context, inv *triagev1alpha1.Investigation) (*configv1alpha1.Playbook, *hold, error) {
-	var pb configv1alpha1.Playbook
+func (r *reconciler) playbookOf(ctx context.Context, inv *triagev1alpha1.Investigation) (*configv1beta1.Playbook, *hold, error) {
+	var pb configv1beta1.Playbook
 	switch err := r.Get(ctx, client.ObjectKey{Name: inv.Spec.PlaybookRef.Name}, &pb); {
 	case apierrors.IsNotFound(err):
 		return nil, &hold{reason: reasonPlaybookNotFound, progress: conditions.Stalled,
@@ -340,7 +341,7 @@ type hold struct {
 // selectable returns the Investigation's playbook, what keeps the Investigation from selecting, as playbookOf and holdOf
 // find it, and the time of a Schedule's next run.
 func (r *reconciler) selectable(ctx context.Context, inv *triagev1alpha1.Investigation) (
-	*configv1alpha1.Playbook, *hold, time.Time, error) {
+	*configv1beta1.Playbook, *hold, time.Time, error) {
 	pb, h, err := r.playbookOf(ctx, inv)
 	if err != nil || h != nil {
 		return pb, h, time.Time{}, err
@@ -352,7 +353,7 @@ func (r *reconciler) selectable(ctx context.Context, inv *triagev1alpha1.Investi
 // holdOf returns what keeps the Investigation from selecting, which an edit of it, of its playbook or of the catalog
 // mends, or nil. It also returns the time of a Schedule's next run, which follows its last run, or else the
 // Investigation's creation. Its error is evidence.ErrNotSynced while the catalog's word can't be read yet.
-func (r *reconciler) holdOf(inv *triagev1alpha1.Investigation, pb *configv1alpha1.Playbook) (*hold, time.Time, error) {
+func (r *reconciler) holdOf(inv *triagev1alpha1.Investigation, pb *configv1beta1.Playbook) (*hold, time.Time, error) {
 	if pb.Spec.Triage == nil {
 		return &hold{reason: triagev1alpha1.ReasonTriageNotEnabled, progress: conditions.Stalled,
 			message: fmt.Sprintf("The Playbook %s has no triage section, so it has no cases.", pb.Name)}, time.Time{}, nil
@@ -385,7 +386,7 @@ func (r *reconciler) holdOf(inv *triagev1alpha1.Investigation, pb *configv1alpha
 }
 
 // onDemand returns the types whose records the agent may ask for.
-func onDemand(pb *configv1alpha1.Playbook) []configv1alpha1.TriageEvidenceType {
+func onDemand(pb *configv1beta1.Playbook) []configv1beta1.TriageEvidenceType {
 	if pb.Spec.Triage == nil || pb.Spec.Triage.Evidence == nil {
 		return nil
 	}
@@ -411,7 +412,7 @@ type tally struct {
 // the pass starts a run of a Schedule. The hand-outs are paid for before they are made, so that nothing that fails
 // afterwards, a create, a conflict or a crash, lets a retry hand out more than maxCases: what a failure leaves unmade
 // stays paid for.
-func (r *reconciler) handOut(ctx context.Context, inv *triagev1alpha1.Investigation, pb *configv1alpha1.Playbook,
+func (r *reconciler) handOut(ctx context.Context, inv *triagev1alpha1.Investigation, pb *configv1beta1.Playbook,
 	selected selection.Selection, charged int32, allowed, run bool, now time.Time) (tally, error) {
 	t, steps, err := r.plan(ctx, inv, pb, selected, charged, allowed)
 	if err != nil {
@@ -456,7 +457,7 @@ func paid(steps []step) int32 {
 // reused, and on other evidence queued again, with its attempt kept. The tally counts the planned steps as done. A
 // queued case of the Investigation that people's agents take, and that is no longer open, is withdrawn, as settled
 // says.
-func (r *reconciler) plan(ctx context.Context, inv *triagev1alpha1.Investigation, pb *configv1alpha1.Playbook,
+func (r *reconciler) plan(ctx context.Context, inv *triagev1alpha1.Investigation, pb *configv1beta1.Playbook,
 	selected selection.Selection, charged int32, allowed bool) (tally, []step, error) {
 	t := tally{charged: charged, skipped: map[string]int32{}}
 	var steps []step
@@ -513,7 +514,7 @@ func (r *reconciler) plan(ctx context.Context, inv *triagev1alpha1.Investigation
 		case queuedPhase:
 			t.queued++
 			t.inProgress = true
-			if allowed && meta.FindStatusCondition(a.Status.Conditions, configv1alpha1.ConditionReady) == nil {
+			if allowed && meta.FindStatusCondition(a.Status.Conditions, configv1beta1.ConditionReady) == nil {
 				// The Assessment was created, and its status not written: finish what a failure left, which charges
 				// nothing, since the creation did.
 				steps = append(steps, step{c: c, a: a})
@@ -570,7 +571,7 @@ func (r *reconciler) plan(ctx context.Context, inv *triagev1alpha1.Investigation
 // shortcut: one to three lists of results for each queued case that the selection doesn't hold; cases that wait for
 // weeks in large numbers would make it many lists each pass, and then the selection could say which of them it read as
 // settled.
-func (r *reconciler) settled(ctx context.Context, inv *triagev1alpha1.Investigation, pb *configv1alpha1.Playbook,
+func (r *reconciler) settled(ctx context.Context, inv *triagev1alpha1.Investigation, pb *configv1beta1.Playbook,
 	selected selection.Selection, held []triagev1alpha1.Assessment) ([]*triagev1alpha1.Assessment, error) {
 	var p configv1alpha1.AgentProfile
 	switch err := r.Get(ctx, client.ObjectKey{Name: pb.Spec.Triage.AgentProfileRef.Name}, &p); {
@@ -720,7 +721,7 @@ func phaseOf(a *triagev1alpha1.Assessment) phase {
 	if !a.DeletionTimestamp.IsZero() {
 		return terminating
 	}
-	ready := meta.FindStatusCondition(a.Status.Conditions, configv1alpha1.ConditionReady)
+	ready := meta.FindStatusCondition(a.Status.Conditions, configv1beta1.ConditionReady)
 	switch {
 	case ready == nil || ready.Reason == triagev1alpha1.ReasonQueued:
 		return queuedPhase
@@ -839,7 +840,7 @@ func hasRun(a *triagev1alpha1.Assessment) bool {
 }
 
 // included returns the types whose records are in the case from the start.
-func included(pb *configv1alpha1.Playbook) []configv1alpha1.TriageEvidenceType {
+func included(pb *configv1beta1.Playbook) []configv1beta1.TriageEvidenceType {
 	if pb.Spec.Triage == nil || pb.Spec.Triage.Evidence == nil {
 		return nil
 	}
@@ -851,7 +852,7 @@ func included(pb *configv1alpha1.Playbook) []configv1alpha1.TriageEvidenceType {
 // its details and before any withholding. It sets the finding of c when the playbook has a findings line. It is
 // cases.ErrIncomplete while the finding's record or an included record is missing or stale, or its type can't be read
 // for the case, which are the cases that vexplain-mcp refuses to hand over.
-func current(ctx context.Context, reader evidence.Reader, pb *configv1alpha1.Playbook, c *cases.Case) (string, error) {
+func current(ctx context.Context, reader evidence.Reader, pb *configv1beta1.Playbook, c *cases.Case) (string, error) {
 	if findings := pb.Spec.Findings; findings != nil {
 		found, err := selection.WithFinding(ctx, reader, findings, c)
 		if err != nil {

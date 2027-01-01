@@ -34,7 +34,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	v1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/testenv"
 )
@@ -324,7 +324,7 @@ var _ = Describe("The triage plane's records", func() {
 
 	It("refuses a change of an Investigation's context", func() {
 		obj := investigation(v1alpha1.InvestigationSpec{
-			MatchConditions: []configv1alpha1.MatchCondition{{Name: "open", Expression: "case.results.warn > 0"}},
+			MatchConditions: []configv1beta1.MatchCondition{{Name: "open", Expression: "case.results.warn > 0"}},
 			Context:         ptr.To("Only images that serve HTTP/2 are affected."),
 		})
 		createObject(obj)

@@ -31,6 +31,7 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/a2a"
@@ -214,7 +215,7 @@ func (r *assessments) ready(ctx context.Context, profileName string) (*configv1a
 	case p == nil:
 		return nil, fmt.Sprintf("The AgentProfile %s doesn't exist.", profileName), nil
 	}
-	if ready := meta.FindStatusCondition(p.Status.Conditions, configv1alpha1.ConditionReady); ready == nil ||
+	if ready := meta.FindStatusCondition(p.Status.Conditions, configv1beta1.ConditionReady); ready == nil ||
 		ready.Status != metav1.ConditionTrue {
 		message := "it has no Ready condition yet"
 		if ready != nil {

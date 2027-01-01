@@ -23,8 +23,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/collector/records"
 )
 
@@ -42,8 +42,8 @@ func (e *env) listing() (hold, end, look func()) {
 	e.hubSpy.mu.Lock()
 	e.hubSpy.hangList = hang
 	e.hubSpy.mu.Unlock()
-	e.heartbeat(workloads, fleetImage, configv1alpha1.IntroducedKind{Group: "example.com", Kind: "Host", Key: "name",
-		Scope: configv1alpha1.KindScopeFleet})
+	e.heartbeat(workloads, fleetImage, configv1beta1.IntroducedKind{Group: "example.com", Kind: "Host", Key: "name",
+		Scope: configv1beta1.KindScopeFleet})
 	require.Eventually(e.t, func() bool { return e.hubSpy.lists.Load() > lists }, 10*time.Second, 10*time.Millisecond)
 	record, err := records.ClusterEvidence(presence(`{}`), workloads)
 	require.NoError(e.t, err)
@@ -124,7 +124,7 @@ func TestASweepRepairsTheMissingCopyOfARecordWithoutADigest(t *testing.T) {
 	was := e.copyOf(imageAName)
 	require.NoError(t, e.hub.Delete(t.Context(), was))
 	require.Eventually(t, func() bool {
-		var got fleetv1alpha1.HubEvidence
+		var got fleetv1beta1.HubEvidence
 		return e.hub.Get(t.Context(), client.ObjectKey{Name: imageAName}, &got) == nil && got.UID != was.UID
 	}, 10*time.Second, 10*time.Millisecond, "the copy isn't there again")
 }

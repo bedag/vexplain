@@ -28,7 +28,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/utils/ptr"
 
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/evidenceschema"
 	"github.com/bedag/vexplain/internal/playbook"
 )
@@ -60,17 +60,17 @@ func (v view) field(j, i int) bool {
 
 // described returns the title of the type, and what one can ask of each list that has a field to read: the record
 // itself first, without each.
-func (v view) described() (*string, []fleetv1alpha1.EvidenceRowFields) {
+func (v view) described() (*string, []fleetv1beta1.EvidenceRowFields) {
 	var title *string
 	if v.t.Title != "" {
 		title = ptr.To(v.t.Title)
 	}
-	var lists []fleetv1alpha1.EvidenceRowFields
+	var lists []fleetv1beta1.EvidenceRowFields
 	for j, l := range v.t.Lists {
-		var fields []fleetv1alpha1.EvidenceRowField
+		var fields []fleetv1beta1.EvidenceRowField
 		for i, f := range l.Fields {
 			if v.field(j, i) {
-				field := fleetv1alpha1.EvidenceRowField{Path: f.Path}
+				field := fleetv1beta1.EvidenceRowField{Path: f.Path}
 				if f.Title != "" {
 					field.Title = ptr.To(f.Title)
 				}
@@ -80,7 +80,7 @@ func (v view) described() (*string, []fleetv1alpha1.EvidenceRowFields) {
 		if len(fields) == 0 {
 			continue
 		}
-		rowFields := fleetv1alpha1.EvidenceRowFields{Fields: fields}
+		rowFields := fleetv1beta1.EvidenceRowFields{Fields: fields}
 		if j > 0 {
 			rowFields.Each = ptr.To(l.Path)
 		}
@@ -385,7 +385,7 @@ func (c choice) chooses(r playbook.Ref) bool {
 
 // shown returns the first maxResources of those of refs that the choice's resources choose, each once and in the order
 // of the cluster, group, kind, namespace and name, and how many there are.
-func (c choice) shown(refs []playbook.Ref) ([]fleetv1alpha1.ObjectRef, int32) {
+func (c choice) shown(refs []playbook.Ref) ([]fleetv1beta1.ObjectRef, int32) {
 	var chosen []playbook.Ref
 	for _, r := range refs {
 		if c.chooses(r) && !slices.Contains(chosen, r) {
@@ -396,7 +396,7 @@ func (c choice) shown(refs []playbook.Ref) ([]fleetv1alpha1.ObjectRef, int32) {
 	if len(chosen) == 0 {
 		return nil, 0
 	}
-	out := make([]fleetv1alpha1.ObjectRef, 0, min(len(chosen), maxResources))
+	out := make([]fleetv1beta1.ObjectRef, 0, min(len(chosen), maxResources))
 	for _, r := range chosen[:min(len(chosen), maxResources)] {
 		out = append(out, objectRef(r))
 	}

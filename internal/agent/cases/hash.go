@@ -29,7 +29,6 @@ import (
 	"k8s.io/utils/ptr"
 
 	"github.com/bedag/vexplain/internal/agent/evidence"
-	"github.com/bedag/vexplain/internal/evidenceschema"
 )
 
 // ErrIncomplete is the error of InputHash while a record that the case includes is missing or stale.
@@ -46,9 +45,8 @@ type hashed struct {
 }
 
 // InputHash returns "sha256:" and the hex digest of the JSON of the finding's key and, of each record sorted by type,
-// source and cluster: its type, source, cluster, coverage and the SHA-256 of its data. A renamed type counts under its
-// former name, so that a decision made before the rename stands. include holds the records of each type that the case
-// includes; a type without a record, or with a stale one, gives ErrIncomplete.
+// source and cluster: its type, source, cluster, coverage and the SHA-256 of its data. include holds the records of each
+// type that the case includes; a type without a record, or with a stale one, gives ErrIncomplete.
 func InputHash(findingKey map[string]string, include map[string][]evidence.Record) (string, error) {
 	var records []hashed
 	for _, evidenceType := range slices.Sorted(maps.Keys(include)) {
@@ -61,7 +59,7 @@ func InputHash(findingKey map[string]string, include map[string][]evidence.Recor
 			}
 			sum := sha256.Sum256(r.Data)
 			records = append(records, hashed{
-				Type: evidenceschema.FormerType(evidenceType), Source: r.Source, Cluster: ptr.Deref(r.Cluster, ""),
+				Type: evidenceType, Source: r.Source, Cluster: ptr.Deref(r.Cluster, ""),
 				CoveragePercent: r.CoveragePercent, Data: hex.EncodeToString(sum[:]),
 			})
 		}

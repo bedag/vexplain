@@ -34,14 +34,14 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/engine"
 	"github.com/bedag/vexplain/internal/playbook"
 	"github.com/bedag/vexplain/internal/playbook/playbooktest"
 )
 
-const immediate, outOfCycle = string(configv1alpha1.RuleUrgencyImmediate), string(configv1alpha1.RuleUrgencyOutOfCycle)
+const immediate, outOfCycle = string(configv1beta1.RuleUrgencyImmediate), string(configv1beta1.RuleUrgencyOutOfCycle)
 
 func TestTheCountsFollowTheResults(t *testing.T) {
 	c := newHub(t)
@@ -62,18 +62,18 @@ func TestTheCountsFollowTheResults(t *testing.T) {
 	another := result(cves, otherImage, cve1, fail)
 	review := result(roleReview, image, cve1, warn)
 
-	require.NoError(t, r.Replace(t.Context(), cves, otherImage, []fleetv1alpha1.Result{another}, nil, made))
-	require.NoError(t, r.Replace(t.Context(), roleReview, image, []fleetv1alpha1.Result{review}, nil, made))
+	require.NoError(t, r.Replace(t.Context(), cves, otherImage, []fleetv1beta1.Result{another}, nil, made))
+	require.NoError(t, r.Replace(t.Context(), roleReview, image, []fleetv1beta1.Result{review}, nil, made))
 	for _, step := range []struct {
 		name string
-		want []fleetv1alpha1.Result
+		want []fleetv1beta1.Result
 		keep []engine.Kept
 	}{{
 		name: "a run that creates",
-		want: []fleetv1alpha1.Result{urgent, open, passed, away, keptPass, keptFail},
+		want: []fleetv1beta1.Result{urgent, open, passed, away, keptPass, keptFail},
 	}, {
 		name: "a run that changes an outcome, a rule and an urgency",
-		want: []fleetv1alpha1.Result{
+		want: []fleetv1beta1.Result{
 			at(judged(result(cves, image, cve1, pass), "mitigated", "fine", "not_affected"), shop), // no longer urgent
 			at(urgentOf(result(cves, image, cve2, warn), outOfCycle), shop),
 			at(judged(result(cves, image, cve3, pass), "mitigated-by-config", "off", "not_affected"), shop),
@@ -81,16 +81,16 @@ func TestTheCountsFollowTheResults(t *testing.T) {
 		},
 	}, {
 		name: "a run that deletes",
-		want: []fleetv1alpha1.Result{away, keptPass, keptFail},
+		want: []fleetv1beta1.Result{away, keptPass, keptFail},
 	}, {
 		name: "a run that keeps a resource and holds its pass open",
-		want: []fleetv1alpha1.Result{away},
+		want: []fleetv1beta1.Result{away},
 		keep: []engine.Kept{{Resource: other, HeldOpen: heldOpen}},
 	}} {
 		require.NoError(t, r.Replace(t.Context(), cves, image, step.want, step.keep, made), step.name)
 		require.Equal(t, countsOf(held(t, c)), sums(cs), step.name)
 	}
-	var got fleetv1alpha1.Result
+	var got fleetv1beta1.Result
 	require.NoError(t, c.Get(t.Context(), client.ObjectKeyFromObject(&keptPass), &got))
 	require.Equal(t, warn, got.Outcome, "the pass is held open")
 	require.Equal(t, 1, sums(cs)[cves][Counted{Cluster: clusterA, Outcome: warn}], "and counted without an urgency")
@@ -100,11 +100,11 @@ func TestTheCountsFollowTheResults(t *testing.T) {
 func TestAFailedReplaceLeavesTheCount(t *testing.T) {
 	c := newHub(t)
 	cs := expecting(cves)
-	first := []fleetv1alpha1.Result{result(cves, image, cve1, fail)}
+	first := []fleetv1beta1.Result{result(cves, image, cve1, fail)}
 	require.NoError(t, newResults(c, c, cs).Replace(t.Context(), cves, image, first, nil, made))
 	before := sums(cs)
 
-	second := []fleetv1alpha1.Result{
+	second := []fleetv1beta1.Result{
 		result(cves, image, cve1, pass), result(cves, image, cve2, warn), result(cves, image, cve3, warn),
 	}
 	errDown := errors.New("the hub API server is down")
@@ -142,15 +142,15 @@ func TestARefusedKeptResultIsCountedAsStored(t *testing.T) {
 	heldPass := at(judged(result(cves, image, cve2, pass), "mitigated", "fine", "not_affected"), open)
 	fresh := result(cves, image, cve3, fail)
 	require.NoError(t, newResults(c, c, cs).Replace(t.Context(), cves, image,
-		[]fleetv1alpha1.Result{stays, heldPass}, nil, made))
+		[]fleetv1beta1.Result{stays, heldPass}, nil, made))
 	err := newResults(c, interceptor.NewClient(c, interceptor.Funcs{
 		Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
 			if obj.GetName() == stays.Name {
-				return apierrors.NewInvalid(fleetv1alpha1.SchemeGroupVersion.WithKind("Result").GroupKind(), stays.Name, nil)
+				return apierrors.NewInvalid(fleetv1beta1.SchemeGroupVersion.WithKind("Result").GroupKind(), stays.Name, nil)
 			}
 			return c.Update(ctx, obj, opts...)
 		},
-	}), cs).Replace(t.Context(), cves, image, []fleetv1alpha1.Result{fresh},
+	}), cs).Replace(t.Context(), cves, image, []fleetv1beta1.Result{fresh},
 		[]engine.Kept{{Resource: refused, HeldOpen: heldOpen}, {Resource: open, HeldOpen: heldOpen}}, made.Add(time.Hour))
 	var refusedErr *engine.RefusedError
 	require.ErrorAs(t, err, &refusedErr)
@@ -165,10 +165,10 @@ func TestARefusedKeptResultIsCountedAsStored(t *testing.T) {
 func TestASubjectIsCountedOnce(t *testing.T) {
 	cs := expecting(cves, roleReview)
 	failed := result(cves, image, cve1, fail)
-	cs.hold(cves, otherImage, []fleetv1alpha1.Result{failed})
-	cs.hold(cves, image, []fleetv1alpha1.Result{failed, result(cves, image, cve2, warn)})
+	cs.hold(cves, otherImage, []fleetv1beta1.Result{failed})
+	cs.hold(cves, image, []fleetv1beta1.Result{failed, result(cves, image, cve2, warn)})
 	once := sums(cs)
-	cs.hold(cves, image, []fleetv1alpha1.Result{failed, result(cves, image, cve2, warn)})
+	cs.hold(cves, image, []fleetv1beta1.Result{failed, result(cves, image, cve2, warn)})
 	require.Equal(t, once, sums(cs), "the same hold twice changes nothing")
 	require.Equal(t, map[Counted]int{{Cluster: clusterA, Outcome: fail}: 2, {Cluster: clusterA, Outcome: warn}: 1},
 		once[cves])
@@ -184,7 +184,7 @@ func TestASubjectIsCountedOnce(t *testing.T) {
 		wg.Go(func() {
 			subject := image
 			subject.Name = fmt.Sprintf("sha256:%04d", i)
-			cs.hold(roleReview, subject, []fleetv1alpha1.Result{result(roleReview, subject, cve1, warn)})
+			cs.hold(roleReview, subject, []fleetv1beta1.Result{result(roleReview, subject, cve1, warn)})
 		})
 	}
 	wg.Wait()
@@ -194,7 +194,7 @@ func TestASubjectIsCountedOnce(t *testing.T) {
 // The hub counts what its runs write.
 func TestTheHubCountsItsRuns(t *testing.T) {
 	config, c := serveBeating(t)
-	for _, e := range []*fleetv1alpha1.HubEvidence{
+	for _, e := range []*fleetv1beta1.HubEvidence{
 		grantsOf(viewer, viewerGrants), grantsOf(platformView, platformViewGrants),
 	} {
 		require.NoError(t, c.Create(t.Context(), e))
@@ -238,14 +238,14 @@ func TestARunDuringTheReadIsntCountedTwice(t *testing.T) {
 	s := stored{playbook: cves, uid: "cves-uid"}
 	other := image
 	other.Name = "sha256:cc33"
-	first := []fleetv1alpha1.Result{result(cves, image, cve1, fail), result(cves, other, cve1, warn)}
-	second := []fleetv1alpha1.Result{result(cves, image, cve2, fail)}
-	ran := []fleetv1alpha1.Result{result(cves, image, cve1, pass)}
+	first := []fleetv1beta1.Result{result(cves, image, cve1, fail), result(cves, other, cve1, warn)}
+	second := []fleetv1beta1.Result{result(cves, image, cve2, fail)}
+	ran := []fleetv1beta1.Result{result(cves, image, cve1, pass)}
 	changed := map[Counted]int{{Cluster: clusterA, Outcome: pass}: 1, {Cluster: clusterA, Outcome: warn}: 1}
 	for _, tc := range []struct {
 		name string
 		at   int // how many pages come before the run
-		run  []fleetv1alpha1.Result
+		run  []fleetv1beta1.Result
 		want map[Counted]int
 	}{
 		{"the run comes before the pages", 0, ran, changed},
@@ -258,7 +258,7 @@ func TestARunDuringTheReadIsntCountedTwice(t *testing.T) {
 			cs := &counts{}
 			cs.expect(s)
 			cs.begin(s)
-			for i, page := range [][]fleetv1alpha1.Result{first, second} {
+			for i, page := range [][]fleetv1beta1.Result{first, second} {
 				if i == tc.at {
 					cs.hold(cves, image, tc.run)
 				}
@@ -331,7 +331,7 @@ func TestAPlaybookCreatedAgainCountsAnew(t *testing.T) {
 
 			if tc.next == nil {
 				require.Zero(t, h.stored.Len(), "no read is queued")
-				late := []fleetv1alpha1.Result{result(roleReview, role(viewer), cve1, warn)}
+				late := []fleetv1beta1.Result{result(roleReview, role(viewer), cve1, warn)}
 				h.counts.hold(roleReview, role(viewer), late)
 				require.NotContains(t, sums(h.counts), roleReview, "a run that ends after the delete")
 				return
@@ -357,13 +357,13 @@ func TestARunOfThePlaybookBeforeCountsWhatItLeft(t *testing.T) {
 	other.Name = "sha256:cc33"
 	cs := &counts{}
 	cs.expect(before)
-	cs.hold(cves, other, []fleetv1alpha1.Result{result(cves, other, cve2, fail)})
+	cs.hold(cves, other, []fleetv1beta1.Result{result(cves, other, cve2, fail)})
 	cs.expect(again)
 	require.Empty(t, sums(cs)[cves], "expect forgets what the Playbook before held")
 
 	cs.begin(again)
-	cs.hold(cves, image, []fleetv1alpha1.Result{result(cves, image, cve1, pass)}) // the run of the one before ends
-	cs.add(again, []fleetv1alpha1.Result{result(cves, image, cve1, fail), result(cves, other, cve1, warn)})
+	cs.hold(cves, image, []fleetv1beta1.Result{result(cves, image, cve1, pass)}) // the run of the one before ends
+	cs.add(again, []fleetv1beta1.Result{result(cves, image, cve1, fail), result(cves, other, cve1, warn)})
 	cs.whole(again)
 	require.Equal(t, map[Counted]int{{Cluster: clusterA, Outcome: pass}: 1, {Cluster: clusterA, Outcome: warn}: 1},
 		told(cs)[cves])
@@ -381,7 +381,7 @@ func expecting(playbooks ...string) *counts {
 // storeResults stores n results of the playbook pb in the hub of c, about 20 subjects, with three outcomes.
 func storeResults(t *testing.T, c client.Client, pb string, n int) {
 	t.Helper()
-	outcomes := []fleetv1alpha1.Outcome{pass, fail, warn}
+	outcomes := []fleetv1beta1.Outcome{pass, fail, warn}
 	var wg sync.WaitGroup
 	for w := range 10 {
 		wg.Go(func() {
@@ -409,7 +409,7 @@ func take(t *testing.T, h *Hub) stored {
 func requireTold(t *testing.T, c client.Reader, cs *counts, why string) {
 	t.Helper()
 	require.EventuallyWithT(t, func(collect *assert.CollectT) {
-		var list fleetv1alpha1.ResultList
+		var list fleetv1beta1.ResultList
 		if assert.NoError(collect, c.List(t.Context(), &list)) {
 			assert.Equal(collect, countsOf(list.Items), told(cs))
 		}
@@ -431,7 +431,7 @@ type pausing struct {
 }
 
 func (p *pausing) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
-	if _, results := list.(*fleetv1alpha1.ResultList); !results {
+	if _, results := list.(*fleetv1beta1.ResultList); !results {
 		return p.Reader.List(ctx, list, opts...)
 	}
 	o := (&client.ListOptions{}).ApplyOptions(opts)
@@ -464,7 +464,7 @@ func (p *pausing) List(ctx context.Context, list client.ObjectList, opts ...clie
 
 // matches says whether a list of o lists the results of pb.
 func (p *pausing) matches(o *client.ListOptions) bool {
-	return p.pb == "" || o.LabelSelector.Matches(labels.Set{fleetv1alpha1.LabelPlaybook: p.pb})
+	return p.pb == "" || o.LabelSelector.Matches(labels.Set{fleetv1beta1.LabelPlaybook: p.pb})
 }
 
 // failed returns how many lists of results failed.
@@ -475,30 +475,30 @@ func (p *pausing) failed() int {
 }
 
 // at returns res about resource, with its name and labels anew.
-func at(res fleetv1alpha1.Result, resource playbook.Ref) fleetv1alpha1.Result {
+func at(res fleetv1beta1.Result, resource playbook.Ref) fleetv1beta1.Result {
 	res.Resource = resource.ObjectRef()
-	res.Name, res.Labels = fleetv1alpha1.ResultName(res.Playbook, res.Subject, res.Finding, res.Resource), res.DerivedLabels()
+	res.Name, res.Labels = fleetv1beta1.ResultName(res.Playbook, res.Subject, res.Finding, res.Resource), res.DerivedLabels()
 	return res
 }
 
 // urgentOf returns res with the urgency as a rule gives it, and its labels anew.
-func urgentOf(res fleetv1alpha1.Result, urgency string) fleetv1alpha1.Result {
-	res.Properties = map[string]string{fleetv1alpha1.PropertyUrgency: urgency}
+func urgentOf(res fleetv1beta1.Result, urgency string) fleetv1beta1.Result {
+	res.Properties = map[string]string{fleetv1beta1.PropertyUrgency: urgency}
 	res.Labels = res.DerivedLabels()
 	return res
 }
 
 // countsOf counts results by their labels, apart from how the hub counts them by their fields.
-func countsOf(results []fleetv1alpha1.Result) map[string]map[Counted]int {
+func countsOf(results []fleetv1beta1.Result) map[string]map[Counted]int {
 	out := map[string]map[Counted]int{}
 	for _, r := range results {
-		pb := r.Labels[fleetv1alpha1.LabelPlaybook]
+		pb := r.Labels[fleetv1beta1.LabelPlaybook]
 		if out[pb] == nil {
 			out[pb] = map[Counted]int{}
 		}
 		out[pb][Counted{
-			Cluster: r.Labels[fleetv1alpha1.LabelCluster], Outcome: r.Outcome, Rule: ptr.Deref(r.Rule, ""),
-			Urgency: r.Labels[fleetv1alpha1.LabelNeedsAction],
+			Cluster: r.Labels[fleetv1beta1.LabelCluster], Outcome: r.Outcome, Rule: ptr.Deref(r.Rule, ""),
+			Urgency: r.Labels[fleetv1beta1.LabelNeedsAction],
 		}]++
 	}
 	return out

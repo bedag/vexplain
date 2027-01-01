@@ -31,7 +31,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/playbook"
 )
 
@@ -61,7 +61,7 @@ type kinds struct {
 // and is a failure like any other.
 func (k kinds) Kubernetes(gk schema.GroupKind) (bool, error) {
 	// playbook.Kinds takes no context; the manager's cache needs no deadline.
-	var spokes configv1alpha1.SpokeList
+	var spokes configv1beta1.SpokeList
 	if err := k.spokes.List(context.Background(), &spokes); err != nil {
 		return false, fmt.Errorf("list the Spokes, to ask their clusters whether they serve the kind %s: %w", gk, err)
 	}

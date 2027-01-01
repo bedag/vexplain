@@ -41,9 +41,9 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	clusterv1beta1 "github.com/bedag/vexplain/api/cluster/v1beta1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/fleetclient"
 )
 
@@ -103,15 +103,14 @@ const componentLabel = "app.kubernetes.io/component"
 
 var (
 	spokeServer = apiServer{
-		deployment: "vexplain-spoke-apiserver",
-		namespace:  spokeNamespace,
-		pods:       client.MatchingLabels{componentLabel: "spoke-apiserver"},
-		apiServices: []string{"apiservice/v1alpha1.cluster.vexplain.bedag.ch",
-			"apiservice/v1beta1.cluster.vexplain.bedag.ch"},
-		groupVersion: clusterv1alpha1.SchemeGroupVersion.String(),
+		deployment:   "vexplain-spoke-apiserver",
+		namespace:    spokeNamespace,
+		pods:         client.MatchingLabels{componentLabel: "spoke-apiserver"},
+		apiServices:  []string{"apiservice/v1beta1.cluster.vexplain.bedag.ch"},
+		groupVersion: clusterv1beta1.SchemeGroupVersion.String(),
 		evidences:    "spokeevidences.cluster.vexplain.bedag.ch",
 		listKind:     "SpokeEvidenceList",
-		list:         &clusterv1alpha1.SpokeEvidenceList{},
+		list:         &clusterv1beta1.SpokeEvidenceList{},
 	}
 	hubServer = apiServer{
 		deployment: "vexplain-hub-apiserver",
@@ -119,10 +118,10 @@ var (
 		pods:       client.MatchingLabels{componentLabel: "hub-apiserver"},
 		apiServices: []string{"apiservice/v1alpha1.fleet.vexplain.bedag.ch",
 			"apiservice/v1beta1.fleet.vexplain.bedag.ch"},
-		groupVersion: fleetv1alpha1.SchemeGroupVersion.String(),
+		groupVersion: fleetv1beta1.SchemeGroupVersion.String(),
 		evidences:    "hubevidences.fleet.vexplain.bedag.ch",
 		listKind:     "HubEvidenceList",
-		list:         &fleetv1alpha1.HubEvidenceList{},
+		list:         &fleetv1beta1.HubEvidenceList{},
 		// Records that the hub produces, which name no cluster but may name a cluster's resources, as a hub collector's
 		// do: here a Deployment that runs the image. A record of a cluster is its copier's, which deletes one that copies
 		// no record of the cluster.
@@ -230,7 +229,7 @@ var _ = Describe("Phase 2: the API servers", Label("storage"), Ordered, func() {
 		// The namespace controller lets a namespace go once it has deleted what the namespace held, as discovery names
 		// it: a report that discovery missed would outlive its namespace.
 		Expect(k8s.Get(context.Background(), client.ObjectKey{Namespace: "e2e-deletion", Name: "deployment-shop"},
-			&clusterv1alpha1.ResourceReport{})).To(Satisfy(apierrors.IsNotFound))
+			&clusterv1beta1.ResourceReport{})).To(Satisfy(apierrors.IsNotFound))
 	})
 
 	It("reports the largest Evidence each server admits to a metadata-only watch, and serves its body to a get", func() {
@@ -243,8 +242,8 @@ var _ = Describe("Phase 2: the API servers", Label("storage"), Ordered, func() {
 		// the hub while the hub's own large records are written: the hub's budget of write bytes takes them in turn. It
 		// copies them while the hub holds a heartbeat of their collector, which the suite plays.
 		DeferCleanup(standInGone, e2eSource, hubCluster)
-		standIn(e2eSource, hubCluster, configv1alpha1.CollectorCapabilities{
-			Kinds: []configv1alpha1.IntroducedKind{reportsImageKind}})
+		standIn(e2eSource, hubCluster, configv1beta1.CollectorCapabilities{
+			Kinds: []configv1beta1.IntroducedKind{reportsImageKind}})
 		for _, r := range []struct {
 			server   apiServer
 			name     string
@@ -252,10 +251,10 @@ var _ = Describe("Phase 2: the API servers", Label("storage"), Ordered, func() {
 			gzipped  bool
 			evidence client.Object
 		}{
-			{spokeServer, "sbom-30mib", 30 << 20, false, &clusterv1alpha1.SpokeEvidence{}},
-			{spokeServer, "sbom-32mib-gzipped", 32 << 20, true, &clusterv1alpha1.SpokeEvidence{}},
-			{hubServer, "sbom-48mib", 48 << 20, false, &fleetv1alpha1.HubEvidence{}},
-			{hubServer, "sbom-50mib-gzipped", 50 << 20, true, &fleetv1alpha1.HubEvidence{}},
+			{spokeServer, "sbom-30mib", 30 << 20, false, &clusterv1beta1.SpokeEvidence{}},
+			{spokeServer, "sbom-32mib-gzipped", 32 << 20, true, &clusterv1beta1.SpokeEvidence{}},
+			{hubServer, "sbom-48mib", 48 << 20, false, &fleetv1beta1.HubEvidence{}},
+			{hubServer, "sbom-50mib-gzipped", 50 << 20, true, &fleetv1beta1.HubEvidence{}},
 		} {
 			By("storing " + r.name + " in " + r.server.deployment)
 			name := nameOf(r.server, r.name)
@@ -293,8 +292,8 @@ var _ = Describe("Phase 2: the API servers", Label("storage"), Ordered, func() {
 		// in reverse, so that the record goes before its copy, and both before the heartbeat of the collector that the
 		// suite plays, without which the copier copies nothing of it.
 		DeferCleanup(standInGone, e2eSource, hubCluster)
-		standIn(e2eSource, hubCluster, configv1alpha1.CollectorCapabilities{
-			Kinds: []configv1alpha1.IntroducedKind{reportsImageKind}})
+		standIn(e2eSource, hubCluster, configv1beta1.CollectorCapabilities{
+			Kinds: []configv1beta1.IntroducedKind{reportsImageKind}})
 		copied := map[string]any{"cluster": hubCluster}
 		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", hubServer.evidences,
 			evidenceNameOf(hubServer.groupVersion, "e2e-shown", copied))
@@ -346,14 +345,14 @@ var _ = Describe("Phase 2: the API servers", Label("storage"), Ordered, func() {
 				`"notAfter":{"type":"string"}}}}}}`
 		)
 		By("playing a collector of certificates, whose type the hub has never heard of, with its schema and one record")
-		standIn(source, hubCluster, configv1alpha1.CollectorCapabilities{Produces: []configv1alpha1.ProducedType{
-			{Type: certificates, Subjects: []configv1alpha1.GroupKind{groupKind("vexplain.bedag.ch", "Image")},
+		standIn(source, hubCluster, configv1beta1.CollectorCapabilities{Produces: []configv1beta1.ProducedType{
+			{Type: certificates, Subjects: []configv1beta1.GroupKind{groupKind("vexplain.bedag.ch", "Image")},
 				Schema: ptr.To(schemaText)}}})
 		DeferCleanup(standInGone, source, hubCluster)
 		raw, err := json.Marshal(map[string]any{"certificates": []any{
 			map[string]any{"commonName": "shop.example", "notAfter": "2027-01-01T00:00:00Z"}}})
 		Expect(err).NotTo(HaveOccurred())
-		e := &fleetv1alpha1.HubEvidence{Type: certificates, Source: source, Time: metav1.Now(), Subject: image,
+		e := &fleetv1beta1.HubEvidence{Type: certificates, Source: source, Time: metav1.Now(), Subject: image,
 			Data: runtime.RawExtension{Raw: raw}}
 		e.Identify()
 		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", hubServer.evidences, e.Name)
@@ -421,9 +420,9 @@ summary: {pass: 0, fail: 0, warn: 0, error: 0, skip: 0}
 func dataOf(obj runtime.Object) any {
 	var raw, binary []byte
 	switch e := obj.(type) {
-	case *clusterv1alpha1.SpokeEvidence:
+	case *clusterv1beta1.SpokeEvidence:
 		raw, binary = e.Data.Raw, e.BinaryData
-	case *fleetv1alpha1.HubEvidence:
+	case *fleetv1beta1.HubEvidence:
 		raw, binary = e.Data.Raw, e.BinaryData
 	default:
 		Fail(fmt.Sprintf("%T is no typed Evidence", obj))

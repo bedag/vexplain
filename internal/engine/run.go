@@ -27,7 +27,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/utils/ptr"
 
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/playbook"
 	"github.com/bedag/vexplain/internal/text"
 )
@@ -65,7 +65,7 @@ func (e *Engine) Run(ctx context.Context, k Key, now time.Time) (requeueAfter ti
 	if err != nil {
 		return 0, err
 	}
-	results := make([]fleetv1alpha1.Result, len(j.Verdicts))
+	results := make([]fleetv1beta1.Result, len(j.Verdicts))
 	for i, v := range j.Verdicts {
 		results[i] = resultOf(plan, k.Subject, v, now)
 	}
@@ -207,11 +207,11 @@ func (ev *evidence) body(ctx context.Context, name string) (*playbook.Record, er
 }
 
 // resultOf returns the Result of verdict v of plan about subject, made at now.
-func resultOf(plan *playbook.Plan, subject playbook.Ref, v playbook.Verdict, now time.Time) fleetv1alpha1.Result {
+func resultOf(plan *playbook.Plan, subject playbook.Ref, v playbook.Verdict, now time.Time) fleetv1beta1.Result {
 	subjectRef, resourceRef := subject.ObjectRef(), v.Resource.ObjectRef()
-	result := fleetv1alpha1.Result{
+	result := fleetv1beta1.Result{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:            fleetv1alpha1.ResultName(plan.Name(), subjectRef, v.Finding, resourceRef),
+			Name:            fleetv1beta1.ResultName(plan.Name(), subjectRef, v.Finding, resourceRef),
 			OwnerReferences: []metav1.OwnerReference{plan.Owner()},
 		},
 		Playbook:   plan.Name(),

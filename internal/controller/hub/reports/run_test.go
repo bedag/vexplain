@@ -38,8 +38,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
-	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	clusterv1beta1 "github.com/bedag/vexplain/api/cluster/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/fleetclient"
 )
 
@@ -81,7 +81,7 @@ func TestTheBuilderFollowsTheResults(t *testing.T) {
 	remove(t, hub, viewerPassed)
 	requireReports(t, spoke, adminKey, shopKey)
 
-	require.NoError(t, spoke.Delete(t.Context(), &clusterv1alpha1.ResourceReport{
+	require.NoError(t, spoke.Delete(t.Context(), &clusterv1beta1.ResourceReport{
 		ObjectMeta: metav1.ObjectMeta{Namespace: shopKey.Namespace, Name: shopKey.Name},
 	}))
 	requireReports(t, spoke, adminKey, shopKey)
@@ -141,9 +141,9 @@ func TestABurstOfChangesWritesEachReportOnce(t *testing.T) {
 		APIPoll: 10 * time.Millisecond, Quiet: 200 * time.Millisecond, MaxWait: 5 * time.Second, Drift: time.Hour})
 	start(t.Context(), t, b)
 	requireReports(t, spoke, adminKey, shopKey, viewerKey)
-	var report clusterv1alpha1.ResourceReport
+	var report clusterv1beta1.ResourceReport
 	require.NoError(t, spoke.Get(t.Context(), shopKey, &report))
-	w, err := spoke.Watch(t.Context(), &clusterv1alpha1.ResourceReportList{}, &client.ListOptions{
+	w, err := spoke.Watch(t.Context(), &clusterv1beta1.ResourceReportList{}, &client.ListOptions{
 		Namespace: shopKey.Namespace, Raw: &metav1.ListOptions{ResourceVersion: report.ResourceVersion},
 	})
 	require.NoError(t, err)
@@ -160,7 +160,7 @@ watching:
 	for {
 		select {
 		case e := <-w.ResultChan():
-			if r, ok := e.Object.(*clusterv1alpha1.ResourceReport); ok && e.Type == watch.Modified && client.ObjectKeyFromObject(r) == shopKey {
+			if r, ok := e.Object.(*clusterv1beta1.ResourceReport); ok && e.Type == watch.Modified && client.ObjectKeyFromObject(r) == shopKey {
 				modified++
 			}
 		case <-settled:
@@ -183,7 +183,7 @@ func TestAFailedComparisonComesAgain(t *testing.T) {
 	var lists atomic.Int32
 	away := interceptor.NewClient(spoke, interceptor.Funcs{
 		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
-			if _, reports := list.(*clusterv1alpha1.ResourceReportList); reports && lists.Add(1) <= 2 {
+			if _, reports := list.(*clusterv1beta1.ResourceReportList); reports && lists.Add(1) <= 2 {
 				return errors.New("the spoke API server is away")
 			}
 			return c.List(ctx, list, opts...)
@@ -257,9 +257,9 @@ func TestTheInformerKeepsNoResultBody(t *testing.T) {
 	held := store()
 	names := make([]string, 0, len(held))
 	for _, obj := range held {
-		r := obj.(*fleetv1alpha1.Result)
+		r := obj.(*fleetv1beta1.Result)
 		require.NotEmpty(t, r.ResourceVersion, r.Name)
-		require.Equal(t, fleetv1alpha1.Result{ObjectMeta: metav1.ObjectMeta{Name: r.Name, ResourceVersion: r.ResourceVersion}},
+		require.Equal(t, fleetv1beta1.Result{ObjectMeta: metav1.ObjectMeta{Name: r.Name, ResourceVersion: r.ResourceVersion}},
 			*r, "no playbook, subject, resource, outcome, message or properties")
 		names = append(names, r.Name)
 	}
@@ -284,7 +284,7 @@ func ofClusterA() []string {
 func TestTheInformersListReadsInPagesAndAnswersWhole(t *testing.T) {
 	hub, spoke := servers(t)
 	put(t, hub, fixtures()...)
-	more := make([]fleetv1alpha1.Result, fleetclient.PageSize)
+	more := make([]fleetv1beta1.Result, fleetclient.PageSize)
 	for i := range more {
 		deployment := *shop.DeepCopy()
 		deployment.Name = fmt.Sprintf("shop-%03d", i)
@@ -299,7 +299,7 @@ func TestTheInformersListReadsInPagesAndAnswersWhole(t *testing.T) {
 
 	first, err := lw.ListWithContext(t.Context(), metav1.ListOptions{ResourceVersion: "0", Limit: 2})
 	require.NoError(t, err)
-	version := first.(*fleetv1alpha1.ResultList).ResourceVersion
+	version := first.(*fleetv1beta1.ResultList).ResourceVersion
 	for _, options := range []metav1.ListOptions{
 		{ResourceVersion: "0", Limit: 2}, // the first list, which the reflector pages
 		{ResourceVersion: version},       // a relist at a known version
@@ -307,12 +307,12 @@ func TestTheInformersListReadsInPagesAndAnswersWhole(t *testing.T) {
 	} {
 		got, err := lw.ListWithContext(t.Context(), options)
 		require.NoError(t, err, "%+v", options)
-		list := got.(*fleetv1alpha1.ResultList)
+		list := got.(*fleetv1beta1.ResultList)
 		require.Empty(t, list.Continue, "%+v: whole", options)
 		require.NotEmpty(t, list.ResourceVersion, "%+v", options)
 		names := make([]string, 0, len(list.Items))
 		for _, r := range list.Items {
-			require.Equal(t, fleetv1alpha1.Result{ObjectMeta: metav1.ObjectMeta{Name: r.Name, ResourceVersion: r.ResourceVersion}},
+			require.Equal(t, fleetv1beta1.Result{ObjectMeta: metav1.ObjectMeta{Name: r.Name, ResourceVersion: r.ResourceVersion}},
 				r, "%+v: trimmed", options)
 			names = append(names, r.Name)
 		}
@@ -389,7 +389,7 @@ func TestReportsThatCantBeWrittenAreBehind(t *testing.T) {
 		breaks: func(hub, spoke client.WithWatch, f *fault) (client.WithWatch, client.WithWatch) {
 			return interceptor.NewClient(hub, interceptor.Funcs{
 				List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
-					if _, results := list.(*fleetv1alpha1.ResultList); results && f.broken.Load() {
+					if _, results := list.(*fleetv1beta1.ResultList); results && f.broken.Load() {
 						f.failed.Add(1)
 						<-ctx.Done()
 						return ctx.Err()
@@ -465,8 +465,8 @@ func start(ctx context.Context, t *testing.T, b *Builder) (stop func() error) {
 func requireReports(t *testing.T, c client.Reader, keys ...client.ObjectKey) {
 	t.Helper()
 	require.EventuallyWithT(t, func(collect *assert.CollectT) {
-		var namespaced clusterv1alpha1.ResourceReportList
-		var clustered clusterv1alpha1.ClusterResourceReportList
+		var namespaced clusterv1beta1.ResourceReportList
+		var clustered clusterv1beta1.ClusterResourceReportList
 		if !assert.NoError(collect, c.List(t.Context(), &namespaced)) || !assert.NoError(collect, c.List(t.Context(), &clustered)) {
 			return
 		}

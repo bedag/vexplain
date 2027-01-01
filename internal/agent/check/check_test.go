@@ -25,8 +25,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"k8s.io/utils/ptr"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/check"
@@ -70,7 +71,7 @@ var theCase = cases.Case{
 }
 
 // The two validations of the design's playbook, as it writes them.
-var designs = []configv1alpha1.TriageValidation{
+var designs = []configv1beta1.TriageValidation{
 	{
 		Name: "sbom-covers-the-image",
 		Expression: `ledger.exists(e, e.kind == "Evidence" && !e.stale && ` +
@@ -91,8 +92,8 @@ func sbom(id string, coveragePercent int32) ledger.Entry {
 		ID: id, Kind: fleetv1alpha1.LedgerEntryEvidence, OK: true, Time: at,
 		Record: &evidence.Record{
 			Type: sbomType, Source: "sbom", Cluster: ptr.To("cluster-a"),
-			Subject:   fleetv1alpha1.ObjectRef{Group: ptr.To(group), Kind: "Image", Name: image},
-			Resources: []fleetv1alpha1.ObjectRef{{Cluster: ptr.To("cluster-a"), Kind: "Pod", Namespace: ptr.To("team-a"), Name: "app"}},
+			Subject:   fleetv1beta1.ObjectRef{Group: ptr.To(group), Kind: "Image", Name: image},
+			Resources: []fleetv1beta1.ObjectRef{{Cluster: ptr.To("cluster-a"), Kind: "Pod", Namespace: ptr.To("team-a"), Name: "app"}},
 			Time:      at, CoveragePercent: &coveragePercent,
 		},
 		Output: []byte(`{"packages":[{"name":"libbrotli1","version":"1.0.9-2+deb12u2"}]}`),
@@ -130,7 +131,7 @@ func citing(outcome string, ids ...string) proposal.Proposal {
 	}
 }
 
-func compiled(t *testing.T, vs ...configv1alpha1.TriageValidation) *check.Validations {
+func compiled(t *testing.T, vs ...configv1beta1.TriageValidation) *check.Validations {
 	t.Helper()
 	v, err := check.Compile(vs)
 	require.NoError(t, err)
@@ -140,7 +141,7 @@ func compiled(t *testing.T, vs ...configv1alpha1.TriageValidation) *check.Valida
 // held is a playbook's validations that every proposal meets, for the tests of what the code checks.
 func held(t *testing.T) *check.Validations {
 	t.Helper()
-	return compiled(t, configv1alpha1.TriageValidation{Name: "holds", Expression: "true", Message: "It always holds."})
+	return compiled(t, configv1beta1.TriageValidation{Name: "holds", Expression: "true", Message: "It always holds."})
 }
 
 // checks returns the checks of the problems, in their order.
@@ -224,7 +225,7 @@ func TestAPassRestsOnlyOnTheKindsThatSupportIt(t *testing.T) {
 
 // A validation that holds over an empty ledger, as an all() does, gives no pass: the pass has nothing to cite.
 func TestAValidationThatHoldsVacuouslyGivesNoPass(t *testing.T) {
-	v := compiled(t, configv1alpha1.TriageValidation{Name: "all-covered",
+	v := compiled(t, configv1beta1.TriageValidation{Name: "all-covered",
 		Expression: `ledger.all(e, e.kind == "Evidence" && e.coveragePercent >= 90)`, Message: "Every record must cover."})
 	for _, outcome := range []string{pass, skip} {
 		problems := check.Check(citing(outcome), theCase, nil, v)
@@ -298,7 +299,7 @@ func TestAValidationThatErrsRejects(t *testing.T) {
 			message + " (the validation's expression gave no boolean)",
 		},
 	} {
-		v := compiled(t, configv1alpha1.TriageValidation{Name: "covered", Expression: tc.expression, Message: message})
+		v := compiled(t, configv1beta1.TriageValidation{Name: "covered", Expression: tc.expression, Message: message})
 		for _, outcome := range []string{pass, skip} {
 			require.Equal(t,
 				[]check.Problem{{Check: "covered", Message: tc.want}},
@@ -431,7 +432,7 @@ func TestWhatAValidationReads(t *testing.T) {
 		`!has(ledger[2].type) && !has(ledger[2].data) && !has(ledger[3].coveragePercent) && !has(ledger[4].data)`,
 		`case.playbook == "container-cves" && case.results.warn == 2 && case.finding.vulnerabilityID == "CVE-2026-0001"`,
 	} {
-		v := compiled(t, configv1alpha1.TriageValidation{Name: "reads", Expression: expression, Message: "It reads another value."})
+		v := compiled(t, configv1beta1.TriageValidation{Name: "reads", Expression: expression, Message: "It reads another value."})
 		// The ID that names no entry is the one problem.
 		require.Equal(t, []string{citationCheck}, checks(check.Check(p, theCase, entries, v)), expression)
 	}
@@ -443,7 +444,7 @@ func TestCompileRefusesAValidationThatDoesNotCompile(t *testing.T) {
 		"an unknown variable": `evidence.size() > 0`,
 		"no boolean":          `"Pass"`,
 	} {
-		v, err := check.Compile([]configv1alpha1.TriageValidation{
+		v, err := check.Compile([]configv1beta1.TriageValidation{
 			designs[0], {Name: "broken", Expression: expression, Message: "It is broken."},
 		})
 		require.ErrorContains(t, err, "validations[broken]", name)

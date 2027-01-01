@@ -14,11 +14,11 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package v1alpha1 contains the API types of the cluster group. Its aggregated API server serves them, so no
-// CRD exists for them, and the server's strategies enforce the bounds that the comments state.
+// Package v1beta1 contains HubEvidence, Result and EvidenceRow of the fleet group. Its aggregated API server serves
+// them, so no CRD exists for them, and the server's strategies enforce the bounds that the comments state.
 // +kubebuilder:object:generate=true
 // +kubebuilder:skip
 // +k8s:openapi-gen=true
-// +k8s:openapi-model-package=ch.bedag.vexplain.cluster.v1alpha1
-// +groupName=cluster.vexplain.bedag.ch
-package v1alpha1
+// +k8s:openapi-model-package=ch.bedag.vexplain.fleet.v1beta1
+// +groupName=fleet.vexplain.bedag.ch
+package v1beta1

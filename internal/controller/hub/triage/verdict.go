@@ -36,7 +36,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/conditions"
 	"github.com/bedag/vexplain/internal/text"
@@ -109,7 +109,7 @@ func (r *verdicts) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result
 		// The error quotes the selector's keys and values, whose length nothing limits, so it is cut as the controller's
 		// other condition messages are: a status that the API server refuses would leave the generation unseen for good.
 		conditions.SetReady(&v.Status.Conditions, metav1.Condition{Status: metav1.ConditionFalse,
-			Reason: configv1alpha1.ReasonInvalid, Message: text.CutChars(text.Printable(
+			Reason: configv1beta1.ReasonInvalid, Message: text.CutChars(text.Printable(
 				fmt.Sprintf("The selector selects nothing: %v", err)), maxMessageChars),
 			ObservedGeneration: v.Generation}, conditions.Stalled)
 		return ctrl.Result{}, r.writeStatus(ctx, &v)
@@ -153,7 +153,7 @@ func (r *verdicts) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result
 	v.Status.Assessments = &triagev1alpha1.VerdictAssessments{Selected: &total, InForce: &inForce, Overruled: &overruled,
 		Conflicting: &conflicting}
 	conditions.SetReady(&v.Status.Conditions, metav1.Condition{Status: metav1.ConditionTrue,
-		Reason: configv1alpha1.ReasonValid, Message: fmt.Sprintf("The Verdict selects %d Assessments, and decides %d.",
+		Reason: configv1beta1.ReasonValid, Message: fmt.Sprintf("The Verdict selects %d Assessments, and decides %d.",
 			total, inForce), ObservedGeneration: v.Generation}, conditions.None)
 	return ctrl.Result{}, r.writeStatus(ctx, &v)
 }

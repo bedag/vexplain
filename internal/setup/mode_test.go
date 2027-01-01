@@ -21,7 +21,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/setup"
 )
 
@@ -38,8 +38,8 @@ func TestParseModeRequiresHubOrSpoke(t *testing.T) {
 }
 
 func TestEachModeRunsTheRoleOfItsOwn(t *testing.T) {
-	require.Equal(t, configv1alpha1.CollectorRoleHub, setup.ModeHub.Role())
-	require.Equal(t, configv1alpha1.CollectorRoleSpoke, setup.ModeSpoke.Role())
+	require.Equal(t, configv1beta1.CollectorRoleHub, setup.ModeHub.Role())
+	require.Equal(t, configv1beta1.CollectorRoleSpoke, setup.ModeSpoke.Role())
 }
 
 // Two managers in one namespace rotate no CA together: each keeps the Secret of its own.

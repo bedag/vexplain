@@ -44,13 +44,14 @@ import (
 	"k8s.io/utils/ptr"
 
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/apiserver/store"
 	sdkevidence "github.com/bedag/vexplain/sdk/evidence"
 )
 
 // served runs rows over a store that holds records and heartbeats until the test ends, and returns the path of their
 // file and their storage, which asks a.
-func served(t *testing.T, records []fleetv1alpha1.HubEvidence, beats []fleetv1alpha1.CollectorHeartbeat,
+func served(t *testing.T, records []fleetv1beta1.HubEvidence, beats []fleetv1alpha1.CollectorHeartbeat,
 	a authorizer.Authorizer) (string, rest.Storage) {
 	t.Helper()
 	_, path, st := servedOver(t, records, beats, a)
@@ -58,7 +59,7 @@ func served(t *testing.T, records []fleetv1alpha1.HubEvidence, beats []fleetv1al
 }
 
 // servedOver is served, with the store that the rows follow.
-func servedOver(t *testing.T, records []fleetv1alpha1.HubEvidence, beats []fleetv1alpha1.CollectorHeartbeat,
+func servedOver(t *testing.T, records []fleetv1beta1.HubEvidence, beats []fleetv1alpha1.CollectorHeartbeat,
 	a authorizer.Authorizer) (store.Store, string, rest.Storage) {
 	t.Helper()
 	s := holding(t, records, beats)
@@ -67,7 +68,7 @@ func servedOver(t *testing.T, records []fleetv1alpha1.HubEvidence, beats []fleet
 }
 
 // holding returns a store that holds records and heartbeats.
-func holding(t *testing.T, records []fleetv1alpha1.HubEvidence, beats []fleetv1alpha1.CollectorHeartbeat) store.Store {
+func holding(t *testing.T, records []fleetv1beta1.HubEvidence, beats []fleetv1alpha1.CollectorHeartbeat) store.Store {
 	t.Helper()
 	s := store.NewMemory(storeOptions)
 	for i := range records {
@@ -111,14 +112,14 @@ func asked(t *testing.T, w *warnings) context.Context {
 }
 
 // overview lists the rows without a selector, and returns them and the warnings.
-func overview(t *testing.T, st rest.Storage) (*fleetv1alpha1.EvidenceRowList, warnings, error) {
+func overview(t *testing.T, st rest.Storage) (*fleetv1beta1.EvidenceRowList, warnings, error) {
 	t.Helper()
 	var w warnings
 	list, err := st.(rest.Lister).List(asked(t, &w), &metainternalversion.ListOptions{})
 	if err != nil {
 		return nil, w, err
 	}
-	return list.(*fleetv1alpha1.EvidenceRowList), w, nil
+	return list.(*fleetv1beta1.EvidenceRowList), w, nil
 }
 
 // allowing allows alice to get the rows of types, by their names, and nothing else.
@@ -135,7 +136,7 @@ func allowing(types ...string) authorizer.Authorizer {
 }
 
 // itemOf returns the row of evidenceType in list.
-func itemOf(t *testing.T, list *fleetv1alpha1.EvidenceRowList, evidenceType string) fleetv1alpha1.EvidenceRow {
+func itemOf(t *testing.T, list *fleetv1beta1.EvidenceRowList, evidenceType string) fleetv1beta1.EvidenceRow {
 	t.Helper()
 	for _, row := range list.Items {
 		if row.Name == evidenceType {
@@ -143,19 +144,19 @@ func itemOf(t *testing.T, list *fleetv1alpha1.EvidenceRowList, evidenceType stri
 		}
 	}
 	require.Failf(t, "no row", "of %s in %v", evidenceType, list.Items)
-	return fleetv1alpha1.EvidenceRow{}
+	return fleetv1beta1.EvidenceRow{}
 }
 
 // walked is walk's overview, without a choice.
-func walked(t require.TestingT, records []fleetv1alpha1.HubEvidence, beats []fleetv1alpha1.CollectorHeartbeat,
-	now time.Time) *fleetv1alpha1.EvidenceRowList {
+func walked(t require.TestingT, records []fleetv1beta1.HubEvidence, beats []fleetv1alpha1.CollectorHeartbeat,
+	now time.Time) *fleetv1beta1.EvidenceRowList {
 	list, err := walk(records, beats, "", now)
 	require.NoError(t, err)
 	return list
 }
 
-func summary(current, partial, stale int32, missing *int32) *fleetv1alpha1.EvidenceRowSummary {
-	return &fleetv1alpha1.EvidenceRowSummary{Current: ptr.To(current), Partial: ptr.To(partial), Stale: ptr.To(stale),
+func summary(current, partial, stale int32, missing *int32) *fleetv1beta1.EvidenceRowSummary {
+	return &fleetv1beta1.EvidenceRowSummary{Current: ptr.To(current), Partial: ptr.To(partial), Stale: ptr.To(stale),
 		Missing: missing}
 }
 
@@ -264,7 +265,7 @@ func TestAnAuthorizerThatFailsIsAnError(t *testing.T) {
 // The right to a type is asked for in the version that the request names, as the handler chain asks: an authorizer may
 // go by it.
 func TestTheRightToATypeIsAskedForInTheRequestsVersion(t *testing.T) {
-	const beta = "v1beta1"
+	const version = "v1" // not the one that the rows fall back to
 	records, heartbeats := fixture(t, time.Now())
 	var versions []string
 	_, st := served(t, records, heartbeats, authorizer.AuthorizerFunc(func(_ context.Context, a authorizer.Attributes) (
@@ -272,10 +273,10 @@ func TestTheRightToATypeIsAskedForInTheRequestsVersion(t *testing.T) {
 		versions = append(versions, a.GetAPIVersion())
 		return authorizer.DecisionAllow, "", nil
 	}))
-	ctx := genericapirequest.WithRequestInfo(t.Context(), &genericapirequest.RequestInfo{APIVersion: beta})
+	ctx := genericapirequest.WithRequestInfo(t.Context(), &genericapirequest.RequestInfo{APIVersion: version})
 	_, err := st.(rest.Getter).Get(ctx, sdkevidence.TypeSBOM, &metav1.GetOptions{})
 	require.NoError(t, err)
-	require.Equal(t, []string{beta, beta}, versions) // for the type, and for its withheld fields
+	require.Equal(t, []string{version, version}, versions) // for the type, and for its withheld fields
 }
 
 func TestAType(t *testing.T) {
@@ -286,7 +287,7 @@ func TestAType(t *testing.T) {
 	row, err := st.(rest.Getter).Get(asked(t, &w), sdkevidence.TypeSBOM, &metav1.GetOptions{})
 	require.NoError(t, err)
 	require.Equal(t, itemOf(t, walked(t, records, heartbeats, now), sdkevidence.TypeSBOM),
-		*row.(*fleetv1alpha1.EvidenceRow))
+		*row.(*fleetv1beta1.EvidenceRow))
 
 	_, err = st.(rest.Getter).Get(asked(t, &w), "com.example.none", &metav1.GetOptions{})
 	require.True(t, apierrors.IsNotFound(err), "%v", err)
@@ -312,9 +313,9 @@ func TestTheTableOfTypes(t *testing.T) {
 	for _, c := range table.ColumnDefinitions {
 		names = append(names, c.Name)
 	}
-	require.Equal(t, []string{nameColumn, "Each", "Subjects", string(fleetv1alpha1.EvidenceCurrent),
-		string(fleetv1alpha1.EvidencePartial), string(fleetv1alpha1.EvidenceStale),
-		string(fleetv1alpha1.EvidenceMissing)}, names)
+	require.Equal(t, []string{nameColumn, "Each", "Subjects", string(fleetv1beta1.EvidenceCurrent),
+		string(fleetv1beta1.EvidencePartial), string(fleetv1beta1.EvidenceStale),
+		string(fleetv1beta1.EvidenceMissing)}, names)
 	cells := map[string][]any{}
 	for _, row := range table.Rows {
 		cells[row.Cells[0].(string)] = row.Cells[1:]
@@ -333,7 +334,7 @@ func TestAListIsRefusedWhatItCantDo(t *testing.T) {
 		{LabelSelector: labels.SelectorFromSet(labels.Set{"app": "shop"})},
 		{FieldSelector: fields.OneTermEqualSelector("metadata.name", sdkevidence.TypeSBOM)},
 		{FieldSelector: fields.OneTermEqualSelector("type", sdkevidence.TypeSBOM)},
-		{FieldSelector: fields.OneTermEqualSelector("state", string(fleetv1alpha1.EvidenceMissing))},
+		{FieldSelector: fields.OneTermEqualSelector("state", string(fleetv1beta1.EvidenceMissing))},
 		{FieldSelector: fields.OneTermNotEqualSelector("resource.namespace", teamA)},
 	} {
 		var w warnings
@@ -603,7 +604,7 @@ func TestAListNeedsAPlaceAtOnceWhileTheRowsAreMade(t *testing.T) {
 
 // listed lists the rows that selector chooses, a page of limit after token.
 func listed(t *testing.T, st rest.Storage, selector string, limit int64, token string) (
-	*fleetv1alpha1.EvidenceRowList, warnings, error) {
+	*fleetv1beta1.EvidenceRowList, warnings, error) {
 	t.Helper()
 	sel, err := fields.ParseSelector(selector)
 	require.NoError(t, err)
@@ -613,7 +614,7 @@ func listed(t *testing.T, st rest.Storage, selector string, limit int64, token s
 	if err != nil {
 		return nil, w, err
 	}
-	return list.(*fleetv1alpha1.EvidenceRowList), w, nil
+	return list.(*fleetv1beta1.EvidenceRowList), w, nil
 }
 
 // An authorizer that fails is an internal error for a list of a type too, never a refusal.
@@ -635,12 +636,12 @@ func TestATypesFields(t *testing.T) {
 	var w warnings
 	obj, err := st.(rest.Getter).Get(asked(t, &w), sdkevidence.TypeSBOM, &metav1.GetOptions{})
 	require.NoError(t, err)
-	row := obj.(*fleetv1alpha1.EvidenceRow)
+	row := obj.(*fleetv1beta1.EvidenceRow)
 	require.Equal(t, ptr.To("SBOM"), row.Title)
 	// The record itself has no field of its own, so its entry is left out.
 	require.Len(t, row.Lists, 3)
 	require.Equal(t, ptr.To(packagesList), row.Lists[0].Each)
-	require.Equal(t, fleetv1alpha1.EvidenceRowField{Path: "packages.id", Title: ptr.To("Package ID")},
+	require.Equal(t, fleetv1beta1.EvidenceRowField{Path: "packages.id", Title: ptr.To("Package ID")},
 		row.Lists[0].Fields[0])
 	require.Equal(t, []string{packagesList, platformsList, "platforms.catalogerFailures"},
 		[]string{*row.Lists[0].Each, *row.Lists[1].Each, *row.Lists[2].Each})
@@ -650,7 +651,7 @@ func TestATypesFields(t *testing.T) {
 	_, st = served(t, records, heartbeats, nil)
 	obj, err = st.(rest.Getter).Get(asked(t, &w), sdkevidence.TypeExposure, &metav1.GetOptions{})
 	require.NoError(t, err)
-	exposure := obj.(*fleetv1alpha1.EvidenceRow)
+	exposure := obj.(*fleetv1beta1.EvidenceRow)
 	require.Nil(t, exposure.Lists[0].Each)
 	require.Equal(t, "external.exposed", exposure.Lists[0].Fields[0].Path)
 }
@@ -662,7 +663,7 @@ func TestATypeWithoutATable(t *testing.T) {
 	var w warnings
 	obj, err := st.(rest.Getter).Get(asked(t, &w), pullsType, &metav1.GetOptions{})
 	require.NoError(t, err)
-	row := obj.(*fleetv1alpha1.EvidenceRow)
+	row := obj.(*fleetv1beta1.EvidenceRow)
 	require.Nil(t, row.Title)
 	require.Empty(t, row.Lists)
 
@@ -739,7 +740,7 @@ func TestAnEmptyPageWithContinueHasNoColumns(t *testing.T) {
 		items[digest] = []any{}
 	}
 	records, beats := titled(t, time.Now(), items)
-	last := slices.MaxFunc(records, func(a, b fleetv1alpha1.HubEvidence) int { return strings.Compare(a.Name, b.Name) })
+	last := slices.MaxFunc(records, func(a, b fleetv1beta1.HubEvidence) int { return strings.Compare(a.Name, b.Name) })
 	for i := range records {
 		if records[i].Name == last.Name {
 			raw, err := json.Marshal(map[string]any{"items": []any{map[string]any{"id": "z"}}})
@@ -862,7 +863,7 @@ func got2(t *testing.T, st rest.Storage, selector string) string {
 // columnsAndCells are the table of list as a request with selector gets it: its columns' names and its rows' cells
 // after the name.
 func columnsAndCells(t *testing.T, st rest.Storage, selector string,
-	list *fleetv1alpha1.EvidenceRowList) ([]string, [][]any) {
+	list *fleetv1beta1.EvidenceRowList) ([]string, [][]any) {
 	t.Helper()
 	ctx := genericapirequest.WithRequestInfo(t.Context(), &genericapirequest.RequestInfo{FieldSelector: selector})
 	tbl, err := st.(rest.Lister).ConvertToTable(ctx, list, nil)

@@ -39,8 +39,9 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/conditions"
 	"github.com/bedag/vexplain/internal/ctrlutil"
 	"github.com/bedag/vexplain/internal/fleetclient"
@@ -139,7 +140,7 @@ type contact struct {
 // It returns the errors of the hub's own API server, so that the request is tried again. A Spoke that is being deleted
 // is checked no more.
 func (r *SpokeReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	var obj configv1alpha1.Spoke
+	var obj configv1beta1.Spoke
 	if err := r.Get(ctx, req.NamespacedName, &obj); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
@@ -154,7 +155,7 @@ func (r *SpokeReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	// the check's result as it is, since Ready is about reaching the cluster, and is tried again.
 	var heartbeats fleetv1alpha1.CollectorHeartbeatList
 	listErr := fleetclient.List(ctx, r.Heartbeats, &heartbeats,
-		client.MatchingLabels{fleetv1alpha1.LabelCluster: obj.Name})
+		client.MatchingLabels{fleetv1beta1.LabelCluster: obj.Name})
 	// NotFound means the Spoke was deleted since it was read. Any other error, a conflict included, is returned, and
 	// controller-runtime retries with a back-off.
 	if err := r.record(ctx, &obj, found, heartbeats.Items, listErr); err != nil {
@@ -189,7 +190,7 @@ func (r *SpokeReconciler) local() (*rest.Config, error) {
 // recorded one is refused before any renewal, and so are, at a first contact, an identity that another Spoke records,
 // and a cluster that names itself otherwise than the Spoke. It returns an error, and nothing found, only when the hub's
 // own API server fails to give a Secret, or the Spokes, which says nothing about the spoke.
-func (r *SpokeReconciler) connect(ctx context.Context, obj *configv1alpha1.Spoke) (found contact, err error) {
+func (r *SpokeReconciler) connect(ctx context.Context, obj *configv1beta1.Spoke) (found contact, err error) {
 	// A spoke's API server can echo the token that it got into its answer, which no message may show.
 	var sent []string
 	defer func() { found.message = remote.Withhold(found.message, sent) }()
@@ -205,7 +206,7 @@ func (r *SpokeReconciler) connect(ctx context.Context, obj *configv1alpha1.Spoke
 	// renewed says that the check requested a token of the hub's own cluster at once already: it does so once.
 	renewed := false
 	if local != nil {
-		renew = func(ctx context.Context, obj *configv1alpha1.Spoke, cfg *rest.Config) (time.Time, error) {
+		renew = func(ctx context.Context, obj *configv1beta1.Spoke, cfg *rest.Config) (time.Time, error) {
 			return r.Renewer.RenewInCluster(ctx, obj, local, cfg, false)
 		}
 		if errors.Is(err, remote.ErrTokenExpired) {
@@ -244,7 +245,7 @@ func (r *SpokeReconciler) connect(ctx context.Context, obj *configv1alpha1.Spoke
 		return unreached(err), nil
 	}
 	if recorded := obj.Status.ClusterID; recorded != nil && *recorded != id {
-		return failure(configv1alpha1.ReasonIdentityChanged, fmt.Errorf("the API server that the Spoke reaches belongs "+
+		return failure(configv1beta1.ReasonIdentityChanged, fmt.Errorf("the API server that the Spoke reaches belongs "+
 			"to the cluster %s, not to %s, which the hub recorded at its first contact; clear status.clusterID to "+
 			"accept it", id, *recorded)), nil
 	}
@@ -254,7 +255,7 @@ func (r *SpokeReconciler) connect(ctx context.Context, obj *configv1alpha1.Spoke
 			return contact{}, err
 		}
 		if other != "" {
-			return failure(configv1alpha1.ReasonIdentityInUse, fmt.Errorf("the API server that the Spoke reaches "+
+			return failure(configv1beta1.ReasonIdentityInUse, fmt.Errorf("the API server that the Spoke reaches "+
 				"belongs to the cluster %s, which the Spoke %s records already: a cluster has one Spoke", id, other)), nil
 		}
 	}
@@ -264,7 +265,7 @@ func (r *SpokeReconciler) connect(ctx context.Context, obj *configv1alpha1.Spoke
 			return contact{}, err
 		}
 		if own.ClusterName != obj.Name {
-			return failure(configv1alpha1.ReasonClusterNameMismatch, fmt.Errorf("the hub's own Spoke is named %q, but "+
+			return failure(configv1beta1.ReasonClusterNameMismatch, fmt.Errorf("the hub's own Spoke is named %q, but "+
 				"the hub's OperatorConfig names the cluster %q, which the hub's own collectors use: name them alike",
 				obj.Name, own.ClusterName)), nil
 		}
@@ -279,7 +280,7 @@ func (r *SpokeReconciler) connect(ctx context.Context, obj *configv1alpha1.Spoke
 		found.clusterID = &id
 		return found, nil
 	}
-	return contact{status: metav1.ConditionTrue, reason: configv1alpha1.ReasonConnected, clusterID: &id,
+	return contact{status: metav1.ConditionTrue, reason: configv1beta1.ReasonConnected, clusterID: &id,
 		expires: &expires, message: "The hub reaches the spoke's API server, its token works, and the cluster is " +
 			"the one that it first recorded."}, nil
 }
@@ -287,7 +288,7 @@ func (r *SpokeReconciler) connect(ctx context.Context, obj *configv1alpha1.Spoke
 // renewInCluster requests a token of the hub's own cluster at once, through local, and builds the spoke's config again
 // with it. It returns the config, or, when there is none, what the check found or the error of the hub's own API
 // server: a failed request is a failed call to the spoke, and a config that can't be built again a failure of the seam.
-func (r *SpokeReconciler) renewInCluster(ctx context.Context, obj *configv1alpha1.Spoke, local *rest.Config) (
+func (r *SpokeReconciler) renewInCluster(ctx context.Context, obj *configv1beta1.Spoke, local *rest.Config) (
 	*rest.Config, contact, error) {
 	if _, err := ctrlutil.Within(ctx, func(ctx context.Context) (time.Time, error) {
 		return r.Renewer.RenewInCluster(ctx, obj, local, nil, true)
@@ -338,7 +339,7 @@ func (r *SpokeReconciler) clusterID(ctx context.Context, cfg *rest.Config) (stri
 // does. A Spoke that is being deleted counts for none: it lets the cluster go. It reads through the API reader, so that
 // a Spoke that recorded the identity a moment ago counts.
 func (r *SpokeReconciler) recordedBy(ctx context.Context, name, id string) (string, error) {
-	var spokes configv1alpha1.SpokeList
+	var spokes configv1beta1.SpokeList
 	if err := r.APIReader.List(ctx, &spokes); err != nil {
 		return "", fmt.Errorf("list the Spokes to check the identity of a new spoke: %w", err)
 	}
@@ -357,11 +358,11 @@ func seamFailure(err error) (contact, error) {
 	var hubStatus apierrors.APIStatus
 	switch {
 	case errors.Is(err, remote.ErrTokenExpired):
-		return failure(configv1alpha1.ReasonTokenExpired, err), nil
+		return failure(configv1beta1.ReasonTokenExpired, err), nil
 	case errors.As(err, &hubStatus) && !apierrors.IsNotFound(err):
 		return contact{}, err
 	}
-	return failure(configv1alpha1.ReasonCredentialsInvalid, err), nil
+	return failure(configv1beta1.ReasonCredentialsInvalid, err), nil
 }
 
 // failure is a check that failed for reason, with the text of err. The controller is stalled: what failed needs a
@@ -378,9 +379,9 @@ func unreached(err error) contact {
 	var verification *tls.CertificateVerificationError
 	if errors.As(err, &verification) || apierrors.IsUnauthorized(err) || apierrors.IsForbidden(err) ||
 		errors.Is(err, remote.ErrNotRenewable) || errors.Is(err, errNoUUID) {
-		return failure(configv1alpha1.ReasonCredentialsInvalid, err)
+		return failure(configv1beta1.ReasonCredentialsInvalid, err)
 	}
-	found := failure(configv1alpha1.ReasonUnreachable, err)
+	found := failure(configv1beta1.ReasonUnreachable, err)
 	found.progress = conditions.Reconciling
 	return found
 }
@@ -388,10 +389,10 @@ func unreached(err error) contact {
 // record writes what found says into the status of obj, when that changes it: Connected, Ready as Connected makes it,
 // the generation that the check acted on, the cluster's identity at the first contact, when the token expires, and a
 // summary of the cluster's collectors from heartbeats.
-func (r *SpokeReconciler) record(ctx context.Context, obj *configv1alpha1.Spoke, found contact,
+func (r *SpokeReconciler) record(ctx context.Context, obj *configv1beta1.Spoke, found contact,
 	heartbeats []fleetv1alpha1.CollectorHeartbeat, listErr error) error {
 	connected := metav1.Condition{
-		Type:   configv1alpha1.ConditionConnected,
+		Type:   configv1beta1.ConditionConnected,
 		Status: found.status,
 		Reason: found.reason,
 		// The message can be the text of the spoke's API server.
@@ -414,8 +415,8 @@ func (r *SpokeReconciler) record(ctx context.Context, obj *configv1alpha1.Spoke,
 	}
 	if listErr != nil {
 		// What the status holds of the collectors stays, but it is no longer known to be current.
-		meta.SetStatusCondition(&obj.Status.Conditions, metav1.Condition{Type: configv1alpha1.ConditionCollectorsAvailable,
-			Status: metav1.ConditionUnknown, Reason: configv1alpha1.ReasonCollectorsUnknown,
+		meta.SetStatusCondition(&obj.Status.Conditions, metav1.Condition{Type: configv1beta1.ConditionCollectorsAvailable,
+			Status: metav1.ConditionUnknown, Reason: configv1beta1.ReasonCollectorsUnknown,
 			Message:            "The hub couldn't read the cluster's heartbeats from its API server; it tries again.",
 			ObservedGeneration: obj.Generation})
 	} else {
@@ -446,7 +447,7 @@ func (r *SpokeReconciler) record(ctx context.Context, obj *configv1alpha1.Spoke,
 func (r *SpokeReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		// The controller's own status writes start no reconcile: the check every spokeCheck follows the spoke.
-		For(&configv1alpha1.Spoke{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		For(&configv1beta1.Spoke{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		// A failed reconcile is tried again within spokeCheck, so that the check keeps its pace.
 		WithOptions(controller.Options{RateLimiter: ctrlutil.Limiter(spokeCheck)}).
 		Named("config-spoke").

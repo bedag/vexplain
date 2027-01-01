@@ -37,7 +37,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/evidence"
 	"github.com/bedag/vexplain/internal/agent/ledger"
@@ -234,9 +236,9 @@ func TestTheTimeLimitIsNoFailure(t *testing.T) {
 // The agent's switch stops people's runs as it stops a runner's: the case waits again, taken by nobody and with no
 // failure, and a Start while the switch is off hands nothing out.
 func TestTheAgentsSwitchStopsPeoplesRuns(t *testing.T) {
-	disabled := &configv1alpha1.OperatorConfig{ObjectMeta: metav1.ObjectMeta{Name: settings.ConfigName},
-		Spec: configv1alpha1.OperatorConfigSpec{Agent: &configv1alpha1.AgentSettings{
-			State: ptr.To(configv1alpha1.AgentStateDisabled)}}}
+	disabled := &configv1beta1.OperatorConfig{ObjectMeta: metav1.ObjectMeta{Name: settings.ConfigName},
+		Spec: configv1beta1.OperatorConfigSpec{Agent: &configv1beta1.AgentSettings{
+			State: ptr.To(configv1beta1.AgentStateDisabled)}}}
 	r := newRuns(t, func(inv *triagev1alpha1.Investigation, _ time.Time) triagev1alpha1.AssessmentStatus {
 		return alicesRun(inv)
 	}, interactive, func(s *runsSetup) { s.objects = append(s.objects, disabled) })
@@ -280,7 +282,7 @@ func queueIn(t *testing.T, w *world, inv *triagev1alpha1.Investigation, image st
 	a.Status = status
 	a.Status.InvestigationRef = &triagev1alpha1.InvestigationReference{Namespace: inv.Namespace, Name: inv.Name,
 		UID: string(inv.UID)}
-	a.Status.Conditions = append(a.Status.Conditions, metav1.Condition{Type: configv1alpha1.ConditionReady,
+	a.Status.Conditions = append(a.Status.Conditions, metav1.Condition{Type: configv1beta1.ConditionReady,
 		Status: metav1.ConditionFalse, Reason: triagev1alpha1.ReasonQueued, Message: waitsForAPerson,
 		LastTransitionTime: metav1.Now()})
 	require.NoError(t, w.c.Status().Update(t.Context(), a))
@@ -311,20 +313,20 @@ func TestASettledCaseLeavesTheQueue(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			inv := investigationWith(10, nil)
-			var changes []func(*configv1alpha1.Playbook)
+			var changes []func(*configv1beta1.Playbook)
 			if tc.unread {
-				inv.Spec.MatchConditions = []configv1alpha1.MatchCondition{{Name: "exploited",
+				inv.Spec.MatchConditions = []configv1beta1.MatchCondition{{Name: "exploited",
 					Expression: "case.finding.knownExploited"}}
-				changes = append(changes, func(pb *configv1alpha1.Playbook) {
-					pb.Spec.Findings = &configv1alpha1.PlaybookFindings{Type: findingsType, Each: vulnerabilities,
+				changes = append(changes, func(pb *configv1beta1.Playbook) {
+					pb.Spec.Findings = &configv1beta1.PlaybookFindings{Type: findingsType, Each: vulnerabilities,
 						Key: []string{idField}}
 				})
 			}
 			w := newWorld(t, inv, interceptor.Funcs{}, changes...)
 			require.NoError(t, w.c.Create(t.Context(), tc.profile))
 			// The case of d is settled: its one result passes.
-			res := resultOf(reservedPlaybook, imageRef("d"), nil, workload("d"), fleetv1alpha1.OutcomePass)
-			res.Name, res.Labels = fleetv1alpha1.ResultName(res.Playbook, res.Subject, res.Finding, res.Resource),
+			res := resultOf(reservedPlaybook, imageRef("d"), nil, workload("d"), fleetv1beta1.OutcomePass)
+			res.Name, res.Labels = fleetv1beta1.ResultName(res.Playbook, res.Subject, res.Finding, res.Resource),
 				res.DerivedLabels()
 			require.NoError(t, w.c.Create(t.Context(), &res))
 			settled := queueIn(t, w, inv, "d", *tc.before.DeepCopy())
@@ -357,7 +359,7 @@ func TestASettledCaseLeavesTheQueue(t *testing.T) {
 				require.NotNil(t, got.DeletionTimestamp)
 			default:
 				require.NoError(t, err)
-				ready := meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionReady)
+				ready := meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionReady)
 				require.Equal(t, triagev1alpha1.ReasonJudged, ready.Reason)
 				require.Nil(t, got.Status.InvestigationRef)
 				require.Equal(t, earlier.Proposal, got.Status.Proposal)
@@ -371,22 +373,22 @@ func TestASettledCaseLeavesTheQueue(t *testing.T) {
 // lists: found is the finding's result, a warn, and own the image's own, a pass.
 type rescan struct {
 	*world
-	own, found *fleetv1alpha1.Result
+	own, found *fleetv1beta1.Result
 }
 
 func newRescan(t *testing.T, profile *configv1alpha1.AgentProfile, funcs interceptor.Funcs) *rescan {
 	t.Helper()
-	w := newWorld(t, investigationWith(10, nil), funcs, func(pb *configv1alpha1.Playbook) {
-		pb.Spec.Findings = &configv1alpha1.PlaybookFindings{Type: findingsType, Each: vulnerabilities,
+	w := newWorld(t, investigationWith(10, nil), funcs, func(pb *configv1beta1.Playbook) {
+		pb.Spec.Findings = &configv1beta1.PlaybookFindings{Type: findingsType, Each: vulnerabilities,
 			Key: []string{idField}}
-		pb.Spec.Triage.MatchConditions = []configv1alpha1.MatchCondition{{Name: "findings",
+		pb.Spec.Triage.MatchConditions = []configv1beta1.MatchCondition{{Name: "findings",
 			Expression: `case.finding.vulnerabilityID != ""`}}
 	})
 	require.NoError(t, w.c.Create(t.Context(), profile))
 	w.evidence.Serve(findingsType, evidence.Type{Subjects: []schema.GroupKind{{Group: subjectGroup, Kind: subjectKind}}})
 	w.evidence.Put(findingsRecord(imageRef("d"), map[string]any{idField: cve1}))
 	r := &rescan{world: w}
-	r.own = r.create(t, nil, "d", fleetv1alpha1.OutcomePass)
+	r.own = r.create(t, nil, "d", fleetv1beta1.OutcomePass)
 	r.found = r.create(t, map[string]string{idField: cve1}, "d", warn)
 	require.NoError(t, r.reconcile(t))
 	r.requireQueued(t, 1, 1)
@@ -395,17 +397,17 @@ func newRescan(t *testing.T, profile *configv1alpha1.AgentProfile, funcs interce
 
 // create stores the result of the image d and the finding of the key, or the image's own for a nil key, on a workload.
 func (r *rescan) create(t *testing.T, key map[string]string, on string,
-	outcome fleetv1alpha1.Outcome) *fleetv1alpha1.Result {
+	outcome fleetv1beta1.Outcome) *fleetv1beta1.Result {
 	t.Helper()
 	res := resultOf(reservedPlaybook, imageRef("d"), key, workload(on), outcome)
-	res.Name, res.Labels = fleetv1alpha1.ResultName(res.Playbook, res.Subject, res.Finding, res.Resource),
+	res.Name, res.Labels = fleetv1beta1.ResultName(res.Playbook, res.Subject, res.Finding, res.Resource),
 		res.DerivedLabels()
 	require.NoError(t, r.c.Create(t.Context(), &res))
 	return &res
 }
 
 // become gives the stored result the outcome.
-func (r *rescan) become(t *testing.T, res *fleetv1alpha1.Result, outcome fleetv1alpha1.Outcome) {
+func (r *rescan) become(t *testing.T, res *fleetv1beta1.Result, outcome fleetv1beta1.Outcome) {
 	t.Helper()
 	res.Outcome, res.Properties = outcome, nil
 	require.NoError(t, r.c.Update(t.Context(), res))
@@ -414,8 +416,8 @@ func (r *rescan) become(t *testing.T, res *fleetv1alpha1.Result, outcome fleetv1
 // begin takes the finding's result away and makes the image's own an error, as when the image is scanned again.
 func (r *rescan) begin(t *testing.T) {
 	t.Helper()
-	r.own.Outcome = fleetv1alpha1.OutcomeError
-	r.own.Properties = map[string]string{fleetv1alpha1.PropertyReason: fleetv1alpha1.ReasonFindingsMissing}
+	r.own.Outcome = fleetv1beta1.OutcomeError
+	r.own.Properties = map[string]string{fleetv1beta1.PropertyReason: fleetv1beta1.ReasonFindingsMissing}
 	require.NoError(t, r.c.Update(t.Context(), r.own))
 	require.NoError(t, r.c.Delete(t.Context(), r.found))
 }
@@ -436,7 +438,7 @@ func (w *world) requireQueued(t *testing.T, matched, queued int32) {
 	require.Nil(t, inv.Status.CompletionTime, "the Investigation is complete")
 	require.Equal(t, matched, ptr.Deref(inv.Status.Cases.Matched, -1), "matched")
 	require.Equal(t, queued, ptr.Deref(inv.Status.Cases.Queued, -1), "queued")
-	message := meta.FindStatusCondition(inv.Status.Conditions, configv1alpha1.ConditionReady).Message
+	message := meta.FindStatusCondition(inv.Status.Conditions, configv1beta1.ConditionReady).Message
 	require.Contains(t, message, fmt.Sprintf("%d cases matched: %d queued", matched, matched))
 	if queued > matched {
 		require.Contains(t, message, fmt.Sprintf("; %d more queued, but not matched now", queued-matched))
@@ -468,14 +470,14 @@ func TestAQueuedCaseWaitsWhileItsFindingsCantBeListed(t *testing.T) {
 		name    string
 		profile *configv1alpha1.AgentProfile
 		// then is the outcome of the image's own result once the findings are listed again; "": the image has none.
-		then   fleetv1alpha1.Outcome
+		then   fleetv1beta1.Outcome
 		leaves bool
 	}{
 		{name: "people's agents, then a pass", profile: interactiveProfile("default"),
-			then: fleetv1alpha1.OutcomePass, leaves: true},
+			then: fleetv1beta1.OutcomePass, leaves: true},
 		{name: "people's agents, then a low coverage", profile: interactiveProfile("default"), then: warn, leaves: true},
 		{name: "people's agents, then the image is gone", profile: interactiveProfile("default"), leaves: true},
-		{name: "a model's runner", profile: agentProfile("default", 2, 60), then: fleetv1alpha1.OutcomePass},
+		{name: "a model's runner", profile: agentProfile("default", 2, 60), then: fleetv1beta1.OutcomePass},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRescan(t, tc.profile, interceptor.Funcs{})
@@ -502,9 +504,9 @@ func TestAQueuedCaseWaitsWhileItsFindingsCantBeListed(t *testing.T) {
 // they are new ones, written before the rest, or stored ones of a workload that isn't judged for now: the finding may
 // still be a warn elsewhere. Once the findings are listed and none of its results is a warn, the case leaves.
 func TestAQueuedCaseWaitsForTheResultsOnEveryWorkload(t *testing.T) {
-	for _, tc := range []struct{ other, then fleetv1alpha1.Outcome }{
-		{other: fleetv1alpha1.OutcomePass, then: fleetv1alpha1.OutcomePass},
-		{other: fleetv1alpha1.OutcomeFail, then: warn}, // the image's own warn, for a low coverage
+	for _, tc := range []struct{ other, then fleetv1beta1.Outcome }{
+		{other: fleetv1beta1.OutcomePass, then: fleetv1beta1.OutcomePass},
+		{other: fleetv1beta1.OutcomeFail, then: warn}, // the image's own warn, for a low coverage
 	} {
 		t.Run(string(tc.other)+" elsewhere", func(t *testing.T) {
 			r := newRescan(t, interactiveProfile("default"), interceptor.Funcs{})
@@ -524,11 +526,11 @@ func TestAQueuedCaseWaitsForTheResultsOnEveryWorkload(t *testing.T) {
 // own result is a pass: an error settles nothing. It leaves once the rule answers.
 func TestAQueuedCaseWaitsWhileTheResultOfItsFindingIsAnError(t *testing.T) {
 	r := newRescan(t, interactiveProfile("default"), interceptor.Funcs{})
-	r.become(t, r.found, fleetv1alpha1.OutcomeError)
+	r.become(t, r.found, fleetv1beta1.OutcomeError)
 	require.NoError(t, r.reconcile(t))
 	r.requireQueued(t, 0, 1)
 
-	r.become(t, r.found, fleetv1alpha1.OutcomeFail)
+	r.become(t, r.found, fleetv1beta1.OutcomeFail)
 	require.NoError(t, r.reconcile(t))
 	r.requireDone(t)
 }
@@ -541,18 +543,18 @@ func TestAQueuedCaseStaysWhenItsScanEndsDuringAPass(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		elsewhere bool // the finding has a pass on another workload already
-		found     fleetv1alpha1.Outcome
+		found     fleetv1beta1.Outcome
 		matched   int32
 	}{
 		{name: "with a warn", found: warn, matched: 1},
 		{name: "with a warn beside a pass", elsewhere: true, found: warn, matched: 1},
-		{name: "with an error", found: fleetv1alpha1.OutcomeError},
+		{name: "with an error", found: fleetv1beta1.OutcomeError},
 	} {
 		t.Run(tc.name, func(t *testing.T) { requireStaysWhenTheScanEnds(t, tc.elsewhere, tc.found, tc.matched) })
 	}
 }
 
-func requireStaysWhenTheScanEnds(t *testing.T, elsewhere bool, found fleetv1alpha1.Outcome, matched int32) {
+func requireStaysWhenTheScanEnds(t *testing.T, elsewhere bool, found fleetv1beta1.Outcome, matched int32) {
 	t.Helper()
 	var r *rescan
 	ends := false // the scan ends after the next list of the finding's results
@@ -562,19 +564,19 @@ func requireStaysWhenTheScanEnds(t *testing.T, elsewhere bool, found fleetv1alph
 				return err
 			}
 			selector := (&client.ListOptions{}).ApplyOptions(opts).LabelSelector
-			if _, results := list.(*fleetv1alpha1.ResultList); !ends || !results ||
+			if _, results := list.(*fleetv1beta1.ResultList); !ends || !results ||
 				!strings.Contains(selector.String(), cve1) {
 				return nil
 			}
 			ends = false
 			r.found.ResourceVersion, r.found.Outcome = "", found
-			r.own.Outcome, r.own.Properties = fleetv1alpha1.OutcomePass, nil
+			r.own.Outcome, r.own.Properties = fleetv1beta1.OutcomePass, nil
 			return errors.Join(c.Create(ctx, r.found), c.Update(ctx, r.own))
 		},
 	})
 	r.begin(t)
 	if elsewhere {
-		r.create(t, r.found.Finding, "e", fleetv1alpha1.OutcomePass)
+		r.create(t, r.found.Finding, "e", fleetv1beta1.OutcomePass)
 	}
 	ends = true
 
@@ -594,8 +596,8 @@ func TestAQueuedCaseOfASubjectWaitsWhileItsResultIsAnError(t *testing.T) {
 	require.NoError(t, w.c.Create(t.Context(), interactiveProfile("default")))
 	require.NoError(t, w.reconcile(t))
 	w.requireQueued(t, 3, 3)
-	become := func(outcome fleetv1alpha1.Outcome) {
-		var list fleetv1alpha1.ResultList
+	become := func(outcome fleetv1beta1.Outcome) {
+		var list fleetv1beta1.ResultList
 		require.NoError(t, w.c.List(t.Context(), &list))
 		for i := range list.Items {
 			list.Items[i].Outcome = outcome
@@ -603,11 +605,11 @@ func TestAQueuedCaseOfASubjectWaitsWhileItsResultIsAnError(t *testing.T) {
 		}
 	}
 
-	become(fleetv1alpha1.OutcomeError)
+	become(fleetv1beta1.OutcomeError)
 	require.NoError(t, w.reconcile(t))
 	w.requireQueued(t, 0, 3)
 
-	become(fleetv1alpha1.OutcomePass)
+	become(fleetv1beta1.OutcomePass)
 	require.NoError(t, w.reconcile(t))
 	w.requireDone(t)
 }

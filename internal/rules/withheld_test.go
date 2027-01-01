@@ -24,7 +24,7 @@ import (
 	"k8s.io/apiserver/pkg/cel/common"
 	"k8s.io/utils/ptr"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/catalog"
 	"github.com/bedag/vexplain/internal/rules"
 )
@@ -64,7 +64,7 @@ func withholding(typed bool) rules.Declarations {
 }
 
 var (
-	host = configv1alpha1.RuleInput{Name: "host", Type: "example.host.v1alpha1"}
+	host = configv1beta1.RuleInput{Name: "host", Type: "example.host.v1alpha1"}
 
 	keptFinding = map[string]any{"detector": "aws", "match": kept, "owner-team": kept, "a__dash__b": kept,
 		"teams": map[string]any{"a": map[string]any{"lead": kept, "size": int64(3)}}, "tags": map[string]any{"t": kept},
@@ -75,7 +75,7 @@ var (
 
 // variables are the rule's variables in the cases below: one that reads a withheld field, one that reads it through the
 // first, and one that reads none.
-var variables = []configv1alpha1.RuleVariable{
+var variables = []configv1beta1.RuleVariable{
 	{Name: "m", Expression: "finding.match"},
 	{Name: "n", Expression: "'n: ' + variables.m"},
 	{Name: "k", Expression: "'match'"},
@@ -178,8 +178,8 @@ func TestWhatAModelReadsCopiesNoWithheldField(t *testing.T) {
 		{expr: "['a'].map(finding, .finding.detector).join(',')"},
 	} {
 		t.Run(tc.expr, func(t *testing.T) {
-			rule := configv1alpha1.RuleSpec{Condition: always, MessageExpression: ptr.To(tc.expr), Variables: variables,
-				Inputs: []configv1alpha1.RuleInput{host}}
+			rule := configv1beta1.RuleSpec{Condition: always, MessageExpression: ptr.To(tc.expr), Variables: variables,
+				Inputs: []configv1beta1.RuleInput{host}}
 			for over, typed := range map[string]bool{overTyped: true, "untyped": false} {
 				if tc.only != "" && tc.only != over {
 					continue
@@ -210,21 +210,21 @@ func TestWhatAModelReadsCopiesNoWithheldField(t *testing.T) {
 func TestEveryPlaceThatAModelReadsIsChecked(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		rule configv1alpha1.RuleSpec
+		rule configv1beta1.RuleSpec
 		want string // "" where the rule compiles
 	}{
-		{"a message", configv1alpha1.RuleSpec{MessageExpression: ptr.To("finding.match")},
+		{"a message", configv1beta1.RuleSpec{MessageExpression: ptr.To("finding.match")},
 			"spec.messageExpression: reads finding.match, which its type withholds from models (x-vexplain-withheld)"},
-		{"properties", configv1alpha1.RuleSpec{PropertiesExpression: ptr.To("{'match': finding.match}")},
+		{"properties", configv1beta1.RuleSpec{PropertiesExpression: ptr.To("{'match': finding.match}")},
 			"spec.propertiesExpression: reads finding.match, which its type withholds from models (x-vexplain-withheld)"},
-		{"through a variable", configv1alpha1.RuleSpec{Variables: variables, MessageExpression: ptr.To("variables.n")},
+		{"through a variable", configv1beta1.RuleSpec{Variables: variables, MessageExpression: ptr.To("variables.n")},
 			"spec.messageExpression: reads finding.match, which its type withholds from models (x-vexplain-withheld), " +
 				"through variables.n"},
-		{"a key", configv1alpha1.RuleSpec{Inputs: []configv1alpha1.RuleInput{answers(ptr.To("finding.match"), nil)}},
+		{"a key", configv1beta1.RuleSpec{Inputs: []configv1beta1.RuleInput{answers(ptr.To("finding.match"), nil)}},
 			"spec.inputs[answers].key: reads finding.match, which its type withholds from models (x-vexplain-withheld)"},
-		{"keys", configv1alpha1.RuleSpec{Inputs: []configv1alpha1.RuleInput{answers(nil, ptr.To("[finding.match]"))}},
+		{"keys", configv1beta1.RuleSpec{Inputs: []configv1beta1.RuleInput{answers(nil, ptr.To("[finding.match]"))}},
 			"spec.inputs[answers].keys: reads finding.match, which its type withholds from models (x-vexplain-withheld)"},
-		{"a condition, an outcome, an urgency and a variable", configv1alpha1.RuleSpec{Variables: variables,
+		{"a condition, an outcome, an urgency and a variable", configv1beta1.RuleSpec{Variables: variables,
 			Condition:         "variables.m.startsWith('AKIA')",
 			OutcomeExpression: ptr.To("finding.match == 'x' ? 'Pass' : 'Warn'"),
 			MessageExpression: ptr.To("'a key of ' + finding.detector"),
@@ -248,9 +248,9 @@ func TestEveryPlaceThatAModelReadsIsChecked(t *testing.T) {
 // them, and one over a type that withholds all of itself, as one whose schema can't be followed does.
 func TestAMarkCountsForEachRecordOfAKeysInput(t *testing.T) {
 	input := answers(nil, ptr.To("['a']"))
-	rule := func(message string) configv1alpha1.RuleSpec {
-		return configv1alpha1.RuleSpec{Condition: always, MessageExpression: ptr.To(message),
-			Inputs: []configv1alpha1.RuleInput{input}}
+	rule := func(message string) configv1beta1.RuleSpec {
+		return configv1beta1.RuleSpec{Condition: always, MessageExpression: ptr.To(message),
+			Inputs: []configv1beta1.RuleInput{input}}
 	}
 	marked := rules.Declarations{Withheld: map[string][]string{input.Name: {"/owner"}}}
 	_, err := rules.Compile(rule("answers.map(a, string(a.owner)).join(',')"), marked)
@@ -268,26 +268,26 @@ func TestAMarkCountsForEachRecordOfAKeysInput(t *testing.T) {
 // TestAnErrorQuotesNoWithheldValue evaluates expressions that fail over a withheld value, with errors of CEL that quote
 // it: the error says which expression failed, and not why. The cost limit and a cancelled context still show.
 func TestAnErrorQuotesNoWithheldValue(t *testing.T) {
-	evaluate := func(ctx context.Context, rule configv1alpha1.RuleSpec, decls rules.Declarations) error {
+	evaluate := func(ctx context.Context, rule configv1beta1.RuleSpec, decls rules.Declarations) error {
 		_, err := mustCompile(t, rule, decls).Evaluate(ctx, keptFinding, nil)
 		return err
 	}
 	const why = ": failed, and why isn't shown, as it reads finding.match, which its type withholds from models"
-	fails := []configv1alpha1.RuleVariable{{Name: "u", Expression: "url(string(finding.match)).getHost()"}}
+	fails := []configv1beta1.RuleVariable{{Name: "u", Expression: "url(string(finding.match)).getHost()"}}
 	for _, tc := range []struct {
 		name string
-		rule configv1alpha1.RuleSpec
+		rule configv1beta1.RuleSpec
 		want string
 	}{
-		{"a condition", configv1alpha1.RuleSpec{Condition: "ip(string(finding.match)).family() == 4"},
+		{"a condition", configv1beta1.RuleSpec{Condition: "ip(string(finding.match)).family() == 4"},
 			conditionField + why},
-		{"a variable", configv1alpha1.RuleSpec{Condition: "variables.u == 'x'", Variables: fails}, conditionField + why},
-		{"an outcome", configv1alpha1.RuleSpec{Condition: always,
+		{"a variable", configv1beta1.RuleSpec{Condition: "variables.u == 'x'", Variables: fails}, conditionField + why},
+		{"an outcome", configv1beta1.RuleSpec{Condition: always,
 			OutcomeExpression: ptr.To("url(string(finding.match)).getHost() == 'x' ? 'Pass' : 'Fail'")},
 			"spec.outcomeExpression" + why},
-		{"an outcome that is none", configv1alpha1.RuleSpec{Condition: always, OutcomeExpression: ptr.To("finding.match")},
+		{"an outcome that is none", configv1beta1.RuleSpec{Condition: always, OutcomeExpression: ptr.To("finding.match")},
 			"spec.outcomeExpression: gives a withheld value, not one of Pass, Fail, Skip, Warn or ''"},
-		{"an urgency that is none", configv1alpha1.RuleSpec{Condition: always, UrgencyExpression: ptr.To("finding.match")},
+		{"an urgency that is none", configv1beta1.RuleSpec{Condition: always, UrgencyExpression: ptr.To("finding.match")},
 			"spec.urgencyExpression: gives a withheld value, not one of Immediate, OutOfCycle, Scheduled, Defer or ''"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -298,6 +298,6 @@ func TestAnErrorQuotesNoWithheldValue(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	require.ErrorIs(t, evaluate(ctx, configv1alpha1.RuleSpec{Condition: "finding.match == 'x'"}, withholding(false)),
+	require.ErrorIs(t, evaluate(ctx, configv1beta1.RuleSpec{Condition: "finding.match == 'x'"}, withholding(false)),
 		context.Canceled)
 }

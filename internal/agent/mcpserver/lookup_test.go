@@ -32,8 +32,8 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/evidence"
@@ -72,21 +72,21 @@ func keyOf(id string) map[string]string { return map[string]string{vulnerability
 
 // found returns a Result of the playbook about the image, for the finding, on the Deployment of cluster-a/shop, with
 // the outcome, and with the properties when there are any.
-func found(playbook, imageName string, key map[string]string, outcome fleetv1alpha1.Outcome, deployment string,
-	properties map[string]string) *fleetv1alpha1.Result {
-	r := &fleetv1alpha1.Result{
+func found(playbook, imageName string, key map[string]string, outcome fleetv1beta1.Outcome, deployment string,
+	properties map[string]string) *fleetv1beta1.Result {
+	r := &fleetv1beta1.Result{
 		Playbook: playbook, Subject: cases.Ref(imageSubject(imageName)), Finding: key, Outcome: outcome,
 		Time: metav1.NewTime(mcpservertest.Start), Properties: properties,
-		Resource: fleetv1alpha1.ObjectRef{Cluster: ptr.To("cluster-a"), Group: ptr.To("apps"), Kind: "Deployment",
+		Resource: fleetv1beta1.ObjectRef{Cluster: ptr.To("cluster-a"), Group: ptr.To("apps"), Kind: "Deployment",
 			Namespace: ptr.To("shop"), Name: deployment},
 	}
-	r.Name = fleetv1alpha1.ResultName(r.Playbook, r.Subject, key, r.Resource)
+	r.Name = fleetv1beta1.ResultName(r.Playbook, r.Subject, key, r.Resource)
 	r.Labels = r.DerivedLabels()
 	return r
 }
 
 // ruled returns r, judged by the rule.
-func ruled(r *fleetv1alpha1.Result, rule string) *fleetv1alpha1.Result {
+func ruled(r *fleetv1beta1.Result, rule string) *fleetv1beta1.Result {
 	r.Rule = ptr.To(rule)
 	return r
 }
@@ -95,7 +95,7 @@ func ruled(r *fleetv1alpha1.Result, rule string) *fleetv1alpha1.Result {
 func warns(imageName, id string, deployments ...string) []client.Object {
 	out := make([]client.Object, 0, len(deployments))
 	for _, d := range deployments {
-		out = append(out, found(mcpservertest.Playbook, imageName, keyOf(id), fleetv1alpha1.OutcomeWarn, d, nil))
+		out = append(out, found(mcpservertest.Playbook, imageName, keyOf(id), fleetv1beta1.OutcomeWarn, d, nil))
 	}
 	return out
 }
@@ -167,50 +167,50 @@ func statesOf(groups []map[string]any) []string {
 }
 
 func TestFindCasesGroupsByState(t *testing.T) {
-	needs := func(urgency configv1alpha1.RuleUrgency) map[string]string {
-		return map[string]string{fleetv1alpha1.PropertyUrgency: string(urgency)}
+	needs := func(urgency configv1beta1.RuleUrgency) map[string]string {
+		return map[string]string{fleetv1beta1.PropertyUrgency: string(urgency)}
 	}
 	key := keyOf(lookedUp)
 	s := persons(t, func(c *mcpservertest.Setup) {
 		c.Objects = append(c.Objects,
 			// Open, with a workload that needs action at once.
-			found(mcpservertest.Playbook, "sha256:0001", key, fleetv1alpha1.OutcomeWarn, "web",
-				needs(configv1alpha1.RuleUrgencyImmediate)),
-			found(mcpservertest.Playbook, "sha256:0001", key, fleetv1alpha1.OutcomeWarn, "api", nil),
-			found(mcpservertest.Playbook, "sha256:0001", key, fleetv1alpha1.OutcomeWarn, "jobs", nil),
+			found(mcpservertest.Playbook, "sha256:0001", key, fleetv1beta1.OutcomeWarn, "web",
+				needs(configv1beta1.RuleUrgencyImmediate)),
+			found(mcpservertest.Playbook, "sha256:0001", key, fleetv1beta1.OutcomeWarn, "api", nil),
+			found(mcpservertest.Playbook, "sha256:0001", key, fleetv1beta1.OutcomeWarn, "jobs", nil),
 			// Awaiting a Verdict on a proposed pass, with a workload that needs action out of cycle.
-			found(mcpservertest.Playbook, "sha256:0002", key, fleetv1alpha1.OutcomeWarn, "web",
-				needs(configv1alpha1.RuleUrgencyOutOfCycle)),
-			found(mcpservertest.Playbook, "sha256:0002", key, fleetv1alpha1.OutcomeWarn, "api", nil),
+			found(mcpservertest.Playbook, "sha256:0002", key, fleetv1beta1.OutcomeWarn, "web",
+				needs(configv1beta1.RuleUrgencyOutOfCycle)),
+			found(mcpservertest.Playbook, "sha256:0002", key, fleetv1beta1.OutcomeWarn, "api", nil),
 			assessed("sha256:0002", inForce(metav1.ConditionFalse, triagev1alpha1.ReasonAwaitingVerdict),
 				func(st *triagev1alpha1.AssessmentStatus) {
 					st.Proposal = &triagev1alpha1.Proposal{Outcome: triagev1alpha1.Outcome(pass), Message: "not loaded"}
 				}),
 			// Settled by a rule's fail, beside two passes of another rule.
-			ruled(found(mcpservertest.Playbook, "sha256:0003", key, fleetv1alpha1.OutcomeFail, "web", nil), fixAvailable),
-			ruled(found(mcpservertest.Playbook, "sha256:0003", key, fleetv1alpha1.OutcomePass, "api", nil), "base-image"),
-			ruled(found(mcpservertest.Playbook, "sha256:0003", key, fleetv1alpha1.OutcomePass, "jobs", nil), "base-image"),
+			ruled(found(mcpservertest.Playbook, "sha256:0003", key, fleetv1beta1.OutcomeFail, "web", nil), fixAvailable),
+			ruled(found(mcpservertest.Playbook, "sha256:0003", key, fleetv1beta1.OutcomePass, "api", nil), "base-image"),
+			ruled(found(mcpservertest.Playbook, "sha256:0003", key, fleetv1beta1.OutcomePass, "jobs", nil), "base-image"),
 			// Decided by a Verdict.
-			found(mcpservertest.Playbook, "sha256:0004", key, fleetv1alpha1.OutcomeWarn, "web", nil),
-			found(mcpservertest.Playbook, "sha256:0004", key, fleetv1alpha1.OutcomeWarn, "api", nil),
+			found(mcpservertest.Playbook, "sha256:0004", key, fleetv1beta1.OutcomeWarn, "web", nil),
+			found(mcpservertest.Playbook, "sha256:0004", key, fleetv1beta1.OutcomeWarn, "api", nil),
 			assessed("sha256:0004", inForce(metav1.ConditionTrue, triagev1alpha1.ReasonVerdict),
 				func(st *triagev1alpha1.AssessmentStatus) {
 					st.Verdict = &triagev1alpha1.DecidingVerdict{Name: "cve-2026-0009-x7k2p",
 						Outcome: triagev1alpha1.Outcome(pass), Message: "The module is off."}
 				}),
 			// Decided by a proposed fail, which counts at once.
-			found(mcpservertest.Playbook, "sha256:0005", key, fleetv1alpha1.OutcomeWarn, "web", nil),
+			found(mcpservertest.Playbook, "sha256:0005", key, fleetv1beta1.OutcomeWarn, "web", nil),
 			assessed("sha256:0005", inForce(metav1.ConditionTrue, triagev1alpha1.ReasonProposedFail), nil),
-			found(mcpservertest.Playbook, "sha256:0006", key, fleetv1alpha1.OutcomeWarn, "web", nil),
+			found(mcpservertest.Playbook, "sha256:0006", key, fleetv1beta1.OutcomeWarn, "web", nil),
 			assessed("sha256:0006", inForce(metav1.ConditionFalse, triagev1alpha1.ReasonNoProposal), nil),
-			found(mcpservertest.Playbook, "sha256:0007", key, fleetv1alpha1.OutcomeWarn, "web", nil),
+			found(mcpservertest.Playbook, "sha256:0007", key, fleetv1beta1.OutcomeWarn, "web", nil),
 			assessed("sha256:0007", inForce(metav1.ConditionFalse, triagev1alpha1.ReasonSuperseded), nil),
-			found(mcpservertest.Playbook, "sha256:0008", key, fleetv1alpha1.OutcomeWarn, "web", nil),
-			assessed("sha256:0008", metav1.Condition{Type: configv1alpha1.ConditionReady,
+			found(mcpservertest.Playbook, "sha256:0008", key, fleetv1beta1.OutcomeWarn, "web", nil),
+			assessed("sha256:0008", metav1.Condition{Type: configv1beta1.ConditionReady,
 				Status: metav1.ConditionFalse, Reason: triagev1alpha1.ReasonRunning}, nil),
-			found(mcpservertest.Playbook, "sha256:0009", key, fleetv1alpha1.OutcomeWarn, "web",
-				map[string]string{fleetv1alpha1.PropertyMissingEvidence: mcpservertest.SBOMType}),
-			found(mcpservertest.Playbook, "sha256:0010", key, fleetv1alpha1.OutcomeError, "web", nil),
+			found(mcpservertest.Playbook, "sha256:0009", key, fleetv1beta1.OutcomeWarn, "web",
+				map[string]string{fleetv1beta1.PropertyMissingEvidence: mcpservertest.SBOMType}),
+			found(mcpservertest.Playbook, "sha256:0010", key, fleetv1beta1.OutcomeError, "web", nil),
 		)
 	})
 	grant(t, user(t), lookupRights...)
@@ -228,7 +228,7 @@ func TestFindCasesGroupsByState(t *testing.T) {
 
 	open := entry.Groups[0]
 	require.Equal(t, map[string]any{"Immediate": float64(1)}, open["needsAction"])
-	require.Equal(t, map[string]any{string(fleetv1alpha1.OutcomeWarn): float64(3)}, open["results"])
+	require.Equal(t, map[string]any{string(fleetv1beta1.OutcomeWarn): float64(3)}, open["results"])
 	require.Equal(t, []any{float64(1), float64(3), float64(1)}, []any{open["subjects"], open["resources"], open["cases"]})
 	examples := open["examples"].([]any)
 	require.Len(t, examples, 3)
@@ -238,7 +238,7 @@ func TestFindCasesGroupsByState(t *testing.T) {
 	awaiting := entry.Groups[1]
 	require.Equal(t, pass, awaiting["proposal"])
 	require.Equal(t, map[string]any{"OutOfCycle": float64(1)}, awaiting["needsAction"])
-	require.Equal(t, map[string]any{string(fleetv1alpha1.OutcomeWarn): float64(2)}, awaiting["results"])
+	require.Equal(t, map[string]any{string(fleetv1beta1.OutcomeWarn): float64(2)}, awaiting["results"])
 
 	settled := entry.Groups[2]
 	require.Equal(t, fixAvailable, settled["rule"])
@@ -263,8 +263,8 @@ func TestAVulnerabilityInTwoPackagesOfAnImage(t *testing.T) {
 	first, second := inPackage("pkg:deb/debian/libssl3@3.0.11"), inPackage("pkg:deb/debian/openssl@3.0.11")
 	both := func(c *mcpservertest.Setup) {
 		c.Objects = append(c.Objects,
-			found(mcpservertest.Playbook, "sha256:bb22", first, fleetv1alpha1.OutcomeWarn, "web", nil),
-			found(mcpservertest.Playbook, "sha256:bb22", second, fleetv1alpha1.OutcomeWarn, "web", nil))
+			found(mcpservertest.Playbook, "sha256:bb22", first, fleetv1beta1.OutcomeWarn, "web", nil),
+			found(mcpservertest.Playbook, "sha256:bb22", second, fleetv1beta1.OutcomeWarn, "web", nil))
 	}
 
 	s := persons(t, both)
@@ -284,7 +284,7 @@ func TestAVulnerabilityInTwoPackagesOfAnImage(t *testing.T) {
 				triagev1alpha1.LabelCase: triagev1alpha1.CaseDigest(mcpservertest.Playbook, subject, second)}},
 		Spec: triagev1alpha1.AssessmentSpec{PlaybookRef: triagev1alpha1.PlaybookReference{Name: mcpservertest.Playbook},
 			Subject: subject, FindingKey: second},
-		Status: triagev1alpha1.AssessmentStatus{Conditions: []metav1.Condition{{Type: configv1alpha1.ConditionReady,
+		Status: triagev1alpha1.AssessmentStatus{Conditions: []metav1.Condition{{Type: configv1beta1.ConditionReady,
 			Status: metav1.ConditionFalse, Reason: triagev1alpha1.ReasonQueued,
 			LastTransitionTime: metav1.NewTime(mcpservertest.Start)}}},
 	}
@@ -309,7 +309,7 @@ func TestAValueInTwoPlaybooks(t *testing.T) {
 		without.Name = "no-findings"
 		without.Spec.Findings = nil
 		c.Objects = append(c.Objects, other, without,
-			found(imageCVEs, "sha256:aa11", keyOf(defaultCVE), fleetv1alpha1.OutcomeWarn, "web", nil))
+			found(imageCVEs, "sha256:aa11", keyOf(defaultCVE), fleetv1beta1.OutcomeWarn, "web", nil))
 	})
 	grant(t, user(t), lookupRights...)
 
@@ -388,14 +388,14 @@ func TestAResultOfARulesFailNeverHides(t *testing.T) {
 	s := persons(t, func(c *mcpservertest.Setup) {
 		c.Objects = append(c.Objects, warns("sha256:cc33", "CVE-2026-0003", "web", "api", "jobs", "cron")...)
 		c.Objects = append(c.Objects, ruled(found(mcpservertest.Playbook, "sha256:cc33", keyOf("CVE-2026-0003"),
-			fleetv1alpha1.OutcomeFail, "worker", nil), fixAvailable))
+			fleetv1beta1.OutcomeFail, "worker", nil), fixAvailable))
 	})
 	grant(t, user(t), lookupRights...)
 
 	got, _ := lookUp(t, s, map[string]any{argValue: "CVE-2026-0003"})
 	groups := got.Playbooks[0].Groups
 	require.Len(t, groups, 1)
-	require.Equal(t, map[string]any{string(fleetv1alpha1.OutcomeWarn): float64(4), "fail": float64(1)}, groups[0]["results"])
+	require.Equal(t, map[string]any{string(fleetv1beta1.OutcomeWarn): float64(4), "fail": float64(1)}, groups[0]["results"])
 }
 
 func TestFindCasesNeedsTheRightToListResults(t *testing.T) {
@@ -453,8 +453,8 @@ func TestFindCasesNamesOnlyTheImagesOfWhatItFound(t *testing.T) {
 			other.Spec.Findings.Key = []string{vulnerabilityID}
 			other.Spec.Triage = nil
 			c.Objects = append(c.Objects, other,
-				found(mcpservertest.Playbook, wrongValue, keyOf("CVE-2026-0002"), fleetv1alpha1.OutcomeWarn, "web", nil),
-				found(imageCVEs, wrongBook, keyOf(defaultCVE), fleetv1alpha1.OutcomeWarn, "web", nil))
+				found(mcpservertest.Playbook, wrongValue, keyOf("CVE-2026-0002"), fleetv1beta1.OutcomeWarn, "web", nil),
+				found(imageCVEs, wrongBook, keyOf(defaultCVE), fleetv1beta1.OutcomeWarn, "web", nil))
 		})
 	grant(t, user(t), lookupRights...)
 
@@ -492,7 +492,7 @@ func TestExamplesSpreadOverTheImages(t *testing.T) {
 					// A second case of the image names the same workloads.
 					for _, d := range deployments {
 						c.Objects = append(c.Objects, found(mcpservertest.Playbook, imageName,
-							map[string]string{vulnerabilityID: lookedUp, packageID: "another"}, fleetv1alpha1.OutcomeWarn, d, nil))
+							map[string]string{vulnerabilityID: lookedUp, packageID: "another"}, fleetv1beta1.OutcomeWarn, d, nil))
 					}
 				}
 			})
@@ -568,8 +568,8 @@ func listNeedsAction(t *testing.T, s *mcpservertest.Served) (needsAction, string
 }
 
 // urgent returns the properties of a result that needs action, rated by the rule.
-func urgent(urgency configv1alpha1.RuleUrgency, rule string, more map[string]string) map[string]string {
-	p := map[string]string{fleetv1alpha1.PropertyUrgency: string(urgency), fleetv1alpha1.PropertyUrgencyRule: rule}
+func urgent(urgency configv1beta1.RuleUrgency, rule string, more map[string]string) map[string]string {
+	p := map[string]string{fleetv1beta1.PropertyUrgency: string(urgency), fleetv1beta1.PropertyUrgencyRule: rule}
 	maps.Copy(p, more)
 	return p
 }
@@ -577,21 +577,21 @@ func urgent(urgency configv1alpha1.RuleUrgency, rule string, more map[string]str
 func TestWithoutAValueComesWhatNeedsAction(t *testing.T) {
 	const rated = "exposed-and-fixable"
 	s := persons(t, func(c *mcpservertest.Setup) {
-		out, now := configv1alpha1.RuleUrgencyOutOfCycle, configv1alpha1.RuleUrgencyImmediate
+		out, now := configv1beta1.RuleUrgencyOutOfCycle, configv1beta1.RuleUrgencyImmediate
 		c.Objects = append(c.Objects,
 			// 0002 is out of cycle on one image and at once on another, which are two groups.
-			found(mcpservertest.Playbook, "sha256:0001", keyOf("CVE-2026-0002"), fleetv1alpha1.OutcomeWarn, "web",
+			found(mcpservertest.Playbook, "sha256:0001", keyOf("CVE-2026-0002"), fleetv1beta1.OutcomeWarn, "web",
 				urgent(out, "base-image", nil)),
-			found(mcpservertest.Playbook, "sha256:0002", keyOf("CVE-2026-0002"), fleetv1alpha1.OutcomeFail, "web",
+			found(mcpservertest.Playbook, "sha256:0002", keyOf("CVE-2026-0002"), fleetv1beta1.OutcomeFail, "web",
 				urgent(now, rated, nil)),
-			found(mcpservertest.Playbook, "sha256:0002", keyOf("CVE-2026-0002"), fleetv1alpha1.OutcomeFail, "api",
+			found(mcpservertest.Playbook, "sha256:0002", keyOf("CVE-2026-0002"), fleetv1beta1.OutcomeFail, "api",
 				urgent(now, "reachable", nil)),
 			// 0003's urgency is assumed, since evidence that an earlier rule wanted was missing.
-			found(mcpservertest.Playbook, "sha256:0003", keyOf("CVE-2026-0003"), fleetv1alpha1.OutcomeWarn, "web",
-				urgent(out, "base-image", map[string]string{fleetv1alpha1.PropertyUrgencyMissingEvidence: "x.v1"})),
+			found(mcpservertest.Playbook, "sha256:0003", keyOf("CVE-2026-0003"), fleetv1beta1.OutcomeWarn, "web",
+				urgent(out, "base-image", map[string]string{fleetv1beta1.PropertyUrgencyMissingEvidence: "x.v1"})),
 			// Scheduled needs no action, and 0001 of the default case has no urgency at all.
-			found(mcpservertest.Playbook, "sha256:0004", keyOf("CVE-2026-0005"), fleetv1alpha1.OutcomeWarn, "web",
-				urgent(configv1alpha1.RuleUrgencyScheduled, "base-image", nil)))
+			found(mcpservertest.Playbook, "sha256:0004", keyOf("CVE-2026-0005"), fleetv1beta1.OutcomeWarn, "web",
+				urgent(configv1beta1.RuleUrgencyScheduled, "base-image", nil)))
 	})
 	grant(t, user(t), lookupRights...)
 
@@ -623,28 +623,28 @@ func TestWithoutAValueComesWhatNeedsAction(t *testing.T) {
 func TestTheListCountsWhereResultsStand(t *testing.T) {
 	awaiting, decided := string(cases.AwaitingVerdict), string(cases.Decided)
 	state := func(s string) map[string]string { return map[string]string{"triage.state": s} }
-	waits := map[string]string{fleetv1alpha1.PropertyMissingEvidence: mcpservertest.SBOMType}
+	waits := map[string]string{fleetv1beta1.PropertyMissingEvidence: mcpservertest.SBOMType}
 	s := persons(t, withRules, func(c *mcpservertest.Setup) {
 		for i, tc := range []struct {
-			outcome fleetv1alpha1.Outcome
+			outcome fleetv1beta1.Outcome
 			rule    string
 			more    map[string]string
 		}{
-			{fleetv1alpha1.OutcomeWarn, "", waits},                              // waitingForEvidence
-			{fleetv1alpha1.OutcomeFail, triageRule, state(decided)},             // decided: an agent's fail
-			{fleetv1alpha1.OutcomeWarn, triageRule, state(decided)},             // decided: a Verdict's warn
-			{fleetv1alpha1.OutcomeFail, fixAvailable, state(awaiting)},          // settled, though a proposal waits
-			{fleetv1alpha1.OutcomeFail, fixAvailable, nil},                      // settled
-			{fleetv1alpha1.OutcomeFail, fixAvailable, waits},                    // settled: only a warn is held open
-			{fleetv1alpha1.OutcomeWarn, "", state(awaiting)},                    // awaitingVerdict
-			{fleetv1alpha1.OutcomeWarn, exploited, state(awaiting)},             // awaitingVerdict
-			{fleetv1alpha1.OutcomeWarn, exploited, nil},                         // open
-			{fleetv1alpha1.OutcomeError, triageRule, nil},                       // notJudged: a rule that failed decided nothing
-			{fleetv1alpha1.OutcomeError, exploited, state(decided)},             // notJudged
-			{fleetv1alpha1.Outcome("unheard-of"), fixAvailable, state(decided)}, // notJudged
+			{fleetv1beta1.OutcomeWarn, "", waits},                              // waitingForEvidence
+			{fleetv1beta1.OutcomeFail, triageRule, state(decided)},             // decided: an agent's fail
+			{fleetv1beta1.OutcomeWarn, triageRule, state(decided)},             // decided: a Verdict's warn
+			{fleetv1beta1.OutcomeFail, fixAvailable, state(awaiting)},          // settled, though a proposal waits
+			{fleetv1beta1.OutcomeFail, fixAvailable, nil},                      // settled
+			{fleetv1beta1.OutcomeFail, fixAvailable, waits},                    // settled: only a warn is held open
+			{fleetv1beta1.OutcomeWarn, "", state(awaiting)},                    // awaitingVerdict
+			{fleetv1beta1.OutcomeWarn, exploited, state(awaiting)},             // awaitingVerdict
+			{fleetv1beta1.OutcomeWarn, exploited, nil},                         // open
+			{fleetv1beta1.OutcomeError, triageRule, nil},                       // notJudged: a rule that failed decided nothing
+			{fleetv1beta1.OutcomeError, exploited, state(decided)},             // notJudged
+			{fleetv1beta1.Outcome("unheard-of"), fixAvailable, state(decided)}, // notJudged
 		} {
 			c.Objects = append(c.Objects, ruled(found(mcpservertest.Playbook, "sha256:0001", keyOf(lookedUp), tc.outcome,
-				fmt.Sprintf("web-%d", i), urgent(configv1alpha1.RuleUrgencyImmediate, "reachable", tc.more)), tc.rule))
+				fmt.Sprintf("web-%d", i), urgent(configv1beta1.RuleUrgencyImmediate, "reachable", tc.more)), tc.rule))
 		}
 	})
 	grant(t, user(t), lookupRights...)
@@ -666,21 +666,21 @@ func withSecrets(c *mcpservertest.Setup) {
 	const knownFormat = "config-secret-known-format"
 	pb := c.Playbook.DeepCopy()
 	pb.Name, pb.Spec.Findings, pb.Spec.Triage = secrets, nil, nil
-	pb.Spec.Subject = configv1alpha1.GroupKind{Kind: kindConfigMap}
-	pb.Spec.Rules = []configv1alpha1.PlaybookRule{{Rule: knownFormat}}
+	pb.Spec.Subject = configv1beta1.GroupKind{Kind: kindConfigMap}
+	pb.Spec.Rules = []configv1beta1.PlaybookRule{{Rule: knownFormat}}
 	rule := describedRule(knownFormat, "A value of the ConfigMap matches a known credential format.")
-	rule.Spec.Inputs = []configv1alpha1.RuleInput{{Name: "found", Type: "example.config-secrets.v1alpha1"}}
+	rule.Spec.Inputs = []configv1beta1.RuleInput{{Name: "found", Type: "example.config-secrets.v1alpha1"}}
 	c.Objects = append(c.Objects, pb, rule)
 	for _, tc := range []struct {
 		configMap, deployment string
-		outcome               fleetv1alpha1.Outcome
-	}{{"web-config", "api", fleetv1alpha1.OutcomeFail}, {"web-config", "cron", fleetv1alpha1.OutcomeFail},
-		{"jobs-config", "jobs", fleetv1alpha1.OutcomeError}, {"plain", "api", fleetv1alpha1.OutcomePass}} {
+		outcome               fleetv1beta1.Outcome
+	}{{"web-config", "api", fleetv1beta1.OutcomeFail}, {"web-config", "cron", fleetv1beta1.OutcomeFail},
+		{"jobs-config", "jobs", fleetv1beta1.OutcomeError}, {"plain", "api", fleetv1beta1.OutcomePass}} {
 		r := ruled(said(found(secrets, "", nil, tc.outcome, tc.deployment,
-			urgent(configv1alpha1.RuleUrgencyImmediate, knownFormat, nil)), "a value matches: API_TOKEN"), knownFormat)
-		r.Subject = fleetv1alpha1.ObjectRef{Cluster: ptr.To("cluster-a"), Kind: kindConfigMap, Namespace: ptr.To("shop"),
+			urgent(configv1beta1.RuleUrgencyImmediate, knownFormat, nil)), "a value matches: API_TOKEN"), knownFormat)
+		r.Subject = fleetv1beta1.ObjectRef{Cluster: ptr.To("cluster-a"), Kind: kindConfigMap, Namespace: ptr.To("shop"),
 			Name: tc.configMap}
-		r.Name = fleetv1alpha1.ResultName(r.Playbook, r.Subject, nil, r.Resource)
+		r.Name = fleetv1beta1.ResultName(r.Playbook, r.Subject, nil, r.Resource)
 		r.Labels = r.DerivedLabels()
 		c.Objects = append(c.Objects, r)
 	}
@@ -731,8 +731,8 @@ func TestTheListSaysThatNoCaseWaits(t *testing.T) {
 
 func TestAnEmptyListBesideAPlaybookThatIsntReady(t *testing.T) {
 	s := persons(t, func(c *mcpservertest.Setup) {
-		c.Playbook.Status.Conditions = []metav1.Condition{{Type: configv1alpha1.ConditionReady,
-			Status: metav1.ConditionFalse, Reason: configv1alpha1.ReasonRuleNotFound, Message: "the Rule base-image doesn't exist"}}
+		c.Playbook.Status.Conditions = []metav1.Condition{{Type: configv1beta1.ConditionReady,
+			Status: metav1.ConditionFalse, Reason: configv1beta1.ReasonRuleNotFound, Message: "the Rule base-image doesn't exist"}}
 	})
 	grant(t, user(t), lookupRights...)
 
@@ -747,14 +747,14 @@ func TestAnEmptyListBesideAPlaybookThatIsntReady(t *testing.T) {
 func TestAnEmptyListIsNoAllClear(t *testing.T) {
 	s := persons(t, func(c *mcpservertest.Setup) {
 		c.Playbook.Spec.Findings = nil
-		c.Playbook.Status.Conditions = []metav1.Condition{{Type: configv1alpha1.ConditionReady,
+		c.Playbook.Status.Conditions = []metav1.Condition{{Type: configv1beta1.ConditionReady,
 			Status: metav1.ConditionTrue, Reason: "Ready"}}
 		for _, name := range []string{"a", "b", "c"} {
 			c.Objects = append(c.Objects, found(mcpservertest.Playbook, "sha256:0001", nil,
-				fleetv1alpha1.OutcomeError, name, nil))
+				fleetv1beta1.OutcomeError, name, nil))
 		}
-		c.Objects = append(c.Objects, found(mcpservertest.Playbook, "sha256:0001", nil, fleetv1alpha1.OutcomeWarn, "d",
-			map[string]string{fleetv1alpha1.PropertyMissingEvidence: mcpservertest.SBOMType}))
+		c.Objects = append(c.Objects, found(mcpservertest.Playbook, "sha256:0001", nil, fleetv1beta1.OutcomeWarn, "d",
+			map[string]string{fleetv1beta1.PropertyMissingEvidence: mcpservertest.SBOMType}))
 	})
 	grant(t, user(t), lookupRights...)
 
@@ -770,10 +770,10 @@ func TestAListOfOutOfCycleIsCut(t *testing.T) {
 	setup := func(c *mcpservertest.Setup) {
 		for i := range 8 {
 			c.Objects = append(c.Objects, found(mcpservertest.Playbook, "sha256:0001", keyOf(fmt.Sprintf("CVE-2026-1%03d", i)),
-				fleetv1alpha1.OutcomeWarn, "web", urgent(configv1alpha1.RuleUrgencyOutOfCycle, "base-image", nil)))
+				fleetv1beta1.OutcomeWarn, "web", urgent(configv1beta1.RuleUrgencyOutOfCycle, "base-image", nil)))
 		}
 		c.Objects = append(c.Objects, found(mcpservertest.Playbook, "sha256:0002", keyOf("CVE-2026-2000"),
-			fleetv1alpha1.OutcomeWarn, "web", urgent(configv1alpha1.RuleUrgencyImmediate, "reachable", nil)))
+			fleetv1beta1.OutcomeWarn, "web", urgent(configv1beta1.RuleUrgencyImmediate, "reachable", nil)))
 		c.Options = pagedBy(c.Options)
 	}
 	for name, tc := range map[string]struct {
@@ -818,7 +818,7 @@ func (p pages) List(ctx context.Context, list client.ObjectList, opts ...client.
 	if err := p.Reader.List(ctx, list, opts...); err != nil {
 		return err
 	}
-	results, ok := list.(*fleetv1alpha1.ResultList)
+	results, ok := list.(*fleetv1beta1.ResultList)
 	if !ok {
 		return nil
 	}
@@ -894,8 +894,8 @@ func TestWhatNeedsActionFitsItsGroups(t *testing.T) {
 	s := persons(t, func(c *mcpservertest.Setup) {
 		for i := range n {
 			c.Objects = append(c.Objects, found(mcpservertest.Playbook, "sha256:0001",
-				keyOf(fmt.Sprintf("CVE-2026-%04d-%s", i, strings.Repeat("x", 100))), fleetv1alpha1.OutcomeWarn, "web",
-				urgent(configv1alpha1.RuleUrgencyImmediate, "reachable", nil)))
+				keyOf(fmt.Sprintf("CVE-2026-%04d-%s", i, strings.Repeat("x", 100))), fleetv1beta1.OutcomeWarn, "web",
+				urgent(configv1beta1.RuleUrgencyImmediate, "reachable", nil)))
 		}
 		c.Options = pagedBy(c.Options)
 	})

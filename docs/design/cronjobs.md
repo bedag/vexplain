@@ -181,12 +181,11 @@ opens counts at once. What it no longer opens counts until the pods of earlier r
 - **A run that starts and is deleted within about a second,** or while the collector or its stream is down, can be
   missed. The run before it stays.
 - **A first scan after the pod is gone** can't use the pod's pull secret. The logins that the admin gives the scanner
-  still work. An image that was scanned stays scanned until something has every image scanned again, as the new names of
-  the evidence types do in the same release. An image that needs the pod's pull secret then fails while no pod exists,
-  and reads as not judged until the next run. Whether the scanner goes on using the pods' pull secrets is a decision of
-  its own, which the plan of this build looks at again. The scanner reads at most 16 pods of an image for their pull
-  secrets, those of CronJobs last, since they may be gone. On an image that only CronJobs run, 16 that are gone can
-  still come before one that exists.
+  still work. An image that was scanned stays scanned until something has every image scanned again, as a new install
+  does. An image that needs the pod's pull secret then fails while no pod exists, and reads as not judged until the next
+  run. Whether the scanner goes on using the pods' pull secrets is a decision of its own, which the plan of this build
+  looks at again. The scanner reads at most 16 pods of an image for their pull secrets, those of CronJobs last, since
+  they may be gone. On an image that only CronJobs run, 16 that are gone can still come before one that exists.
 
 ## 8. What people see
 

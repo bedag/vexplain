@@ -31,6 +31,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/agent/profile"
 )
 
@@ -71,7 +72,7 @@ var _ = Describe("AgentProfile", func() {
 		Eventually(func(g Gomega) {
 			var obj configv1alpha1.AgentProfile
 			g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, &obj)).To(Succeed())
-			ready = meta.FindStatusCondition(obj.Status.Conditions, configv1alpha1.ConditionReady)
+			ready = meta.FindStatusCondition(obj.Status.Conditions, configv1beta1.ConditionReady)
 			g.Expect(ready).NotTo(BeNil())
 			g.Expect(ready.ObservedGeneration).To(Equal(obj.Generation))
 			g.Expect(ready.Status).To(Equal(status))
@@ -85,7 +86,7 @@ var _ = Describe("AgentProfile", func() {
 	// change of the profile, of its ModelConfig or of its ConfigMap.
 	expectStalled := func(obj *configv1alpha1.AgentProfile, reason string) {
 		GinkgoHelper()
-		stalled := meta.FindStatusCondition(obj.Status.Conditions, configv1alpha1.ConditionStalled)
+		stalled := meta.FindStatusCondition(obj.Status.Conditions, configv1beta1.ConditionStalled)
 		Expect(stalled).NotTo(BeNil())
 		Expect(stalled.Reason).To(Equal(reason))
 		Expect(obj.Status.ObservedGeneration).To(Equal(ptr.To(obj.Generation)))
@@ -103,9 +104,9 @@ var _ = Describe("AgentProfile", func() {
 	}
 
 	// fromConfigMap is the instructions of the ConfigMap named name.
-	fromConfigMap := func(name string) *configv1alpha1.Instructions {
-		return &configv1alpha1.Instructions{
-			ConfigMapKeyRef: &configv1alpha1.ConfigMapKeyRef{Name: name, Key: instructionsKey}}
+	fromConfigMap := func(name string) *configv1beta1.Instructions {
+		return &configv1beta1.Instructions{
+			ConfigMapKeyRef: &configv1beta1.ConfigMapKeyRef{Name: name, Key: instructionsKey}}
 	}
 
 	// instructionsConfigMap is a ConfigMap in namespace, named name, that holds text under instructionsKey.
@@ -162,9 +163,9 @@ var _ = Describe("AgentProfile", func() {
 		obj := agentProfile(apiName("no-window"), model, configv1alpha1.AgentProfileSpec{})
 		createObject(obj)
 
-		got, ready := expectProfile(obj.Name, metav1.ConditionFalse, configv1alpha1.ReasonContextWindowUnknown)
+		got, ready := expectProfile(obj.Name, metav1.ConditionFalse, configv1beta1.ReasonContextWindowUnknown)
 		Expect(ready.Message).To(ContainSubstring(model))
-		expectStalled(got, configv1alpha1.ReasonContextWindowUnknown)
+		expectStalled(got, configv1beta1.ReasonContextWindowUnknown)
 		Eventually(invalidEvents(obj.Name), timeout, interval).Should(HaveLen(1))
 
 		By("stating a window")
@@ -173,8 +174,8 @@ var _ = Describe("AgentProfile", func() {
 		m.Spec.ContextWindowTokens = ptr.To(window)
 		Expect(k8sClient.Update(ctx, &m)).To(Succeed())
 
-		got, _ = expectProfile(obj.Name, metav1.ConditionTrue, configv1alpha1.ReasonValid)
-		Expect(meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionStalled)).To(BeNil())
+		got, _ = expectProfile(obj.Name, metav1.ConditionTrue, configv1beta1.ReasonValid)
+		Expect(meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionStalled)).To(BeNil())
 	})
 
 	It("is not Ready while its instructions' ConfigMap is missing, with no fallback to the embedded text", func() {
@@ -183,9 +184,9 @@ var _ = Describe("AgentProfile", func() {
 		obj := agentProfile(apiName("instructions"), model, configv1alpha1.AgentProfileSpec{Instructions: fromConfigMap(name)})
 		createObject(obj)
 
-		got, ready := expectProfile(obj.Name, metav1.ConditionFalse, configv1alpha1.ReasonInstructionsMissing)
+		got, ready := expectProfile(obj.Name, metav1.ConditionFalse, configv1beta1.ReasonInstructionsMissing)
 		Expect(ready.Message).To(ContainSubstring(operatorNamespace + "/" + name))
-		expectStalled(got, configv1alpha1.ReasonInstructionsMissing)
+		expectStalled(got, configv1beta1.ReasonInstructionsMissing)
 
 		By("recording an AgentProfileInvalid event")
 		Eventually(invalidEvents(obj.Name), timeout, interval).Should(HaveLen(1))
@@ -201,7 +202,7 @@ var _ = Describe("AgentProfile", func() {
 		const text = "Look at the image's SBOM first."
 		configMap := instructionsConfigMap(operatorNamespace, name, text)
 		createObject(configMap)
-		expectProfile(obj.Name, metav1.ConditionTrue, configv1alpha1.ReasonValid)
+		expectProfile(obj.Name, metav1.ConditionTrue, configv1beta1.ReasonValid)
 
 		effective, err := profile.Resolve(ctx, k8sClient, operatorNamespace, obj.Name)
 		Expect(err).NotTo(HaveOccurred())
@@ -218,7 +219,7 @@ var _ = Describe("AgentProfile", func() {
 		obj := agentProfile(apiName("elsewhere"), model, configv1alpha1.AgentProfileSpec{Instructions: fromConfigMap(name)})
 		createObject(obj)
 
-		_, ready := expectProfile(obj.Name, metav1.ConditionFalse, configv1alpha1.ReasonInstructionsMissing)
+		_, ready := expectProfile(obj.Name, metav1.ConditionFalse, configv1beta1.ReasonInstructionsMissing)
 		Expect(ready.Message).To(ContainSubstring(operatorNamespace + "/" + name))
 	})
 })

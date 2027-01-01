@@ -37,6 +37,7 @@ import (
 	"k8s.io/utils/ptr"
 
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/apiserver/store"
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/playbook"
@@ -44,8 +45,8 @@ import (
 
 // The resources of the hub's store that the rows follow.
 var (
-	evidence   = schema.GroupResource{Group: fleetv1alpha1.SchemeGroupVersion.Group, Resource: "hubevidences"}
-	heartbeats = schema.GroupResource{Group: fleetv1alpha1.SchemeGroupVersion.Group, Resource: "collectorheartbeats"}
+	evidence   = schema.GroupResource{Group: fleetv1beta1.SchemeGroupVersion.Group, Resource: "hubevidences"}
+	heartbeats = schema.GroupResource{Group: fleetv1beta1.SchemeGroupVersion.Group, Resource: "collectorheartbeats"}
 )
 
 const (
@@ -978,16 +979,16 @@ func (f *follower) signal() {
 
 // stored is what the rows need of a HubEvidence.
 type stored struct {
-	Cluster             *string                            `json:"cluster"`
-	Type                string                             `json:"type"`
-	Source              string                             `json:"source"`
-	Time                metav1.Time                        `json:"time"`
-	CoveragePercent     *int32                             `json:"coveragePercent"`
-	Subject             fleetv1alpha1.ObjectRef            `json:"subject"`
-	Resources           []fleetv1alpha1.ObjectRef          `json:"resources"`
-	Data                json.RawMessage                    `json:"data"`
-	BinaryData          []byte                             `json:"binaryData"`
-	DataContentEncoding *fleetv1alpha1.DataContentEncoding `json:"dataContentEncoding"`
+	Cluster             *string                           `json:"cluster"`
+	Type                string                            `json:"type"`
+	Source              string                            `json:"source"`
+	Time                metav1.Time                       `json:"time"`
+	CoveragePercent     *int32                            `json:"coveragePercent"`
+	Subject             fleetv1beta1.ObjectRef            `json:"subject"`
+	Resources           []fleetv1beta1.ObjectRef          `json:"resources"`
+	Data                json.RawMessage                   `json:"data"`
+	BinaryData          []byte                            `json:"binaryData"`
+	DataContentEncoding *fleetv1beta1.DataContentEncoding `json:"dataContentEncoding"`
 }
 
 // recordOf returns what the file holds of the HubEvidence o, and its data. Data that can't be opened fails to read.

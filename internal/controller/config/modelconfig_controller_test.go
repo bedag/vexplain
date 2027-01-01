@@ -50,6 +50,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/agent/models"
 	"github.com/bedag/vexplain/internal/llm"
 	"github.com/bedag/vexplain/internal/metrics"
@@ -84,7 +85,7 @@ func newModelConfig(name, model, secretName string) *configv1alpha1.ModelConfig 
 		Spec: configv1alpha1.ModelConfigSpec{
 			Endpoint:        llmServer.apiURL(),
 			Model:           model,
-			APIKeySecretRef: configv1alpha1.SecretKeyRef{Name: secretName, Key: apiKeyField},
+			APIKeySecretRef: configv1beta1.SecretKeyRef{Name: secretName, Key: apiKeyField},
 		},
 	}
 }
@@ -139,7 +140,7 @@ var _ = Describe("ModelConfig", func() {
 			// new version no longer has.
 			var obj configv1alpha1.ModelConfig
 			g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, &obj)).To(Succeed())
-			ready = meta.FindStatusCondition(obj.Status.Conditions, configv1alpha1.ConditionReady)
+			ready = meta.FindStatusCondition(obj.Status.Conditions, configv1beta1.ConditionReady)
 			g.Expect(ready).NotTo(BeNil())
 			g.Expect(ready.ObservedGeneration).To(Equal(obj.Generation))
 			g.Expect(ready.Status).To(Equal(status))
@@ -245,7 +246,7 @@ var _ = Describe("ModelConfig", func() {
 			awaitCached(createSecret("available", key, usable))
 			createModelConfig(newModelConfig("available", listedModel, "available"))
 
-			got, _ := expectReady("available", metav1.ConditionTrue, configv1alpha1.ReasonAvailable, timeout)
+			got, _ := expectReady("available", metav1.ConditionTrue, configv1beta1.ReasonAvailable, timeout)
 
 			Expect(got.Status.LastProbeLatencyMilliseconds).To(HaveValue(BeNumerically(">=", 0)))
 			Expect(got.Status.LastProbeTime).NotTo(BeNil())
@@ -256,7 +257,7 @@ var _ = Describe("ModelConfig", func() {
 		It("is False with reason SecretNotFound, and records one event, when the Secret is missing", func() {
 			createModelConfig(newModelConfig("no-secret", listedModel, "no-such-secret"))
 
-			got, ready := expectReady("no-secret", metav1.ConditionFalse, configv1alpha1.ReasonSecretNotFound, timeout)
+			got, ready := expectReady("no-secret", metav1.ConditionFalse, configv1beta1.ReasonSecretNotFound, timeout)
 			Expect(ready.Message).To(ContainSubstring(operatorNamespace + "/no-such-secret"))
 			Expect(got.Status.LastProbeTime).To(BeNil(), "no probe could run")
 			Expect(got.Status.LastProbeLatencyMilliseconds).To(BeNil())
@@ -280,7 +281,7 @@ var _ = Describe("ModelConfig", func() {
 				patch := client.MergeFrom(obj.DeepCopy())
 				obj.Spec.TemperatureMilli = ptr.To(temperature)
 				Expect(k8sClient.Patch(ctx, &obj, patch)).To(Succeed())
-				expectReady("no-secret", metav1.ConditionFalse, configv1alpha1.ReasonSecretNotFound, timeout)
+				expectReady("no-secret", metav1.ConditionFalse, configv1beta1.ReasonSecretNotFound, timeout)
 			}
 			Consistently(unavailableEvents("no-secret"), 2*time.Second, 250*time.Millisecond).Should(HaveLen(1))
 			Expect(unavailableEvents("no-secret")(Default)[0].Series).To(BeNil(), "the event was recorded once")
@@ -291,7 +292,7 @@ var _ = Describe("ModelConfig", func() {
 			secret := createSecret("unlabelled", key, nil)
 			createModelConfig(newModelConfig("unlabelled", listedModel, "unlabelled"))
 
-			_, ready := expectReady("unlabelled", metav1.ConditionFalse, configv1alpha1.ReasonSecretNotFound, timeout)
+			_, ready := expectReady("unlabelled", metav1.ConditionFalse, configv1beta1.ReasonSecretNotFound, timeout)
 			Expect(ready.Message).To(And(
 				ContainSubstring(operatorNamespace+"/unlabelled"),
 				ContainSubstring(labelSelector),
@@ -302,14 +303,14 @@ var _ = Describe("ModelConfig", func() {
 			patch := client.MergeFrom(secret.DeepCopy())
 			secret.Labels = usable
 			Expect(k8sClient.Patch(ctx, secret, patch)).To(Succeed())
-			expectReady("unlabelled", metav1.ConditionTrue, configv1alpha1.ReasonAvailable, secretReaction)
+			expectReady("unlabelled", metav1.ConditionTrue, configv1beta1.ReasonAvailable, secretReaction)
 		})
 
 		It("is False with reason Unauthorized when the endpoint rejects the key, and the key shows up nowhere", func() {
 			awaitCached(createSecret("rejected", rejectedKey, usable))
 			createModelConfig(newModelConfig("rejected", listedModel, "rejected"))
 
-			got, ready := expectReady("rejected", metav1.ConditionFalse, configv1alpha1.ReasonUnauthorized, timeout)
+			got, ready := expectReady("rejected", metav1.ConditionFalse, configv1beta1.ReasonUnauthorized, timeout)
 			Expect(ready.Message).To(ContainSubstring("HTTP 401"))
 			Eventually(unavailableEvents("rejected"), timeout, interval).Should(HaveLen(1))
 			Expect(llmServer.Hits(rejectedKey)).To(BeNumerically(">=", 1), "the endpoint saw the key, and echoed it")
@@ -336,18 +337,18 @@ var _ = Describe("ModelConfig", func() {
 			createSecret("missing-model", "key-missing-model", usable)
 			createModelConfig(newModelConfig("missing-model", missingModel, "missing-model"))
 
-			got, _ := expectReady("missing-model", metav1.ConditionFalse, configv1alpha1.ReasonModelNotFound, timeout)
+			got, _ := expectReady("missing-model", metav1.ConditionFalse, configv1beta1.ReasonModelNotFound, timeout)
 			Expect(got.Status.LastProbeTime).NotTo(BeNil(), "a probe ran")
 			Expect(got.Status.LastProbeLatencyMilliseconds).To(BeNil(), "a failed probe has no latency")
 		})
 
 		It("turns True within 10 seconds once the missing Secret is created", func() {
 			createModelConfig(newModelConfig("late", listedModel, "late"))
-			expectReady("late", metav1.ConditionFalse, configv1alpha1.ReasonSecretNotFound, timeout)
+			expectReady("late", metav1.ConditionFalse, configv1beta1.ReasonSecretNotFound, timeout)
 
 			createSecret("late", "key-late", usable)
 
-			expectReady("late", metav1.ConditionTrue, configv1alpha1.ReasonAvailable, secretReaction)
+			expectReady("late", metav1.ConditionTrue, configv1beta1.ReasonAvailable, secretReaction)
 		})
 
 		It("trims the key, so that a value that ends in a newline works", func() {
@@ -355,7 +356,7 @@ var _ = Describe("ModelConfig", func() {
 			createSecret("newline", key+"\n", usable)
 			createModelConfig(newModelConfig("newline", listedModel, "newline"))
 
-			expectReady("newline", metav1.ConditionTrue, configv1alpha1.ReasonAvailable, timeout)
+			expectReady("newline", metav1.ConditionTrue, configv1beta1.ReasonAvailable, timeout)
 			Expect(llmServer.Hits(key)).To(BeNumerically(">=", 1), "the key reached the endpoint without the newline")
 		})
 
@@ -363,7 +364,7 @@ var _ = Describe("ModelConfig", func() {
 			const key = "key-quiet"
 			awaitCached(createSecret("quiet", key, usable))
 			createModelConfig(newModelConfig("quiet", listedModel, "quiet"))
-			expectReady("quiet", metav1.ConditionTrue, configv1alpha1.ReasonAvailable, timeout)
+			expectReady("quiet", metav1.ConditionTrue, configv1beta1.ReasonAvailable, timeout)
 
 			// The count starts before the object exists: the probe that its status write would
 			// start comes within milliseconds, maybe before the spec sees Ready.
@@ -483,7 +484,7 @@ var _ = Describe("ModelConfigReconciler", func() {
 		GinkgoHelper()
 		var got configv1alpha1.ModelConfig
 		Expect(reconciler.Get(ctx, request.NamespacedName, &got)).To(Succeed())
-		return got, meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionReady)
+		return got, meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionReady)
 	}
 
 	// recordedEvents returns the events that the reconciler recorded since the last call, as
@@ -509,7 +510,7 @@ var _ = Describe("ModelConfigReconciler", func() {
 				reconcile(reconciler)
 			}
 			got, ready := stored(reconciler)
-			Expect(ready).To(HaveField("Reason", configv1alpha1.ReasonSecretNotFound))
+			Expect(ready).To(HaveField("Reason", configv1beta1.ReasonSecretNotFound))
 			Expect(ready).To(HaveField("ObservedGeneration", int64(3)))
 			Expect(got.Status.LastProbeTime).To(BeNil())
 			Expect(statusWrites).To(Equal(1), "the condition doesn't change, so there is nothing to write")
@@ -520,7 +521,7 @@ var _ = Describe("ModelConfigReconciler", func() {
 			reconcile(reconciler)
 			got, ready = stored(reconciler)
 			Expect(ready).To(HaveField("Status", metav1.ConditionTrue))
-			Expect(ready).To(HaveField("Reason", configv1alpha1.ReasonAvailable))
+			Expect(ready).To(HaveField("Reason", configv1beta1.ReasonAvailable))
 			Expect(got.Status.LastProbeLatencyMilliseconds).NotTo(BeNil())
 			Expect(got.Status.LastProbeTime).NotTo(BeNil())
 			probedAt := *got.Status.LastProbeTime
@@ -530,7 +531,7 @@ var _ = Describe("ModelConfigReconciler", func() {
 			Expect(reconciler.Delete(ctx, apiKeySecret(secretName, "", nil))).To(Succeed())
 			reconcile(reconciler)
 			got, ready = stored(reconciler)
-			Expect(ready).To(HaveField("Reason", configv1alpha1.ReasonSecretNotFound))
+			Expect(ready).To(HaveField("Reason", configv1beta1.ReasonSecretNotFound))
 			Expect(got.Status.LastProbeLatencyMilliseconds).To(BeNil(), "no latency stands next to a failure")
 			Expect(got.Status.LastProbeTime).To(HaveValue(Equal(probedAt)), "no probe ran since")
 			Expect(recordedEvents()).To(ConsistOf(HavePrefix("Warning " + modelUnavailable + " ")))
@@ -543,7 +544,7 @@ var _ = Describe("ModelConfigReconciler", func() {
 			reconcile(reconciler)
 
 			_, ready := stored(reconciler)
-			Expect(ready).To(HaveField("Reason", configv1alpha1.ReasonSecretNotFound))
+			Expect(ready).To(HaveField("Reason", configv1beta1.ReasonSecretNotFound))
 			Expect(ready.Message).To(And(ContainSubstring(operatorNamespace+"/"+secretName), ContainSubstring(labelSelector)))
 			Expect(llmServer.Hits(key)).To(BeZero())
 		})
@@ -556,7 +557,7 @@ var _ = Describe("ModelConfigReconciler", func() {
 			reconcile(reconciler)
 
 			_, ready := stored(reconciler)
-			Expect(ready).To(HaveField("Reason", configv1alpha1.ReasonSecretNotFound))
+			Expect(ready).To(HaveField("Reason", configv1beta1.ReasonSecretNotFound))
 			Expect(llmServer.Hits(key)).To(BeZero())
 		})
 
@@ -569,7 +570,7 @@ var _ = Describe("ModelConfigReconciler", func() {
 				reconcile(reconciler)
 
 				_, ready := stored(reconciler)
-				Expect(ready).To(HaveField("Reason", configv1alpha1.ReasonSecretNotFound))
+				Expect(ready).To(HaveField("Reason", configv1beta1.ReasonSecretNotFound))
 				Expect(ready.Message).To(ContainSubstring(`"` + apiKeyField + `"`))
 				Expect(ready.Message).NotTo(ContainSubstring("key-under-another-name"))
 			},
@@ -588,7 +589,7 @@ var _ = Describe("ModelConfigReconciler", func() {
 
 			got, ready := stored(reconciler)
 			Expect(ready).To(HaveField("Status", metav1.ConditionFalse))
-			Expect(ready).To(HaveField("Reason", configv1alpha1.ReasonUnknownValue))
+			Expect(ready).To(HaveField("Reason", configv1beta1.ReasonUnknownValue))
 			Expect(ready.Message).To(ContainSubstring(`"NoSuchProvider"`))
 			Expect(got.Status.LastProbeTime).To(BeNil())
 			Expect(llmServer.Hits(key)).To(BeZero())
@@ -604,7 +605,7 @@ var _ = Describe("ModelConfigReconciler", func() {
 
 			Expect(time.Since(start)).To(BeNumerically("<", 5*time.Second))
 			got, ready := stored(reconciler)
-			Expect(ready).To(HaveField("Reason", configv1alpha1.ReasonEndpointUnreachable))
+			Expect(ready).To(HaveField("Reason", configv1beta1.ReasonEndpointUnreachable))
 			Expect(ready.Message).To(ContainSubstring("timed out"))
 			Expect(got.Status.LastProbeTime).NotTo(BeNil(), "a probe ran")
 			Expect(got.Status.LastProbeLatencyMilliseconds).To(BeNil())
@@ -708,9 +709,9 @@ var _ = Describe("ModelConfigReconciler", func() {
 			obj.Spec.TemperatureMilli = ptr.To[int32](0)
 			// Whether the model is ready is the caller's concern.
 			obj.Status.Conditions = []metav1.Condition{{
-				Type:               configv1alpha1.ConditionReady,
+				Type:               configv1beta1.ConditionReady,
 				Status:             metav1.ConditionFalse,
-				Reason:             configv1alpha1.ReasonEndpointUnreachable,
+				Reason:             configv1beta1.ReasonEndpointUnreachable,
 				LastTransitionTime: metav1.Now(),
 			}}
 			reconciler := reconcilerFor(nil, nil, obj, apiKeySecret(secretName, "  "+key+"\n", usable))
@@ -800,28 +801,28 @@ var _ = Describe("ModelConfigReconciler.Reconcile of an unreachable endpoint", f
 		result, err := reconciler.Reconcile(ctx, request)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.RequeueAfter).To(Equal(2*time.Minute), "the grace ends before the interval of 300 seconds")
-		Expect(meta.FindStatusCondition(conditionsOf(), configv1alpha1.ConditionReconciling)).To(
-			HaveField("Reason", configv1alpha1.ReasonEndpointUnreachable))
+		Expect(meta.FindStatusCondition(conditionsOf(), configv1beta1.ConditionReconciling)).To(
+			HaveField("Reason", configv1beta1.ReasonEndpointUnreachable))
 
 		at = at.Add(time.Minute)
 		result, err = reconciler.Reconcile(ctx, request)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.RequeueAfter).To(Equal(time.Minute), "what is left of the grace")
-		Expect(meta.IsStatusConditionTrue(conditionsOf(), configv1alpha1.ConditionReconciling)).To(BeTrue())
+		Expect(meta.IsStatusConditionTrue(conditionsOf(), configv1beta1.ConditionReconciling)).To(BeTrue())
 
 		at = at.Add(time.Minute)
 		result, err = reconciler.Reconcile(ctx, request)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.RequeueAfter).To(Equal(300 * time.Second))
-		Expect(meta.FindStatusCondition(conditionsOf(), configv1alpha1.ConditionReconciling)).To(BeNil())
-		Expect(meta.FindStatusCondition(conditionsOf(), configv1alpha1.ConditionStalled)).To(
-			HaveField("Reason", configv1alpha1.ReasonEndpointUnreachable))
+		Expect(meta.FindStatusCondition(conditionsOf(), configv1beta1.ConditionReconciling)).To(BeNil())
+		Expect(meta.FindStatusCondition(conditionsOf(), configv1beta1.ConditionStalled)).To(
+			HaveField("Reason", configv1beta1.ReasonEndpointUnreachable))
 
 		By("staying Stalled while it fails")
 		at = at.Add(5 * time.Minute)
 		_, err = reconciler.Reconcile(ctx, request)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(meta.IsStatusConditionTrue(conditionsOf(), configv1alpha1.ConditionStalled)).To(BeTrue())
+		Expect(meta.IsStatusConditionTrue(conditionsOf(), configv1beta1.ConditionStalled)).To(BeTrue())
 	})
 
 	// The grace counts from when Reconciling began. A spec edit during a failure is a new try, so it gets a fresh
@@ -859,7 +860,7 @@ var _ = Describe("ModelConfigReconciler.Reconcile of an unreachable endpoint", f
 
 		Expect(result.RequeueAfter).To(Equal(2*time.Minute), "a fresh grace, not the 30 seconds that were left")
 		Expect(fakeClient.Get(ctx, request.NamespacedName, &got)).To(Succeed())
-		reconciling := meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionReconciling)
+		reconciling := meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionReconciling)
 		Expect(reconciling).NotTo(BeNil())
 		Expect(reconciling.LastTransitionTime.Time).To(BeTemporally("==", at))
 		Expect(reconciling.ObservedGeneration).To(Equal(int64(2)))
@@ -892,18 +893,18 @@ var _ = Describe("ModelConfigReconciler.Reconcile of a ModelConfig with a caBund
 			Expect(err).NotTo(HaveOccurred())
 			var got configv1alpha1.ModelConfig
 			Expect(fakeClient.Get(ctx, request.NamespacedName, &got)).To(Succeed())
-			Expect(meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionReady)).To(
+			Expect(meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionReady)).To(
 				HaveField("Reason", reason))
 		},
 		Entry("reaches an endpoint that the bundle's authority signed",
 			func() []byte {
 				return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: llmServer.Certificate().Raw})
-			}, configv1alpha1.ReasonAvailable),
+			}, configv1beta1.ReasonAvailable),
 		Entry("refuses it with the system's roots, without a bundle",
-			func() []byte { return nil }, configv1alpha1.ReasonEndpointUnreachable),
-		Entry("refuses it with another authority's bundle", anotherAuthority, configv1alpha1.ReasonEndpointUnreachable),
+			func() []byte { return nil }, configv1beta1.ReasonEndpointUnreachable),
+		Entry("refuses it with another authority's bundle", anotherAuthority, configv1beta1.ReasonEndpointUnreachable),
 		Entry("finds a bundle without a certificate invalid",
-			func() []byte { return []byte("no certificate") }, configv1alpha1.ReasonInvalid),
+			func() []byte { return []byte("no certificate") }, configv1beta1.ReasonInvalid),
 	)
 })
 

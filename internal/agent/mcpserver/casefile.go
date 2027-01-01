@@ -30,7 +30,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/evidence"
@@ -179,7 +181,7 @@ func (s *Server) handOver(ctx context.Context, r *run, c cases.Case, note string
 
 // caseEntries returns the entries that hand the case of the playbook over, as handOver writes them, or why the case
 // can't be handed over now.
-func (s *Server) caseEntries(ctx context.Context, playbook *configv1alpha1.Playbook, c cases.Case, note string) (
+func (s *Server) caseEntries(ctx context.Context, playbook *configv1beta1.Playbook, c cases.Case, note string) (
 	[]ledger.Entry, error) {
 	var wanted []ledger.Entry
 	var parts []part
@@ -264,7 +266,7 @@ func (s *Server) reread(ctx context.Context, r *run) error {
 }
 
 // included returns the types whose records are in the case from the start.
-func included(p *configv1alpha1.Playbook) []configv1alpha1.TriageEvidenceType {
+func included(p *configv1beta1.Playbook) []configv1beta1.TriageEvidenceType {
 	if p.Spec.Triage.Evidence == nil {
 		return nil
 	}
@@ -315,7 +317,7 @@ func (s *Server) counted(ctx context.Context, r *run) (cases.Case, texts, error)
 	spec := r.assessment.Spec
 	c := cases.Case{Playbook: r.playbook.Name, Subject: spec.Subject, FindingKey: spec.FindingKey}
 	groups, wrote := cases.NewGroups(c.Playbook), texts{}
-	if err := fleetclient.ListResults(ctx, s.o.Hub, func(page []fleetv1alpha1.Result) {
+	if err := fleetclient.ListResults(ctx, s.o.Hub, func(page []fleetv1beta1.Result) {
 		groups.Add(page)
 		for _, result := range page {
 			if caseNameOf(c.Playbook, result) == r.assessment.Name {
@@ -323,7 +325,7 @@ func (s *Server) counted(ctx context.Context, r *run) (cases.Case, texts, error)
 			}
 		}
 	}, client.MatchingLabels{
-		fleetv1alpha1.LabelPlaybook: c.Playbook, fleetv1alpha1.LabelSubject: cases.Ref(c.Subject).LabelValue(),
+		fleetv1beta1.LabelPlaybook: c.Playbook, fleetv1beta1.LabelSubject: cases.Ref(c.Subject).LabelValue(),
 	}); err != nil {
 		return cases.Case{}, nil, s.unavailable(ctx, "read the results of the case", err)
 	}
@@ -367,7 +369,7 @@ func (s *Server) caseOf(ctx context.Context, r *run) (cases.Case, error) {
 // never replaced by other text.
 func (s *Server) instructions(ctx context.Context, r *run) (instructions, error) {
 	in := instructions{Contract: prompt.Contract()}
-	read := func(what string, from *configv1alpha1.Instructions) (string, error) {
+	read := func(what string, from *configv1beta1.Instructions) (string, error) {
 		text, _, err := profile.InstructionsOf(ctx, s.o.Client, s.o.OperatorNamespace, from)
 		var problem *profile.Problem
 		switch {

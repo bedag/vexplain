@@ -51,6 +51,7 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/agent/identity"
 	"github.com/bedag/vexplain/internal/agent/ledger"
 	"github.com/bedag/vexplain/internal/agent/prompt"
@@ -359,9 +360,9 @@ func (g *Gateway) headers(ctx context.Context, server *configv1alpha1.MCPServer)
 		var secret corev1.Secret
 		err := g.client.Get(ctx, key, &secret)
 		switch {
-		case apierrors.IsNotFound(err), err == nil && secret.Labels[configv1alpha1.LabelMCPHeaders] != "true":
+		case apierrors.IsNotFound(err), err == nil && secret.Labels[configv1beta1.LabelMCPHeaders] != "true":
 			return nil, &headerError{fmt.Sprintf("the Secret %s of the header %s does not exist, or does not carry the label %s=true",
-				key, header.Name, configv1alpha1.LabelMCPHeaders)}
+				key, header.Name, configv1beta1.LabelMCPHeaders)}
 		case err != nil:
 			return nil, unread(ctx, "the Secret "+key.String(), err)
 		}

@@ -25,7 +25,7 @@ import (
 	"k8s.io/utils/clock"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/catalog"
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/playbook"
@@ -159,7 +159,7 @@ func (r *Runtime) beat(name string, at time.Time) {
 // data give, has the collector's answers compared after each flip, so that those stamped with the version left are
 // asked again, up to twice a flip; keep the version that a feed change told until GetInfo reports it, if flips turn out
 // frequent.
-func (r *Runtime) reported(c *configv1alpha1.Collector, st *collectorState, d *records.Declared) {
+func (r *Runtime) reported(c *configv1beta1.Collector, st *collectorState, d *records.Declared) {
 	st.grace = time.Duration(records.DeclarationOf(c, d, records.Stream{}).GraceSeconds) * time.Second
 	feeds := make(map[string]collector.Feed, len(d.Feeds))
 	for _, feed := range d.Feeds {
@@ -192,7 +192,7 @@ func (r *Runtime) compareAfter(name string, at time.Time) {
 // the hub, as an annotation of the answers, if that matters.
 func (r *Runtime) track(ops []catalog.Operation, subject playbook.Ref, now time.Time) {
 	if r.streamed(ops, subject) || !slices.ContainsFunc(ops, func(op catalog.Operation) bool {
-		return op.When == configv1alpha1.OperationWhenEverySubject && kindOf(op.Subject) == subject.GroupKind() &&
+		return op.When == configv1beta1.OperationWhenEverySubject && kindOf(op.Subject) == subject.GroupKind() &&
 			r.holds(op, subject)
 	}) {
 		delete(r.unstreamed, subject)
@@ -276,7 +276,7 @@ func (r *Runtime) tend(ctx context.Context) time.Time {
 	var looking, unneeded []heldAnswer
 	r.mu.Lock()
 	for k, op := range r.heldAnswers(ops) {
-		if since, ok := r.unstreamed[k.subject]; ok && op.When == configv1alpha1.OperationWhenEverySubject &&
+		if since, ok := r.unstreamed[k.subject]; ok && op.When == configv1beta1.OperationWhenEverySubject &&
 			!r.streamed(ops, k.subject) {
 			if gone := since.Add(unneededAfter); now.Before(gone) {
 				next = earliest(next, gone)
@@ -289,7 +289,7 @@ func (r *Runtime) tend(ctx context.Context) time.Time {
 		case renew.IsZero():
 		case now.Before(renew):
 			next = earliest(next, renew)
-		case op.When == configv1alpha1.OperationWhenOnRequest:
+		case op.When == configv1beta1.OperationWhenOnRequest:
 			looking = append(looking, heldAnswer{k: k, op: op, expires: expires})
 		default:
 			renewing = append(renewing, k.subject)
@@ -355,7 +355,7 @@ func (r *Runtime) remove(ctx context.Context, h heldAnswer) bool {
 	}
 	logf.FromContext(ctx).V(1).Info("Deleted an answer that nothing needs", "collector", h.k.collector,
 		"operation", h.k.operation, "subject", h.k.subject)
-	if h.op.When == configv1alpha1.OperationWhenEverySubject {
+	if h.op.When == configv1beta1.OperationWhenEverySubject {
 		r.mu.Lock()
 		delete(r.unstreamed, h.k.subject)
 		r.mu.Unlock()
@@ -516,9 +516,9 @@ func (r *Runtime) deadlinesOf(op catalog.Operation, subject playbook.Ref) (renew
 	return renew, expires
 }
 
-// discontinued says whether the answer rec is of a type that its collector gives no more, as one under a type's former
-// name: the collector declares operations, and none of them produces the type. One that is away declares none, which
-// says nothing of its answers.
+// discontinued says whether the answer rec is of a type that its collector gives no more, as after a new version of it:
+// the collector declares operations, and none of them produces the type. One that is away declares none, which says
+// nothing of its answers.
 func discontinued(ops []catalog.Operation, rec playbook.Record) bool {
 	declares := false
 	for _, op := range ops {
@@ -547,10 +547,10 @@ func earliest(a, b time.Time) time.Time {
 	return a
 }
 
-// Built returns, for each collector with a feed that says when it was built, when the oldest was that an answer in
-// use rests on. An answer about a subject that no stream names any more isn't in use, and neither is one of a type that
-// its collector gives no more. One without the stamp counts from its own time, and a collector without answers from its
-// current feed.
+// Built returns, for each collector with a feed that says when it was built, when the oldest was that an answer in use
+// rests on. An answer about a subject that no stream names any more isn't in use, and neither is one of a type that its
+// collector gives no more, as after a new version of it. One without the stamp counts from its own time, and a
+// collector without answers from its current feed.
 //
 // A collector counts as having such a feed when the deployer's report or Feed says so, or when an answer of it carries
 // the stamp, so that a restarted manager says it before the deployer reports the collector. Until the hub has loaded

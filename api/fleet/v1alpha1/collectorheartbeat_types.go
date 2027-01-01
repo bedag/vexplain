@@ -23,7 +23,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 )
 
 // LabelRole is the label that holds the role of the Collector whose heartbeat it is, set by the heartbeat's writer.
@@ -60,7 +60,7 @@ func (h CollectorHeartbeat) OldestRenewal() (time.Time, bool) {
 	if len(h.Streams) == 0 {
 		return time.Time{}, false
 	}
-	oldest := slices.MinFunc(h.Streams, func(a, b configv1alpha1.CollectorStream) int {
+	oldest := slices.MinFunc(h.Streams, func(a, b configv1beta1.CollectorStream) int {
 		return a.RenewTime.Compare(b.RenewTime.Time)
 	})
 	return oldest.RenewTime.Time, true
@@ -111,19 +111,19 @@ type CollectorHeartbeat struct {
 	// declaration is the Collector's status.capabilities, each produced type with the maximum age that the
 	// Collector's spec.produces gives it; absent until the collector answered GetCapabilities.
 	// +optional
-	Declaration *configv1alpha1.CollectorCapabilities `json:"declaration,omitempty"`
+	Declaration *configv1beta1.CollectorCapabilities `json:"declaration,omitempty"`
 	// feeds are the versions of the collector's own feeds.
 	// +optional
 	// +listType=map
 	// +listMapKey=name
 	// +k8s:validation:maxItems=8
-	Feeds []configv1alpha1.CollectorFeed `json:"feeds,omitempty"`
+	Feeds []configv1beta1.CollectorFeed `json:"feeds,omitempty"`
 	// streams are the states of the collector's streams, each with the renewTime of its worker.
 	// +optional
 	// +listType=map
 	// +listMapKey=role
 	// +k8s:validation:maxItems=2
-	Streams []configv1alpha1.CollectorStream `json:"streams,omitempty"`
+	Streams []configv1beta1.CollectorStream `json:"streams,omitempty"`
 }
 
 // CollectorHeartbeatList is a list of CollectorHeartbeats.

@@ -23,16 +23,16 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/playbook"
 )
 
 // Counted is what the series of the results tell apart.
 type Counted struct {
 	Cluster string // the resource's
-	Outcome fleetv1alpha1.Outcome
+	Outcome fleetv1beta1.Outcome
 	Rule    string // the rule that the result names, "" for none
-	Urgency string // the value of fleetv1alpha1.LabelNeedsAction, "" without it
+	Urgency string // the value of fleetv1beta1.LabelNeedsAction, "" without it
 }
 
 // counts holds how many results say the same, for each playbook, and what each subject adds to it. Its zero value
@@ -84,7 +84,7 @@ func (c *counts) begin(s stored) {
 }
 
 // add counts a page of stored results, but for those about a subject that a run has held.
-func (c *counts) add(s stored, page []fleetv1alpha1.Result) {
+func (c *counts) add(s stored, page []fleetv1beta1.Result) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	p := c.reading(s)
@@ -150,7 +150,7 @@ func (c *counts) reading(s stored) *playbookCounts {
 // playbook that isn't expected, as of a run that ends after DeletePlan, counts nothing. One of a run of the Playbook
 // before, which ends after one created again under its name is expected, counts what the run left stored: that is
 // what the subject's results are then, and a page can be older.
-func (c *counts) hold(name string, subject playbook.Ref, held []fleetv1alpha1.Result) {
+func (c *counts) hold(name string, subject playbook.Ref, held []fleetv1beta1.Result) {
 	part := map[Counted]int{}
 	for _, r := range held {
 		part[countedOf(r)]++
@@ -185,9 +185,9 @@ func (p *playbookCounts) set(subject playbook.Ref, part map[Counted]int) {
 }
 
 // countedOf returns what the series of r tell.
-func countedOf(r fleetv1alpha1.Result) Counted {
+func countedOf(r fleetv1beta1.Result) Counted {
 	return Counted{Cluster: ptr.Deref(r.Resource.Cluster, ""), Outcome: r.Outcome, Rule: ptr.Deref(r.Rule, ""),
-		Urgency: r.Labels[fleetv1alpha1.LabelNeedsAction]}
+		Urgency: r.Labels[fleetv1beta1.LabelNeedsAction]}
 }
 
 // drop forgets the playbook name.

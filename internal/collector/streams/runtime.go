@@ -39,7 +39,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/collector/records"
 	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
@@ -61,9 +61,9 @@ const (
 )
 
 // roles are the roles of the collector API by the names of the Collector resource, which name the stores.
-var roles = map[collector.Role]configv1alpha1.CollectorRole{
-	collector.RoleSpoke: configv1alpha1.CollectorRoleSpoke,
-	collector.RoleHub:   configv1alpha1.CollectorRoleHub,
+var roles = map[collector.Role]configv1beta1.CollectorRole{
+	collector.RoleSpoke: configv1beta1.CollectorRoleSpoke,
+	collector.RoleHub:   configv1beta1.CollectorRoleHub,
 }
 
 // Watcher opens a collector's stream, as collectorclient.Pool does.
@@ -75,7 +75,7 @@ type Watcher interface {
 // Options are what a Runtime reads and writes through.
 type Options struct {
 	Pool   Watcher
-	Stores map[configv1alpha1.CollectorRole]Store // a role without a store runs nothing
+	Stores map[configv1beta1.CollectorRole]Store // a role without a store runs nothing
 	// Context builds what each stream tells the collector about the cluster, as collectorclient.ClusterContext does.
 	Context func(context.Context) (*collectorv1beta1.Context, error)
 	// Feeds hears of each feed change of a stream, from the stream's goroutine; nil: nothing does. The hub's
@@ -182,7 +182,7 @@ func (r *Runtime) launch(w *worker) {
 // Sync runs a worker for the role that spec.role of the Collector c names, if d declares it and it has a store, while
 // d, what it declared, says that it is Ready, and stops its other workers: all of them for a nil d. A worker that runs
 // takes c and d.
-func (r *Runtime) Sync(c *configv1alpha1.Collector, d *records.Declared) {
+func (r *Runtime) Sync(c *configv1beta1.Collector, d *records.Declared) {
 	stores := map[collector.Role]Store{}
 	if d != nil {
 		for _, role := range d.Capabilities.Roles {
@@ -268,22 +268,22 @@ func (r *Runtime) Events() <-chan event.GenericEvent { return r.events }
 // channel full is dropped, since the deployer's resync writes the report all the same.
 func (r *Runtime) ask(name string) {
 	select {
-	case r.events <- event.GenericEvent{Object: &configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: name}}}:
+	case r.events <- event.GenericEvent{Object: &configv1beta1.Collector{ObjectMeta: metav1.ObjectMeta{Name: name}}}:
 	default:
 	}
 }
 
 // Refused lists by type what the runtime refused of the collector's records since the manager started, each with a
 // count of one or more.
-func (r *Runtime) Refused(name string) []configv1alpha1.RefusedType { return r.refusals.List(name) }
+func (r *Runtime) Refused(name string) []configv1beta1.RefusedType { return r.refusals.List(name) }
 
 // Streams reports the collector's streams, one for each role whose worker has renewed it at least once, sorted by role:
 // its state, since when, and when the worker last renewed it. A role without a worker, as of a collector that isn't
 // Ready, reports none.
-func (r *Runtime) Streams(name string) []configv1alpha1.CollectorStream {
+func (r *Runtime) Streams(name string) []configv1beta1.CollectorStream {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	var reported []configv1alpha1.CollectorStream
+	var reported []configv1beta1.CollectorStream
 	for role := range roles {
 		if w := r.workers[workerKey{collector: name, role: role}]; w != nil {
 			w.mu.Lock()
@@ -293,6 +293,6 @@ func (r *Runtime) Streams(name string) []configv1alpha1.CollectorStream {
 			w.mu.Unlock()
 		}
 	}
-	slices.SortFunc(reported, func(a, b configv1alpha1.CollectorStream) int { return cmp.Compare(a.Role, b.Role) })
+	slices.SortFunc(reported, func(a, b configv1beta1.CollectorStream) int { return cmp.Compare(a.Role, b.Role) })
 	return reported
 }

@@ -55,10 +55,15 @@ would be code that no install runs.
 
 | What goes | When it's needed again | What it costs then |
 |---|---|---|
-| A kind in two versions, served over the same objects | Once a beta kind gets its `v1` | 45 lines in four files of the API servers, tried on 2027-01-01 with a `v1` beside `v1beta1` on the end state of this plan: three of `main`'s four tests on it pass, and of the servers' other tests only those fail that hold one version. The fourth wants the newer version first, and in the release that brings `v1` the older one has to stay first in `SetVersionPriority`, which also decides what is stored. Each API server needs one more APIService. For the CRDs it gets easier: the generator writes both versions from two packages, where `main` copies one with a patch. Where the fields differ, a conversion comes on top, which `main` doesn't have either |
+| A kind in two versions, served over the same objects | Once a beta kind gets its `v1` | 45 lines in four files of the API servers, tried on 2027-01-01 with a `v1` beside `v1beta1` on the end state of this plan: three of `main`'s four tests on it pass, and of the servers' other tests only those fail that hold one version. The fourth wants the newer version first, and in the release that brings `v1` the older one has to stay first in `SetVersionPriority`, which also decides what is stored. Each API server needs one more APIService. For the CRDs it gets easier: the generator writes both versions from two packages, where `main` copies one with a patch. The trial gave both versions the same Go types, as `main` does. With a package for each version, as from this plan on, every kind of the API servers needs a conversion function, even where no field differs |
 | The second name of the collector API in the SDK | Once the contract gets its next version | 44 lines and their test. They serve a newer collector under an older vexplain. The promise needs the other way round, and `main` doesn't have that either |
-| The translation of the types' names, and the copier's hand-over | Not by the design: the next version of a type is a type of its own, which a collector gives beside the older one. The hub then holds such a record twice for a while, such as an SBOM | About 180 lines and 700 of tests, from the history. The fix of bedag/vexplain#96 (2dfc39af) belongs to them |
+| The translation of the types' names, and the copier's hand-over | Not by the design: the next version of a type is a type of its own, which a collector gives beside the older one. The hub then holds such a record twice, until an admin deletes the older one, such as an SBOM | About 180 lines and 700 of tests, from the history. The fix of bedag/vexplain#96 (2dfc39af) belongs to them |
 | The steps of an upgrade in `docs/upgrading.md` | With version 1 | Written anew, for the Helm chart |
+
+**Every result gets a new time then.** A result names the Playbook's version in its owner, and one whose owner changed
+counts as changed. So how long a case has been open starts over, unless `unchanged` in
+`internal/controller/hub/results.go` leaves the version out of the comparison. The design allows results to be made
+anew.
 
 **Nothing of the hub's database goes.** When a server opens a file, it still adds the tables that are missing and fills
 them (`fill` in `internal/apiserver/sqlstore/sqlstore.go`).
@@ -72,9 +77,9 @@ them (`fill` in `internal/apiserver/sqlstore/sqlstore.go`).
   version rolls out.
 - **The copier's repairs that have nothing to do with names:** of a write or a delete whose reply was lost, and of a
   sweep that lists while a worker writes. Their tests are `listing_test.go` and `TestARecordChangesAfterAReplyWasLost`.
-- **An answer goes once its collector gives its type no more** (`discontinued` in
+- **An answer isn't used any more once its collector gives its type no more** (`discontinued` in
   `internal/controller/hub/operations/upkeep.go`). It came with the new names, and it also holds where a site replaces a
-  collector of its own by one that gives a type less.
+  collector of its own by one that gives a type less. Its record stays until an admin deletes it.
 - **`spec.outcome` and `spec.properties` of a Rule, refused.** People apply their old rules again after a new install.
   Without the two fields in the schema, the API server would drop them without a word, and another rule could pass a
   finding that the old one was meant to hold.
@@ -137,7 +142,7 @@ What could go wrong without anybody seeing it, most likely first, and what holds
    `TestEveryStringListAndMapOfTheGroupsHasABound` skips each definition whose name doesn't start with the old package.
    It goes by the group from now on (task 4).
 3. **A volume of an older install under the new API server.** Each list is an error and never an empty answer:
-   `TestAnObjectOfAnotherVersionFailsItsList` (task 4).
+   `TestAnObjectOfAnotherVersionFailsItsList` (task 4). `evidencerows` still answers from such a record.
 4. **A rule or a playbook from an older install,** applied again. Its former type names are names that nothing produces.
    A playbook whose findings have one isn't Ready (`TestReadiness`). A rule that reads one passes nothing, and the
    playbook's `status.unfedRules` names it (`TestUnfedRulesAreListedAndThePlaybookStaysReady`,

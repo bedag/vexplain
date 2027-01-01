@@ -36,6 +36,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/conditions"
 	"github.com/bedag/vexplain/internal/metrics"
 	"github.com/bedag/vexplain/internal/text"
@@ -96,7 +97,7 @@ func (r *MCPServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 		return ctrl.Result{}, nil
 	}
 	ready := metav1.Condition{
-		Type: configv1alpha1.ConditionReady, Status: metav1.ConditionTrue, Reason: configv1alpha1.ReasonAvailable,
+		Type: configv1beta1.ConditionReady, Status: metav1.ConditionTrue, Reason: configv1beta1.ReasonAvailable,
 		Message: "The server answers, and offers every tool that the MCPServer allows.", ObservedGeneration: obj.Generation,
 	}
 	progress, again := conditions.None, relistAfter
@@ -108,13 +109,13 @@ func (r *MCPServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	lacking := slices.DeleteFunc(slices.Clone(obj.Spec.ToolNames), func(name string) bool { return slices.Contains(names, name) })
 	switch {
 	case errors.As(err, &unusable):
-		ready.Status, ready.Reason, ready.Message = metav1.ConditionFalse, configv1alpha1.ReasonHeaderSecretNotLabelled, err.Error()
+		ready.Status, ready.Reason, ready.Message = metav1.ConditionFalse, configv1beta1.ReasonHeaderSecretNotLabelled, err.Error()
 		progress, again = conditions.Stalled, retryAfter
 	case err != nil:
-		ready.Status, ready.Reason, ready.Message = metav1.ConditionFalse, configv1alpha1.ReasonUnreachable, err.Error()
+		ready.Status, ready.Reason, ready.Message = metav1.ConditionFalse, configv1beta1.ReasonUnreachable, err.Error()
 		progress, again = conditions.Reconciling, retryAfter
 	case len(lacking) > 0:
-		ready.Status, ready.Reason = metav1.ConditionFalse, configv1alpha1.ReasonToolNotOffered
+		ready.Status, ready.Reason = metav1.ConditionFalse, configv1beta1.ReasonToolNotOffered
 		ready.Message = fmt.Sprintf("The server offers no tool %s, which the MCPServer allows.", strings.Join(lacking, ", "))
 		progress = conditions.Stalled
 	}

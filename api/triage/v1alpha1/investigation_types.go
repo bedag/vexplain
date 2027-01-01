@@ -20,7 +20,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 )
 
 // PlaybookReference names a Playbook.
@@ -90,7 +90,7 @@ type InvestigationSpec struct {
 	// +listType=map
 	// +listMapKey=name
 	// +kubebuilder:validation:MaxItems=16
-	MatchConditions []configv1alpha1.MatchCondition `json:"matchConditions,omitempty"`
+	MatchConditions []configv1beta1.MatchCondition `json:"matchConditions,omitempty"`
 	// trigger says when the Investigation selects cases. Without one, it selects once, as with the type Once.
 	// +optional
 	Trigger *InvestigationTrigger `json:"trigger,omitempty"`

@@ -84,7 +84,7 @@ func bundleOf(t *testing.T, o *unstructured.Unstructured) []byte {
 var (
 	bothServers = []setup.APIServer{setup.SpokeAPIServer, setup.HubAPIServer}
 	// allAPIServices are the names of both servers' APIServices, one for each version of a group.
-	allAPIServices = []string{"v1alpha1.cluster.vexplain.bedag.ch", "v1beta1.cluster.vexplain.bedag.ch",
+	allAPIServices = []string{"v1beta1.cluster.vexplain.bedag.ch",
 		"v1alpha1.fleet.vexplain.bedag.ch", "v1beta1.fleet.vexplain.bedag.ch"}
 )
 

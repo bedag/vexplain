@@ -38,8 +38,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
-	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	clusterv1beta1 "github.com/bedag/vexplain/api/cluster/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/apiserver/server"
 	"github.com/bedag/vexplain/internal/apiserver/server/servertest"
 	"github.com/bedag/vexplain/internal/apiserver/store"
@@ -60,14 +60,14 @@ var (
 	// role is viewer's kind, which is namespaced.
 	role = rbacV1.WithKind("Role")
 
-	viewer = fleetv1alpha1.ObjectRef{
+	viewer = fleetv1beta1.ObjectRef{
 		Cluster: ptr.To(clusterA), Group: ptr.To(role.Group), Kind: role.Kind, Namespace: ptr.To("team-a"), Name: viewerName,
 	}
-	shopB = fleetv1alpha1.ObjectRef{
+	shopB = fleetv1beta1.ObjectRef{
 		Cluster: ptr.To(clusterB), Group: ptr.To(appsV1.Group), Kind: shop.Kind, Namespace: ptr.To("team-a"), Name: shop.Name,
 	}
 	// shopScope is the scope of shop's report: the version that mapper gives shop's kind, and shop.
-	shopScope = clusterv1alpha1.ReportScope{APIVersion: appsV1.String(), Kind: shop.Kind, Namespace: shop.Namespace, Name: shop.Name}
+	shopScope = clusterv1beta1.ReportScope{APIVersion: appsV1.String(), Kind: shop.Kind, Namespace: shop.Namespace, Name: shop.Name}
 
 	// The results of the fixtures: of cves on shop, its own pass and the fail of CVE-2026-1111 by affected; of
 	// role-review on viewer, a pass by read-only, and on admin, a warn; and of cves on shopB, a fail.
@@ -92,8 +92,8 @@ func TestMain(m *testing.M) {
 }
 
 // fixtures returns the results of the fixtures.
-func fixtures() []fleetv1alpha1.Result {
-	return []fleetv1alpha1.Result{shopPassed, shopFailed, viewerPassed, adminWarned, shopBFailed}
+func fixtures() []fleetv1beta1.Result {
+	return []fleetv1beta1.Result{shopPassed, shopFailed, viewerPassed, adminWarned, shopBFailed}
 }
 
 // servers starts a hub and a spoke API server in the process, each over a memory store, the spoke with the 44 MiB that
@@ -115,11 +115,11 @@ func servers(t *testing.T) (hub, spoke client.WithWatch) {
 // cluster-scoped. As a cluster's discovery does, it gives the version of a kind that it isn't asked for.
 func mapper() *meta.DefaultRESTMapper {
 	m := meta.NewDefaultRESTMapper([]schema.GroupVersion{
-		fleetv1alpha1.SchemeGroupVersion, clusterv1alpha1.SchemeGroupVersion, appsV1, exampleV1, rbacV1,
+		fleetv1beta1.SchemeGroupVersion, clusterv1beta1.SchemeGroupVersion, appsV1, exampleV1, rbacV1,
 	})
-	m.Add(fleetv1alpha1.SchemeGroupVersion.WithKind("Result"), meta.RESTScopeRoot)
-	m.Add(clusterv1alpha1.SchemeGroupVersion.WithKind("ResourceReport"), meta.RESTScopeNamespace)
-	m.Add(clusterv1alpha1.SchemeGroupVersion.WithKind("ClusterResourceReport"), meta.RESTScopeRoot)
+	m.Add(fleetv1beta1.SchemeGroupVersion.WithKind("Result"), meta.RESTScopeRoot)
+	m.Add(clusterv1beta1.SchemeGroupVersion.WithKind("ResourceReport"), meta.RESTScopeNamespace)
+	m.Add(clusterv1beta1.SchemeGroupVersion.WithKind("ClusterResourceReport"), meta.RESTScopeRoot)
 	m.Add(appsV1.WithKind("Deployment"), meta.RESTScopeNamespace)
 	m.Add(appsV1.WithKind("StatefulSet"), meta.RESTScopeNamespace)
 	m.Add(exampleV1.WithKind("Deployment"), meta.RESTScopeNamespace)
@@ -185,24 +185,24 @@ func newBuilder(t *testing.T, hub client.WithWatch, c client.Client) *Builder {
 }
 
 // on returns r on resource.
-func on(resource fleetv1alpha1.ObjectRef, r fleetv1alpha1.Result) fleetv1alpha1.Result {
+func on(resource fleetv1beta1.ObjectRef, r fleetv1beta1.Result) fleetv1beta1.Result {
 	r.Resource = resource
 	return r
 }
 
 // ruled returns r as the rule that settled it writes it.
-func ruled(r fleetv1alpha1.Result, rule string) fleetv1alpha1.Result {
+func ruled(r fleetv1beta1.Result, rule string) fleetv1beta1.Result {
 	r.Rule = &rule
 	return r
 }
 
 // nameOf is the name of r: its own, or else the engine's.
-func nameOf(r fleetv1alpha1.Result) string {
-	return cmp.Or(r.Name, fleetv1alpha1.ResultName(r.Playbook, r.Subject, r.Finding, r.Resource))
+func nameOf(r fleetv1beta1.Result) string {
+	return cmp.Or(r.Name, fleetv1beta1.ResultName(r.Playbook, r.Subject, r.Finding, r.Resource))
 }
 
 // put stores results in the hub, each under nameOf and with the labels of its fields, as the engine writes them.
-func put(t *testing.T, hub client.Client, results ...fleetv1alpha1.Result) {
+func put(t *testing.T, hub client.Client, results ...fleetv1beta1.Result) {
 	t.Helper()
 	for _, r := range results {
 		stored := r.DeepCopy()
@@ -212,9 +212,9 @@ func put(t *testing.T, hub client.Client, results ...fleetv1alpha1.Result) {
 }
 
 // change writes r over the stored result of its name, with the labels of its fields, as the engine writes it.
-func change(t *testing.T, hub client.Client, r fleetv1alpha1.Result) {
+func change(t *testing.T, hub client.Client, r fleetv1beta1.Result) {
 	t.Helper()
-	var stored fleetv1alpha1.Result
+	var stored fleetv1beta1.Result
 	require.NoError(t, hub.Get(t.Context(), client.ObjectKey{Name: nameOf(r)}, &stored))
 	changed := r.DeepCopy()
 	changed.ObjectMeta, changed.Labels = stored.ObjectMeta, r.DerivedLabels()
@@ -222,21 +222,21 @@ func change(t *testing.T, hub client.Client, r fleetv1alpha1.Result) {
 }
 
 // remove deletes the stored result of r's name.
-func remove(t *testing.T, hub client.Client, r fleetv1alpha1.Result) {
+func remove(t *testing.T, hub client.Client, r fleetv1beta1.Result) {
 	t.Helper()
-	require.NoError(t, hub.Delete(t.Context(), &fleetv1alpha1.Result{ObjectMeta: metav1.ObjectMeta{Name: nameOf(r)}}))
+	require.NoError(t, hub.Delete(t.Context(), &fleetv1beta1.Result{ObjectMeta: metav1.ObjectMeta{Name: nameOf(r)}}))
 }
 
 // versionsOn returns the version of each report that c holds, with the label or without, by key.
 func versionsOn(t *testing.T, c client.Reader) map[client.ObjectKey]string {
 	t.Helper()
 	held := map[client.ObjectKey]string{}
-	var namespaced clusterv1alpha1.ResourceReportList
+	var namespaced clusterv1beta1.ResourceReportList
 	require.NoError(t, c.List(t.Context(), &namespaced))
 	for _, r := range namespaced.Items {
 		held[client.ObjectKeyFromObject(&r)] = r.ResourceVersion
 	}
-	var clustered clusterv1alpha1.ClusterResourceReportList
+	var clustered clusterv1beta1.ClusterResourceReportList
 	require.NoError(t, c.List(t.Context(), &clustered))
 	for _, r := range clustered.Items {
 		held[client.ObjectKeyFromObject(&r)] = r.ResourceVersion
@@ -262,7 +262,7 @@ func queued(t *testing.T, b *Builder) string {
 // spokeClient returns an uncached client of the spoke API server at config, whose scheme holds the cluster group alone.
 func spokeClient(config *rest.Config, mapper meta.RESTMapper) (client.WithWatch, error) {
 	scheme := runtime.NewScheme()
-	if err := clusterv1alpha1.AddToScheme(scheme); err != nil {
+	if err := clusterv1beta1.AddToScheme(scheme); err != nil {
 		return nil, err
 	}
 	return client.NewWithWatch(config, client.Options{Scheme: scheme, Mapper: mapper})

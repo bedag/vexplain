@@ -31,18 +31,17 @@ import (
 	"k8s.io/utils/ptr"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/evidence"
 	"github.com/bedag/vexplain/internal/agent/gateway"
 	"github.com/bedag/vexplain/internal/agent/ledger"
-	"github.com/bedag/vexplain/internal/evidenceschema"
 )
 
 // named returns the entry of the playbook's triage evidence that names the type, under include or onDemand. Any other
 // type is not the agent's to read, whatever the hub holds of it.
-func named(p *configv1alpha1.Playbook, evidenceType string) (configv1alpha1.TriageEvidenceType, error) {
+func named(p *configv1beta1.Playbook, evidenceType string) (configv1beta1.TriageEvidenceType, error) {
 	if e := p.Spec.Triage.Evidence; e != nil {
 		for _, t := range slices.Concat(e.Include, e.OnDemand) {
 			if t.Type == evidenceType {
@@ -50,13 +49,13 @@ func named(p *configv1alpha1.Playbook, evidenceType string) (configv1alpha1.Tria
 			}
 		}
 	}
-	return configv1alpha1.TriageEvidenceType{}, gateway.Refuse("the playbook's triage names no type %q", evidenceType)
+	return configv1beta1.TriageEvidenceType{}, gateway.Refuse("the playbook's triage names no type %q", evidenceType)
 }
 
 // records returns the hub's records of the type t that the case may read: those about the case's subject, or, when t
 // has a key, those about the one subject that the key names for the case. key is the name that a caller gave, "" for
 // none: it may only be the name that t's key gives.
-func (s *Server) records(ctx context.Context, c cases.Case, t configv1alpha1.TriageEvidenceType, key string) (
+func (s *Server) records(ctx context.Context, c cases.Case, t configv1beta1.TriageEvidenceType, key string) (
 	[]evidence.Record, error) {
 	records, err := cases.Records(ctx, s.o.Evidence, c, t, key)
 	err = s.explained(ctx, err)
@@ -89,8 +88,7 @@ func (s *Server) explained(ctx context.Context, err error) error {
 }
 
 // holds says whether e is the record r: the same envelope, the same data, and as fresh or as stale. An entry keeps no
-// record's name, and its time is cut to the second, so neither tells. An entry under the type's former name isn't the
-// record: a playbook's validation asks for the name of now, which the cited entry has to have.
+// record's name, and its time is cut to the second, so neither tells.
 func holds(e ledger.Entry, r evidence.Record) bool {
 	return e.Kind == fleetv1alpha1.LedgerEntryEvidence && e.OK && e.Record != nil && partOf(e).Part != partFinding &&
 		e.Record.Type == r.Type && e.Record.Source == r.Source &&
@@ -202,8 +200,7 @@ func (s *Server) searchEvidence(_ context.Context, r *run, arguments json.RawMes
 	}{Matches: []match{}}
 	held := false
 	for _, e := range r.entries {
-		if e.Kind != fleetv1alpha1.LedgerEntryEvidence || e.Record == nil ||
-			evidenceschema.CurrentType(e.Record.Type) != args.Type {
+		if e.Kind != fleetv1alpha1.LedgerEntryEvidence || e.Record == nil || e.Record.Type != args.Type {
 			continue
 		}
 		held = true

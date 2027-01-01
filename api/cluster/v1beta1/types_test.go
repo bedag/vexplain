@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package v1alpha1_test
+package v1beta1_test
 
 import (
 	"strings"
@@ -26,12 +26,12 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/utils/ptr"
 
-	v1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
+	v1beta1 "github.com/bedag/vexplain/api/cluster/v1beta1"
 	"github.com/bedag/vexplain/internal/apitest"
 )
 
 const evidenceExample = `
-apiVersion: cluster.vexplain.bedag.ch/v1alpha1
+apiVersion: cluster.vexplain.bedag.ch/v1beta1
 kind: SpokeEvidence
 metadata:
   name: 3f9c
@@ -47,7 +47,7 @@ data: {}
 `
 
 const reportExample = `
-apiVersion: cluster.vexplain.bedag.ch/v1alpha1
+apiVersion: cluster.vexplain.bedag.ch/v1beta1
 kind: ResourceReport
 metadata:
   name: deployment-shop-821af51496
@@ -72,66 +72,66 @@ results:
 `
 
 func TestEvidenceKeepsTheDesignsExample(t *testing.T) {
-	apitest.RequireRoundTrip(t, evidenceExample, &v1alpha1.SpokeEvidence{})
+	apitest.RequireRoundTrip(t, evidenceExample, &v1beta1.SpokeEvidence{})
 }
 
 func TestReportKeepsTheDesignsExample(t *testing.T) {
-	apitest.RequireRoundTrip(t, reportExample, &v1alpha1.ResourceReport{})
+	apitest.RequireRoundTrip(t, reportExample, &v1beta1.ResourceReport{})
 }
 
 func TestReportResultKeepsItsTimestamp(t *testing.T) {
 	apitest.RequireRoundTrip(t, `
-apiVersion: cluster.vexplain.bedag.ch/v1alpha1
+apiVersion: cluster.vexplain.bedag.ch/v1beta1
 kind: ClusterResourceReport
 scope: {apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRole, name: admin}
 summary: {pass: 1, fail: 0, warn: 0, error: 0, skip: 0}
 results:
 - {source: vexplain, policy: container-cves, result: pass, timestamp: {seconds: 1795773600, nanos: 5}}
-`, &v1alpha1.ClusterResourceReport{})
+`, &v1beta1.ClusterResourceReport{})
 }
 
 func TestAddToSchemeRegistersEveryKind(t *testing.T) {
-	apitest.RequireKinds(t, v1alpha1.SchemeGroupVersion, v1alpha1.AddToScheme, map[string]runtime.Object{
-		"SpokeEvidence":             &v1alpha1.SpokeEvidence{},
-		"SpokeEvidenceList":         &v1alpha1.SpokeEvidenceList{},
-		"ResourceReport":            &v1alpha1.ResourceReport{},
-		"ResourceReportList":        &v1alpha1.ResourceReportList{},
-		"ClusterResourceReport":     &v1alpha1.ClusterResourceReport{},
-		"ClusterResourceReportList": &v1alpha1.ClusterResourceReportList{},
+	apitest.RequireKinds(t, v1beta1.SchemeGroupVersion, v1beta1.AddToScheme, map[string]runtime.Object{
+		"SpokeEvidence":             &v1beta1.SpokeEvidence{},
+		"SpokeEvidenceList":         &v1beta1.SpokeEvidenceList{},
+		"ResourceReport":            &v1beta1.ResourceReport{},
+		"ResourceReportList":        &v1beta1.ResourceReportList{},
+		"ClusterResourceReport":     &v1beta1.ClusterResourceReport{},
+		"ClusterResourceReportList": &v1beta1.ClusterResourceReportList{},
 	})
 }
 
 func TestDeepCopySharesNothing(t *testing.T) {
-	ev := &v1alpha1.SpokeEvidence{
+	ev := &v1beta1.SpokeEvidence{
 		Time:      metav1.Now(),
-		Resources: []v1alpha1.ObjectRef{{Kind: "Deployment", Name: "shop"}},
+		Resources: []v1beta1.ObjectRef{{Kind: "Deployment", Name: "shop"}},
 		Data:      runtime.RawExtension{Raw: []byte(`{"a":1}`)},
 	}
 	apitest.RequireDeepCopySharesNothing(t, ev, func(c runtime.Object) {
-		cp := c.(*v1alpha1.SpokeEvidence)
+		cp := c.(*v1beta1.SpokeEvidence)
 		cp.Data.Raw[2] = 'b'
 		cp.Resources[0].Name = "other"
 	})
-	rr := &v1alpha1.ResourceReport{Results: []v1alpha1.ReportResult{{
+	rr := &v1beta1.ResourceReport{Results: []v1beta1.ReportResult{{
 		Source: "vexplain", Properties: map[string]string{"urgency": "high"}, Message: ptr.To("m"),
 	}}}
 	apitest.RequireDeepCopySharesNothing(t, rr, func(c runtime.Object) {
-		c.(*v1alpha1.ResourceReport).Results[0].Properties["urgency"] = "low"
+		c.(*v1beta1.ResourceReport).Results[0].Properties["urgency"] = "low"
 	})
 }
 
 func TestEvidenceNameIsAStableDigestOfItsIdentity(t *testing.T) {
-	image := v1alpha1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"}
-	name := v1alpha1.EvidenceName("ch.bedag.vexplain.presence.v1", image, "workloads")
+	image := v1beta1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"}
+	name := v1beta1.EvidenceName("ch.bedag.vexplain.presence.v1", image, "workloads")
 	require.Equal(t, "workloads-57baf0bec82374ae60a943052bc2af00e8cd45f6", name)
 	long := strings.Repeat("a", 63)
-	require.Empty(t, validation.IsDNS1123Subdomain(v1alpha1.EvidenceName("ch.bedag.vexplain.presence.v1", image, long)))
+	require.Empty(t, validation.IsDNS1123Subdomain(v1beta1.EvidenceName("ch.bedag.vexplain.presence.v1", image, long)))
 }
 
 func TestEvidenceIsLabelledWithItsSource(t *testing.T) {
-	e := v1alpha1.SpokeEvidence{Type: "ch.bedag.vexplain.presence.v1", Source: "workloads"}
+	e := v1beta1.SpokeEvidence{Type: "ch.bedag.vexplain.presence.v1", Source: "workloads"}
 	e.Labels = map[string]string{"team": "kept"}
 	e.Identify()
-	require.Equal(t, map[string]string{v1alpha1.LabelSource: "workloads", "team": "kept"}, e.Labels)
-	require.Equal(t, v1alpha1.EvidenceName(e.Type, e.Subject, e.Source), e.Name)
+	require.Equal(t, map[string]string{v1beta1.LabelSource: "workloads", "team": "kept"}, e.Labels)
+	require.Equal(t, v1beta1.EvidenceName(e.Type, e.Subject, e.Source), e.Name)
 }

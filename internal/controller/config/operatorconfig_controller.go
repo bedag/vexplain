@@ -27,7 +27,7 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/conditions"
 	"github.com/bedag/vexplain/internal/text"
 	"github.com/bedag/vexplain/sdk/scope"
@@ -52,7 +52,7 @@ type OperatorConfigReconciler struct {
 //
 // A deleted OperatorConfig needs no work: settings.Load falls back to the defaults.
 func (r *OperatorConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	var operatorConfig configv1alpha1.OperatorConfig
+	var operatorConfig configv1beta1.OperatorConfig
 	if err := r.Get(ctx, req.NamespacedName, &operatorConfig); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
@@ -75,9 +75,9 @@ func (r *OperatorConfigReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 }
 
 // readyCondition is the Ready condition that the spec of operatorConfig deserves.
-func readyCondition(operatorConfig *configv1alpha1.OperatorConfig) metav1.Condition {
+func readyCondition(operatorConfig *configv1beta1.OperatorConfig) metav1.Condition {
 	ready := metav1.Condition{
-		Type:               configv1alpha1.ConditionReady,
+		Type:               configv1beta1.ConditionReady,
 		ObservedGeneration: operatorConfig.Generation,
 	}
 	// The scope is valid when scope.New accepts it. The collectors that apply the scope build their
@@ -85,12 +85,12 @@ func readyCondition(operatorConfig *configv1alpha1.OperatorConfig) metav1.Condit
 	// they refuse. The SDK's Scope has the fields of the API's, which the conversion checks.
 	if _, err := scope.New((*scope.Scope)(operatorConfig.Spec.Scope)); err != nil {
 		ready.Status = metav1.ConditionFalse
-		ready.Reason = configv1alpha1.ReasonInvalid
+		ready.Reason = configv1beta1.ReasonInvalid
 		ready.Message = text.TruncateBytes(err.Error())
 		return ready
 	}
 	ready.Status = metav1.ConditionTrue
-	ready.Reason = configv1alpha1.ReasonValid
+	ready.Reason = configv1beta1.ReasonValid
 	ready.Message = "The configuration is valid."
 	return ready
 }
@@ -100,7 +100,7 @@ func (r *OperatorConfigReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		// Only a new object or a changed spec needs a reconcile. The controller's own status
 		// writes must not start another one.
-		For(&configv1alpha1.OperatorConfig{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		For(&configv1beta1.OperatorConfig{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Named("config-operatorconfig").
 		Complete(r)
 }

@@ -24,7 +24,7 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/engine"
 	"github.com/bedag/vexplain/internal/playbook"
@@ -65,8 +65,8 @@ func (b bodies) Envelope(ctx context.Context, name string) (playbook.Record, boo
 }
 
 // get returns the Evidence of name; false when the hub doesn't hold it, or with the error of a Get that failed.
-func (b bodies) get(ctx context.Context, name string) (*fleetv1alpha1.HubEvidence, bool, error) {
-	var e fleetv1alpha1.HubEvidence
+func (b bodies) get(ctx context.Context, name string) (*fleetv1beta1.HubEvidence, bool, error) {
+	var e fleetv1beta1.HubEvidence
 	if err := b.reader.Get(ctx, client.ObjectKey{Name: name}, &e); err != nil {
 		return nil, false, client.IgnoreNotFound(err)
 	}
@@ -75,7 +75,7 @@ func (b bodies) get(ctx context.Context, name string) (*fleetv1alpha1.HubEvidenc
 
 // envelope returns e as a record without its data, with its digest and an answer's stamps alone of its annotations:
 // kubectl's last applied configuration of a record written by hand holds its whole data.
-func envelope(e *fleetv1alpha1.HubEvidence) playbook.Record {
+func envelope(e *fleetv1beta1.HubEvidence) playbook.Record {
 	resources := make([]playbook.Ref, len(e.Resources))
 	for i, r := range e.Resources {
 		resources[i] = playbook.RefOf(r)

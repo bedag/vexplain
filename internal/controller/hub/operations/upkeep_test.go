@@ -27,12 +27,11 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/controller/hub"
 	"github.com/bedag/vexplain/internal/controller/hub/operations"
 	"github.com/bedag/vexplain/internal/engine"
-	"github.com/bedag/vexplain/internal/evidenceschema"
 	"github.com/bedag/vexplain/internal/playbook"
 	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
@@ -366,7 +365,7 @@ func TestAFeedChangeHeardBeforeTheStartIsAskedOnceTheDeployerReportsIt(t *testin
 func TestEverySubjectAnswersGoADayAfterTheirSubjectsLastStreamRecord(t *testing.T) {
 	e := newEnv(t, collectorOf(scanner, scannerDeclared()), collectorOf(vulnerabilities, vulnerabilitiesDeclared()))
 	stopped, back := imageOf(0), imageOf(1)
-	presences := []*fleetv1alpha1.HubEvidence{e.runs(t, stopped), e.runs(t, back)}
+	presences := []*fleetv1beta1.HubEvidence{e.runs(t, stopped), e.runs(t, back)}
 	e.answerCalls(t, 0, 4)
 	answersOf := func(subject playbook.Ref) []string {
 		return []string{e.nameOf(scanner, sbom, subject), e.nameOf(vulnerabilities, vulnerablePackages, subject)}
@@ -416,7 +415,7 @@ func TestAnAnswerThatIsntWholeGoesADayAfterItsSubjectsLastStreamRecord(t *testin
 	e.stored(t, licensesName)
 	require.NoError(t, e.api.Delete(t.Context(), ran))
 	e.waitWhy(t, sbom, stopped, "scan of scanner waits for "+presence)
-	require.NoError(t, e.api.Delete(t.Context(), &fleetv1alpha1.HubEvidence{ObjectMeta: metav1.ObjectMeta{Name: sbomName}}))
+	require.NoError(t, e.api.Delete(t.Context(), &fleetv1beta1.HubEvidence{ObjectMeta: metav1.ObjectMeta{Name: sbomName}}))
 	// The index tells of the records in order, so that the scan of another image comes once the runtime took in the
 	// SBOM's deletion.
 	e.runs(t, runs)
@@ -433,14 +432,13 @@ func TestAnAnswerThatIsntWholeGoesADayAfterItsSubjectsLastStreamRecord(t *testin
 	e.requireCalls(t, 2)
 }
 
-// An answer that the hub still holds under a type's former name isn't a stream record, though no operation produces its
-// type any more: a day after the image's presence went, the image's answers go. The former one stays, for an admin to
-// delete.
-func TestAFormerAnswerKeepsNoAnswer(t *testing.T) {
+// An answer of a type that its collector gives no more isn't a stream record, though no operation produces its type any
+// more: a day after the image's presence went, the image's answers go. That one stays, for an admin to delete.
+func TestAnAnswerOfADroppedTypeKeepsNoAnswer(t *testing.T) {
 	e := newEnv(t, collectorOf(scanner, scannerDeclared()), collectorOf(vulnerabilities, vulnerabilitiesDeclared()))
-	former := sbomOf(image, "openssl")
-	former.Type = evidenceschema.FormerType(sbom)
-	formerName, _, err := e.store.Put(t.Context(), scanner, former, "", scanned())
+	dropped := sbomOf(image, "openssl")
+	dropped.Type = droppedType
+	droppedName, _, err := e.store.Put(t.Context(), scanner, dropped, "", scanned())
 	require.NoError(t, err)
 	ran := e.runs(t, image)
 	e.answerCalls(t, 0, 2)
@@ -456,7 +454,7 @@ func TestAFormerAnswerKeepsNoAnswer(t *testing.T) {
 		_, matched := e.get(t, e.nameOf(vulnerabilities, vulnerablePackages, image))
 		return !scanned && !matched
 	}, wait, poll, "the answers about the image that stopped stay after a day")
-	require.Equal(t, []string{formerName}, e.from(t, scanner))
+	require.Equal(t, []string{droppedName}, e.from(t, scanner))
 	e.requireCalls(t, 2)
 }
 
@@ -649,7 +647,7 @@ func (e *env) waitDeadline(t *testing.T) {
 
 // current says whether r is current at the clock's time, as the engine's runs read it: its collector's heartbeat is
 // fresh, and it is within its maximum age, when its type has one.
-func (e *env) current(r *fleetv1alpha1.HubEvidence) bool {
+func (e *env) current(r *fleetv1beta1.HubEvidence) bool {
 	now := e.clock.Now()
 	maxAge := e.catalog.MaxAge(r.Type, r.Source)
 	return e.catalog.Fresh(r.Source, "", now) && (maxAge == 0 || r.Time.Add(maxAge).After(now))
@@ -726,8 +724,8 @@ func (e *env) requireStamped(t *testing.T, subject playbook.Ref, built time.Time
 
 // The answers of a collector are as old as the oldest database that an answer in use rests on: of three answers with
 // two databases, the older one's time. Once the answer that rests on it is renewed, or its image runs nowhere any more,
-// the newer one's. An answer under a type's former name, which its collector no longer gives, is in use no more. While
-// the collector is away, nothing says which types it gives, so its answers count on.
+// the newer one's. An answer of a type that its collector gives no more isn't in use. While the collector is away,
+// nothing says which types it gives, so its answers count on.
 func TestTheOldestDatabaseInUseCounts(t *testing.T) {
 	// moved has two of the three answers asked again with newerDB, and returns the env.
 	moved := func(t *testing.T) *env {
@@ -757,17 +755,17 @@ func TestTheOldestDatabaseInUseCounts(t *testing.T) {
 		require.NoError(t, e.api.Delete(t.Context(), ran))
 		e.waitBuilt(t, newerDB.BuiltTime)
 	})
-	t.Run("under a former name", func(t *testing.T) {
+	t.Run("of a dropped type", func(t *testing.T) {
 		e := moved(t)
-		former := vulnerableOf(imageOf(0))
-		former.Type = evidenceschema.FormerType(vulnerablePackages)
-		_, _, err := e.store.Put(t.Context(), vulnerabilities, former, "", map[string]string{
+		dropped := vulnerableOf(imageOf(0))
+		dropped.Type = droppedType
+		_, _, err := e.store.Put(t.Context(), vulnerabilities, dropped, "", map[string]string{
 			records.AnnotationInputs: inputsDigest(), records.AnnotationFeeds: feedsOf(olderDB),
 			records.AnnotationFeedsBuilt: olderDB.BuiltTime.Format(time.RFC3339),
 		})
 		require.NoError(t, err)
 		// The index tells of the records in order, so that the scan of another image comes once the runtime holds the
-		// former answer.
+		// answer of the dropped type.
 		e.runs(t, imageOf(3))
 		e.answerCalls(t, 8, 10)
 		e.runtime.Feed(vulnerabilities, newerDB, []collector.Ref{collector.Ref(imageOf(0))})

@@ -33,6 +33,7 @@ import (
 	"k8s.io/apiserver/pkg/registry/rest"
 
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/evidenceschema"
 	sdkevidence "github.com/bedag/vexplain/sdk/evidence"
 )
@@ -51,7 +52,7 @@ const (
 
 // requireSameValues checks that got holds the rows of values of want, in their order, their data compared by what it
 // means. Only their names aren't compared: each is 16 hex digits and another than the names before it.
-func requireSameValues(t *testing.T, want, got *fleetv1alpha1.EvidenceRowList, msg string) {
+func requireSameValues(t *testing.T, want, got *fleetv1beta1.EvidenceRowList, msg string) {
 	t.Helper()
 	got = got.DeepCopy()
 	seen := map[string]bool{}
@@ -279,7 +280,7 @@ func TestAWithheldFieldIsntCounted(t *testing.T) {
 	)
 	beats := []fleetv1alpha1.CollectorHeartbeat{hubHeartbeat("token", time.Now(),
 		withSchema(produced(tokenType, 0, imageKind), tokenSchema))}
-	records := []fleetv1alpha1.HubEvidence{hubRecord(t, "", tokenType, "token", imageRef(aa11), map[string]any{
+	records := []fleetv1beta1.HubEvidence{hubRecord(t, "", tokenType, "token", imageRef(aa11), map[string]any{
 		itemsList: []any{map[string]any{"id": "a", "token": owner}}}, deploymentRef(clusterA, teamA, shop))}
 
 	_, st := served(t, records, beats, allowingRights(tokenType))
@@ -305,7 +306,7 @@ func TestAWithheldFieldIsntCounted(t *testing.T) {
 func TestAnAnswerOfValuesIsWholeOrAnError(t *testing.T) {
 	w := theWorld(t)
 	c := w.choose("type=" + sdkevidence.TypePresence + ",each=workloads,by=workloads.name,contains.workloads.name=a")
-	answerOf := func(limit int64, token string, b bounds) (*fleetv1alpha1.EvidenceRowList, error) {
+	answerOf := func(limit int64, token string, b bounds) (*fleetv1beta1.EvidenceRowList, error) {
 		return answer(t.Context(), w.tx, c, w.decl, w.now, limit, token, b)
 	}
 	list, err := answerOf(0, "", bounds{rows: 3, bytes: maxTestAnswerBytes})

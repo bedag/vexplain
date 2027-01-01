@@ -34,8 +34,9 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/agent/evidence"
 	"github.com/bedag/vexplain/internal/apiserver/server"
 	"github.com/bedag/vexplain/internal/apiserver/server/servertest"
@@ -81,20 +82,21 @@ func clientOf(t *testing.T, config *rest.Config) client.WithWatch {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	require.NoError(t, fleetv1alpha1.AddToScheme(scheme))
+	require.NoError(t, fleetv1beta1.AddToScheme(scheme))
 	c, err := client.NewWithWatch(config, client.Options{Scheme: scheme})
 	require.NoError(t, err)
 	return c
 }
 
 // fleetOf returns r as the hub names it.
-func fleetOf(r collector.Ref) fleetv1alpha1.ObjectRef { return playbook.Ref(r).ObjectRef() }
+func fleetOf(r collector.Ref) fleetv1beta1.ObjectRef { return playbook.Ref(r).ObjectRef() }
 
 // write stores r of source from cluster, "" for the hub's own, as the stream runtime does, and returns its name.
 func write(t *testing.T, c client.Client, r collector.Record, source, cluster string) string {
 	t.Helper()
 	e, err := records.FleetEvidence(r, source, cluster)
 	require.NoError(t, err)
-	var held fleetv1alpha1.HubEvidence
+	var held fleetv1beta1.HubEvidence
 	if err := c.Get(t.Context(), client.ObjectKeyFromObject(e), &held); err != nil {
 		require.NoError(t, client.IgnoreNotFound(err))
 		require.NoError(t, c.Create(t.Context(), e))
@@ -109,13 +111,13 @@ func write(t *testing.T, c client.Client, r collector.Record, source, cluster st
 // was renewed at renewed and which declares produces, and writes it again when it is there.
 func heartbeat(t *testing.T, c client.Client, source, cluster string, renewed time.Time, produces ...collector.EvidenceType) {
 	t.Helper()
-	role, where := configv1alpha1.CollectorRoleSpoke, cluster
+	role, where := configv1beta1.CollectorRoleSpoke, cluster
 	if cluster == "" {
-		role, where = configv1alpha1.CollectorRoleHub, "local"
+		role, where = configv1beta1.CollectorRoleHub, "local"
 	}
-	declared := &configv1alpha1.CollectorCapabilities{Watch: configv1alpha1.CollectorWatchSupported}
+	declared := &configv1beta1.CollectorCapabilities{Watch: configv1beta1.CollectorWatchSupported}
 	for _, p := range produces {
-		t := configv1alpha1.ProducedType{Type: p.Type, Subjects: groupKinds(p.Subjects)}
+		t := configv1beta1.ProducedType{Type: p.Type, Subjects: groupKinds(p.Subjects)}
 		if seconds := int64(p.MaxAge / time.Second); seconds != 0 {
 			t.MaxAgeSeconds = &seconds
 		}
@@ -127,7 +129,7 @@ func heartbeat(t *testing.T, c client.Client, source, cluster string, renewed ti
 	b := &fleetv1alpha1.CollectorHeartbeat{
 		ObjectMeta: metav1.ObjectMeta{Name: fleetv1alpha1.HeartbeatName(where, source)},
 		Cluster:    where, Collector: source, GraceSeconds: int32(grace / time.Second), Declaration: declared,
-		Streams: []configv1alpha1.CollectorStream{{Role: role, State: configv1alpha1.CollectorStreamLive,
+		Streams: []configv1beta1.CollectorStream{{Role: role, State: configv1beta1.CollectorStreamLive,
 			Since: metav1.NewTime(renewed), RenewTime: metav1.NewTime(renewed)}},
 	}
 	var held fleetv1alpha1.CollectorHeartbeat
@@ -141,10 +143,10 @@ func heartbeat(t *testing.T, c client.Client, source, cluster string, renewed ti
 }
 
 // groupKinds returns kinds as a heartbeat holds them.
-func groupKinds(kinds []schema.GroupKind) []configv1alpha1.GroupKind {
-	out := make([]configv1alpha1.GroupKind, len(kinds))
+func groupKinds(kinds []schema.GroupKind) []configv1beta1.GroupKind {
+	out := make([]configv1beta1.GroupKind, len(kinds))
 	for i, k := range kinds {
-		out[i] = configv1alpha1.GroupKind{Kind: k.Kind}
+		out[i] = configv1beta1.GroupKind{Kind: k.Kind}
 		if k.Group != "" {
 			out[i].Group = ptr.To(k.Group)
 		}
@@ -193,7 +195,7 @@ func TestRecordsAreReadByTheirSubjectAndType(t *testing.T) {
 	name := write(t, c, about(sbom, firstImage, now, bulky), scanner, "")
 	write(t, c, about(sbom, otherImage, now, `{"packages": []}`), scanner, "")
 	write(t, c, about(attest, firstImage, now, `{"verdict": "good"}`), scanner, "")
-	var stored fleetv1alpha1.HubEvidence
+	var stored fleetv1beta1.HubEvidence
 	require.NoError(t, c.Get(t.Context(), client.ObjectKey{Name: name}, &stored))
 	require.NotEmpty(t, stored.BinaryData, "the record is stored gzipped")
 
@@ -226,7 +228,7 @@ func (l listsAnother) List(ctx context.Context, list client.ObjectList, opts ...
 	if err := l.WithWatch.List(ctx, list, opts...); err != nil {
 		return err
 	}
-	if held, ok := list.(*fleetv1alpha1.HubEvidenceList); ok && len(held.Items) > 0 {
+	if held, ok := list.(*fleetv1beta1.HubEvidenceList); ok && len(held.Items) > 0 {
 		another := held.Items[0].DeepCopy()
 		another.Name, another.Subject = "another", fleetOf(otherImage)
 		held.Items = append(held.Items, *another)
@@ -300,7 +302,7 @@ func TestAStaleRecordWentStaleAtTheEarlierEnd(t *testing.T) {
 	write(t, c, about(attest, otherImage, now.Add(-30*time.Minute), `{}`), scanner, clusterA)
 	h := started(t, c)
 
-	for subject, since := range map[fleetv1alpha1.ObjectRef]time.Time{
+	for subject, since := range map[fleetv1beta1.ObjectRef]time.Time{
 		image:               now.Add(-time.Hour),              // its age, before its heartbeat
 		fleetOf(otherImage): now.Add(-10*time.Minute + grace), // its heartbeat, before its age
 	} {
@@ -384,13 +386,13 @@ func gathered(t *testing.T, c client.Client) *catalog.Catalog {
 func attestedPlan(t *testing.T, cat *catalog.Catalog) *playbook.Plan {
 	t.Helper()
 	pb := playbooktest.RoleReview()
-	pb.Spec.Rules = []configv1alpha1.PlaybookRule{{Rule: attested}}
-	rule := &configv1alpha1.Rule{Spec: configv1alpha1.RuleSpec{
-		Inputs:    []configv1alpha1.RuleInput{{Name: "attest", Type: attest}},
+	pb.Spec.Rules = []configv1beta1.PlaybookRule{{Rule: attested}}
+	rule := &configv1beta1.Rule{Spec: configv1beta1.RuleSpec{
+		Inputs:    []configv1beta1.RuleInput{{Name: "attest", Type: attest}},
 		Condition: "attest.verdict == 'good'", OutcomeExpression: ptr.To("'Pass'"),
 		MessageExpression: ptr.To("'attested'"),
 	}}
-	plan, err := playbook.Compile(pb, map[string]*configv1alpha1.Rule{attested: rule}, cat, cat.Generation(),
+	plan, err := playbook.Compile(pb, map[string]*configv1beta1.Rule{attested: rule}, cat, cat.Generation(),
 		playbooktest.NewKinds())
 	require.NoError(t, err)
 	require.True(t, plan.Readiness().Ready, plan.Readiness().Message)
@@ -928,7 +930,7 @@ func TestAChangedRecordNamesItsSubject(t *testing.T) {
 	heartbeat(t, c, scanner, "", now.Add(time.Minute), typeOf(attest, time.Hour))
 	write(t, c, about(attest, otherImage, now, `{"verdict": "bad"}`), scanner, "")
 	require.Equal(t, fleetOf(otherImage).LabelValue(), next(), "a record whose data changed")
-	require.NoError(t, c.Delete(t.Context(), &fleetv1alpha1.HubEvidence{ObjectMeta: metav1.ObjectMeta{Name: name}}))
+	require.NoError(t, c.Delete(t.Context(), &fleetv1beta1.HubEvidence{ObjectMeta: metav1.ObjectMeta{Name: name}}))
 	require.Equal(t, image.LabelValue(), next(), "a record deleted")
 	// Of a record held before the start too.
 	other, err := records.FleetEvidence(about(attest, otherImage, now, `{}`), scanner, "")
@@ -997,7 +999,7 @@ func TestOneRecordReadsAlikeThroughTwoHubs(t *testing.T) {
 	write(t, c, about(sbom, otherImage, now, `{"packages":  [ {"name": "zlib"} ]}`), scanner, "")
 
 	first, second := started(t, c), started(t, clientOf(t, config))
-	for _, subject := range []fleetv1alpha1.ObjectRef{image, fleetOf(otherImage)} {
+	for _, subject := range []fleetv1beta1.ObjectRef{image, fleetOf(otherImage)} {
 		a, err := first.Records(t.Context(), sbom, subject)
 		require.NoError(t, err)
 		b, err := second.Records(t.Context(), sbom, subject)

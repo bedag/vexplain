@@ -36,7 +36,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/engine"
 	"github.com/bedag/vexplain/internal/playbook"
@@ -92,7 +92,7 @@ func TestAnEnvelopeCarriesTheDigestAndTheStampsAlone(t *testing.T) {
 		records.AnnotationDigest: "0a1b", records.AnnotationInputs: "2c3d", records.AnnotationFeeds: "vulnerability-db=1",
 		records.AnnotationFeedsBuilt: "2026-12-01T00:00:00Z",
 	}
-	e := &fleetv1alpha1.HubEvidence{Type: sbomType, Source: workloads, Time: metav1.NewTime(made), Subject: image.ObjectRef(),
+	e := &fleetv1beta1.HubEvidence{Type: sbomType, Source: workloads, Time: metav1.NewTime(made), Subject: image.ObjectRef(),
 		Data: runtime.RawExtension{Raw: []byte(`{}`)}}
 	e.Identify()
 	e.Annotations = maps.Clone(stamps)
@@ -114,9 +114,9 @@ func TestRecordDecodesGzippedData(t *testing.T) {
 	_, err := zw.Write([]byte(`{"a":1}`))
 	require.NoError(t, err)
 	require.NoError(t, zw.Close())
-	e := &fleetv1alpha1.HubEvidence{
+	e := &fleetv1beta1.HubEvidence{
 		Cluster: ptr.To(clusterA), Type: sbomType, Source: workloads, Time: metav1.NewTime(made), Subject: image.ObjectRef(),
-		DataContentEncoding: ptr.To(fleetv1alpha1.DataContentEncodingGzip), BinaryData: zipped.Bytes(),
+		DataContentEncoding: ptr.To(fleetv1beta1.DataContentEncodingGzip), BinaryData: zipped.Bytes(),
 	}
 	e.Identify()
 	require.NoError(t, c.Create(t.Context(), e))
@@ -167,16 +167,16 @@ func reads(b engine.Bodies) map[string]func(context.Context, string) (playbook.R
 
 // createEvidence creates the Evidence shop-sbom with data in the hub of c: from cluster-a, about the image sha256:aa11,
 // which shop runs there. It returns the Evidence as the hub returned it.
-func createEvidence(t *testing.T, c client.Client, data []byte) *fleetv1alpha1.HubEvidence {
+func createEvidence(t *testing.T, c client.Client, data []byte) *fleetv1beta1.HubEvidence {
 	t.Helper()
-	e := &fleetv1alpha1.HubEvidence{
+	e := &fleetv1beta1.HubEvidence{
 		Cluster:         ptr.To(clusterA),
 		Type:            sbomType,
 		Source:          "workloads",
 		Time:            metav1.NewTime(made),
 		CoveragePercent: ptr.To[int32](90),
 		Subject:         image.ObjectRef(),
-		Resources:       []fleetv1alpha1.ObjectRef{shop.ObjectRef()},
+		Resources:       []fleetv1beta1.ObjectRef{shop.ObjectRef()},
 		Data:            runtime.RawExtension{Raw: data},
 	}
 	e.Identify()

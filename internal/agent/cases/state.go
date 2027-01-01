@@ -20,7 +20,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 )
 
@@ -57,7 +57,7 @@ func StateOf(c Case, a *triagev1alpha1.Assessment) State {
 		if cond := meta.FindStatusCondition(a.Status.Conditions, triagev1alpha1.ConditionInForce); cond != nil {
 			inForce, inForceStatus = cond.Reason, cond.Status
 		}
-		ready = reasonOf(a.Status.Conditions, configv1alpha1.ConditionReady)
+		ready = reasonOf(a.Status.Conditions, configv1beta1.ConditionReady)
 	}
 	switch {
 	case inForceStatus == metav1.ConditionTrue &&

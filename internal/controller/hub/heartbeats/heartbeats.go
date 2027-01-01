@@ -36,11 +36,11 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/controller/hub/reports"
-	"github.com/bedag/vexplain/internal/evidenceschema"
 	"github.com/bedag/vexplain/internal/fleetclient"
 )
 
@@ -65,10 +65,10 @@ type Options struct {
 	Cluster func(ctx context.Context) (string, error)
 	// Role is the role of the Collectors whose heartbeats the writer writes and deletes: each Collector has the one
 	// writer of its role, and a Collector of another role is left alone.
-	Role configv1alpha1.CollectorRole
+	Role configv1beta1.CollectorRole
 	// Note hears of each Collector as reconcile reads it, before the heartbeat is written, so that a hub API server
 	// that is down hides nothing: nil when the Collector is gone or has another role. Optional.
-	Note func(cluster, name string, c *configv1alpha1.Collector)
+	Note func(cluster, name string, c *configv1beta1.Collector)
 	// Queue is the work queue's name, which tells the writers' metrics apart.
 	Queue string
 	// Resync is how often it writes each heartbeat that differs or is missing, though its Collector didn't change; 0:
@@ -103,7 +103,7 @@ func (w *Writer) Start(ctx context.Context) error {
 	var running sync.WaitGroup
 	defer running.Wait()
 	defer w.queue.ShutDown()
-	informer := cache.NewSharedIndexInformer(w.listWatch(), &configv1alpha1.Collector{}, w.opts.Resync, cache.Indexers{})
+	informer := cache.NewSharedIndexInformer(w.listWatch(), &configv1beta1.Collector{}, w.opts.Resync, cache.Indexers{})
 	enqueue := func(obj any) {
 		if c, ok := obj.(cache.DeletedFinalStateUnknown); ok {
 			obj = c.Obj
@@ -137,13 +137,13 @@ func (w *Writer) Start(ctx context.Context) error {
 func (w *Writer) listWatch() *cache.ListWatch {
 	return &cache.ListWatch{
 		ListWithContextFunc: func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
-			list := &configv1alpha1.CollectorList{}
+			list := &configv1beta1.CollectorList{}
 			err := w.opts.Collectors.List(ctx, list, &client.ListOptions{Raw: &options, Limit: options.Limit,
 				Continue: options.Continue})
 			return list, err
 		},
 		WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
-			return w.opts.Collectors.Watch(ctx, &configv1alpha1.CollectorList{}, &client.ListOptions{Raw: &options})
+			return w.opts.Collectors.Watch(ctx, &configv1beta1.CollectorList{}, &client.ListOptions{Raw: &options})
 		},
 	}
 }
@@ -175,7 +175,7 @@ func (w *Writer) reconcile(ctx context.Context, name string) error {
 		return fmt.Errorf("name the cluster: %w", err)
 	}
 	hb := fleetv1alpha1.HeartbeatName(cluster, name)
-	var c configv1alpha1.Collector
+	var c configv1beta1.Collector
 	switch err := w.opts.Collectors.Get(ctx, client.ObjectKey{Name: name}, &c); {
 	case apierrors.IsNotFound(err):
 		w.note(cluster, name, nil)
@@ -204,7 +204,7 @@ func (w *Writer) reconcile(ctx context.Context, name string) error {
 	return w.opts.Hub.Update(ctx, want)
 }
 
-func (w *Writer) note(cluster, name string, c *configv1alpha1.Collector) {
+func (w *Writer) note(cluster, name string, c *configv1beta1.Collector) {
 	if w.opts.Note != nil {
 		w.opts.Note(cluster, name, c)
 	}
@@ -219,7 +219,7 @@ func (w *Writer) Sweep(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("name the cluster: %w", err)
 	}
-	var collectors configv1alpha1.CollectorList
+	var collectors configv1beta1.CollectorList
 	if err := w.opts.Collectors.List(ctx, &collectors); err != nil {
 		return fmt.Errorf("list the Collectors: %w", err)
 	}
@@ -228,8 +228,8 @@ func (w *Writer) Sweep(ctx context.Context) error {
 		live[fleetv1alpha1.HeartbeatName(cluster, c.Name)] = true
 	}
 	matching := managedLabels(cluster, w.opts.Role)
-	if w.opts.Role == configv1alpha1.CollectorRoleHub {
-		delete(matching, fleetv1alpha1.LabelCluster)
+	if w.opts.Role == configv1beta1.CollectorRoleHub {
+		delete(matching, fleetv1beta1.LabelCluster)
 	}
 	return deleteWhere(ctx, w.opts.Hub, w.opts.HubReader, matching,
 		func(h *fleetv1alpha1.CollectorHeartbeat) (bool, error) { return !live[h.Name], nil })
@@ -237,18 +237,18 @@ func (w *Writer) Sweep(ctx context.Context) error {
 
 // DeleteCluster deletes the heartbeats that the hub wrote for cluster's Collectors of role.
 func DeleteCluster(ctx context.Context, hub client.Client, hubReader client.Reader, cluster string,
-	role configv1alpha1.CollectorRole) error {
+	role configv1beta1.CollectorRole) error {
 	return deleteWhere(ctx, hub, hubReader, managedLabels(cluster, role),
 		func(*fleetv1alpha1.CollectorHeartbeat) (bool, error) { return true, nil })
 }
 
 // DeleteGone deletes the heartbeats that the hub wrote for Collectors of role of each cluster that gone says is gone.
-func DeleteGone(ctx context.Context, hub client.Client, hubReader client.Reader, role configv1alpha1.CollectorRole,
+func DeleteGone(ctx context.Context, hub client.Client, hubReader client.Reader, role configv1beta1.CollectorRole,
 	gone func(cluster string) (bool, error)) error {
 	matching := managedLabels("", role)
-	delete(matching, fleetv1alpha1.LabelCluster)
+	delete(matching, fleetv1beta1.LabelCluster)
 	return deleteWhere(ctx, hub, hubReader, matching, func(h *fleetv1alpha1.CollectorHeartbeat) (bool, error) {
-		return gone(h.Labels[fleetv1alpha1.LabelCluster])
+		return gone(h.Labels[fleetv1beta1.LabelCluster])
 	})
 }
 
@@ -292,8 +292,8 @@ func (w *Writer) deleteManaged(ctx context.Context, name, cluster string) error 
 }
 
 // managedLabels are the labels that mark the heartbeats of cluster and role that the hub wrote.
-func managedLabels(cluster string, role configv1alpha1.CollectorRole) map[string]string {
-	return map[string]string{reports.ManagedByLabel: reports.ManagedBy, fleetv1alpha1.LabelCluster: cluster,
+func managedLabels(cluster string, role configv1beta1.CollectorRole) map[string]string {
+	return map[string]string{reports.ManagedByLabel: reports.ManagedBy, fleetv1beta1.LabelCluster: cluster,
 		fleetv1alpha1.LabelRole: string(role)}
 }
 
@@ -311,9 +311,9 @@ type content struct {
 	Cluster, Collector string
 	Version            *string
 	GraceSeconds       int32
-	Declaration        *configv1alpha1.CollectorCapabilities
-	Feeds              []configv1alpha1.CollectorFeed
-	Streams            []configv1alpha1.CollectorStream
+	Declaration        *configv1beta1.CollectorCapabilities
+	Feeds              []configv1beta1.CollectorFeed
+	Streams            []configv1beta1.CollectorStream
 }
 
 func contentOf(h *fleetv1alpha1.CollectorHeartbeat) content {
@@ -326,9 +326,9 @@ func contentOf(h *fleetv1alpha1.CollectorHeartbeat) content {
 // the new version's worker renews. So the version, the declaration and the feeds of held stand until the status brings a
 // renewal newer than any that held has, or no stream at all: the old version's records aren't judged by the new
 // declaration meanwhile. The streams are the status's as they are.
-func heartbeatOf(c *configv1alpha1.Collector, cluster string, held *fleetv1alpha1.CollectorHeartbeat) *fleetv1alpha1.CollectorHeartbeat {
+func heartbeatOf(c *configv1beta1.Collector, cluster string, held *fleetv1alpha1.CollectorHeartbeat) *fleetv1alpha1.CollectorHeartbeat {
 	labels := managedLabels(cluster, c.Role())
-	labels[fleetv1alpha1.LabelSource] = c.Name
+	labels[fleetv1beta1.LabelSource] = c.Name
 	h := &fleetv1alpha1.CollectorHeartbeat{}
 	h.Name, h.Labels = fleetv1alpha1.HeartbeatName(cluster, c.Name), labels
 	h.Cluster, h.Collector = cluster, c.Name
@@ -342,14 +342,12 @@ func heartbeatOf(c *configv1alpha1.Collector, cluster string, held *fleetv1alpha
 		h.GraceSeconds = *c.Spec.GraceSeconds
 	}
 	if declaration != nil {
-		h.Declaration = currentTypes(declaration)
-		// Only a shorter age, or one where none is declared: an operator that stays behind lets a longer one through. The
-		// type can have its former name on either side, while the cluster or its admin is behind.
+		h.Declaration = declaration.DeepCopy()
+		// Only a shorter age, or one where none is declared: the hub doesn't rely on the cluster's own check of it.
 		for i := range h.Declaration.Produces {
 			p := &h.Declaration.Produces[i]
 			for _, o := range c.Spec.Produces {
-				if evidenceschema.CurrentType(o.Type) == p.Type &&
-					(p.MaxAgeSeconds == nil || o.MaxAgeSeconds < *p.MaxAgeSeconds) {
+				if o.Type == p.Type && (p.MaxAgeSeconds == nil || o.MaxAgeSeconds < *p.MaxAgeSeconds) {
 					p.MaxAgeSeconds = ptr.To(o.MaxAgeSeconds)
 				}
 			}
@@ -364,26 +362,8 @@ func heartbeatOf(c *configv1alpha1.Collector, cluster string, held *fleetv1alpha
 	return h
 }
 
-// currentTypes returns a copy of d that names each type as it is named now: a cluster that stays behind declares the
-// former names.
-func currentTypes(d *configv1alpha1.CollectorCapabilities) *configv1alpha1.CollectorCapabilities {
-	d = d.DeepCopy()
-	for i := range d.Produces {
-		d.Produces[i].Type = evidenceschema.CurrentType(d.Produces[i].Type)
-	}
-	for _, o := range d.Operations {
-		for i := range o.Produces {
-			o.Produces[i] = evidenceschema.CurrentType(o.Produces[i])
-		}
-		for i := range o.Consumes {
-			o.Consumes[i].Type = evidenceschema.CurrentType(o.Consumes[i].Type)
-		}
-	}
-	return d
-}
-
 // lastRenewal returns the newest renewal of streams, or the zero time for none.
-func lastRenewal(streams []configv1alpha1.CollectorStream) time.Time {
+func lastRenewal(streams []configv1beta1.CollectorStream) time.Time {
 	var last time.Time
 	for _, s := range streams {
 		if s.RenewTime.After(last) {

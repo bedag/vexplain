@@ -43,6 +43,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/playbook"
 )
 
@@ -354,19 +355,20 @@ func spokesOf(t *testing.T, clusters ...string) client.WithWatch {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	require.NoError(t, configv1alpha1.AddToScheme(scheme))
+	require.NoError(t, configv1beta1.AddToScheme(scheme))
 	b := fake.NewClientBuilder().WithScheme(scheme)
 	for _, name := range clusters {
-		b = b.WithObjects(&configv1alpha1.Spoke{ObjectMeta: metav1.ObjectMeta{Name: name}})
+		b = b.WithObjects(&configv1beta1.Spoke{ObjectMeta: metav1.ObjectMeta{Name: name}})
 	}
 	return b.Build()
 }
 
 // collectorOf returns a Collector whose status counts refused, Ready at its generation.
-func collectorOf(name string, refused int64) *configv1alpha1.Collector {
-	c := &configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: name, Generation: 1}}
+func collectorOf(name string, refused int64) *configv1beta1.Collector {
+	c := &configv1beta1.Collector{ObjectMeta: metav1.ObjectMeta{Name: name, Generation: 1}}
 	c.Status.ObservedGeneration = ptr.To[int64](1)
-	c.Status.Conditions = []metav1.Condition{{Type: configv1alpha1.ConditionReady, Status: metav1.ConditionTrue}}
-	c.Status.Refusals = []configv1alpha1.RefusedType{{Type: "t", Count: refused, LastReason: "TooLarge"}}
+	c.Status.Conditions = []metav1.Condition{{Type: configv1beta1.ConditionReady, Status: metav1.ConditionTrue}}
+	c.Status.Refusals = []configv1beta1.RefusedType{{Type: "t", Count: refused, LastReason: "TooLarge"}}
 	return c
 }
 
@@ -374,7 +376,7 @@ const bScanner = "cluster-b/scanner"
 
 func TestTheCollectorsOfAStoppedClusterAreUnknown(t *testing.T) {
 	r := NewRegistry()
-	spoke, hub := configv1alpha1.CollectorRoleSpoke, configv1alpha1.CollectorRoleHub
+	spoke, hub := configv1beta1.CollectorRoleSpoke, configv1beta1.CollectorRoleHub
 	r.SetCollector(clusterA, spoke, "workloads", collectorOf("workloads", 0))
 	r.SetCollector(clusterB, spoke, "workloads", collectorOf("workloads", 0))
 	r.SetCollector(clusterB, hub, "scanner", collectorOf("scanner", 0))
@@ -396,7 +398,7 @@ func TestTheCollectorsOfAStoppedClusterAreUnknown(t *testing.T) {
 
 func TestTheRefusedRecordsOnlyGrow(t *testing.T) {
 	r := NewRegistry()
-	spoke := configv1alpha1.CollectorRoleSpoke
+	spoke := configv1beta1.CollectorRoleSpoke
 	refused := func() int64 { return r.Collectors()[0].Refused }
 	r.SetCollector(clusterB, spoke, "workloads", collectorOf("workloads", 5))
 	require.EqualValues(t, 5, refused())
@@ -411,10 +413,10 @@ func TestTheRefusedRecordsOnlyGrow(t *testing.T) {
 
 func TestACollectorHeldUnderBothRolesShowsOnce(t *testing.T) {
 	r := NewRegistry()
-	r.SetCollector(clusterA, configv1alpha1.CollectorRoleSpoke, "workloads", collectorOf("workloads", 0))
+	r.SetCollector(clusterA, configv1beta1.CollectorRoleSpoke, "workloads", collectorOf("workloads", 0))
 	stale := collectorOf("workloads", 0)
 	stale.Status.Conditions = nil
-	r.SetCollector(clusterA, configv1alpha1.CollectorRoleHub, "workloads", stale)
+	r.SetCollector(clusterA, configv1beta1.CollectorRoleHub, "workloads", stale)
 	got := r.Collectors()
 	require.Len(t, got, 1)
 	require.True(t, got[0].Ready)

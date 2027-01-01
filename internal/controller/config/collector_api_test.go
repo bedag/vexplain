@@ -35,7 +35,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 )
 
 // scanOperation is the name of an operation of the example collector.
@@ -51,10 +51,10 @@ const (
 // and holds the settings of that package, whose shape vexplain can't know.
 var _ = Describe("Collector API", func() {
 	// collectorNamed returns a Collector that the schema accepts.
-	collectorNamed := func(name string) *configv1alpha1.Collector {
-		return &configv1alpha1.Collector{
+	collectorNamed := func(name string) *configv1beta1.Collector {
+		return &configv1beta1.Collector{
 			ObjectMeta: metav1.ObjectMeta{Name: name},
-			Spec:       configv1alpha1.CollectorSpec{Package: examplePackage},
+			Spec:       configv1beta1.CollectorSpec{Package: examplePackage},
 		}
 	}
 
@@ -64,13 +64,13 @@ var _ = Describe("Collector API", func() {
 			Expect(k8sClient.Create(ctx, c)).To(Succeed())
 			DeferCleanup(func() { Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, c))).To(Succeed()) })
 
-			Expect(c.Spec.Role).To(Equal(configv1alpha1.CollectorRoleSpoke))
-			Expect(c.Role()).To(Equal(configv1alpha1.CollectorRoleSpoke))
+			Expect(c.Spec.Role).To(Equal(configv1beta1.CollectorRoleSpoke))
+			Expect(c.Role()).To(Equal(configv1beta1.CollectorRoleSpoke))
 			// The managers' controllers may update the Collector after its creation, as with a finalizer: the update
 			// starts from the Collector as it stands, so that only the change of its role can refuse it.
 			Eventually(func(g Gomega) {
 				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(c), c)).To(Succeed())
-				c.Spec.Role = configv1alpha1.CollectorRoleHub
+				c.Spec.Role = configv1beta1.CollectorRoleHub
 				g.Expect(k8sClient.Update(ctx, c)).To(MatchError(ContainSubstring("role is immutable")))
 			}, deployTimeout, deployPoll).Should(Succeed())
 		})
@@ -82,7 +82,7 @@ var _ = Describe("Collector API", func() {
 		})
 
 		It("requires a package", func() {
-			err := k8sClient.Create(ctx, &configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: apiName("hello")}})
+			err := k8sClient.Create(ctx, &configv1beta1.Collector{ObjectMeta: metav1.ObjectMeta{Name: apiName("hello")}})
 
 			Expect(err).To(refusedWith("spec.package: Required value"))
 		})
@@ -105,7 +105,7 @@ var _ = Describe("Collector API", func() {
 			obj.Spec.GraceSeconds, obj.Spec.MaxConcurrentOperations = ptr.To(int32(600)), ptr.To(int32(8))
 			createObject(obj)
 
-			var got configv1alpha1.Collector
+			var got configv1beta1.Collector
 			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), &got)).To(Succeed())
 			Expect(got.Spec).To(Equal(obj.Spec))
 		})
@@ -135,7 +135,7 @@ var _ = Describe("Collector API", func() {
 				obj.Spec.Settings = &runtime.RawExtension{Raw: []byte(settings)}
 				createObject(obj)
 
-				var got configv1alpha1.Collector
+				var got configv1beta1.Collector
 				Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), &got)).To(Succeed())
 				Expect(got.Spec.Settings).NotTo(BeNil())
 				Expect(got.Spec.Settings.Raw).To(MatchJSON(settings))
@@ -191,12 +191,12 @@ var _ = Describe("Collector API", func() {
 
 		It("keeps triggers, with or without a cron expression", func() {
 			obj := collectorNamed(apiName("hello"))
-			obj.Spec.Triggers = []configv1alpha1.CollectorTrigger{
+			obj.Spec.Triggers = []configv1beta1.CollectorTrigger{
 				{Name: scheduleRefresh, Schedule: ptr.To(cronHourly)}, {Name: scheduleCompact},
 			}
 			createObject(obj)
 
-			var got configv1alpha1.Collector
+			var got configv1beta1.Collector
 			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), &got)).To(Succeed())
 			Expect(got.Spec.Triggers).To(Equal(obj.Spec.Triggers))
 		})
@@ -205,7 +205,7 @@ var _ = Describe("Collector API", func() {
 			obj := collectorNamed(apiName("hello"))
 			for i := range 8 {
 				obj.Spec.Triggers = append(obj.Spec.Triggers,
-					configv1alpha1.CollectorTrigger{Name: fmt.Sprintf("schedule-%d", i), Schedule: ptr.To(cronHourly)})
+					configv1beta1.CollectorTrigger{Name: fmt.Sprintf("schedule-%d", i), Schedule: ptr.To(cronHourly)})
 			}
 			obj.Spec.Triggers[0].Name = strings.Repeat("a", 63)
 			obj.Spec.Triggers[1].Schedule = ptr.To(strings.Repeat("*", 128))
@@ -260,13 +260,13 @@ var _ = Describe("Collector API", func() {
 
 		It("keeps an override, from 60 seconds to 30 days", func() {
 			obj := collectorNamed(apiName("hello"))
-			obj.Spec.Produces = []configv1alpha1.ProducedTypeOverride{
+			obj.Spec.Produces = []configv1beta1.ProducedTypeOverride{
 				{Type: overrideType, MaxAgeSeconds: 60},
 				{Type: "com.example.other.v1alpha1", MaxAgeSeconds: 2592000},
 			}
 			createObject(obj)
 
-			var got configv1alpha1.Collector
+			var got configv1beta1.Collector
 			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), &got)).To(Succeed())
 			Expect(got.Spec.Produces).To(Equal(obj.Spec.Produces))
 		})
@@ -371,24 +371,24 @@ var _ = Describe("Collector API", func() {
 
 	Describe("the status", func() {
 		// caps is what the identity service of a collector answered.
-		caps := func() *configv1alpha1.CollectorCapabilities {
-			return &configv1alpha1.CollectorCapabilities{
-				Roles: []configv1alpha1.CollectorRole{"Spoke", "Hub"},
-				Kinds: []configv1alpha1.IntroducedKind{{
-					Kind: imageKind, Key: "digest of the image that runs", Scope: configv1alpha1.KindScopeFleet,
+		caps := func() *configv1beta1.CollectorCapabilities {
+			return &configv1beta1.CollectorCapabilities{
+				Roles: []configv1beta1.CollectorRole{"Spoke", "Hub"},
+				Kinds: []configv1beta1.IntroducedKind{{
+					Kind: imageKind, Key: "digest of the image that runs", Scope: configv1beta1.KindScopeFleet,
 				}},
-				Produces: []configv1alpha1.ProducedType{
+				Produces: []configv1beta1.ProducedType{
 					{Type: contentsType, Subjects: imageSubjects()},
-					{Type: presenceType, Subjects: []configv1alpha1.GroupKind{{Group: ptr.To(groupApps), Kind: kindDeployment}},
+					{Type: presenceType, Subjects: []configv1beta1.GroupKind{{Group: ptr.To(groupApps), Kind: kindDeployment}},
 						Resources: imageSubjects(), MaxAgeSeconds: ptr.To(int64(3600))},
 				},
 				Watch: "Supported",
-				Operations: []configv1alpha1.CollectorOperation{
+				Operations: []configv1beta1.CollectorOperation{
 					operationNamed(scanOperation, contentsType),
-					func() configv1alpha1.CollectorOperation {
+					func() configv1beta1.CollectorOperation {
 						op := operationNamed("match", findingsType)
-						op.Consumes = []configv1alpha1.ConsumedType{{Type: contentsType, OnChange: configv1alpha1.OnChangeIgnore}}
-						op.When = configv1alpha1.OperationWhenOnRequest
+						op.Consumes = []configv1beta1.ConsumedType{{Type: contentsType, OnChange: configv1beta1.OnChangeIgnore}}
+						op.When = configv1beta1.OperationWhenOnRequest
 						return op
 					}(),
 				},
@@ -398,7 +398,7 @@ var _ = Describe("Collector API", func() {
 		// patchCapabilities writes capabilities into the status of obj, as the operator does, and
 		// returns the error of the API server. A merge patch leaves the conditions alone, which the
 		// Collector controller of the suite writes meanwhile.
-		patchCapabilities := func(obj *configv1alpha1.Collector, c *configv1alpha1.CollectorCapabilities) error {
+		patchCapabilities := func(obj *configv1beta1.Collector, c *configv1beta1.CollectorCapabilities) error {
 			base := obj.DeepCopy()
 			obj.Status.Capabilities = c
 			return k8sClient.Status().Patch(ctx, obj, client.MergeFrom(base))
@@ -415,7 +415,7 @@ var _ = Describe("Collector API", func() {
 
 			Expect(k8sClient.Status().Patch(ctx, obj, client.MergeFrom(base))).To(Succeed())
 
-			var got configv1alpha1.Collector
+			var got configv1beta1.Collector
 			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), &got)).To(Succeed())
 			Expect(got.Status.PackageDigest).To(HaveValue(Equal(digest)))
 			Expect(got.Status.Version).To(HaveValue(Equal("0.1.0")))
@@ -426,11 +426,11 @@ var _ = Describe("Collector API", func() {
 			obj := collectorNamed(apiName("hello"))
 			createObject(obj)
 			now := metav1.Now()
-			stream := func(role configv1alpha1.CollectorRole) configv1alpha1.CollectorStream {
-				return configv1alpha1.CollectorStream{Role: role, State: configv1alpha1.CollectorStreamLive, Since: now, RenewTime: now}
+			stream := func(role configv1beta1.CollectorRole) configv1beta1.CollectorStream {
+				return configv1beta1.CollectorStream{Role: role, State: configv1beta1.CollectorStreamLive, Since: now, RenewTime: now}
 			}
 			base := obj.DeepCopy()
-			obj.Status.Streams = []configv1alpha1.CollectorStream{stream("Spoke"), stream("Hub")}
+			obj.Status.Streams = []configv1beta1.CollectorStream{stream("Spoke"), stream("Hub")}
 			Expect(k8sClient.Status().Patch(ctx, obj, client.MergeFrom(base))).To(Succeed())
 
 			base = obj.DeepCopy()
@@ -475,7 +475,7 @@ var _ = Describe("Collector API", func() {
 		// Each case changes one thing in capabilities that the schema accepts, and names the field that
 		// the API server refuses it at.
 		DescribeTable("refuses capabilities with",
-			func(change func(*configv1alpha1.CollectorCapabilities), message string) {
+			func(change func(*configv1beta1.CollectorCapabilities), message string) {
 				obj := collectorNamed(apiName("hello"))
 				createObject(obj)
 				c := caps()
@@ -484,106 +484,106 @@ var _ = Describe("Collector API", func() {
 				Expect(patchCapabilities(obj, c)).To(refusedWith(message))
 			},
 			Entry("a role that no version knows",
-				func(c *configv1alpha1.CollectorCapabilities) { c.Roles = []configv1alpha1.CollectorRole{"Edge"} },
+				func(c *configv1beta1.CollectorCapabilities) { c.Roles = []configv1beta1.CollectorRole{"Edge"} },
 				"status.capabilities.roles"),
 			Entry("a role listed twice",
-				func(c *configv1alpha1.CollectorCapabilities) {
-					c.Roles = []configv1alpha1.CollectorRole{configv1alpha1.CollectorRoleSpoke, configv1alpha1.CollectorRoleSpoke}
+				func(c *configv1beta1.CollectorCapabilities) {
+					c.Roles = []configv1beta1.CollectorRole{configv1beta1.CollectorRoleSpoke, configv1beta1.CollectorRoleSpoke}
 				}, "Duplicate value"),
 			Entry("a kind scope that no version knows",
-				func(c *configv1alpha1.CollectorCapabilities) { c.Kinds[0].Scope = "Node" },
+				func(c *configv1beta1.CollectorCapabilities) { c.Kinds[0].Scope = "Node" },
 				"status.capabilities.kinds[0].scope"),
 			Entry("a kind without a key",
-				func(c *configv1alpha1.CollectorCapabilities) { c.Kinds[0].Key = "" },
+				func(c *configv1beta1.CollectorCapabilities) { c.Kinds[0].Key = "" },
 				"status.capabilities.kinds[0].key"),
 			Entry("a kind key of 257 characters",
-				func(c *configv1alpha1.CollectorCapabilities) { c.Kinds[0].Key = strings.Repeat("k", 257) },
+				func(c *configv1beta1.CollectorCapabilities) { c.Kinds[0].Key = strings.Repeat("k", 257) },
 				"status.capabilities.kinds[0].key"),
 			Entry("a kind listed twice",
-				func(c *configv1alpha1.CollectorCapabilities) { c.Kinds = append(c.Kinds, c.Kinds[0]) },
+				func(c *configv1beta1.CollectorCapabilities) { c.Kinds = append(c.Kinds, c.Kinds[0]) },
 				"Duplicate value"),
 			Entry("17 kinds",
-				func(c *configv1alpha1.CollectorCapabilities) { c.Kinds = kindsNamed(17) },
+				func(c *configv1beta1.CollectorCapabilities) { c.Kinds = kindsNamed(17) },
 				"status.capabilities.kinds: Too many"),
 			Entry("a produced type listed twice",
-				func(c *configv1alpha1.CollectorCapabilities) {
-					c.Produces = append(c.Produces, configv1alpha1.ProducedType{Type: contentsType, Subjects: imageSubjects()})
+				func(c *configv1beta1.CollectorCapabilities) {
+					c.Produces = append(c.Produces, configv1beta1.ProducedType{Type: contentsType, Subjects: imageSubjects()})
 				}, "Duplicate value"),
 			Entry("a schema of 65537 bytes",
-				func(c *configv1alpha1.CollectorCapabilities) {
+				func(c *configv1beta1.CollectorCapabilities) {
 					c.Produces[0].Schema = ptr.To(strings.Repeat("a", 65537))
 				},
 				"status.capabilities.produces[0].schema"),
 			Entry("a produced type outside the pattern of types",
-				func(c *configv1alpha1.CollectorCapabilities) { c.Produces[0].Type = "image-contents" },
+				func(c *configv1beta1.CollectorCapabilities) { c.Produces[0].Type = "image-contents" },
 				"status.capabilities.produces[0].type"),
 			Entry("33 produced types",
-				func(c *configv1alpha1.CollectorCapabilities) { c.Produces = producedTypes(33) },
+				func(c *configv1beta1.CollectorCapabilities) { c.Produces = producedTypes(33) },
 				"status.capabilities.produces: Too many"),
 			Entry("a produced type without subjects",
-				func(c *configv1alpha1.CollectorCapabilities) { c.Produces[0].Subjects = nil },
+				func(c *configv1beta1.CollectorCapabilities) { c.Produces[0].Subjects = nil },
 				"status.capabilities.produces[0].subjects"),
 			Entry("9 subjects of a produced type",
-				func(c *configv1alpha1.CollectorCapabilities) { c.Produces[0].Subjects = kindsOfGroup(9) },
+				func(c *configv1beta1.CollectorCapabilities) { c.Produces[0].Subjects = kindsOfGroup(9) },
 				"status.capabilities.produces[0].subjects: Too many"),
 			Entry("33 resources of a produced type",
-				func(c *configv1alpha1.CollectorCapabilities) { c.Produces[0].Resources = kindsOfGroup(33) },
+				func(c *configv1beta1.CollectorCapabilities) { c.Produces[0].Resources = kindsOfGroup(33) },
 				"status.capabilities.produces[0].resources: Too many"),
 			Entry("a maximum age of 59 seconds",
-				func(c *configv1alpha1.CollectorCapabilities) { c.Produces[1].MaxAgeSeconds = ptr.To(int64(59)) },
+				func(c *configv1beta1.CollectorCapabilities) { c.Produces[1].MaxAgeSeconds = ptr.To(int64(59)) },
 				"status.capabilities.produces[1].maxAgeSeconds"),
 			Entry("a value of watch that no version knows",
-				func(c *configv1alpha1.CollectorCapabilities) { c.Watch = "Always" },
+				func(c *configv1beta1.CollectorCapabilities) { c.Watch = "Always" },
 				"status.capabilities.watch"),
 			Entry("no value of watch",
-				func(c *configv1alpha1.CollectorCapabilities) { c.Watch = "" },
+				func(c *configv1beta1.CollectorCapabilities) { c.Watch = "" },
 				"status.capabilities.watch: Required value"),
 			Entry("17 operations",
-				func(c *configv1alpha1.CollectorCapabilities) { c.Operations = operationsNamed(17) },
+				func(c *configv1beta1.CollectorCapabilities) { c.Operations = operationsNamed(17) },
 				"status.capabilities.operations: Too many"),
 			Entry("an operation listed twice",
-				func(c *configv1alpha1.CollectorCapabilities) {
+				func(c *configv1beta1.CollectorCapabilities) {
 					c.Operations = append(c.Operations, operationNamed(scanOperation))
 				}, "Duplicate value"),
 			Entry("an operation without a name",
-				func(c *configv1alpha1.CollectorCapabilities) {
-					c.Operations = []configv1alpha1.CollectorOperation{operationNamed("", contentsType)}
+				func(c *configv1beta1.CollectorCapabilities) {
+					c.Operations = []configv1beta1.CollectorOperation{operationNamed("", contentsType)}
 				}, "status.capabilities.operations[0].name: Required value"),
 			Entry("an operation of a name of 64 characters",
-				func(c *configv1alpha1.CollectorCapabilities) {
-					c.Operations = []configv1alpha1.CollectorOperation{operationNamed(strings.Repeat("a", 64))}
+				func(c *configv1beta1.CollectorCapabilities) {
+					c.Operations = []configv1beta1.CollectorOperation{operationNamed(strings.Repeat("a", 64))}
 				}, "status.capabilities.operations[0].name"),
 			Entry("a type outside the pattern that an operation produces",
-				func(c *configv1alpha1.CollectorCapabilities) { c.Operations[0].Produces = []string{scanOperation} },
+				func(c *configv1beta1.CollectorCapabilities) { c.Operations[0].Produces = []string{scanOperation} },
 				"status.capabilities.operations[0].produces[0]"),
 			Entry("a type outside the pattern that an operation consumes",
-				func(c *configv1alpha1.CollectorCapabilities) {
-					c.Operations[1].Consumes = []configv1alpha1.ConsumedType{{Type: scanOperation, OnChange: "Ask"}}
+				func(c *configv1beta1.CollectorCapabilities) {
+					c.Operations[1].Consumes = []configv1beta1.ConsumedType{{Type: scanOperation, OnChange: "Ask"}}
 				}, "status.capabilities.operations[1].consumes[0].type"),
 			Entry("an answer to a change that no version knows",
-				func(c *configv1alpha1.CollectorCapabilities) { c.Operations[1].Consumes[0].OnChange = "Redo" },
+				func(c *configv1beta1.CollectorCapabilities) { c.Operations[1].Consumes[0].OnChange = "Redo" },
 				"status.capabilities.operations[1].consumes[0].onChange"),
 			Entry("a consumed type listed twice",
-				func(c *configv1alpha1.CollectorCapabilities) {
+				func(c *configv1beta1.CollectorCapabilities) {
 					c.Operations[1].Consumes = append(c.Operations[1].Consumes, c.Operations[1].Consumes[0])
 				}, "Duplicate value"),
 			Entry("33 consumed types",
-				func(c *configv1alpha1.CollectorCapabilities) { c.Operations[1].Consumes = consumedTypes(33) },
+				func(c *configv1beta1.CollectorCapabilities) { c.Operations[1].Consumes = consumedTypes(33) },
 				"status.capabilities.operations[1].consumes: Too many"),
 			Entry("an operation without a subject kind",
-				func(c *configv1alpha1.CollectorCapabilities) { c.Operations[0].Subject = configv1alpha1.GroupKind{} },
+				func(c *configv1beta1.CollectorCapabilities) { c.Operations[0].Subject = configv1beta1.GroupKind{} },
 				"status.capabilities.operations[0].subject"),
 			Entry("a moment that no version knows",
-				func(c *configv1alpha1.CollectorCapabilities) { c.Operations[0].When = "Hourly" },
+				func(c *configv1beta1.CollectorCapabilities) { c.Operations[0].When = "Hourly" },
 				"status.capabilities.operations[0].when"),
 			Entry("a timeout of 0 seconds",
-				func(c *configv1alpha1.CollectorCapabilities) { c.Operations[0].TimeoutSeconds = 0 },
+				func(c *configv1beta1.CollectorCapabilities) { c.Operations[0].TimeoutSeconds = 0 },
 				"status.capabilities.operations[0].timeoutSeconds"),
 			Entry("a timeout of 3601 seconds",
-				func(c *configv1alpha1.CollectorCapabilities) { c.Operations[0].TimeoutSeconds = 3601 },
+				func(c *configv1beta1.CollectorCapabilities) { c.Operations[0].TimeoutSeconds = 3601 },
 				"status.capabilities.operations[0].timeoutSeconds"),
 			Entry("33 types that an operation produces",
-				func(c *configv1alpha1.CollectorCapabilities) { c.Operations[0].Produces = typeNames(33) },
+				func(c *configv1beta1.CollectorCapabilities) { c.Operations[0].Produces = typeNames(33) },
 				"status.capabilities.operations[0].produces: Too many"),
 		)
 
@@ -591,7 +591,7 @@ var _ = Describe("Collector API", func() {
 			obj := collectorNamed(apiName("hello"))
 			createObject(obj)
 
-			Expect(patchCapabilities(obj, &configv1alpha1.CollectorCapabilities{Watch: "NotSupported"})).To(Succeed())
+			Expect(patchCapabilities(obj, &configv1beta1.CollectorCapabilities{Watch: "NotSupported"})).To(Succeed())
 		})
 
 		It("accepts capabilities at every bound", func() {
@@ -619,7 +619,7 @@ var _ = Describe("Collector API", func() {
 		)
 		// patchRawStatus writes status, as raw content, into the status of obj with a merge patch, and returns the
 		// error of the API server.
-		patchRawStatus := func(obj *configv1alpha1.Collector, status map[string]any) error {
+		patchRawStatus := func(obj *configv1beta1.Collector, status map[string]any) error {
 			patch, err := json.Marshal(map[string]any{statusField: status})
 			Expect(err).NotTo(HaveOccurred())
 			return k8sClient.Status().Patch(ctx, obj, client.RawPatch(types.MergePatchType, patch))
@@ -641,7 +641,7 @@ var _ = Describe("Collector API", func() {
 			createObject(obj)
 			fired := metav1.NewTime(time.Date(2026, 11, 8, 6, 0, 0, 0, time.UTC))
 			base := obj.DeepCopy()
-			obj.Status.Schedules = []configv1alpha1.ScheduleStatus{
+			obj.Status.Schedules = []configv1beta1.ScheduleStatus{
 				{Name: scheduleCompact, Schedule: cronWeekly},
 				{Name: scheduleRefresh, Schedule: cronEverySixHours, LastFireTime: &fired,
 					LastFailure: ptr.To("Fire of collector hello: rpc error: code = Unavailable desc = connection refused")},
@@ -650,7 +650,7 @@ var _ = Describe("Collector API", func() {
 
 			Expect(k8sClient.Status().Patch(ctx, obj, client.MergeFrom(base))).To(Succeed())
 
-			var got configv1alpha1.Collector
+			var got configv1beta1.Collector
 			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), &got)).To(Succeed())
 			Expect(got.Status.Schedules).To(HaveLen(2))
 			Expect(got.Status.Schedules[0]).To(Equal(obj.Status.Schedules[0]))
@@ -703,7 +703,7 @@ var _ = Describe("Collector API", func() {
 			func(file, name string) {
 				data, err := os.ReadFile(filepath.Join("..", "..", "..", "config", "samples", file))
 				Expect(err).NotTo(HaveOccurred())
-				sample := &configv1alpha1.Collector{}
+				sample := &configv1beta1.Collector{}
 				Expect(yaml.UnmarshalStrict(data, sample)).To(Succeed())
 
 				createObject(sample)
@@ -738,49 +738,49 @@ const (
 )
 
 // imageSubjects is the subject kinds of a type about images.
-func imageSubjects() []configv1alpha1.GroupKind { return []configv1alpha1.GroupKind{{Kind: imageKind}} }
+func imageSubjects() []configv1beta1.GroupKind { return []configv1beta1.GroupKind{{Kind: imageKind}} }
 
 // kindsOfGroup returns n different kinds of the group example.com.
-func kindsOfGroup(n int) []configv1alpha1.GroupKind {
-	kinds := make([]configv1alpha1.GroupKind, n)
+func kindsOfGroup(n int) []configv1beta1.GroupKind {
+	kinds := make([]configv1beta1.GroupKind, n)
 	for i := range kinds {
-		kinds[i] = configv1alpha1.GroupKind{Group: ptr.To("example.com"), Kind: "Kind" + strings.Repeat("X", i)}
+		kinds[i] = configv1beta1.GroupKind{Group: ptr.To("example.com"), Kind: "Kind" + strings.Repeat("X", i)}
 	}
 	return kinds
 }
 
 // kindsNamed returns n different kinds that a collector introduces.
-func kindsNamed(n int) []configv1alpha1.IntroducedKind {
-	kinds := make([]configv1alpha1.IntroducedKind, n)
+func kindsNamed(n int) []configv1beta1.IntroducedKind {
+	kinds := make([]configv1beta1.IntroducedKind, n)
 	for i := range kinds {
-		kinds[i] = configv1alpha1.IntroducedKind{Kind: "Kind" + strings.Repeat("X", i), Key: itsName, Scope: configv1alpha1.KindScopeCluster}
+		kinds[i] = configv1beta1.IntroducedKind{Kind: "Kind" + strings.Repeat("X", i), Key: itsName, Scope: configv1beta1.KindScopeCluster}
 	}
 	return kinds
 }
 
 // producedTypes returns n produced types of different names, each about images.
-func producedTypes(n int) []configv1alpha1.ProducedType {
-	produced := make([]configv1alpha1.ProducedType, n)
+func producedTypes(n int) []configv1beta1.ProducedType {
+	produced := make([]configv1beta1.ProducedType, n)
 	for i, name := range typeNames(n) {
-		produced[i] = configv1alpha1.ProducedType{Type: name, Subjects: imageSubjects()}
+		produced[i] = configv1beta1.ProducedType{Type: name, Subjects: imageSubjects()}
 	}
 	return produced
 }
 
 // consumedTypes returns n consumed types of different names.
-func consumedTypes(n int) []configv1alpha1.ConsumedType {
-	consumed := make([]configv1alpha1.ConsumedType, n)
+func consumedTypes(n int) []configv1beta1.ConsumedType {
+	consumed := make([]configv1beta1.ConsumedType, n)
 	for i, name := range typeNames(n) {
-		consumed[i] = configv1alpha1.ConsumedType{Type: name, OnChange: configv1alpha1.OnChangeAsk}
+		consumed[i] = configv1beta1.ConsumedType{Type: name, OnChange: configv1beta1.OnChangeAsk}
 	}
 	return consumed
 }
 
 // operationNamed returns an operation of the name for images, asked for every subject, that produces the types.
-func operationNamed(name string, produces ...string) configv1alpha1.CollectorOperation {
-	return configv1alpha1.CollectorOperation{
-		Name: name, Subject: configv1alpha1.GroupKind{Kind: imageKind}, Produces: produces,
-		When: configv1alpha1.OperationWhenEverySubject, TimeoutSeconds: 600,
+func operationNamed(name string, produces ...string) configv1beta1.CollectorOperation {
+	return configv1beta1.CollectorOperation{
+		Name: name, Subject: configv1beta1.GroupKind{Kind: imageKind}, Produces: produces,
+		When: configv1beta1.OperationWhenEverySubject, TimeoutSeconds: 600,
 	}
 }
 
@@ -794,8 +794,8 @@ func rawSchedules(n int) []any {
 }
 
 // operationsNamed returns n operations of different names that produce and consume nothing.
-func operationsNamed(n int) []configv1alpha1.CollectorOperation {
-	operations := make([]configv1alpha1.CollectorOperation, n)
+func operationsNamed(n int) []configv1beta1.CollectorOperation {
+	operations := make([]configv1beta1.CollectorOperation, n)
 	for i := range operations {
 		operations[i] = operationNamed("op" + strings.Repeat("x", i))
 	}

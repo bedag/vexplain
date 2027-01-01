@@ -31,8 +31,8 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/evidence"
@@ -55,16 +55,16 @@ type scene struct {
 }
 
 // newScene creates a playbook that includes the types, serves them, and removes what the spec leaves behind.
-func newScene(configure func(*configv1alpha1.Playbook), types ...string) *scene {
+func newScene(configure func(*configv1beta1.Playbook), types ...string) *scene {
 	GinkgoHelper()
 	s := &scene{playbook: apiName("cves"), fake: &evidence.Fake{}, types: types}
 	pb := triagePlaybook(s.playbook)
-	pb.Spec.Report = []configv1alpha1.GroupKind{{Group: ptr.To("apps"), Kind: "Deployment"}}
-	pb.Spec.Rules = []configv1alpha1.PlaybookRule{{Rule: "some-rule"}}
+	pb.Spec.Report = []configv1beta1.GroupKind{{Group: ptr.To("apps"), Kind: "Deployment"}}
+	pb.Spec.Rules = []configv1beta1.PlaybookRule{{Rule: "some-rule"}}
 	if len(types) > 0 {
-		pb.Spec.Triage.Evidence = &configv1alpha1.TriageEvidence{}
+		pb.Spec.Triage.Evidence = &configv1beta1.TriageEvidence{}
 		for _, t := range types {
-			pb.Spec.Triage.Evidence.Include = append(pb.Spec.Triage.Evidence.Include, configv1alpha1.TriageEvidenceType{Type: t})
+			pb.Spec.Triage.Evidence.Include = append(pb.Spec.Triage.Evidence.Include, configv1beta1.TriageEvidenceType{Type: t})
 			s.fake.Serve(t, evidence.Type{Subjects: []schema.GroupKind{{Group: subjectGroup, Kind: subjectKind}}})
 		}
 	}
@@ -74,8 +74,8 @@ func newScene(configure func(*configv1alpha1.Playbook), types ...string) *scene 
 	reader.set(s.fake)
 	createObject(pb)
 	DeferCleanup(func() {
-		var results fleetv1alpha1.ResultList
-		Expect(hub.List(ctx, &results, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: s.playbook})).To(Succeed())
+		var results fleetv1beta1.ResultList
+		Expect(hub.List(ctx, &results, client.MatchingLabels{fleetv1beta1.LabelPlaybook: s.playbook})).To(Succeed())
 		for i := range results.Items {
 			Expect(client.IgnoreNotFound(hub.Delete(ctx, &results.Items[i]))).To(Succeed())
 		}
@@ -102,7 +102,7 @@ func (s *scene) reset() {
 func (s *scene) open(image string, n int) {
 	GinkgoHelper()
 	for i := range n {
-		s.result(image, nil, workload(fmt.Sprintf("%s-w%d", image, i)), fleetv1alpha1.OutcomeWarn)
+		s.result(image, nil, workload(fmt.Sprintf("%s-w%d", image, i)), fleetv1beta1.OutcomeWarn)
 	}
 	for _, t := range s.types {
 		s.record(t, image, fmt.Sprintf(`{"packages":["%s"]}`, image))
@@ -110,11 +110,11 @@ func (s *scene) open(image string, n int) {
 }
 
 // result stores a result of the scene's playbook in the hub, as the engine writes it.
-func (s *scene) result(image string, finding map[string]string, resource fleetv1alpha1.ObjectRef,
-	outcome fleetv1alpha1.Outcome) {
+func (s *scene) result(image string, finding map[string]string, resource fleetv1beta1.ObjectRef,
+	outcome fleetv1beta1.Outcome) {
 	GinkgoHelper()
 	r := resultOf(s.playbook, imageRef(image), finding, resource, outcome)
-	r.Name, r.Labels = fleetv1alpha1.ResultName(r.Playbook, r.Subject, r.Finding, r.Resource), r.DerivedLabels()
+	r.Name, r.Labels = fleetv1beta1.ResultName(r.Playbook, r.Subject, r.Finding, r.Resource), r.DerivedLabels()
 	Expect(hub.Create(ctx, &r)).To(Succeed())
 }
 
@@ -134,9 +134,9 @@ func (s *scene) caseName(image string, finding map[string]string) string {
 // records that vexplain-mcp reads for it, by cases.Included, which it calls, hashed with cases.InputHash.
 func (s *scene) hash(image string) string {
 	GinkgoHelper()
-	include := make([]configv1alpha1.TriageEvidenceType, 0, len(s.types))
+	include := make([]configv1beta1.TriageEvidenceType, 0, len(s.types))
 	for _, t := range s.types {
-		include = append(include, configv1alpha1.TriageEvidenceType{Type: t})
+		include = append(include, configv1beta1.TriageEvidenceType{Type: t})
 	}
 	c := cases.Case{Playbook: s.playbook, Subject: triagev1alpha1.Subject{Group: subjectGroup, Kind: subjectKind, Name: image}}
 	records, err := cases.Included(ctx, s.fake, include, c)
@@ -168,7 +168,7 @@ func judged(name, hash string) {
 		a.Status.Attempt, a.Status.InputHash = ptr.To[int32](1), &hash
 		a.Status.Proposal = &triagev1alpha1.Proposal{Outcome: triagev1alpha1.OutcomeFail,
 			Message: "The fix isn't installed.", Summary: "The package is older than the fix."}
-		meta.SetStatusCondition(&a.Status.Conditions, metav1.Condition{Type: configv1alpha1.ConditionReady,
+		meta.SetStatusCondition(&a.Status.Conditions, metav1.Condition{Type: configv1beta1.ConditionReady,
 			Status: metav1.ConditionTrue, Reason: triagev1alpha1.ReasonJudged, Message: "Judged.", ObservedGeneration: a.Generation})
 		g.Expect(k8sClient.Status().Update(ctx, &a)).To(Succeed())
 	}, waiting, polling).Should(Succeed())
@@ -229,7 +229,7 @@ func counted(g Gomega, got *triagev1alpha1.Investigation, matched, queued, reuse
 // notReady checks that the Investigation is Ready=False for the reason, with a message that holds text.
 func notReady(g Gomega, got *triagev1alpha1.Investigation, reason, text string) {
 	GinkgoHelper()
-	ready := meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionReady)
+	ready := meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionReady)
 	g.Expect(ready).NotTo(BeNil())
 	g.Expect(ready.Status).To(Equal(metav1.ConditionFalse))
 	g.Expect(ready.Reason).To(Equal(reason))
@@ -272,7 +272,7 @@ var _ = Describe("The Investigation controller", func() {
 				triagev1alpha1.LabelCase:     triagev1alpha1.CaseDigest(s.playbook, a.Spec.Subject, nil),
 				triagev1alpha1.LabelSubject:  cases.Ref(a.Spec.Subject).LabelValue(),
 			}))
-			ready := meta.FindStatusCondition(a.Status.Conditions, configv1alpha1.ConditionReady)
+			ready := meta.FindStatusCondition(a.Status.Conditions, configv1beta1.ConditionReady)
 			Expect(ready).NotTo(BeNil())
 			Expect(ready.Status).To(Equal(metav1.ConditionFalse))
 			Expect(ready.Reason).To(Equal(triagev1alpha1.ReasonQueued))
@@ -302,7 +302,7 @@ var _ = Describe("The Investigation controller", func() {
 		status(inv, func(g Gomega, got *triagev1alpha1.Investigation) { counted(g, got, 1, 1, 0, 2) })
 		Expect(s.assessments()).To(HaveLen(1))
 		a := s.assessments()[name]
-		ready := meta.FindStatusCondition(a.Status.Conditions, configv1alpha1.ConditionReady)
+		ready := meta.FindStatusCondition(a.Status.Conditions, configv1beta1.ConditionReady)
 		Expect(ready.Status).To(Equal(metav1.ConditionFalse))
 		Expect(ready.Reason).To(Equal(triagev1alpha1.ReasonQueued))
 		// The attempt stays what the earlier run made it: the hand-out of the next run counts it.
@@ -323,7 +323,7 @@ var _ = Describe("The Investigation controller", func() {
 
 		status(inv, func(g Gomega, got *triagev1alpha1.Investigation) {
 			counted(g, got, 2, 1, 0, 1)
-			ready := meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionReady)
+			ready := meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionReady)
 			g.Expect(ready).NotTo(BeNil())
 			g.Expect(ready.Message).To(ContainSubstring("1 skipped"))
 			g.Expect(ready.Message).To(ContainSubstring("1 for missing or stale evidence"))
@@ -343,16 +343,16 @@ var _ = Describe("The Investigation controller", func() {
 		s := newScene(nil, sbomType)
 		s.record(sbomType, "a", `{"packages":["a"]}`)
 		// The engine holds the case's one warn open for a record that a rule reads and that is missing.
-		r := resultOf(s.playbook, imageRef("a"), nil, workload("shop"), fleetv1alpha1.OutcomeWarn)
-		r.Name, r.Labels = fleetv1alpha1.ResultName(r.Playbook, r.Subject, r.Finding, r.Resource), r.DerivedLabels()
-		r.Properties = map[string]string{fleetv1alpha1.PropertyMissingEvidence: "ch.bedag.vexplain.presence.v1"}
+		r := resultOf(s.playbook, imageRef("a"), nil, workload("shop"), fleetv1beta1.OutcomeWarn)
+		r.Name, r.Labels = fleetv1beta1.ResultName(r.Playbook, r.Subject, r.Finding, r.Resource), r.DerivedLabels()
+		r.Properties = map[string]string{fleetv1beta1.PropertyMissingEvidence: "ch.bedag.vexplain.presence.v1"}
 		Expect(hub.Create(ctx, &r)).To(Succeed())
 		inv := s.investigate(5)
 
 		status(inv, func(g Gomega, got *triagev1alpha1.Investigation) {
 			counted(g, got, 0, 0, 0, 0)
 			g.Expect(got.Status.CompletionTime).To(BeNil())
-			ready := meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionReady)
+			ready := meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionReady)
 			g.Expect(ready).NotTo(BeNil())
 			g.Expect(ready.Message).To(ContainSubstring("1 wait for evidence"))
 		})
@@ -381,7 +381,7 @@ var _ = Describe("The Investigation controller", func() {
 
 		status(inv, func(g Gomega, got *triagev1alpha1.Investigation) {
 			counted(g, got, 2, 1, 0, 1)
-			ready := meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionReady)
+			ready := meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionReady)
 			g.Expect(ready).NotTo(BeNil())
 			g.Expect(ready.Message).To(ContainSubstring("1 skipped"))
 			g.Expect(ready.Message).To(ContainSubstring("1 for a record too large for a case"))
@@ -391,7 +391,7 @@ var _ = Describe("The Investigation controller", func() {
 	})
 
 	It("is not Ready for a playbook without a triage section", func() {
-		s := newScene(func(pb *configv1alpha1.Playbook) { pb.Spec.Triage = nil })
+		s := newScene(func(pb *configv1beta1.Playbook) { pb.Spec.Triage = nil })
 		s.open("a", 1)
 		inv := s.investigate(5)
 
@@ -468,10 +468,10 @@ var _ = Describe("The Investigation controller", func() {
 		s := newScene(nil, sbomType)
 		s.open("a", 2)
 		s.open("b", 1)
-		config := &configv1alpha1.OperatorConfig{
+		config := &configv1beta1.OperatorConfig{
 			ObjectMeta: metav1.ObjectMeta{Name: settings.ConfigName},
-			Spec: configv1alpha1.OperatorConfigSpec{Agent: &configv1alpha1.AgentSettings{
-				State: ptr.To(configv1alpha1.AgentStateDisabled)}},
+			Spec: configv1beta1.OperatorConfigSpec{Agent: &configv1beta1.AgentSettings{
+				State: ptr.To(configv1beta1.AgentStateDisabled)}},
 		}
 		createObject(config)
 		inv := s.investigate(5, continuous)
@@ -484,9 +484,9 @@ var _ = Describe("The Investigation controller", func() {
 		Consistently(func() int { return len(s.assessments()) }, 2*time.Second, polling).Should(BeZero())
 
 		Eventually(func(g Gomega) {
-			var got configv1alpha1.OperatorConfig
+			var got configv1beta1.OperatorConfig
 			g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(config), &got)).To(Succeed())
-			got.Spec.Agent.State = ptr.To(configv1alpha1.AgentStateEnabled)
+			got.Spec.Agent.State = ptr.To(configv1beta1.AgentStateEnabled)
 			g.Expect(k8sClient.Update(ctx, &got)).To(Succeed())
 		}, waiting, polling).Should(Succeed())
 		status(inv, func(g Gomega, got *triagev1alpha1.Investigation) { counted(g, got, 2, 2, 0, 2) })
@@ -506,7 +506,7 @@ var _ = Describe("The Investigation controller", func() {
 
 		// It selects at the times of its schedule alone: nothing happens before the first.
 		status(inv, func(g Gomega, got *triagev1alpha1.Investigation) {
-			ready := meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionReady)
+			ready := meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionReady)
 			g.Expect(ready).NotTo(BeNil())
 			g.Expect(ready.Status).To(Equal(metav1.ConditionTrue))
 		})
@@ -557,7 +557,7 @@ var _ = Describe("The Investigation controller", func() {
 		s.open("b", 1)
 		inv := s.investigate(5, func(inv *triagev1alpha1.Investigation) {
 			inv.Spec.ResultSelector = &metav1.LabelSelector{
-				MatchLabels: map[string]string{fleetv1alpha1.LabelSubject: imageRef("a").LabelValue()}}
+				MatchLabels: map[string]string{fleetv1beta1.LabelSubject: imageRef("a").LabelValue()}}
 		})
 
 		status(inv, func(g Gomega, got *triagev1alpha1.Investigation) {
@@ -574,14 +574,14 @@ var _ = Describe("The Investigation controller", func() {
 		// A label value of 40000 characters is no label value, and the error quotes it in full.
 		inv := s.investigate(5, func(inv *triagev1alpha1.Investigation) {
 			inv.Spec.ResultSelector = &metav1.LabelSelector{
-				MatchLabels: map[string]string{fleetv1alpha1.LabelCluster: strings.Repeat("x", 40000)}}
+				MatchLabels: map[string]string{fleetv1beta1.LabelCluster: strings.Repeat("x", 40000)}}
 		})
 
 		status(inv, func(g Gomega, got *triagev1alpha1.Investigation) {
-			notReady(g, got, configv1alpha1.ReasonInvalid, "The selector selects nothing")
-			g.Expect(meta.IsStatusConditionTrue(got.Status.Conditions, configv1alpha1.ConditionStalled)).To(BeTrue())
+			notReady(g, got, configv1beta1.ReasonInvalid, "The selector selects nothing")
+			g.Expect(meta.IsStatusConditionTrue(got.Status.Conditions, configv1beta1.ConditionStalled)).To(BeTrue())
 			g.Expect(utf8.RuneCountInString(meta.FindStatusCondition(got.Status.Conditions,
-				configv1alpha1.ConditionReady).Message)).To(BeNumerically("<=", triage.MaxMessageChars))
+				configv1beta1.ConditionReady).Message)).To(BeNumerically("<=", triage.MaxMessageChars))
 		})
 		Expect(s.assessments()).To(BeEmpty())
 	})
@@ -599,7 +599,7 @@ var _ = Describe("The Investigation controller", func() {
 		status(inv, func(g Gomega, got *triagev1alpha1.Investigation) {
 			counted(g, got, 1, 0, 1, 1)
 			g.Expect(got.Status.CompletionTime).NotTo(BeNil())
-			ready := meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionReady)
+			ready := meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionReady)
 			g.Expect(ready.Status).To(Equal(metav1.ConditionTrue))
 		})
 
@@ -669,7 +669,7 @@ var _ = Describe("The Investigation controller", func() {
 			g.Expect(held).To(HaveLen(1))
 			a, ok := held[aName]
 			g.Expect(ok).To(BeTrue())
-			ready := meta.FindStatusCondition(a.Status.Conditions, configv1alpha1.ConditionReady)
+			ready := meta.FindStatusCondition(a.Status.Conditions, configv1beta1.ConditionReady)
 			g.Expect(ready).NotTo(BeNil())
 			g.Expect(ready.Status).To(Equal(metav1.ConditionTrue))
 			g.Expect(ready.Reason).To(Equal(triagev1alpha1.ReasonJudged))
@@ -728,33 +728,33 @@ var _ = Describe("The Investigation controller", func() {
 
 	It("names a match condition that fails in its status, and quotes no finding", func() {
 		const secret = "AKIA-not-for-a-model"
-		s := newScene(func(pb *configv1alpha1.Playbook) {
-			pb.Spec.Findings = &configv1alpha1.PlaybookFindings{Type: findingsType, Each: vulnerabilities,
+		s := newScene(func(pb *configv1beta1.Playbook) {
+			pb.Spec.Findings = &configv1beta1.PlaybookFindings{Type: findingsType, Each: vulnerabilities,
 				Key: []string{idField}}
-			pb.Spec.Triage.MatchConditions = []configv1alpha1.MatchCondition{
+			pb.Spec.Triage.MatchConditions = []configv1beta1.MatchCondition{
 				{Name: "ours", Expression: "ip(case.finding.match).family() == 4"}}
 		})
 		s.fake.Serve(findingsType, evidence.Type{Withheld: []string{"/vulnerabilities/*/match"}})
-		s.result("a", map[string]string{idField: cve1}, workload("shop"), fleetv1alpha1.OutcomeWarn)
+		s.result("a", map[string]string{idField: cve1}, workload("shop"), fleetv1beta1.OutcomeWarn)
 		s.fake.Put(findingsRecord(imageRef("a"), map[string]any{idField: cve1, "match": secret}))
 		inv := s.investigate(5)
 
 		status(inv, func(g Gomega, got *triagev1alpha1.Investigation) {
 			notReady(g, got, "InvalidMatchConditions", "matchConditions[ours]: failed")
-			g.Expect(meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionReady).Message).NotTo(
+			g.Expect(meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionReady).Message).NotTo(
 				ContainSubstring(secret))
 		})
 	})
 
 	It("creates the Assessment of a finding whose field is no label key", func() {
 		long := strings.Repeat("p", 100)
-		s := newScene(func(pb *configv1alpha1.Playbook) {
-			pb.Spec.Findings = &configv1alpha1.PlaybookFindings{Type: findingsType, Each: vulnerabilities,
+		s := newScene(func(pb *configv1beta1.Playbook) {
+			pb.Spec.Findings = &configv1beta1.PlaybookFindings{Type: findingsType, Each: vulnerabilities,
 				Key: []string{idUnderscore, pathField, idField}}
 		})
 		s.fake.Serve(findingsType, evidence.Type{})
 		finding := map[string]string{idUnderscore: "x", "path": long, idField: cve1}
-		s.result("a", finding, workload("shop"), fleetv1alpha1.OutcomeWarn)
+		s.result("a", finding, workload("shop"), fleetv1beta1.OutcomeWarn)
 		s.fake.Put(findingsRecord(imageRef("a"), map[string]any{
 			idUnderscore: "x", "path": long, idField: cve1}))
 		inv := s.investigate(5)
@@ -762,8 +762,8 @@ var _ = Describe("The Investigation controller", func() {
 		status(inv, func(g Gomega, got *triagev1alpha1.Investigation) { counted(g, got, 1, 1, 0, 1) })
 		a := s.assessments()[s.caseName("a", finding)]
 		Expect(a.Spec.FindingKey).To(Equal(finding))
-		Expect(a.Labels).To(HaveKeyWithValue(fleetv1alpha1.FindingLabelPrefix+idField, cve1))
-		Expect(a.Labels).To(HaveKeyWithValue(fleetv1alpha1.FindingLabelPrefix+"path", fleetv1alpha1.LabelValue(long)))
-		Expect(a.Labels).NotTo(HaveKey(fleetv1alpha1.FindingLabelPrefix + idUnderscore))
+		Expect(a.Labels).To(HaveKeyWithValue(fleetv1beta1.FindingLabelPrefix+idField, cve1))
+		Expect(a.Labels).To(HaveKeyWithValue(fleetv1beta1.FindingLabelPrefix+"path", fleetv1beta1.LabelValue(long)))
+		Expect(a.Labels).NotTo(HaveKey(fleetv1beta1.FindingLabelPrefix + idUnderscore))
 	})
 })

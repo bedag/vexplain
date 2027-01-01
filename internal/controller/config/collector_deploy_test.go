@@ -33,7 +33,7 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/collector/certs"
 	configcontroller "github.com/bedag/vexplain/internal/controller/config"
 )
@@ -47,7 +47,7 @@ var _ = Describe("Deploying a collector", func() {
 			return err == nil
 		}
 		hubSpec := helloSpec("")
-		hubSpec.Role = configv1alpha1.CollectorRoleHub
+		hubSpec.Role = configv1beta1.CollectorRoleHub
 		hubName := newCollector(hubSpec)
 		spokeName := newCollector(helloSpec(""))
 
@@ -62,7 +62,7 @@ var _ = Describe("Deploying a collector", func() {
 
 	It("keeps a TLS Secret, a service account, a Service and a Deployment for the Collector, labelled and owned by it", func() {
 		name := newCollector(helloSpec(""))
-		var collector configv1alpha1.Collector
+		var collector configv1beta1.Collector
 		Eventually(func(g Gomega) []string {
 			g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, &collector)).To(Succeed())
 			return collector.Finalizers
@@ -161,7 +161,7 @@ var _ = Describe("Deploying a collector", func() {
 		Expect(container.Resources.Limits).To(BeEmpty(), "no limits, which a runtime config sets")
 
 		By("waiting for the Deployment, which no controller of envtest makes available")
-		expectReady(name, metav1.ConditionUnknown, configv1alpha1.ReasonProgressing)
+		expectReady(name, metav1.ConditionUnknown, configv1beta1.ReasonProgressing)
 	})
 
 	// The deployer checks each collector at every resync, and writes what it keeps when it differs from what it wants.
@@ -169,7 +169,7 @@ var _ = Describe("Deploying a collector", func() {
 	// server would change the object back and forth.
 	It("leaves what it keeps as it is while nothing changes", func() {
 		name := newCollector(helloSpec(""))
-		expectReady(name, metav1.ConditionUnknown, configv1alpha1.ReasonProgressing)
+		expectReady(name, metav1.ConditionUnknown, configv1beta1.ReasonProgressing)
 		key := client.ObjectKey{Namespace: operatorNamespace, Name: certs.ServiceName(name)}
 		versions := func(g Gomega) []string {
 			var d appsv1.Deployment
@@ -195,7 +195,7 @@ var _ = Describe("Deploying a collector", func() {
 	It("writes the spec of a Deployment only when what it wants differs from what the API server holds", func() {
 		name := newCollector(helloSpec(""))
 		live := deploymentOf(name)
-		var collector configv1alpha1.Collector
+		var collector configv1beta1.Collector
 		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, &collector)).To(Succeed())
 		desired := configcontroller.DefaultDeployment(&collector, operatorNamespace)
 
@@ -215,22 +215,22 @@ var _ = Describe("Deploying a collector", func() {
 
 	It("creates the default runtime config empty at its start, and never overwrites it", func() {
 		key := client.ObjectKey{Name: defaultRuntimeConfig}
-		Eventually(func(g Gomega) configv1alpha1.CollectorRuntimeConfigSpec {
-			var config configv1alpha1.CollectorRuntimeConfig
+		Eventually(func(g Gomega) configv1beta1.CollectorRuntimeConfigSpec {
+			var config configv1beta1.CollectorRuntimeConfig
 			g.Expect(k8sClient.Get(ctx, key, &config)).To(Succeed())
 			return config.Spec
 		}, deployTimeout, deployPoll).Should(BeZero())
 
 		By("leaving a default that an admin changed as it is")
-		var config configv1alpha1.CollectorRuntimeConfig
+		var config configv1beta1.CollectorRuntimeConfig
 		Expect(k8sClient.Get(ctx, key, &config)).To(Succeed())
 		template := `{"metadata":{"annotations":{"iam.example/role":"collector"}}}`
 		config.Spec.ServiceAccountTemplate = &runtime.RawExtension{Raw: []byte(template)}
 		Expect(k8sClient.Update(ctx, &config)).To(Succeed())
 		DeferCleanup(func() {
-			var changed configv1alpha1.CollectorRuntimeConfig
+			var changed configv1beta1.CollectorRuntimeConfig
 			Expect(k8sClient.Get(ctx, key, &changed)).To(Succeed())
-			changed.Spec = configv1alpha1.CollectorRuntimeConfigSpec{}
+			changed.Spec = configv1beta1.CollectorRuntimeConfigSpec{}
 			Expect(k8sClient.Update(ctx, &changed)).To(Succeed())
 		})
 
@@ -243,7 +243,7 @@ var _ = Describe("Deploying a collector", func() {
 		By("creating it again, empty, when it is missing")
 		Expect(k8sClient.Delete(ctx, &config)).To(Succeed())
 		Expect(configcontroller.EnsureDefaultRuntimeConfig(ctx, k8sClient)).To(Succeed())
-		var created configv1alpha1.CollectorRuntimeConfig
+		var created configv1beta1.CollectorRuntimeConfig
 		Expect(k8sClient.Get(ctx, key, &created)).To(Succeed())
 		Expect(created.Spec).To(BeZero())
 	})
@@ -251,16 +251,16 @@ var _ = Describe("Deploying a collector", func() {
 
 // expectOwnedBy checks that obj carries the label of the Collector, and the Collector as its controller, so that the
 // garbage collector deletes it with the Collector.
-func expectOwnedBy(obj client.Object, collector *configv1alpha1.Collector) {
+func expectOwnedBy(obj client.Object, collector *configv1beta1.Collector) {
 	GinkgoHelper()
 	Expect(obj.GetLabels()).To(HaveKeyWithValue(collectorLabel, collector.Name))
 	Expect(metav1.GetControllerOf(obj)).To(ownerReferenceTo(collector))
 }
 
 // ownerReferenceTo matches an owner reference to the Collector.
-func ownerReferenceTo(collector *configv1alpha1.Collector) types.GomegaMatcher {
+func ownerReferenceTo(collector *configv1beta1.Collector) types.GomegaMatcher {
 	return gstruct.PointTo(And(
-		HaveField("APIVersion", configv1alpha1.GroupVersion.String()),
+		HaveField("APIVersion", configv1beta1.GroupVersion.String()),
 		HaveField("Kind", "Collector"),
 		HaveField("Name", collector.Name),
 		HaveField("UID", collector.UID),

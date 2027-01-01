@@ -33,26 +33,26 @@ import (
 	"github.com/bedag/vexplain/internal/controller/hub/cabundle"
 )
 
-// APIServer is an aggregated API server of vexplain: the Service in front of it, and the API group that it serves.
-type APIServer struct{ Service, Group string }
-
-// APIServices returns the names of the server's APIServices, by which the aggregator routes each version of its group
-// to it.
-func (s APIServer) APIServices() []string {
-	return []string{"v1alpha1." + s.Group, "v1beta1." + s.Group}
+// APIServer is an aggregated API server of vexplain: the Service in front of it, and the names of its APIServices, by
+// which the aggregator routes each version of its group to it.
+type APIServer struct {
+	Service     string
+	APIServices []string
 }
 
 var (
 	// SpokeAPIServer serves cluster.vexplain.bedag.ch, which every cluster runs.
-	SpokeAPIServer = APIServer{Service: "vexplain-spoke-apiserver", Group: "cluster.vexplain.bedag.ch"}
+	SpokeAPIServer = APIServer{Service: "vexplain-spoke-apiserver",
+		APIServices: []string{"v1beta1.cluster.vexplain.bedag.ch"}}
 	// HubAPIServer serves fleet.vexplain.bedag.ch, which the hub runs.
-	HubAPIServer = APIServer{Service: "vexplain-hub-apiserver", Group: "fleet.vexplain.bedag.ch"}
+	HubAPIServer = APIServer{Service: "vexplain-hub-apiserver",
+		APIServices: []string{"v1alpha1.fleet.vexplain.bedag.ch", "v1beta1.fleet.vexplain.bedag.ch"}}
 )
 
-// manager-role gets and patches the spoke's two APIServices alone: a spoke's manager holds no right on the hub's, which
+// manager-role gets and patches the spoke's APIService alone: a spoke's manager holds no right on the hub's, which
 // manager-hub names (internal/controller/hub). The Secrets of the certificates are in its namespace, where the Role of
 // the authority already creates and updates them.
-// +kubebuilder:rbac:groups=apiregistration.k8s.io,resources=apiservices,verbs=get;patch,resourceNames=v1alpha1.cluster.vexplain.bedag.ch;v1beta1.cluster.vexplain.bedag.ch
+// +kubebuilder:rbac:groups=apiregistration.k8s.io,resources=apiservices,verbs=get;patch,resourceNames=v1beta1.cluster.vexplain.bedag.ch
 
 // EnsureAPIServers issues each server's certificate, and sets spec.caBundle of each of its APIServices to the
 // authority's certificate where it differs. reader reads the APIServices; c patches them. An APIService that isn't
@@ -81,7 +81,7 @@ func ensureAPIServer(ctx context.Context, c client.Client, reader client.Reader,
 		return err
 	}
 	var errs []error
-	for _, name := range s.APIServices() {
+	for _, name := range s.APIServices {
 		errs = append(errs, ensureCABundle(ctx, c, reader, name, bundle))
 	}
 	return errors.Join(errs...)

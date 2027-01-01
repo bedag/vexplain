@@ -33,8 +33,8 @@ import (
 	"k8s.io/apimachinery/pkg/watch"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	clusterv1beta1 "github.com/bedag/vexplain/api/cluster/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/test/utils"
 )
 
@@ -64,18 +64,18 @@ func waitForTheAPIServices(apiServices []string, resource string) {
 func evidenceIdentity(groupVersion, subject string, fields map[string]any) (string, map[string]string) {
 	about := image
 	about.Name = subject
-	if groupVersion == fleetv1alpha1.SchemeGroupVersion.String() {
-		e := fleetv1alpha1.HubEvidence{Type: sbomType, Source: e2eSource, Subject: about}
+	if groupVersion == fleetv1beta1.SchemeGroupVersion.String() {
+		e := fleetv1beta1.HubEvidence{Type: sbomType, Source: e2eSource, Subject: about}
 		if cluster, ok := fields["cluster"].(string); ok {
 			e.Cluster = &cluster
 		}
 		e.Identify()
 		return e.Name, e.Labels
 	}
-	e := clusterv1alpha1.SpokeEvidence{
+	e := clusterv1beta1.SpokeEvidence{
 		Type:    sbomType,
 		Source:  e2eSource,
-		Subject: clusterv1alpha1.ObjectRef{Group: about.Group, Kind: about.Kind, Name: about.Name},
+		Subject: clusterv1beta1.ObjectRef{Group: about.Group, Kind: about.Kind, Name: about.Name},
 	}
 	e.Identify()
 	return e.Name, e.Labels
@@ -89,7 +89,7 @@ func evidenceNameOf(groupVersion, subject string, fields map[string]any) string 
 
 // evidenceKind returns the kind of the Evidence of groupVersion: the hub's own, or the spoke's.
 func evidenceKind(groupVersion string) string {
-	if groupVersion == fleetv1alpha1.SchemeGroupVersion.String() {
+	if groupVersion == fleetv1beta1.SchemeGroupVersion.String() {
 		return "HubEvidence"
 	}
 	return "SpokeEvidence"

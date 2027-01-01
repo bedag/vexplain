@@ -28,6 +28,7 @@ import (
 	"k8s.io/utils/ptr"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/identity"
 	"github.com/bedag/vexplain/internal/agent/ledger"
@@ -84,7 +85,7 @@ const (
 var caseTools = []string{getCase, queryEvidence, searchEvidence, readEvidence, submitProposal, submitNoVerdict}
 
 // foreign is the ServiceAccount of an agent that another system hosts.
-var foreign = configv1alpha1.ServiceAccountReference{Namespace: "agents", Name: "foreign"}
+var foreign = configv1beta1.ServiceAccountReference{Namespace: "agents", Name: "foreign"}
 
 // foreignRunner is the caller that a token of foreign names.
 var foreignRunner = identity.ServiceAccountName(foreign.Namespace, foreign.Name)

@@ -29,7 +29,7 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/engine"
 	"github.com/bedag/vexplain/internal/fleetclient"
 	"github.com/bedag/vexplain/internal/playbook"
@@ -70,30 +70,30 @@ func newResults(reader client.Reader, writer client.Writer, counts *counts) engi
 // controller, that a finding without a result is gone, so it must not stand before the findings' results do. Only one
 // that takes a stored pass back is written before them: the pass would otherwise stand for as long as the write of a
 // finding's result fails.
-func (r results) Replace(ctx context.Context, name string, subject playbook.Ref, want []fleetv1alpha1.Result,
+func (r results) Replace(ctx context.Context, name string, subject playbook.Ref, want []fleetv1beta1.Result,
 	keep []engine.Kept, now time.Time) error {
 	stored, err := r.list(ctx, name, subject)
 	if err != nil {
 		return err
 	}
 	var refused []error
-	var left []fleetv1alpha1.Result // as stored
+	var left []fleetv1beta1.Result // as stored
 	for _, k := range keep {
 		label := k.Resource.ObjectRef().LabelValue()
 		for n, s := range stored {
-			if s.Labels[fleetv1alpha1.LabelResource] != label {
+			if s.Labels[fleetv1beta1.LabelResource] != label {
 				continue
 			}
 			delete(stored, n) // a waiting resource's result is never deleted
 			kept := s.DeepCopy()
-			if k.HeldOpen != "" && (s.Outcome == fleetv1alpha1.OutcomePass || s.Outcome == fleetv1alpha1.OutcomeSkip) {
+			if k.HeldOpen != "" && (s.Outcome == fleetv1beta1.OutcomePass || s.Outcome == fleetv1beta1.OutcomeSkip) {
 				// A held-open verdict keeps no rule or properties that could contradict the open finding.
-				kept.Outcome, kept.Rule, kept.Properties = fleetv1alpha1.OutcomeWarn, nil, map[string]string{}
+				kept.Outcome, kept.Rule, kept.Properties = fleetv1beta1.OutcomeWarn, nil, map[string]string{}
 				if k.MissingEvidence != "" {
-					kept.Properties[fleetv1alpha1.PropertyMissingEvidence] = k.MissingEvidence
+					kept.Properties[fleetv1beta1.PropertyMissingEvidence] = k.MissingEvidence
 				}
 				if len(s.Finding) == 0 { // the subject's own result, which says why in a word
-					kept.Properties[fleetv1alpha1.PropertyReason] = fleetv1alpha1.ReasonLabelsUnknown
+					kept.Properties[fleetv1beta1.PropertyReason] = fleetv1beta1.ReasonLabelsUnknown
 				}
 				kept.Message, kept.Time = ptr.To(k.HeldOpen), metav1.NewTime(now)
 			}
@@ -110,19 +110,19 @@ func (r results) Replace(ctx context.Context, name string, subject playbook.Ref,
 	}
 	// Before want is written: a run that fails comes again, and would no longer see what this one found new.
 	logVanished(ctx, name, subject, stored, want)
-	byName := func(a, b fleetv1alpha1.Result) int { return cmp.Compare(a.Name, b.Name) }
-	turn := func(w fleetv1alpha1.Result) int {
+	byName := func(a, b fleetv1beta1.Result) int { return cmp.Compare(a.Name, b.Name) }
+	turn := func(w fleetv1beta1.Result) int {
 		old := stored[w.Name]
 		switch {
 		case len(w.Finding) > 0:
 			return 1
-		case old != nil && old.Outcome == fleetv1alpha1.OutcomePass && w.Outcome != fleetv1alpha1.OutcomePass:
+		case old != nil && old.Outcome == fleetv1beta1.OutcomePass && w.Outcome != fleetv1beta1.OutcomePass:
 			return 0
 		default:
 			return 2
 		}
 	}
-	inTurn := func(a, b fleetv1alpha1.Result) int { return cmp.Or(cmp.Compare(turn(a), turn(b)), byName(a, b)) }
+	inTurn := func(a, b fleetv1beta1.Result) int { return cmp.Or(cmp.Compare(turn(a), turn(b)), byName(a, b)) }
 	for _, w := range slices.SortedFunc(slices.Values(want), inTurn) {
 		if err := r.write(ctx, stored[w.Name], &w); err != nil {
 			return err
@@ -143,13 +143,13 @@ func (r results) Replace(ctx context.Context, name string, subject playbook.Ref,
 }
 
 // list returns the results of the playbook name about subject that the hub holds, by name.
-func (r results) list(ctx context.Context, name string, subject playbook.Ref) (map[string]*fleetv1alpha1.Result, error) {
+func (r results) list(ctx context.Context, name string, subject playbook.Ref) (map[string]*fleetv1beta1.Result, error) {
 	selector := client.MatchingLabels{
-		fleetv1alpha1.LabelPlaybook: name,
-		fleetv1alpha1.LabelSubject:  subject.ObjectRef().LabelValue(),
+		fleetv1beta1.LabelPlaybook: name,
+		fleetv1beta1.LabelSubject:  subject.ObjectRef().LabelValue(),
 	}
-	stored := map[string]*fleetv1alpha1.Result{}
-	if err := fleetclient.ListResults(ctx, r.reader, func(page []fleetv1alpha1.Result) {
+	stored := map[string]*fleetv1beta1.Result{}
+	if err := fleetclient.ListResults(ctx, r.reader, func(page []fleetv1beta1.Result) {
 		for i := range page {
 			stored[page[i].Name] = &page[i]
 		}
@@ -165,7 +165,7 @@ func (r results) list(ctx context.Context, name string, subject playbook.Ref) (m
 // list, as when a Playbook created again under its name runs while the garbage collector removes the results of the
 // one before. A create that answers AlreadyExists adopts the result of want's name that the list missed, as one created
 // after the list had read past its name: write reads it, and updates it as old.
-func (r results) write(ctx context.Context, old, want *fleetv1alpha1.Result) error {
+func (r results) write(ctx context.Context, old, want *fleetv1beta1.Result) error {
 	if old != nil {
 		if err := r.update(ctx, old, want); !apierrors.IsNotFound(err) {
 			return err
@@ -174,7 +174,7 @@ func (r results) write(ctx context.Context, old, want *fleetv1alpha1.Result) err
 	if err := r.writer.Create(ctx, want.DeepCopy()); !apierrors.IsAlreadyExists(err) {
 		return err
 	}
-	old = &fleetv1alpha1.Result{}
+	old = &fleetv1beta1.Result{}
 	if err := r.reader.Get(ctx, client.ObjectKeyFromObject(want), old); err != nil {
 		return err
 	}
@@ -184,7 +184,7 @@ func (r results) write(ctx context.Context, old, want *fleetv1alpha1.Result) err
 // update updates old to want, at old's version, unless they say the same. Where only the labels differ, it keeps old's
 // time: a report carries the time as its result's timestamp, and a case counts from it how long the result has been
 // open, which new labels don't change.
-func (r results) update(ctx context.Context, old, want *fleetv1alpha1.Result) error {
+func (r results) update(ctx context.Context, old, want *fleetv1beta1.Result) error {
 	if unchanged(old, want) {
 		return nil
 	}
@@ -201,9 +201,9 @@ func (r results) update(ctx context.Context, old, want *fleetv1alpha1.Result) er
 // unchanged says whether old says what want says: the same playbook, subject, finding, resource, outcome, rule,
 // message, properties, labels and ownerReferences, whatever their times and the metadata that the server sets. A nil
 // map and an empty one are alike, since the server drops an empty one.
-func unchanged(old, want *fleetv1alpha1.Result) bool {
-	said := func(r *fleetv1alpha1.Result) fleetv1alpha1.Result {
-		return fleetv1alpha1.Result{
+func unchanged(old, want *fleetv1beta1.Result) bool {
+	said := func(r *fleetv1beta1.Result) fleetv1beta1.Result {
+		return fleetv1beta1.Result{
 			ObjectMeta: metav1.ObjectMeta{Labels: r.Labels, OwnerReferences: r.OwnerReferences},
 			Playbook:   r.Playbook, Subject: r.Subject, Finding: r.Finding, Resource: r.Resource, Outcome: r.Outcome,
 			Rule: r.Rule, Message: r.Message, Properties: r.Properties,

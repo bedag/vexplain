@@ -19,44 +19,13 @@ package v1alpha1
 import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 )
 
 // ModelConfigReference names a ModelConfig.
 type ModelConfigReference struct {
 	// name is the name of the ModelConfig.
-	// +required
-	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=253
-	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
-	Name string `json:"name,omitempty"`
-}
-
-// ConfigMapKeyRef points to one key of a ConfigMap in the operator's namespace. The config kinds are
-// cluster-scoped, so the namespace is not part of the reference: it is always the operator's.
-type ConfigMapKeyRef struct {
-	// name is the name of the ConfigMap.
-	// +required
-	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=253
-	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
-	Name string `json:"name,omitempty"`
-	// key is the key of the ConfigMap's data that holds the text.
-	// +required
-	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=253
-	// +kubebuilder:validation:Pattern=`^[-._a-zA-Z0-9]+$`
-	Key string `json:"key,omitempty"`
-}
-
-// ServiceAccountReference names a ServiceAccount.
-type ServiceAccountReference struct {
-	// namespace is the namespace of the ServiceAccount.
-	// +required
-	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=63
-	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
-	Namespace string `json:"namespace,omitempty"`
-	// name is the name of the ServiceAccount.
 	// +required
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
@@ -116,7 +85,7 @@ type ExternalRunner struct {
 	// serviceAccountRef names the ServiceAccount that the agent calls vexplain-mcp with, the only one that may work on
 	// the profile's cases.
 	// +required
-	ServiceAccountRef ServiceAccountReference `json:"serviceAccountRef,omitzero"`
+	ServiceAccountRef configv1beta1.ServiceAccountReference `json:"serviceAccountRef,omitzero"`
 	// caBundle holds the PEM certificates that the agent's certificate is checked against. Without it, the system's
 	// roots check it. It holds at most 65536 bytes, which base64 writes in 87384 characters.
 	// +optional
@@ -233,7 +202,7 @@ type AgentProfileSpec struct {
 	// instructions follow vexplain's contract and a playbook's instructions in every case of the profile. When it is
 	// absent, the agent gets the instructions that vexplain ships.
 	// +optional
-	Instructions *Instructions `json:"instructions,omitempty"`
+	Instructions *configv1beta1.Instructions `json:"instructions,omitempty"`
 	// mcpServers are the MCPServers whose tools the agent may use, each named once, besides vexplain's own tools, which
 	// it always has. When it is absent, the agent has vexplain's tools only.
 	// +optional

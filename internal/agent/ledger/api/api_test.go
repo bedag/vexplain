@@ -30,6 +30,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/agent/ledger"
 	"github.com/bedag/vexplain/internal/agent/ledger/api"
 	"github.com/bedag/vexplain/internal/agent/ledger/ledgertest"
@@ -52,6 +53,7 @@ func newClient(t *testing.T, config *rest.Config) client.Client {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	require.NoError(t, fleetv1alpha1.AddToScheme(scheme))
+	require.NoError(t, fleetv1beta1.AddToScheme(scheme))
 	c, err := client.NewWithWatch(config, client.Options{Scheme: scheme})
 	require.NoError(t, err)
 	return apitest.Paged(c)
@@ -100,7 +102,7 @@ func TestAnOutputAboveTheThresholdIsStoredGzipped(t *testing.T) {
 		e := output(t, l, tc.out)
 		obj := stored(t, c, e.ID)
 		if tc.gzipped {
-			require.Equal(t, fleetv1alpha1.DataContentEncodingGzip, *obj.OutputContentEncoding, tc.name)
+			require.Equal(t, fleetv1beta1.DataContentEncodingGzip, *obj.OutputContentEncoding, tc.name)
 			require.Less(t, len(obj.Output), len(tc.out), tc.name)
 		} else {
 			require.Nil(t, obj.OutputContentEncoding, tc.name)

@@ -39,8 +39,8 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/apiserver/server"
 	"github.com/bedag/vexplain/internal/apiserver/server/servertest"
 	"github.com/bedag/vexplain/internal/apiserver/store"
@@ -69,7 +69,7 @@ func TestTheSpokeServerTakesABearerTokenDirectly(t *testing.T) {
 		"a token that nobody issued":   {"not-a-token", http.StatusUnauthorized},
 		"an account without a binding": {other, http.StatusForbidden},
 	} {
-		status, _, _ := getAs(t, loopback, tc.token, "/apis/cluster.vexplain.bedag.ch/v1alpha1/spokeevidences")
+		status, _, _ := getAs(t, loopback, tc.token, "/apis/cluster.vexplain.bedag.ch/v1beta1/spokeevidences")
 		require.Equal(t, tc.status, status, name)
 	}
 }
@@ -81,7 +81,7 @@ func TestTheHubAsksForTheRightToEachType(t *testing.T) {
 	_, err := kube.CoreV1().Namespaces().Create(t.Context(), &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: teamA}},
 		metav1.CreateOptions{})
 	require.NoError(t, err)
-	group := fleetv1alpha1.SchemeGroupVersion.Group
+	group := fleetv1beta1.SchemeGroupVersion.Group
 	list := rbacv1.PolicyRule{APIGroups: []string{group}, Resources: []string{evidenceRows}, Verbs: []string{verbList}}
 	get := func(evidenceType string) rbacv1.PolicyRule {
 		return rbacv1.PolicyRule{APIGroups: []string{group}, Resources: []string{evidenceRows}, Verbs: []string{verbGet},
@@ -105,7 +105,7 @@ func TestTheHubAsksForTheRightToEachType(t *testing.T) {
 
 	s := store.NewMemory(server.StoreOptions)
 	h := heartbeat()
-	h.Declaration.Produces = append(h.Declaration.Produces, configv1alpha1.ProducedType{Type: presenceType,
+	h.Declaration.Produces = append(h.Declaration.Produces, configv1beta1.ProducedType{Type: presenceType,
 		Subjects: h.Declaration.Produces[0].Subjects})
 	presence, ok := sdkevidence.Schema(sdkevidence.TypePresence)
 	require.True(t, ok)
@@ -117,7 +117,7 @@ func TestTheHubAsksForTheRightToEachType(t *testing.T) {
 	require.NoError(t, err)
 	loopback := servertest.Start(t, server.ModeHub, s, delegating(kubeconfig))
 
-	path := "/apis/" + fleetv1alpha1.SchemeGroupVersion.String() + "/" + evidenceRows
+	path := "/apis/" + fleetv1beta1.SchemeGroupVersion.String() + "/" + evidenceRows
 	for name, tc := range map[string]struct {
 		token  string
 		status int
@@ -133,7 +133,7 @@ func TestTheHubAsksForTheRightToEachType(t *testing.T) {
 		if tc.status != http.StatusOK {
 			continue
 		}
-		var rows fleetv1alpha1.EvidenceRowList
+		var rows fleetv1beta1.EvidenceRowList
 		require.NoError(t, json.Unmarshal(body, &rows))
 		types := make([]string, 0, len(rows.Items))
 		for _, row := range rows.Items {
@@ -156,7 +156,7 @@ func TestTheHubAsksForTheRightToEachType(t *testing.T) {
 	} {
 		status, body := rowsOf(tc.token, tc.allowed)
 		require.Equal(t, http.StatusOK, status, "%s: %s", name, body)
-		var rows fleetv1alpha1.EvidenceRowList
+		var rows fleetv1beta1.EvidenceRowList
 		require.NoError(t, json.Unmarshal(body, &rows))
 		require.NotNil(t, rows.Summary, name)
 		status, body = rowsOf(tc.token, tc.forbidden)

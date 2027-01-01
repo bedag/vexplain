@@ -36,6 +36,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/apiserver/server"
 	"github.com/bedag/vexplain/internal/apiserver/server/servertest"
@@ -57,17 +58,18 @@ func TestTheCachesInformersListInPages(t *testing.T) {
 	config := servertest.Start(t, server.ModeHub, store.NewMemory(store.Options{History: 100, Buffer: 100}))
 	scheme := runtime.NewScheme()
 	require.NoError(t, fleetv1alpha1.AddToScheme(scheme))
+	require.NoError(t, fleetv1beta1.AddToScheme(scheme))
 	c, err := client.New(config, client.Options{Scheme: scheme})
 	require.NoError(t, err)
-	image := fleetv1alpha1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"}
+	image := fleetv1beta1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"}
 	for i := range 3 {
-		r := fleetv1alpha1.Result{
+		r := fleetv1beta1.Result{
 			Playbook: "cves", Subject: image, Finding: map[string]string{"vulnerabilityID": fmt.Sprintf("CVE-2026-%05d", i)},
-			Resource: fleetv1alpha1.ObjectRef{Cluster: ptr.To("cluster-a"), Group: ptr.To("apps"), Kind: "Deployment",
+			Resource: fleetv1beta1.ObjectRef{Cluster: ptr.To("cluster-a"), Group: ptr.To("apps"), Kind: "Deployment",
 				Namespace: ptr.To("team-a"), Name: "shop"},
-			Outcome: fleetv1alpha1.OutcomeWarn, Time: metav1.NewTime(time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)),
+			Outcome: fleetv1beta1.OutcomeWarn, Time: metav1.NewTime(time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)),
 		}
-		r.Name, r.Labels = fleetv1alpha1.ResultName(r.Playbook, r.Subject, r.Finding, r.Resource), r.DerivedLabels()
+		r.Name, r.Labels = fleetv1beta1.ResultName(r.Playbook, r.Subject, r.Finding, r.Resource), r.DerivedLabels()
 		require.NoError(t, c.Create(t.Context(), &r))
 	}
 
@@ -101,7 +103,7 @@ func TestTheCachesInformersListInPages(t *testing.T) {
 		NewInformer: setup.CacheOptions("vexplain-system").NewInformer})
 	require.NoError(t, err)
 	go func() { _ = informers.Start(t.Context()) }()
-	_, err = informers.GetInformer(t.Context(), &fleetv1alpha1.Result{})
+	_, err = informers.GetInformer(t.Context(), &fleetv1beta1.Result{})
 	require.NoError(t, err)
 
 	require.Eventually(t, func() bool {

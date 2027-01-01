@@ -34,7 +34,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/catalog"
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/collector/streams"
@@ -226,10 +226,10 @@ func (r *Runtime) loaded(ctx context.Context) bool {
 // what it is wanted for, and its answers are checked against d, and compared again when d reports other feeds; while d
 // is nil, its asks stop. A Collector of another role than Hub is never asked, since the hub's manager doesn't run it,
 // and the asks of a Hub-role Collector of its name that the runtime still holds, one deleted and made anew, stop.
-func (r *Runtime) Sync(c *configv1alpha1.Collector, d *records.Declared) {
+func (r *Runtime) Sync(c *configv1beta1.Collector, d *records.Declared) {
 	r.mu.Lock()
 	st := r.collectors[c.Name]
-	if c.Role() != configv1alpha1.CollectorRoleHub {
+	if c.Role() != configv1beta1.CollectorRoleHub {
 		d = nil
 		if st == nil {
 			r.mu.Unlock()
@@ -405,10 +405,10 @@ func (r *Runtime) drop(name string) {
 
 // Refused lists by type what the runtime refused of the collector's answers since the manager started, each with a
 // count of one or more.
-func (r *Runtime) Refused(name string) []configv1alpha1.RefusedType { return r.refusals.List(name) }
+func (r *Runtime) Refused(name string) []configv1beta1.RefusedType { return r.refusals.List(name) }
 
 // Streams reports none: the runtime asks the collector's operations, and runs none of its streams.
-func (r *Runtime) Streams(string) []configv1alpha1.CollectorStream { return nil }
+func (r *Runtime) Streams(string) []configv1beta1.CollectorStream { return nil }
 
 // Events asks for no reconcile, since the runtime reports no stream.
 func (r *Runtime) Events() <-chan event.GenericEvent { return nil }

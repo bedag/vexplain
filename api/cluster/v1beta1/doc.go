@@ -14,7 +14,11 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// The model package for openapi-gen is here, since it reads a package's markers from doc.go alone. Only the types that
-// the hub's API server kinds hold, such as a heartbeat's declaration, carry +k8s:openapi-gen=true; the CRD kinds don't.
-// +k8s:openapi-model-package=ch.bedag.vexplain.config.v1alpha1
-package v1alpha1
+// Package v1beta1 contains the API types of the cluster group. Its aggregated API server serves them, so no
+// CRD exists for them, and the server's strategies enforce the bounds that the comments state.
+// +kubebuilder:object:generate=true
+// +kubebuilder:skip
+// +k8s:openapi-gen=true
+// +k8s:openapi-model-package=ch.bedag.vexplain.cluster.v1beta1
+// +groupName=cluster.vexplain.bedag.ch
+package v1beta1

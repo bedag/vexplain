@@ -26,8 +26,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"k8s.io/utils/ptr"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/evidence"
 )
@@ -42,7 +42,7 @@ func sbomOf(cluster, data string) evidence.Record {
 	return evidence.Record{
 		Name: "sbom-" + cluster, Type: sbom, Source: "syft", Cluster: ptr.To(cluster), Subject: image,
 		Time: start, CoveragePercent: ptr.To[int32](95), Data: json.RawMessage(data),
-		Resources: []fleetv1alpha1.ObjectRef{{Kind: kindPod, Namespace: ptr.To("team-a"), Name: "shop-1"}},
+		Resources: []fleetv1beta1.ObjectRef{{Kind: kindPod, Namespace: ptr.To("team-a"), Name: "shop-1"}},
 	}
 }
 
@@ -58,7 +58,7 @@ func TestTheHashIgnoresTimeAndResources(t *testing.T) {
 	before := sbomOf("cluster-a", `{"packages": ["libbrotli1"]}`)
 	again := before
 	again.Name, again.Time = "sbom-again", start.Add(time.Hour)
-	again.Resources = append(again.Resources, fleetv1alpha1.ObjectRef{Kind: kindPod, Namespace: ptr.To("team-b"), Name: "shop-2"})
+	again.Resources = append(again.Resources, fleetv1beta1.ObjectRef{Kind: kindPod, Namespace: ptr.To("team-b"), Name: "shop-2"})
 	require.Equal(t,
 		hash(t, key, map[string][]evidence.Record{sbom: {before}}),
 		hash(t, key, map[string][]evidence.Record{sbom: {again}}))
@@ -81,13 +81,16 @@ func TestTheHashFollowsDataCoverageAndSource(t *testing.T) {
 	require.NotEqual(t, base, hash(t, other, map[string][]evidence.Record{sbom: {r}}), "the finding's key")
 	require.NotEqual(t, base, hash(t, key, map[string][]evidence.Record{sbom: {r, sbomOf("cluster-b", `{}`)}}),
 		"another record")
+
+	r.Type = presence
+	require.NotEqual(t, base, hash(t, key, map[string][]evidence.Record{presence: {r}}), "the type")
 }
 
 // A case is given its records without their details, so a change inside a detail alone changes nothing of its input.
 func TestTheHashIgnoresAChangeInsideADetail(t *testing.T) {
 	const was = `{"packages": ["libbrotli1"], "platforms": [{"platform": "linux/amd64", "document": {"content": 1}}]}`
 	hashOf := func(data string) string {
-		include, err := cases.Included(t.Context(), detailed(data), []configv1alpha1.TriageEvidenceType{{Type: sbom}},
+		include, err := cases.Included(t.Context(), detailed(data), []configv1beta1.TriageEvidenceType{{Type: sbom}},
 			caseOfImage())
 		require.NoError(t, err)
 		return hash(t, key, include)
@@ -121,18 +124,6 @@ func TestAStaleOrMissingIncludedRecordIsIncomplete(t *testing.T) {
 
 	_, err = cases.InputHash(key, nil)
 	require.NoError(t, err, "a playbook that includes nothing")
-}
-
-// A decision counts while its hash stands, so the new name of a type must not change it. The value is that of the
-// release before the evidence types were renamed.
-func TestTheHashOutlivesATypesFormerName(t *testing.T) {
-	require.Equal(t, "sha256:4a668d812a4186757b1f23fa2b08f43d0fcc764770a4a912ac73b5f8006e1dd9",
-		hash(t, map[string]string{"packageID": "5f2b", vulnerabilityID: "CVE-2026-0001"}, map[string][]evidence.Record{
-			"ch.bedag.vexplain.presence.v1": {{Source: "workloads", Cluster: ptr.To("cluster-a"),
-				Data: []byte(`{"running":true}`)}},
-			"ch.bedag.vexplain.vulnerable-packages.v1": {{Source: "vulnerabilities",
-				CoveragePercent: ptr.To[int32](97), Data: []byte(`{"packages":[]}`)}},
-		}))
 }
 
 // A handle holds the Assessment's name, the first eight hex digits of its UID and the attempt, so that a recreated

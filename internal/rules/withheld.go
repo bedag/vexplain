@@ -26,7 +26,7 @@ import (
 	"github.com/google/cel-go/common/types"
 	apiservercel "k8s.io/apiserver/pkg/cel"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 )
 
 // The names that an expression knows besides those of the inputs.
@@ -56,7 +56,7 @@ type withheld struct {
 }
 
 // withheldFrom returns the withheld fields of spec's inputs and of its finding. A keys input is a list of records.
-func withheldFrom(spec configv1alpha1.RuleSpec, decls Declarations) withheld {
+func withheldFrom(spec configv1beta1.RuleSpec, decls Declarations) withheld {
 	h := withheld{variables: map[string]string{}}
 	add := func(root path, pointers []string) {
 		for _, pointer := range pointers {

@@ -39,7 +39,8 @@ import (
 	"sigs.k8s.io/yaml"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/ask"
 	"github.com/bedag/vexplain/internal/agent/cases"
@@ -397,7 +398,7 @@ func (s *Server) planStart(ctx context.Context, args startArgs, namespace string
 				continue
 			}
 			w := where{playbook: p.Playbook,
-				selector: map[string]string{fleetv1alpha1.FindingLabelPrefix + p.Field: fleetv1alpha1.LabelValue(byValue.Value)}}
+				selector: map[string]string{fleetv1beta1.FindingLabelPrefix + p.Field: fleetv1beta1.LabelValue(byValue.Value)}}
 			for _, g := range p.Groups {
 				switch g.State {
 				case cases.Settled:
@@ -414,7 +415,7 @@ func (s *Server) planStart(ctx context.Context, args startArgs, namespace string
 				continue
 			}
 			found = append(found, where{playbook: p.Playbook,
-				selector: map[string]string{fleetv1alpha1.LabelNeedsAction: args.NeedsAction}})
+				selector: map[string]string{fleetv1beta1.LabelNeedsAction: args.NeedsAction}})
 		}
 	}
 	planned := plannedStart{namespace: namespace, note: args.Note}
@@ -428,7 +429,7 @@ func (s *Server) planStart(ctx context.Context, args startArgs, namespace string
 	}
 	skipped := []notStarted{}
 	for _, w := range found {
-		var pb configv1alpha1.Playbook
+		var pb configv1beta1.Playbook
 		if err := s.o.Client.Get(ctx, client.ObjectKey{Name: w.playbook}, &pb); err != nil {
 			return plannedStart{}, nil, s.unavailable(ctx, "read the Playbook "+w.playbook, err)
 		}
@@ -549,7 +550,7 @@ func namePart(text string) string {
 // shortcut: one list per picked case, as the pick itself makes them again; count with the pick when the lists show.
 func (s *Server) settledAndDecided(ctx context.Context, playbook string, selector map[string]string) (
 	settled, decided int, err error) {
-	byLabels := client.MatchingLabels{fleetv1alpha1.LabelPlaybook: playbook}
+	byLabels := client.MatchingLabels{fleetv1beta1.LabelPlaybook: playbook}
 	maps.Copy(byLabels, selector)
 	picked, whole := cases.NewGroups(playbook), cases.NewGroups(playbook)
 	if err := fleetclient.ListResults(ctx, s.o.Hub, picked.Add, byLabels); err != nil {
@@ -588,7 +589,7 @@ func (s *Server) meanTokens(ctx context.Context, playbook string) (int64, int, e
 	}
 	runs := slices.DeleteFunc(list.Items, func(a triagev1alpha1.Assessment) bool {
 		u := a.Status.Usage
-		return reasonOf(a.Status.Conditions, configv1alpha1.ConditionReady) != triagev1alpha1.ReasonJudged || u == nil ||
+		return reasonOf(a.Status.Conditions, configv1beta1.ConditionReady) != triagev1alpha1.ReasonJudged || u == nil ||
 			u.InputTokens == nil && u.OutputTokens == nil
 	})
 	slices.SortFunc(runs, func(a, b triagev1alpha1.Assessment) int { // the latest first, and those without a time last
@@ -852,7 +853,7 @@ func alike(existing []triagev1alpha1.Investigation, inv *triagev1alpha1.Investig
 
 // toPeople says whether the playbook's profile leaves its cases to people's agents. A profile that doesn't exist
 // says nothing of people, and the question words its cases as the model's.
-func (s *Server) toPeople(ctx context.Context, pb *configv1alpha1.Playbook) (bool, error) {
+func (s *Server) toPeople(ctx context.Context, pb *configv1beta1.Playbook) (bool, error) {
 	if pb.Spec.Triage == nil {
 		return false, nil
 	}

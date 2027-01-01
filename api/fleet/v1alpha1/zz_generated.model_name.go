@@ -31,41 +31,6 @@ func (in CollectorHeartbeatList) OpenAPIModelName() string {
 }
 
 // OpenAPIModelName returns the OpenAPI model name for this type.
-func (in EvidenceRow) OpenAPIModelName() string {
-	return "ch.bedag.vexplain.fleet.v1alpha1.EvidenceRow"
-}
-
-// OpenAPIModelName returns the OpenAPI model name for this type.
-func (in EvidenceRowField) OpenAPIModelName() string {
-	return "ch.bedag.vexplain.fleet.v1alpha1.EvidenceRowField"
-}
-
-// OpenAPIModelName returns the OpenAPI model name for this type.
-func (in EvidenceRowFields) OpenAPIModelName() string {
-	return "ch.bedag.vexplain.fleet.v1alpha1.EvidenceRowFields"
-}
-
-// OpenAPIModelName returns the OpenAPI model name for this type.
-func (in EvidenceRowList) OpenAPIModelName() string {
-	return "ch.bedag.vexplain.fleet.v1alpha1.EvidenceRowList"
-}
-
-// OpenAPIModelName returns the OpenAPI model name for this type.
-func (in EvidenceRowSummary) OpenAPIModelName() string {
-	return "ch.bedag.vexplain.fleet.v1alpha1.EvidenceRowSummary"
-}
-
-// OpenAPIModelName returns the OpenAPI model name for this type.
-func (in HubEvidence) OpenAPIModelName() string {
-	return "ch.bedag.vexplain.fleet.v1alpha1.HubEvidence"
-}
-
-// OpenAPIModelName returns the OpenAPI model name for this type.
-func (in HubEvidenceList) OpenAPIModelName() string {
-	return "ch.bedag.vexplain.fleet.v1alpha1.HubEvidenceList"
-}
-
-// OpenAPIModelName returns the OpenAPI model name for this type.
 func (in LedgerEntry) OpenAPIModelName() string {
 	return "ch.bedag.vexplain.fleet.v1alpha1.LedgerEntry"
 }
@@ -78,19 +43,4 @@ func (in LedgerEntryList) OpenAPIModelName() string {
 // OpenAPIModelName returns the OpenAPI model name for this type.
 func (in LedgerRecord) OpenAPIModelName() string {
 	return "ch.bedag.vexplain.fleet.v1alpha1.LedgerRecord"
-}
-
-// OpenAPIModelName returns the OpenAPI model name for this type.
-func (in ObjectRef) OpenAPIModelName() string {
-	return "ch.bedag.vexplain.fleet.v1alpha1.ObjectRef"
-}
-
-// OpenAPIModelName returns the OpenAPI model name for this type.
-func (in Result) OpenAPIModelName() string {
-	return "ch.bedag.vexplain.fleet.v1alpha1.Result"
-}
-
-// OpenAPIModelName returns the OpenAPI model name for this type.
-func (in ResultList) OpenAPIModelName() string {
-	return "ch.bedag.vexplain.fleet.v1alpha1.ResultList"
 }

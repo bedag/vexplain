@@ -28,6 +28,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/agent/profile"
 )
 
@@ -138,10 +139,10 @@ var _ = Describe("AgentProfile API", func() {
 	Describe("the instructions", func() {
 		It("take a ConfigMap with its reference, or inline text", func() {
 			createObject(agentProfile(apiName("configmap"), configv1alpha1.AgentProfileSpec{
-				Instructions: &configv1alpha1.Instructions{
-					ConfigMapKeyRef: &configv1alpha1.ConfigMapKeyRef{Name: "agent-instructions", Key: "instructions.md"}}}))
+				Instructions: &configv1beta1.Instructions{
+					ConfigMapKeyRef: &configv1beta1.ConfigMapKeyRef{Name: "agent-instructions", Key: "instructions.md"}}}))
 			createObject(agentProfile(apiName("inline"), configv1alpha1.AgentProfileSpec{
-				Instructions: &configv1alpha1.Instructions{Inline: ptr.To("Name the advisory that you rely on.")}}))
+				Instructions: &configv1beta1.Instructions{Inline: ptr.To("Name the advisory that you rely on.")}}))
 		})
 	})
 

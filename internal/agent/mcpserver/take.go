@@ -35,6 +35,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
@@ -247,7 +248,7 @@ type start struct {
 type taking struct {
 	named         *triagev1alpha1.Assessment
 	investigation *triagev1alpha1.Investigation
-	playbook      *configv1alpha1.Playbook
+	playbook      *configv1beta1.Playbook
 	profile       *configv1alpha1.AgentProfile
 }
 
@@ -355,9 +356,9 @@ func (s *Server) takeNext(ctx context.Context, who identity.Caller, clientName s
 
 // interactiveOf returns the playbook of the name and the AgentProfile that it names, which must leave its cases to
 // people's agents and be ready: a case that the triage controller wouldn't hand out is never taken.
-func (s *Server) interactiveOf(ctx context.Context, name string) (*configv1alpha1.Playbook,
+func (s *Server) interactiveOf(ctx context.Context, name string) (*configv1beta1.Playbook,
 	*configv1alpha1.AgentProfile, error) {
-	pb := &configv1alpha1.Playbook{}
+	pb := &configv1beta1.Playbook{}
 	switch err := s.o.Client.Get(ctx, client.ObjectKey{Name: name}, pb); {
 	case apierrors.IsNotFound(err):
 		return nil, nil, gateway.Refuse("the Playbook %s doesn't exist", name)
@@ -375,7 +376,7 @@ func (s *Server) interactiveOf(ctx context.Context, name string) (*configv1alpha
 	case p.Spec.Runner.Type != configv1alpha1.RunnerInteractive:
 		return nil, nil, gateway.Refuse("the Playbook %s leaves its cases to the runner of the AgentProfile %s, and "+
 			"no person's agent takes them", name, p.Name)
-	case !meta.IsStatusConditionTrue(p.Status.Conditions, configv1alpha1.ConditionReady):
+	case !meta.IsStatusConditionTrue(p.Status.Conditions, configv1beta1.ConditionReady):
 		return nil, nil, gateway.Refuse("the AgentProfile %s isn't ready, so none of its cases is handed out", p.Name)
 	}
 	return pb, p, nil
@@ -383,7 +384,7 @@ func (s *Server) interactiveOf(ctx context.Context, name string) (*configv1alpha
 
 // waiting says whether a is a queued case that an Investigation handed out.
 func waiting(a *triagev1alpha1.Assessment) bool {
-	ready := meta.FindStatusCondition(a.Status.Conditions, configv1alpha1.ConditionReady)
+	ready := meta.FindStatusCondition(a.Status.Conditions, configv1beta1.ConditionReady)
 	return a.DeletionTimestamp.IsZero() && a.Status.InvestigationRef != nil &&
 		(ready == nil || ready.Reason == triagev1alpha1.ReasonQueued)
 }
@@ -391,7 +392,7 @@ func waiting(a *triagev1alpha1.Assessment) bool {
 // runningFor says whether a is a running case that the person's agent took. takenBy alone says nothing of that: it
 // stays after the run was judged.
 func runningFor(a *triagev1alpha1.Assessment, person string) bool {
-	return a.DeletionTimestamp.IsZero() && reasonOf(a.Status.Conditions, configv1alpha1.ConditionReady) ==
+	return a.DeletionTimestamp.IsZero() && reasonOf(a.Status.Conditions, configv1beta1.ConditionReady) ==
 		triagev1alpha1.ReasonRunning && ptr.Deref(a.Status.TakenBy, "") == person
 }
 
@@ -455,7 +456,7 @@ func (s *Server) gaveBack(ctx context.Context, a *triagev1alpha1.Assessment, per
 // whole returns why the case a of the playbook can't be handed over now, nil when it can: it has no results, or its
 // finding or a record that it includes is missing or stale. A case that couldn't be handed over would hold a place of
 // the person's until its time is up.
-func (s *Server) whole(ctx context.Context, pb *configv1alpha1.Playbook, a *triagev1alpha1.Assessment) error {
+func (s *Server) whole(ctx context.Context, pb *configv1beta1.Playbook, a *triagev1alpha1.Assessment) error {
 	c, _, err := s.counted(ctx, &run{assessment: a, playbook: pb})
 	if err != nil {
 		return err

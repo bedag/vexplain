@@ -30,7 +30,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/fleetclient"
 )
 
@@ -76,7 +76,7 @@ func (b *Builder) Start(ctx context.Context) error {
 func (b *Builder) probed(ctx context.Context) bool {
 	logged := false
 	return wait.PollUntilContextCancel(ctx, b.opts.APIPoll, true, func(ctx context.Context) (bool, error) {
-		err := b.opts.Results.List(ctx, &fleetv1alpha1.ResultList{}, client.Limit(1))
+		err := b.opts.Results.List(ctx, &fleetv1beta1.ResultList{}, client.Limit(1))
 		if err != nil && !logged {
 			logf.FromContext(ctx).Info("Waiting for the hub API server", "err", err)
 			logged = true
@@ -88,7 +88,7 @@ func (b *Builder) probed(ctx context.Context) bool {
 // watch returns the informer of the cluster's results in the hub, b's from then on, which records each change of them.
 // It keeps of each result what trim leaves, as its lists do.
 func (b *Builder) watch() (cache.SharedIndexInformer, error) {
-	informer := cache.NewSharedIndexInformer(b.listWatch(), &fleetv1alpha1.Result{}, 0, cache.Indexers{})
+	informer := cache.NewSharedIndexInformer(b.listWatch(), &fleetv1beta1.Result{}, 0, cache.Indexers{})
 	if err := informer.SetTransform(trim); err != nil {
 		return nil, err
 	}
@@ -106,10 +106,10 @@ func (b *Builder) watch() (cache.SharedIndexInformer, error) {
 // listWatch lists and watches the hub's results of the cluster through Results, by their cluster label, in pages, and
 // trims each page as it comes.
 func (b *Builder) listWatch() cache.ListerWatcher {
-	selector := labels.SelectorFromSet(labels.Set{fleetv1alpha1.LabelCluster: b.opts.Cluster})
+	selector := labels.SelectorFromSet(labels.Set{fleetv1beta1.LabelCluster: b.opts.Cluster})
 	return fleetclient.InPages(&cache.ListWatch{
 		ListWithContextFunc: func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
-			page := &fleetv1alpha1.ResultList{}
+			page := &fleetv1beta1.ResultList{}
 			if err := b.opts.Results.List(ctx, page, &client.ListOptions{Raw: &options, LabelSelector: selector,
 				Limit: options.Limit, Continue: options.Continue}); err != nil {
 				return nil, err
@@ -120,7 +120,7 @@ func (b *Builder) listWatch() cache.ListerWatcher {
 			return page, nil
 		},
 		WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
-			return b.opts.Results.Watch(ctx, &fleetv1alpha1.ResultList{},
+			return b.opts.Results.Watch(ctx, &fleetv1beta1.ResultList{},
 				&client.ListOptions{Raw: &options, LabelSelector: selector})
 		},
 	})
@@ -129,15 +129,15 @@ func (b *Builder) listWatch() cache.ListerWatcher {
 // trim keeps of a Result what tells that the cluster's results changed: its name and its version. A trimmed Result
 // stays as it is, since a list trims each page before the informer's queue sees it.
 func trim(obj any) (any, error) {
-	if r, ok := obj.(*fleetv1alpha1.Result); ok {
+	if r, ok := obj.(*fleetv1beta1.Result); ok {
 		return trimmed(r), nil
 	}
 	return obj, nil
 }
 
 // trimmed returns what trim keeps of r.
-func trimmed(r *fleetv1alpha1.Result) *fleetv1alpha1.Result {
-	return &fleetv1alpha1.Result{ObjectMeta: metav1.ObjectMeta{Name: r.Name, ResourceVersion: r.ResourceVersion}}
+func trimmed(r *fleetv1beta1.Result) *fleetv1beta1.Result {
+	return &fleetv1beta1.Result{ObjectMeta: metav1.ObjectMeta{Name: r.Name, ResourceVersion: r.ResourceVersion}}
 }
 
 // changed records a change of the cluster's results, and queues the cluster once they have been quiet.

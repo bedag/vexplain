@@ -27,8 +27,7 @@ import (
 )
 
 // APIVersion is the version of the collector API that this SDK speaks. vexplain asks under it, and
-// refuses a collector whose GetInfo doesn't list it. GetInfo lists formerAPIVersion too, for the
-// vexplain of a cluster that isn't upgraded yet.
+// refuses a collector whose GetInfo doesn't list it.
 const APIVersion = "v1beta1"
 
 // Role is where a collector runs. The zero value is no role.
@@ -210,7 +209,7 @@ type identityServer struct {
 func (s *identityServer) GetInfo(context.Context, *collectorv1beta1.GetInfoRequest) (
 	*collectorv1beta1.GetInfoResponse, error) {
 	resp := &collectorv1beta1.GetInfoResponse{
-		Name: s.info.Name, Version: s.info.Version, ApiVersions: []string{APIVersion, formerAPIVersion},
+		Name: s.info.Name, Version: s.info.Version, ApiVersions: []string{APIVersion},
 	}
 	if s.feeder != nil {
 		for _, feed := range s.feeder.Feeds() {

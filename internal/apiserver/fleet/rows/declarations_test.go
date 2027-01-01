@@ -27,8 +27,9 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/utils/ptr"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/evidenceschema"
 	"github.com/bedag/vexplain/internal/playbook"
 )
@@ -42,34 +43,34 @@ const (
 var (
 	imageGK        = schema.GroupKind{Group: "vexplain.bedag.ch", Kind: "Image"}
 	deploymentGK   = schema.GroupKind{Group: "apps", Kind: kindDeployment}
-	imageKind      = configv1alpha1.GroupKind{Group: ptr.To(imageGK.Group), Kind: imageGK.Kind}
-	deploymentKind = configv1alpha1.GroupKind{Group: ptr.To(deploymentGK.Group), Kind: deploymentGK.Kind}
+	imageKind      = configv1beta1.GroupKind{Group: ptr.To(imageGK.Group), Kind: imageGK.Kind}
+	deploymentKind = configv1beta1.GroupKind{Group: ptr.To(deploymentGK.Group), Kind: deploymentGK.Kind}
 )
 
 // beat returns the heartbeat of the collector source in cluster, with one Spoke stream renewed at renewed and a grace
 // of a minute, that declares produces and operations.
-func beat(cluster, source string, renewed time.Time, produces []configv1alpha1.ProducedType,
-	operations ...configv1alpha1.CollectorOperation) *fleetv1alpha1.CollectorHeartbeat {
+func beat(cluster, source string, renewed time.Time, produces []configv1beta1.ProducedType,
+	operations ...configv1beta1.CollectorOperation) *fleetv1alpha1.CollectorHeartbeat {
 	return &fleetv1alpha1.CollectorHeartbeat{
 		ObjectMeta: metav1.ObjectMeta{Name: cluster + "." + source}, Cluster: cluster, Collector: source,
 		GraceSeconds: 60,
-		Declaration:  &configv1alpha1.CollectorCapabilities{Produces: produces, Operations: operations},
-		Streams: []configv1alpha1.CollectorStream{{Role: configv1alpha1.CollectorRoleSpoke,
-			State: configv1alpha1.CollectorStreamLive, Since: metav1.NewTime(renewed), RenewTime: metav1.NewTime(renewed)}},
+		Declaration:  &configv1beta1.CollectorCapabilities{Produces: produces, Operations: operations},
+		Streams: []configv1beta1.CollectorStream{{Role: configv1beta1.CollectorRoleSpoke,
+			State: configv1beta1.CollectorStreamLive, Since: metav1.NewTime(renewed), RenewTime: metav1.NewTime(renewed)}},
 	}
 }
 
 func produced(evidenceType string, maxAge time.Duration,
-	subjects ...configv1alpha1.GroupKind) configv1alpha1.ProducedType {
-	t := configv1alpha1.ProducedType{Type: evidenceType, Subjects: subjects}
+	subjects ...configv1beta1.GroupKind) configv1beta1.ProducedType {
+	t := configv1beta1.ProducedType{Type: evidenceType, Subjects: subjects}
 	if maxAge > 0 {
 		t.MaxAgeSeconds = ptr.To(int64(maxAge / time.Second))
 	}
 	return t
 }
 
-func operation(name string, when configv1alpha1.OperationWhen, produces ...string) configv1alpha1.CollectorOperation {
-	return configv1alpha1.CollectorOperation{Name: name, Subject: imageKind, Produces: produces, When: when}
+func operation(name string, when configv1beta1.OperationWhen, produces ...string) configv1beta1.CollectorOperation {
+	return configv1beta1.CollectorOperation{Name: name, Subject: imageKind, Produces: produces, When: when}
 }
 
 func TestATypeIsWhatEveryDeclarationSays(t *testing.T) {
@@ -79,8 +80,8 @@ func TestATypeIsWhatEveryDeclarationSays(t *testing.T) {
 	require.False(t, ok)
 	// cluster-a's heartbeat is long past its grace, and still declares what its collector produces.
 	d.put(beat(clusterA, scanner, now.Add(-time.Hour),
-		[]configv1alpha1.ProducedType{produced(sbomType, 0, imageKind)}), now)
-	d.put(beat(clusterB, scanner, now, []configv1alpha1.ProducedType{
+		[]configv1beta1.ProducedType{produced(sbomType, 0, imageKind)}), now)
+	d.put(beat(clusterB, scanner, now, []configv1beta1.ProducedType{
 		produced(sbomType, 0, deploymentKind, imageKind), produced("presence", 0, imageKind)}), now)
 	sbom, ok := d.of(sbomType)
 	require.True(t, ok)
@@ -107,19 +108,19 @@ func TestATypeIsWhatEveryDeclarationSays(t *testing.T) {
 func TestARoleThatAHeartbeatNoLongerHasGoes(t *testing.T) {
 	now := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
 	d := newDeclarations()
-	h := beat(clusterA, scanner, now, []configv1alpha1.ProducedType{produced(sbomType, 0, imageKind)})
-	h.Streams = append(h.Streams, configv1alpha1.CollectorStream{Role: configv1alpha1.CollectorRoleHub,
-		State: configv1alpha1.CollectorStreamLive, Since: metav1.NewTime(now), RenewTime: metav1.NewTime(now)})
+	h := beat(clusterA, scanner, now, []configv1beta1.ProducedType{produced(sbomType, 0, imageKind)})
+	h.Streams = append(h.Streams, configv1beta1.CollectorStream{Role: configv1beta1.CollectorRoleHub,
+		State: configv1beta1.CollectorStreamLive, Since: metav1.NewTime(now), RenewTime: metav1.NewTime(now)})
 	d.put(h, now)
 	hubs := record{evidenceType: sbomType, source: scanner, made: now}
-	require.Equal(t, fleetv1alpha1.EvidenceCurrent, d.state(hubs, now))
+	require.Equal(t, fleetv1beta1.EvidenceCurrent, d.state(hubs, now))
 
 	h = h.DeepCopy()
 	h.Streams = h.Streams[:1]
 	d.put(h, now)
-	require.Equal(t, fleetv1alpha1.EvidenceStale, d.state(hubs, now), "the hub's stream went")
+	require.Equal(t, fleetv1beta1.EvidenceStale, d.state(hubs, now), "the hub's stream went")
 	clusters := record{evidenceType: sbomType, source: scanner, cluster: clusterA, made: now}
-	require.Equal(t, fleetv1alpha1.EvidenceCurrent, d.state(clusters, now))
+	require.Equal(t, fleetv1beta1.EvidenceCurrent, d.state(clusters, now))
 	_, ok := d.of(sbomType)
 	require.True(t, ok)
 }
@@ -127,12 +128,12 @@ func TestARoleThatAHeartbeatNoLongerHasGoes(t *testing.T) {
 func TestAStreamSaysThatASubjectExists(t *testing.T) {
 	now := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
 	d := newDeclarations()
-	d.put(beat(clusterA, "workloads", now, []configv1alpha1.ProducedType{produced("presence", 0, imageKind)}), now)
-	d.put(beat(clusterA, scanner, now, []configv1alpha1.ProducedType{
+	d.put(beat(clusterA, "workloads", now, []configv1beta1.ProducedType{produced("presence", 0, imageKind)}), now)
+	d.put(beat(clusterA, scanner, now, []configv1beta1.ProducedType{
 		produced(sbomType, 0, imageKind), produced("advisories", 0, imageKind), produced("fixes", 0, imageKind)},
-		operation("scan", configv1alpha1.OperationWhenEverySubject, sbomType),
-		operation("advise", configv1alpha1.OperationWhenOnRequest, "advisories", "fixes"),
-		operation("fix", configv1alpha1.OperationWhenEverySubject, "fixes")), now)
+		operation("scan", configv1beta1.OperationWhenEverySubject, sbomType),
+		operation("advise", configv1beta1.OperationWhenOnRequest, "advisories", "fixes"),
+		operation("fix", configv1beta1.OperationWhenEverySubject, "fixes")), now)
 	for evidenceType, want := range map[string]struct{ streamed, onRequest bool }{
 		"presence":   {streamed: true},
 		sbomType:     {},
@@ -150,7 +151,7 @@ func TestTheStateIsTheEngines(t *testing.T) {
 	now := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
 	const maxAge = time.Hour
 	d := newDeclarations()
-	produces := []configv1alpha1.ProducedType{produced(sbomType, maxAge, imageKind)}
+	produces := []configv1beta1.ProducedType{produced(sbomType, maxAge, imageKind)}
 	d.put(beat(clusterA, "fresh", now, produces), now)
 	d.put(beat(clusterA, "silent", now.Add(-time.Hour), produces), now)
 	for _, source := range []string{"fresh", "silent", "missing"} {
@@ -161,12 +162,12 @@ func TestTheStateIsTheEngines(t *testing.T) {
 				current, _ := playbook.Current(sbomType, playbook.Record{Source: source, Cluster: clusterA, Time: r.made},
 					now, func(string, string) time.Duration { return maxAge },
 					func(s, _ string) bool { return s == "fresh" })
-				want := fleetv1alpha1.EvidenceCurrent
+				want := fleetv1beta1.EvidenceCurrent
 				switch {
 				case !current:
-					want = fleetv1alpha1.EvidenceStale
+					want = fleetv1beta1.EvidenceStale
 				case coverage != nil && *coverage < 100:
-					want = fleetv1alpha1.EvidencePartial
+					want = fleetv1beta1.EvidencePartial
 				}
 				require.Equal(t, want, d.state(r, now), "%s, %s old, coverage %v", source, age, ptr.Deref(coverage, -1))
 			}
@@ -182,15 +183,15 @@ func TestAMaximumAgeFollowsTheFreshDeclarations(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			d := newDeclarations()
 			d.put(beat(clusterA, scanner, renewed,
-				[]configv1alpha1.ProducedType{produced(sbomType, time.Hour, imageKind)}), now)
-			b := beat(clusterB, scanner, now, []configv1alpha1.ProducedType{produced(sbomType, 24*time.Hour, imageKind)})
+				[]configv1beta1.ProducedType{produced(sbomType, time.Hour, imageKind)}), now)
+			b := beat(clusterB, scanner, now, []configv1beta1.ProducedType{produced(sbomType, 24*time.Hour, imageKind)})
 			b.GraceSeconds = 3600
 			d.put(b, now)
 			r := record{evidenceType: sbomType, source: scanner, cluster: clusterB, made: now.Add(-2 * time.Hour)}
-			require.Equal(t, fleetv1alpha1.EvidenceStale, d.state(r, now), "both are fresh: an hour counts")
+			require.Equal(t, fleetv1beta1.EvidenceStale, d.state(r, now), "both are fresh: an hour counts")
 			later := now.Add(2 * time.Minute) // cluster-a is silent
 			r.made = later.Add(-2 * time.Hour)
-			require.Equal(t, fleetv1alpha1.EvidenceCurrent, d.state(r, later), "only cluster-b is fresh: a day counts")
+			require.Equal(t, fleetv1beta1.EvidenceCurrent, d.state(r, later), "only cluster-b is fresh: a day counts")
 		})
 	}
 }
@@ -203,8 +204,8 @@ func TestDeclarationsAnswerWhileTheyChange(t *testing.T) {
 	wg.Go(func() {
 		for i := range 200 {
 			cluster := fmt.Sprintf("cluster-%d", i%5)
-			d.put(beat(cluster, scanner, now, []configv1alpha1.ProducedType{produced(sbomType, time.Hour, imageKind)},
-				operation("scan", configv1alpha1.OperationWhenEverySubject, sbomType)), now)
+			d.put(beat(cluster, scanner, now, []configv1beta1.ProducedType{produced(sbomType, time.Hour, imageKind)},
+				operation("scan", configv1beta1.OperationWhenEverySubject, sbomType)), now)
 			if i%3 == 0 {
 				d.forget(cluster+"."+scanner, now)
 			}
@@ -231,7 +232,7 @@ func TestASchemaThatBreaksTheReaderLeavesItsTypeWithoutATable(t *testing.T) {
 	d := newDeclarations()
 	pt := produced(sbomType, 0, imageKind)
 	pt.Schema = ptr.To(`{"type":"object"}`)
-	d.put(beat(clusterA, scanner, now, []configv1alpha1.ProducedType{pt}), now)
+	d.put(beat(clusterA, scanner, now, []configv1beta1.ProducedType{pt}), now)
 	got, ok := d.of(sbomType)
 	require.True(t, ok)
 	require.Empty(t, got.table.Lists)

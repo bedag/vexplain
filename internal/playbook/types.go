@@ -29,14 +29,14 @@ import (
 	"k8s.io/apiserver/pkg/cel/common"
 	"k8s.io/utils/ptr"
 
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 )
 
 // Ref names a subject or a resource as the hub does; it is comparable, and empty strings are absent fields.
 type Ref struct{ Cluster, Group, Kind, Namespace, Name string }
 
 // RefOf returns r as a Ref.
-func RefOf(r fleetv1alpha1.ObjectRef) Ref {
+func RefOf(r fleetv1beta1.ObjectRef) Ref {
 	return Ref{
 		Cluster: ptr.Deref(r.Cluster, ""), Group: ptr.Deref(r.Group, ""), Kind: r.Kind,
 		Namespace: ptr.Deref(r.Namespace, ""), Name: r.Name,
@@ -45,8 +45,8 @@ func RefOf(r fleetv1alpha1.ObjectRef) Ref {
 
 // ObjectRef returns r as the API names it. An empty field is absent, since a Result's name and labels hash the JSON of
 // its refs, and an empty string would change it.
-func (r Ref) ObjectRef() fleetv1alpha1.ObjectRef {
-	return fleetv1alpha1.ObjectRef{
+func (r Ref) ObjectRef() fleetv1beta1.ObjectRef {
+	return fleetv1beta1.ObjectRef{
 		Cluster: absentIfEmpty(r.Cluster), Group: absentIfEmpty(r.Group), Kind: r.Kind,
 		Namespace: absentIfEmpty(r.Namespace), Name: r.Name,
 	}
@@ -105,7 +105,7 @@ type Places interface {
 // Readiness is what a plan's Playbook reports: whether it is Ready, why, and the rules that nothing feeds.
 type Readiness struct {
 	Ready   bool
-	Reason  string   // configv1alpha1.Reason…
+	Reason  string   // configv1beta1.Reason…
 	Message string   // what the reason means for this playbook
 	Unfed   []string // sorted rule names
 }
@@ -149,7 +149,7 @@ type Input struct {
 type Verdict struct {
 	Finding    map[string]string // the findings key's fields; nil for the subject's own result and the subject as its one finding
 	Resource   Ref
-	Outcome    fleetv1alpha1.Outcome
+	Outcome    fleetv1beta1.Outcome
 	Rule       string // "" when no rule decided
 	Message    string
 	Properties map[string]string

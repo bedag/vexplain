@@ -36,7 +36,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/evidence"
@@ -87,7 +88,7 @@ type findAnswer[G any] struct {
 	WaitingForPeople *int               `json:"waitingForPeople,omitempty"`
 	OwnerLink        string             `json:"ownerLink,omitempty"`
 	Note             string             `json:"note"`
-	rules            map[string]*configv1alpha1.Rule
+	rules            map[string]*configv1beta1.Rule
 }
 
 // playbookFound is what one playbook holds: the field of its findings key that the groups are about, the type of its
@@ -109,7 +110,7 @@ type playbookFound[G any] struct {
 }
 
 // foundIn returns what find_cases says of the playbook before it reads its results.
-func foundIn[G any](p *configv1alpha1.Playbook, fleet fleetOf) playbookFound[G] {
+func foundIn[G any](p *configv1beta1.Playbook, fleet fleetOf) playbookFound[G] {
 	found := playbookFound[G]{Playbook: p.Name, EvidenceTypes: playbook.TypesOf(p, fleet.rules), Groups: []G{}}
 	if f := p.Spec.Findings; f != nil {
 		found.Field, found.Evidence = f.Key[0], f.Type
@@ -149,9 +150,9 @@ type caseGroup struct {
 // example is a workload of a group, and its subject as get_evidence takes it, with what people call the subject when a
 // record names it.
 type example struct {
-	Resource string                  `json:"resource"`
-	Subject  fleetv1alpha1.ObjectRef `json:"subject"`
-	Name     *quoted                 `json:"name,omitempty"`
+	Resource string                 `json:"resource"`
+	Subject  fleetv1beta1.ObjectRef `json:"subject"`
+	Name     *quoted                `json:"name,omitempty"`
 }
 
 // explained is what the cases of a group share: how they stand, and the Verdict's message, raw, "" for none.
@@ -165,7 +166,7 @@ type explained struct {
 type aside struct {
 	caution   int
 	rule      string
-	resources []fleetv1alpha1.ObjectRef
+	resources []fleetv1beta1.ObjectRef
 	needs     map[string]sets.Set[string]
 	texts     texts
 }
@@ -183,27 +184,27 @@ const noCaution = 5
 var maxOutOfCycle = 10000
 
 // caution ranks an outcome: the lower, the more cautious. An outcome this version doesn't know counts as an error.
-func caution(o fleetv1alpha1.Outcome) int {
+func caution(o fleetv1beta1.Outcome) int {
 	switch o {
-	case fleetv1alpha1.OutcomeFail:
+	case fleetv1beta1.OutcomeFail:
 		return 0
-	case fleetv1alpha1.OutcomeWarn:
+	case fleetv1beta1.OutcomeWarn:
 		return 2
-	case fleetv1alpha1.OutcomePass:
+	case fleetv1beta1.OutcomePass:
 		return 3
-	case fleetv1alpha1.OutcomeSkip:
+	case fleetv1beta1.OutcomeSkip:
 		return 4
 	}
 	return 1
 }
 
 // add counts r into the case's side data.
-func (a *aside) add(r fleetv1alpha1.Result) {
+func (a *aside) add(r fleetv1beta1.Result) {
 	rule := ptr.Deref(r.Rule, "")
 	if c := caution(r.Outcome); c < a.caution || c == a.caution && rule < a.rule {
 		a.caution, a.rule = c, rule
 	}
-	if urgency, ok := r.Labels[fleetv1alpha1.LabelNeedsAction]; ok {
+	if urgency, ok := r.Labels[fleetv1beta1.LabelNeedsAction]; ok {
 		if a.needs[urgency] == nil {
 			a.needs[urgency] = sets.New[string]()
 		}
@@ -217,12 +218,12 @@ func (a *aside) add(r fleetv1alpha1.Result) {
 }
 
 // compareResources orders resources as an example names them.
-func compareResources(a, b fleetv1alpha1.ObjectRef) int {
+func compareResources(a, b fleetv1beta1.ObjectRef) int {
 	return cmp.Compare(resourceName(a), resourceName(b))
 }
 
 // resourceName returns the resource as cluster/namespace/kind/name, without the namespace when it has none.
-func resourceName(r fleetv1alpha1.ObjectRef) string {
+func resourceName(r fleetv1beta1.ObjectRef) string {
 	parts := []string{ptr.Deref(r.Cluster, "")}
 	if ns := ptr.Deref(r.Namespace, ""); ns != "" {
 		parts = append(parts, ns)
@@ -231,7 +232,7 @@ func resourceName(r fleetv1alpha1.ObjectRef) string {
 }
 
 // caseNameOf returns the name of the case, of the playbook of the name, that r is a result of, as cases.Case.Name gives it.
-func caseNameOf(name string, r fleetv1alpha1.Result) string {
+func caseNameOf(name string, r fleetv1beta1.Result) string {
 	return triagev1alpha1.CaseName(name, triagev1alpha1.Subject{Group: ptr.Deref(r.Subject.Group, ""),
 		Kind: r.Subject.Kind, Cluster: r.Subject.Cluster, Namespace: r.Subject.Namespace, Name: r.Subject.Name}, r.Finding)
 }
@@ -267,12 +268,12 @@ func (s *Server) lookup(ctx context.Context, args findArgs) (*findAnswer[caseGro
 	if args.Value != "" && value == "" {
 		return nil, nil, gateway.Refuse("the value is only spaces: give one, such as a CVE's ID")
 	}
-	var list configv1alpha1.PlaybookList
+	var list configv1beta1.PlaybookList
 	if err := s.o.Client.List(ctx, &list); err != nil {
 		return nil, nil, s.unavailable(ctx, "list the Playbooks", err)
 	}
 	// A playbook without a findings line has no value to look up, and is on the list of what needs action.
-	playbooks := slices.DeleteFunc(list.Items, func(p configv1alpha1.Playbook) bool {
+	playbooks := slices.DeleteFunc(list.Items, func(p configv1beta1.Playbook) bool {
 		return value != "" && p.Spec.Findings == nil || args.Playbook != "" && p.Name != args.Playbook
 	})
 	switch {
@@ -282,7 +283,7 @@ func (s *Server) lookup(ctx context.Context, args findArgs) (*findAnswer[caseGro
 	default:
 		return nil, nil, gateway.Refuse("there is no Playbook %q with a findings line", args.Playbook)
 	}
-	slices.SortFunc(playbooks, func(a, b configv1alpha1.Playbook) int { return cmp.Compare(a.Name, b.Name) })
+	slices.SortFunc(playbooks, func(a, b configv1beta1.Playbook) int { return cmp.Compare(a.Name, b.Name) })
 	fleet, err := s.readFleet(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -440,21 +441,21 @@ const needsActionNote = "Each group is the findings of one value at one urgency,
 // for one subject in a playbook without a findings line: the value, quoted, or the subject, the rules that rated them,
 // whether any urgency is assumed, their workloads and cases each counted once, and their results by where they stand.
 type actionGroup struct {
-	Value          *quoted                  `json:"value,omitempty"`
-	Subject        *fleetv1alpha1.ObjectRef `json:"subject,omitempty"`
-	Urgency        string                   `json:"urgency"`
-	Rules          []string                 `json:"rules"`
-	Assumed        bool                     `json:"assumed,omitempty"`
-	Resources      int                      `json:"resources"`
-	Cases          int                      `json:"cases"`
-	ResultsByState map[string]int           `json:"resultsByState"`
+	Value          *quoted                 `json:"value,omitempty"`
+	Subject        *fleetv1beta1.ObjectRef `json:"subject,omitempty"`
+	Urgency        string                  `json:"urgency"`
+	Rules          []string                `json:"rules"`
+	Assumed        bool                    `json:"assumed,omitempty"`
+	Resources      int                     `json:"resources"`
+	Cases          int                     `json:"cases"`
+	ResultsByState map[string]int          `json:"resultsByState"`
 	*details
 	about string // the value, or the label of the subject, to sort by
 }
 
 // needing is what is known of one group while the results are read.
 type needing struct {
-	subject             fleetv1alpha1.ObjectRef // of its first result
+	subject             fleetv1beta1.ObjectRef // of its first result
 	assumed             bool
 	resources, caseKeys sets.Set[string]
 	byState             map[string]int
@@ -467,16 +468,16 @@ const propertyState = "triage.state"
 
 // stands returns where a result that needs action stands, in the words of the cases' states. Triage is the playbook's
 // triage rule, "" for none.
-func stands(r fleetv1alpha1.Result, triage string) string {
-	_, waits := r.Properties[fleetv1alpha1.PropertyMissingEvidence]
+func stands(r fleetv1beta1.Result, triage string) string {
+	_, waits := r.Properties[fleetv1beta1.PropertyMissingEvidence]
 	switch decided := triage != "" && ptr.Deref(r.Rule, "") == triage; {
-	case r.Outcome != fleetv1alpha1.OutcomeFail && r.Outcome != fleetv1alpha1.OutcomeWarn:
+	case r.Outcome != fleetv1beta1.OutcomeFail && r.Outcome != fleetv1beta1.OutcomeWarn:
 		return "notJudged" // also where it is the triage rule that failed
-	case r.Outcome == fleetv1alpha1.OutcomeWarn && waits:
+	case r.Outcome == fleetv1beta1.OutcomeWarn && waits:
 		return "waitingForEvidence"
 	case decided:
 		return "decided"
-	case r.Outcome == fleetv1alpha1.OutcomeFail:
+	case r.Outcome == fleetv1beta1.OutcomeFail:
 		return "settled"
 	case r.Properties[propertyState] == string(cases.AwaitingVerdict):
 		return "awaitingVerdict"
@@ -486,7 +487,7 @@ func stands(r fleetv1alpha1.Result, triage string) string {
 
 // needingAction returns the groups of what needs action in the playbook, Immediate first. It reads every result of
 // Immediate and the first maxOutOfCycle of OutOfCycle.
-func (s *Server) needingAction(ctx context.Context, p *configv1alpha1.Playbook, fleet fleetOf) (
+func (s *Server) needingAction(ctx context.Context, p *configv1beta1.Playbook, fleet fleetOf) (
 	playbookFound[actionGroup], error) {
 	found := foundIn[actionGroup](p, fleet)
 	ranked, err := s.ranksOf(ctx, p.Name)
@@ -497,13 +498,13 @@ func (s *Server) needingAction(ctx context.Context, p *configv1alpha1.Playbook, 
 	// A result without the field in its finding groups under the empty value.
 	type groupKey struct{ urgency, about string }
 	known := map[groupKey]*needing{}
-	for _, urgency := range []configv1alpha1.RuleUrgency{configv1alpha1.RuleUrgencyImmediate,
-		configv1alpha1.RuleUrgencyOutOfCycle} {
+	for _, urgency := range []configv1beta1.RuleUrgency{configv1beta1.RuleUrgencyImmediate,
+		configv1beta1.RuleUrgencyOutOfCycle} {
 		most := 0
-		if urgency == configv1alpha1.RuleUrgencyOutOfCycle {
+		if urgency == configv1beta1.RuleUrgencyOutOfCycle {
 			most = maxOutOfCycle
 		}
-		cut, err := fleetclient.ListResultsUpTo(ctx, s.o.Hub, func(page []fleetv1alpha1.Result) {
+		cut, err := fleetclient.ListResultsUpTo(ctx, s.o.Hub, func(page []fleetv1beta1.Result) {
 			for _, r := range page {
 				k := groupKey{string(urgency), r.Finding[found.Field]}
 				if found.Field == "" {
@@ -516,12 +517,12 @@ func (s *Server) needingAction(ctx context.Context, p *configv1alpha1.Playbook, 
 				n := known[k]
 				n.texts.add(r)
 				n.byState[stands(r, triage)]++
-				n.assumed = n.assumed || r.Properties[fleetv1alpha1.PropertyUrgencyMissingEvidence] != ""
+				n.assumed = n.assumed || r.Properties[fleetv1beta1.PropertyUrgencyMissingEvidence] != ""
 				n.resources.Insert(r.Resource.LabelValue())
 				n.caseKeys.Insert(caseNameOf(p.Name, r))
 			}
-		}, most, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: p.Name,
-			fleetv1alpha1.LabelNeedsAction: string(urgency)})
+		}, most, client.MatchingLabels{fleetv1beta1.LabelPlaybook: p.Name,
+			fleetv1beta1.LabelNeedsAction: string(urgency)})
 		if err != nil {
 			return playbookFound[actionGroup]{}, s.unavailable(ctx, "read what needs action in the playbook "+p.Name, err)
 		}
@@ -547,7 +548,7 @@ func (s *Server) needingAction(ctx context.Context, p *configv1alpha1.Playbook, 
 
 // lookUp returns what the playbook holds of the value: the results labelled with it in a field of the playbook's
 // findings key, each once, grouped into cases, and the cases in groups by where they stand.
-func (s *Server) lookUp(ctx context.Context, p *configv1alpha1.Playbook, value string,
+func (s *Server) lookUp(ctx context.Context, p *configv1beta1.Playbook, value string,
 	names map[string]*quoted, fleet fleetOf) (playbookFound[caseGroup], error) {
 	found := foundIn[caseGroup](p, fleet)
 	groups, sides, in, unsearchable, err := s.casesOf(ctx, p, value)
@@ -582,7 +583,7 @@ func (s *Server) lookUp(ctx context.Context, p *configv1alpha1.Playbook, value s
 	}
 	urgent := func(g caseGroup) int {
 		switch {
-		case g.NeedsAction[string(configv1alpha1.RuleUrgencyImmediate)] > 0:
+		case g.NeedsAction[string(configv1beta1.RuleUrgencyImmediate)] > 0:
 			return 0
 		case len(g.NeedsAction) > 0:
 			return 1
@@ -606,19 +607,19 @@ func (s *Server) lookUp(ctx context.Context, p *configv1alpha1.Playbook, value s
 // casesOf groups into cases the playbook's results whose finding holds the value in a field of the findings key, each
 // result once, with the side data of each case by its name. It returns the fields that the value was found in, in the
 // key's order, and those whose labels can't be searched.
-func (s *Server) casesOf(ctx context.Context, p *configv1alpha1.Playbook, value string) (groups *cases.Groups,
+func (s *Server) casesOf(ctx context.Context, p *configv1beta1.Playbook, value string) (groups *cases.Groups,
 	sides map[string]*aside, in, unsearchable []string, err error) {
 	groups, sides = cases.NewGroups(p.Name), map[string]*aside{}
 	seen := sets.New[string]()
 	for _, f := range p.Spec.Findings.Key {
-		label := fleetv1alpha1.FindingLabelPrefix + f
+		label := fleetv1beta1.FindingLabelPrefix + f
 		if len(validation.IsQualifiedName(label)) > 0 {
 			unsearchable = append(unsearchable, f)
 			continue
 		}
-		if err := fleetclient.ListResults(ctx, s.o.Hub, func(page []fleetv1alpha1.Result) {
+		if err := fleetclient.ListResults(ctx, s.o.Hub, func(page []fleetv1beta1.Result) {
 			// A label holds a digest of a value that is no label value, which another value could share.
-			page = slices.DeleteFunc(page, func(r fleetv1alpha1.Result) bool {
+			page = slices.DeleteFunc(page, func(r fleetv1beta1.Result) bool {
 				return r.Finding[f] != value || seen.Has(r.Name)
 			})
 			for _, r := range page {
@@ -633,8 +634,8 @@ func (s *Server) casesOf(ctx context.Context, p *configv1alpha1.Playbook, value 
 				in = append(in, f)
 			}
 			groups.Add(page)
-		}, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: p.Name,
-			label: fleetv1alpha1.LabelValue(value)}); err != nil {
+		}, client.MatchingLabels{fleetv1beta1.LabelPlaybook: p.Name,
+			label: fleetv1beta1.LabelValue(value)}); err != nil {
 			return nil, nil, nil, nil, s.unavailable(ctx, "read the results of the playbook "+p.Name, err)
 		}
 	}
@@ -698,16 +699,16 @@ func (s *Server) groupOf(ctx context.Context, g *cases.Groups, e explained, cs [
 	}
 	_, _, group.Resources = g.Reach(cs)
 	needs, all := map[string]sets.Set[string]{}, texts{}
-	subjects, named := []fleetv1alpha1.ObjectRef{}, map[string][]string{} // a few workloads by the label of their subject
+	subjects, named := []fleetv1beta1.ObjectRef{}, map[string][]string{} // a few workloads by the label of their subject
 	for _, c := range cs {
 		ref := cases.Ref(c.Subject)
 		subject := ref.LabelValue()
 		if _, known := named[subject]; !known {
 			subjects, named[subject] = append(subjects, ref), nil
 		}
-		for outcome, n := range map[fleetv1alpha1.Outcome]int{fleetv1alpha1.OutcomePass: c.Results.Pass,
-			fleetv1alpha1.OutcomeFail: c.Results.Fail, fleetv1alpha1.OutcomeWarn: c.Results.Warn,
-			fleetv1alpha1.OutcomeSkip: c.Results.Skip, fleetv1alpha1.OutcomeError: c.Results.Error} {
+		for outcome, n := range map[fleetv1beta1.Outcome]int{fleetv1beta1.OutcomePass: c.Results.Pass,
+			fleetv1beta1.OutcomeFail: c.Results.Fail, fleetv1beta1.OutcomeWarn: c.Results.Warn,
+			fleetv1beta1.OutcomeSkip: c.Results.Skip, fleetv1beta1.OutcomeError: c.Results.Error} {
 			if n > 0 {
 				group.Results[string(outcome)] += n
 			}
@@ -758,7 +759,7 @@ func (s *Server) groupOf(ctx context.Context, g *cases.Groups, e explained, cs [
 // subjectName returns what people call the subject, quoted, as the records of the types that name its kind say it: the
 // first, by bytes, of the text that their marked field holds, as the fleet view's rows name it. It is nil where no
 // record names it, and where the records can't be read: the subject's digest still names it.
-func (s *Server) subjectName(ctx context.Context, ref fleetv1alpha1.ObjectRef, names map[string]*quoted) *quoted {
+func (s *Server) subjectName(ctx context.Context, ref fleetv1beta1.ObjectRef, names map[string]*quoted) *quoted {
 	key := ref.LabelValue()
 	if name, ok := names[key]; ok {
 		return name
@@ -831,7 +832,7 @@ func (s *Server) waitingForPeople(ctx context.Context) (int, error) {
 	for _, p := range profiles.Items {
 		people[p.Name] = p.Spec.Runner.Type == configv1alpha1.RunnerInteractive
 	}
-	var playbooks configv1alpha1.PlaybookList
+	var playbooks configv1beta1.PlaybookList
 	if err := s.o.Client.List(ctx, &playbooks); err != nil {
 		return 0, s.unavailable(ctx, "list the Playbooks", err)
 	}

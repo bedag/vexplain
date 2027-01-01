@@ -35,7 +35,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/apiserver/server"
 	"github.com/bedag/vexplain/internal/apiserver/server/servertest"
 	"github.com/bedag/vexplain/internal/apiserver/store"
@@ -71,18 +73,20 @@ func newEnv(t *testing.T) *env {
 	t.Helper()
 	cfgScheme, hubScheme := runtime.NewScheme(), runtime.NewScheme()
 	require.NoError(t, configv1alpha1.AddToScheme(cfgScheme))
+	require.NoError(t, configv1beta1.AddToScheme(cfgScheme))
 	require.NoError(t, fleetv1alpha1.AddToScheme(hubScheme))
+	require.NoError(t, fleetv1beta1.AddToScheme(hubScheme))
 	config := servertest.Start(t, server.ModeHub, store.NewMemory(store.Options{History: 100, Buffer: 100}))
 	c, err := client.NewWithWatch(config, client.Options{Scheme: hubScheme})
 	require.NoError(t, err)
 	hub := apitest.Paged(c) // the writer pages every list of the hub's kinds
 	collectors := fake.NewClientBuilder().WithScheme(cfgScheme).Build()
 	return &env{t: t, collectors: collectors, hub: hub, r: writer(collectors, hub, clusterA,
-		configv1alpha1.CollectorRoleSpoke, "heartbeats-"+clusterA)}
+		configv1beta1.CollectorRoleSpoke, "heartbeats-"+clusterA)}
 }
 
 // writer returns the writer of the Collectors of role in collectors, as cluster.
-func writer(collectors client.WithWatch, hub client.Client, cluster string, role configv1alpha1.CollectorRole,
+func writer(collectors client.WithWatch, hub client.Client, cluster string, role configv1beta1.CollectorRole,
 	queue string) *heartbeats.Writer {
 	return heartbeats.New(heartbeats.Options{Collectors: collectors, Hub: hub, HubReader: hub, Role: role, Queue: queue,
 		Cluster: func(context.Context) (string, error) { return cluster, nil }})
@@ -91,12 +95,12 @@ func writer(collectors client.WithWatch, hub client.Client, cluster string, role
 var renewed = time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
 
 // collector puts the Collector name, with a declaration and a stream renewed at renew, into the cluster.
-func (e *env) collector(name string, renew time.Time) *configv1alpha1.Collector {
+func (e *env) collector(name string, renew time.Time) *configv1beta1.Collector {
 	e.t.Helper()
-	c := &configv1alpha1.Collector{
+	c := &configv1beta1.Collector{
 		ObjectMeta: metav1.ObjectMeta{Name: name},
-		Spec: configv1alpha1.CollectorSpec{
-			Produces: []configv1alpha1.ProducedTypeOverride{
+		Spec: configv1beta1.CollectorSpec{
+			Produces: []configv1beta1.ProducedTypeOverride{
 				{Type: presenceType, MaxAgeSeconds: 600}, // longer than declared
 				{Type: otherType, MaxAgeSeconds: 70},     // shorter
 				{Type: "ch.bedag.vexplain.unaged.v1alpha1", MaxAgeSeconds: 600},
@@ -108,22 +112,22 @@ func (e *env) collector(name string, renew time.Time) *configv1alpha1.Collector 
 	return c
 }
 
-var subjects = []configv1alpha1.GroupKind{{Kind: "Image"}}
+var subjects = []configv1beta1.GroupKind{{Kind: "Image"}}
 
-func (e *env) setStatus(c *configv1alpha1.Collector, renew time.Time) {
+func (e *env) setStatus(c *configv1beta1.Collector, renew time.Time) {
 	e.t.Helper()
 	c.Status.Version = ptr.To("0.3.1")
-	c.Status.Capabilities = &configv1alpha1.CollectorCapabilities{
-		Watch: configv1alpha1.CollectorWatchSupported,
-		Produces: []configv1alpha1.ProducedType{
+	c.Status.Capabilities = &configv1beta1.CollectorCapabilities{
+		Watch: configv1beta1.CollectorWatchSupported,
+		Produces: []configv1beta1.ProducedType{
 			{Type: presenceType, Subjects: subjects, Schema: ptr.To("{}"), MaxAgeSeconds: ptr.To[int64](60)},
 			{Type: otherType, Subjects: subjects, MaxAgeSeconds: ptr.To[int64](90)},
 			{Type: "ch.bedag.vexplain.unaged.v1alpha1", Subjects: subjects},
 		},
 	}
-	c.Status.Feeds = []configv1alpha1.CollectorFeed{{Name: "db", Version: "7"}}
-	c.Status.Streams = []configv1alpha1.CollectorStream{{
-		Role: configv1alpha1.CollectorRoleSpoke, State: configv1alpha1.CollectorStreamLive,
+	c.Status.Feeds = []configv1beta1.CollectorFeed{{Name: "db", Version: "7"}}
+	c.Status.Streams = []configv1beta1.CollectorStream{{
+		Role: configv1beta1.CollectorRoleSpoke, State: configv1beta1.CollectorStreamLive,
 		Since: metav1.NewTime(renewed.Add(-time.Hour)), RenewTime: metav1.NewTime(renew),
 	}}
 	require.NoError(e.t, e.collectors.Update(e.t.Context(), c))
@@ -150,7 +154,7 @@ func TestWriterMirrorsEachCollector(t *testing.T) {
 	h, err := e.heartbeat(workloadsHeartbeat)
 	require.NoError(t, err)
 	require.Equal(t, map[string]string{
-		fleetv1alpha1.LabelCluster: clusterA, fleetv1alpha1.LabelSource: "workloads", managedBy: vexplain,
+		fleetv1beta1.LabelCluster: clusterA, fleetv1beta1.LabelSource: "workloads", managedBy: vexplain,
 		fleetv1alpha1.LabelRole: "Spoke",
 	}, h.Labels)
 	require.Equal(t, clusterA, h.Cluster)
@@ -188,8 +192,8 @@ func TestWriterPairsADeclarationWithItsRenewal(t *testing.T) {
 	e.reconcile("workloads")
 	c.Status.Version = ptr.To("0.4.0")
 	c.Status.Capabilities.Produces = c.Status.Capabilities.Produces[:1]
-	c.Status.Feeds = []configv1alpha1.CollectorFeed{{Name: "db", Version: "8"}}
-	c.Status.Streams[0].State = configv1alpha1.CollectorStreamDown
+	c.Status.Feeds = []configv1beta1.CollectorFeed{{Name: "db", Version: "8"}}
+	c.Status.Streams[0].State = configv1beta1.CollectorStreamDown
 	require.NoError(t, e.collectors.Update(t.Context(), c))
 
 	e.reconcile("workloads")
@@ -199,7 +203,7 @@ func TestWriterPairsADeclarationWithItsRenewal(t *testing.T) {
 	require.Equal(t, "0.3.1", *h.Version, "the renewal is still the old version's")
 	require.Len(t, h.Declaration.Produces, 3)
 	require.Equal(t, "7", h.Feeds[0].Version)
-	require.Equal(t, configv1alpha1.CollectorStreamDown, h.Streams[0].State, "the streams are copied as they are")
+	require.Equal(t, configv1beta1.CollectorStreamDown, h.Streams[0].State, "the streams are copied as they are")
 
 	c.Status.Streams[0].RenewTime = metav1.NewTime(renewed.Add(time.Minute))
 	require.NoError(t, e.collectors.Update(t.Context(), c))
@@ -236,7 +240,7 @@ func TestWriterWritesOnlyWhatDiffers(t *testing.T) {
 
 func TestWriterWritesACollectorWithoutStatus(t *testing.T) {
 	e := newEnv(t)
-	require.NoError(t, e.collectors.Create(t.Context(), &configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: "new"}}))
+	require.NoError(t, e.collectors.Create(t.Context(), &configv1beta1.Collector{ObjectMeta: metav1.ObjectMeta{Name: "new"}}))
 	e.reconcile("new")
 	h, err := e.heartbeat("cluster-a.new")
 	require.NoError(t, err)
@@ -276,7 +280,7 @@ func TestWriterCleansUpAtStart(t *testing.T) {
 	managed := func(name, cluster string) *fleetv1alpha1.CollectorHeartbeat {
 		return &fleetv1alpha1.CollectorHeartbeat{
 			ObjectMeta: metav1.ObjectMeta{Name: cluster + "." + name, Labels: map[string]string{
-				fleetv1alpha1.LabelCluster: cluster, fleetv1alpha1.LabelSource: name, managedBy: vexplain,
+				fleetv1beta1.LabelCluster: cluster, fleetv1beta1.LabelSource: name, managedBy: vexplain,
 				fleetv1alpha1.LabelRole: "Spoke"}},
 			Cluster: cluster, Collector: name, GraceSeconds: 300,
 		}
@@ -300,7 +304,7 @@ func TestWriterCleansUpAtStart(t *testing.T) {
 func (e *env) hubCollector(name string) {
 	e.t.Helper()
 	c := e.collector(name, renewed)
-	c.Spec.Role = configv1alpha1.CollectorRoleHub
+	c.Spec.Role = configv1beta1.CollectorRoleHub
 	require.NoError(e.t, e.collectors.Update(e.t.Context(), c))
 }
 
@@ -317,7 +321,7 @@ func TestTheWriterWritesTheHeartbeatsOfItsRoleAlone(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "Spoke", h.Labels[fleetv1alpha1.LabelRole])
 
-	hubWriter := writer(e.collectors.(client.WithWatch), e.hub, clusterA, configv1alpha1.CollectorRoleHub, "hub-heartbeats")
+	hubWriter := writer(e.collectors.(client.WithWatch), e.hub, clusterA, configv1beta1.CollectorRoleHub, "hub-heartbeats")
 	require.NoError(t, hubWriter.Reconcile(t.Context(), "scanner"))
 	require.NoError(t, hubWriter.Reconcile(t.Context(), "workloads"))
 	h, err = e.heartbeat("cluster-a.scanner")
@@ -334,19 +338,19 @@ func TestTheWriterWritesTheHeartbeatsOfItsRoleAlone(t *testing.T) {
 func TestTheHubWriterSweepsItsHeartbeatsOfAnotherClusterName(t *testing.T) {
 	e := newEnv(t)
 	e.hubCollector("scanner")
-	hubWriter := writer(e.collectors.(client.WithWatch), e.hub, clusterA, configv1alpha1.CollectorRoleHub, "hub-heartbeats")
+	hubWriter := writer(e.collectors.(client.WithWatch), e.hub, clusterA, configv1beta1.CollectorRoleHub, "hub-heartbeats")
 	require.NoError(t, hubWriter.Reconcile(t.Context(), "scanner"))
-	labelled := func(name, cluster string, role configv1alpha1.CollectorRole) *fleetv1alpha1.CollectorHeartbeat {
+	labelled := func(name, cluster string, role configv1beta1.CollectorRole) *fleetv1alpha1.CollectorHeartbeat {
 		return &fleetv1alpha1.CollectorHeartbeat{
 			ObjectMeta: metav1.ObjectMeta{Name: cluster + "." + name, Labels: map[string]string{
-				fleetv1alpha1.LabelCluster: cluster, fleetv1alpha1.LabelSource: name, managedBy: vexplain,
+				fleetv1beta1.LabelCluster: cluster, fleetv1beta1.LabelSource: name, managedBy: vexplain,
 				fleetv1alpha1.LabelRole: string(role)}},
 			Cluster: cluster, Collector: name, GraceSeconds: 300,
 		}
 	}
-	renamed := labelled("scanner", "cluster-old", configv1alpha1.CollectorRoleHub)
-	spokeRole := labelled("workloads", "cluster-old", configv1alpha1.CollectorRoleSpoke)
-	foreign := labelled("vulnerabilities", "cluster-old", configv1alpha1.CollectorRoleHub)
+	renamed := labelled("scanner", "cluster-old", configv1beta1.CollectorRoleHub)
+	spokeRole := labelled("workloads", "cluster-old", configv1beta1.CollectorRoleSpoke)
+	foreign := labelled("vulnerabilities", "cluster-old", configv1beta1.CollectorRoleHub)
 	delete(foreign.Labels, managedBy)
 	for _, h := range []*fleetv1alpha1.CollectorHeartbeat{renamed, spokeRole, foreign} {
 		require.NoError(t, e.hub.Create(t.Context(), h))
@@ -372,13 +376,13 @@ func TestDeleteClusterDeletesOnlyThatRolesHeartbeats(t *testing.T) {
 	e.hubCollector("scanner")
 	e.collector("workloads", renewed)
 	e.collector("other", renewed)
-	hubWriter := writer(e.collectors.(client.WithWatch), e.hub, clusterA, configv1alpha1.CollectorRoleHub, "hub-heartbeats")
+	hubWriter := writer(e.collectors.(client.WithWatch), e.hub, clusterA, configv1beta1.CollectorRoleHub, "hub-heartbeats")
 	require.NoError(t, hubWriter.Reconcile(t.Context(), "scanner"))
 	e.reconcile("workloads")
-	remote := writer(e.collectors.(client.WithWatch), e.hub, "cluster-b", configv1alpha1.CollectorRoleSpoke, "x")
+	remote := writer(e.collectors.(client.WithWatch), e.hub, "cluster-b", configv1beta1.CollectorRoleSpoke, "x")
 	require.NoError(t, remote.Reconcile(t.Context(), "workloads"))
 
-	require.NoError(t, heartbeats.DeleteCluster(t.Context(), e.hub, e.hub, clusterA, configv1alpha1.CollectorRoleSpoke))
+	require.NoError(t, heartbeats.DeleteCluster(t.Context(), e.hub, e.hub, clusterA, configv1beta1.CollectorRoleSpoke))
 	for name, deleted := range map[string]bool{
 		workloadsHeartbeat: true, "cluster-a.scanner": false, "cluster-b.workloads": false,
 	} {
@@ -390,7 +394,7 @@ func TestDeleteClusterDeletesOnlyThatRolesHeartbeats(t *testing.T) {
 func TestTheWritersQueueCarriesItsName(t *testing.T) {
 	e := newEnv(t)
 	e.collector("workloads", renewed)
-	w := writer(e.collectors.(client.WithWatch), e.hub, "cluster-b", configv1alpha1.CollectorRoleSpoke, "heartbeats-cluster-b")
+	w := writer(e.collectors.(client.WithWatch), e.hub, "cluster-b", configv1beta1.CollectorRoleSpoke, "heartbeats-cluster-b")
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error)
 	go func() { done <- w.Start(ctx) }()
@@ -427,7 +431,7 @@ func TestTheHeartbeatOfAnUnchangedCollectorComesBack(t *testing.T) {
 	e := newEnv(t)
 	e.collector("workloads", renewed)
 	w := heartbeats.New(heartbeats.Options{Collectors: e.collectors.(client.WithWatch), Hub: e.hub, HubReader: e.hub,
-		Role: configv1alpha1.CollectorRoleSpoke, Queue: "heartbeats-resync", Resync: time.Second,
+		Role: configv1beta1.CollectorRoleSpoke, Queue: "heartbeats-resync", Resync: time.Second,
 		Cluster: func(context.Context) (string, error) { return clusterA, nil }})
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error)
@@ -445,14 +449,14 @@ func TestTheWriterNotesWhatItReads(t *testing.T) {
 	e := newEnv(t)
 	type note struct {
 		name string
-		c    *configv1alpha1.Collector
+		c    *configv1beta1.Collector
 	}
 	var notes []note
 	e.r = heartbeats.New(heartbeats.Options{Collectors: e.collectors.(client.WithWatch), Hub: failing{e.hub},
 		HubReader: e.hub,
-		Role:      configv1alpha1.CollectorRoleSpoke, Queue: "heartbeats-notes",
+		Role:      configv1beta1.CollectorRoleSpoke, Queue: "heartbeats-notes",
 		Cluster: func(context.Context) (string, error) { return clusterA, nil },
-		Note: func(cluster, name string, c *configv1alpha1.Collector) {
+		Note: func(cluster, name string, c *configv1beta1.Collector) {
 			require.Equal(t, clusterA, cluster)
 			notes = append(notes, note{name, c})
 		}})

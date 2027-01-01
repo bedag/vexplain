@@ -35,8 +35,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	k8sjson "k8s.io/apimachinery/pkg/util/json"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/evidenceschema"
 	"github.com/bedag/vexplain/internal/playbook"
 )
@@ -45,8 +45,8 @@ import (
 type Record struct {
 	Name, Type, Source string
 	Cluster            *string
-	Subject            fleetv1alpha1.ObjectRef
-	Resources          []fleetv1alpha1.ObjectRef
+	Subject            fleetv1beta1.ObjectRef
+	Resources          []fleetv1beta1.ObjectRef
 	Time               time.Time
 	CoveragePercent    *int32
 	Data               json.RawMessage
@@ -71,7 +71,7 @@ var ErrNotSynced = errors.New("the hub's evidence isn't read yet: try again")
 type Reader interface {
 	// Records returns the hub's records of the type about the subject, one per cluster of its collector, sorted by
 	// cluster, each without the details of its type.
-	Records(ctx context.Context, evidenceType string, subject fleetv1alpha1.ObjectRef) ([]Record, error)
+	Records(ctx context.Context, evidenceType string, subject fleetv1beta1.ObjectRef) ([]Record, error)
 	// Type returns what the catalog says of the type; false while nothing produces it. Its error is ErrNotSynced while
 	// the reader can't tell yet.
 	Type(evidenceType string) (Type, bool, error)
@@ -82,7 +82,7 @@ type Reader interface {
 
 // Finding returns the entry of a playbook's findings record that has the key, and the record it is in; nil when no
 // fresh one has it. It reads the entry as the engine does when it judges the finding.
-func Finding(findings configv1alpha1.PlaybookFindings, records []Record, key map[string]string) (map[string]any, *Record) {
+func Finding(findings configv1beta1.PlaybookFindings, records []Record, key map[string]string) (map[string]any, *Record) {
 	for i := range records {
 		r := &records[i]
 		if r.Type != findings.Type || r.StaleSince != nil {

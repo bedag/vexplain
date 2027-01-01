@@ -22,7 +22,7 @@ import (
 	"sync"
 	"time"
 
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/engine"
 	"github.com/bedag/vexplain/internal/playbook"
 )
@@ -118,13 +118,13 @@ type Results struct {
 type Call struct {
 	Playbook string
 	Subject  playbook.Ref
-	Results  []fleetv1alpha1.Result
+	Results  []fleetv1beta1.Result
 	Keep     []engine.Kept
 	Time     time.Time
 }
 
 // Replace records the call, and returns the error that Fail set.
-func (r *Results) Replace(_ context.Context, name string, subject playbook.Ref, results []fleetv1alpha1.Result, keep []engine.Kept, now time.Time) error {
+func (r *Results) Replace(_ context.Context, name string, subject playbook.Ref, results []fleetv1beta1.Result, keep []engine.Kept, now time.Time) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.calls = append(r.calls, Call{Playbook: name, Subject: subject, Results: results, Keep: keep, Time: now})

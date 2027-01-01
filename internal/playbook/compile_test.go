@@ -29,8 +29,8 @@ import (
 	"k8s.io/kube-openapi/pkg/validation/spec"
 	"k8s.io/utils/ptr"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/playbook"
 	"github.com/bedag/vexplain/internal/playbook/playbooktest"
 	"github.com/bedag/vexplain/sdk/evidence"
@@ -41,8 +41,8 @@ const readyMessage = "The playbook is ready to run."
 
 // fixtures are what a test compiles: a playbook, the Rules by name, and the catalog.
 type fixtures struct {
-	pb      *configv1alpha1.Playbook
-	rules   map[string]*configv1alpha1.Rule
+	pb      *configv1beta1.Playbook
+	rules   map[string]*configv1beta1.Rule
 	catalog *playbooktest.Catalog
 }
 
@@ -90,13 +90,13 @@ var near = &metav1.LabelSelector{
 
 func TestRulesRunInPriorityOrder(t *testing.T) {
 	// order compiles a playbook of the entries, each a note, and returns the order of its rules.
-	order := func(t *testing.T, entries []configv1alpha1.PlaybookRule) []string {
+	order := func(t *testing.T, entries []configv1beta1.PlaybookRule) []string {
 		t.Helper()
 		f := roleReview()
 		f.pb.Spec.Rules = entries
 		for _, entry := range entries {
-			f.rules[entry.Rule] = &configv1alpha1.Rule{
-				ObjectMeta: metav1.ObjectMeta{Name: entry.Rule}, Spec: configv1alpha1.RuleSpec{Condition: isTrue},
+			f.rules[entry.Rule] = &configv1beta1.Rule{
+				ObjectMeta: metav1.ObjectMeta{Name: entry.Rule}, Spec: configv1beta1.RuleSpec{Condition: isTrue},
 			}
 		}
 		plan := f.compile(t)
@@ -105,7 +105,7 @@ func TestRulesRunInPriorityOrder(t *testing.T) {
 	}
 
 	t.Run("a higher priority first, equal ones in list order", func(t *testing.T) {
-		require.Equal(t, []string{"c", "b", "e", "a", "d"}, order(t, []configv1alpha1.PlaybookRule{
+		require.Equal(t, []string{"c", "b", "e", "a", "d"}, order(t, []configv1beta1.PlaybookRule{
 			{Rule: "a"},
 			{Rule: "b", Priority: ptr.To[int32](10)},
 			{Rule: "c", Priority: ptr.To[int32](20)},
@@ -118,9 +118,9 @@ func TestRulesRunInPriorityOrder(t *testing.T) {
 	// rules.
 	t.Run("as many rules as a playbook names, with ties", func(t *testing.T) {
 		priorities := []int32{0, 10, 20}
-		entries := make([]configv1alpha1.PlaybookRule, 32)
+		entries := make([]configv1beta1.PlaybookRule, 32)
 		for i := range entries {
-			entries[i] = configv1alpha1.PlaybookRule{
+			entries[i] = configv1beta1.PlaybookRule{
 				Rule: fmt.Sprintf("rule-%02d", i), Priority: ptr.To(priorities[i%len(priorities)]),
 			}
 		}
@@ -139,9 +139,9 @@ func TestRulesRunInPriorityOrder(t *testing.T) {
 func TestReadiness(t *testing.T) {
 	withoutReadOnly := func(f fixtures) { delete(f.rules, playbooktest.ReadOnly) }
 	unknownSubject := func(f fixtures) {
-		f.pb.Spec.Subject = configv1alpha1.GroupKind{Group: ptr.To("example.com"), Kind: "Unknown"}
+		f.pb.Spec.Subject = configv1beta1.GroupKind{Group: ptr.To("example.com"), Kind: "Unknown"}
 	}
-	brokenNamespaces := func(f fixtures) { f.pb.Spec.Match = &configv1alpha1.PlaybookMatch{Namespaces: near} }
+	brokenNamespaces := func(f fixtures) { f.pb.Spec.Match = &configv1beta1.PlaybookMatch{Namespaces: near} }
 	tests := []struct {
 		name     string
 		fixtures func() fixtures
@@ -150,78 +150,73 @@ func TestReadiness(t *testing.T) {
 		reason   string
 		message  string // a part of the message
 	}{
-		{"the role review as the design has it", roleReview, nothing, true, configv1alpha1.ReasonValid, readyMessage},
-		{"a Rule that doesn't exist", roleReview, withoutReadOnly, false, configv1alpha1.ReasonRuleNotFound,
+		{"the role review as the design has it", roleReview, nothing, true, configv1beta1.ReasonValid, readyMessage},
+		{"a Rule that doesn't exist", roleReview, withoutReadOnly, false, configv1beta1.ReasonRuleNotFound,
 			"the Rule read-only doesn't exist"},
 		// CEL shows the expression and a caret on lines of their own, which the message joins into one.
 		{"a rule that reads the finding of a playbook without findings", roleReview,
 			func(f fixtures) { f.rules[playbooktest.ReadOnly].Spec.Condition = "finding.verbs.size() > 0" },
-			false, configv1alpha1.ReasonRuleInvalid, "the rule read-only doesn't compile: spec.condition: ERROR: " +
+			false, configv1beta1.ReasonRuleInvalid, "the rule read-only doesn't compile: spec.condition: ERROR: " +
 				"<input>:1:1: undeclared reference to 'finding' (in container ''); | finding.verbs.size() > 0; | ^"},
 		{"a subject kind that is neither a Kubernetes kind nor introduced", roleReview, unknownSubject, false,
-			configv1alpha1.ReasonKindNotFound,
+			configv1beta1.ReasonKindNotFound,
 			"the subject kind example.com/Unknown is neither a Kubernetes kind nor one that a collector introduces"},
 		{"a report kind that only a collector introduces", roleReview,
 			func(f fixtures) {
 				f.pb.Spec.Report = append(f.pb.Spec.Report, playbooktest.APIKind(playbooktest.Image))
 			},
-			false, configv1alpha1.ReasonKindNotFound, "the report kind vexplain.bedag.ch/Image is not a Kubernetes kind"},
+			false, configv1beta1.ReasonKindNotFound, "the report kind vexplain.bedag.ch/Image is not a Kubernetes kind"},
 		{"a findings type that nothing produces", cves,
 			func(f fixtures) { f.catalog.RemoveType(playbooktest.VulnerablePackages) },
-			false, configv1alpha1.ReasonFindingsNotProduced,
+			false, configv1beta1.ReasonFindingsNotProduced,
 			"nothing produces the findings type example.vulnerable-packages.v1alpha1"},
-		{"a findings type by its former name", cves,
-			func(f fixtures) { f.pb.Spec.Findings.Type = "ch.bedag.vexplain.vulnerable-packages.v1alpha1" },
-			false, configv1alpha1.ReasonFindingsNotProduced,
-			"nothing produces the findings type ch.bedag.vexplain.vulnerable-packages.v1alpha1, which is now " +
-				"ch.bedag.vexplain.vulnerable-packages.v1"},
 		{"a findings type about another kind than the subject", cves,
 			func(f fixtures) {
 				f.catalog.SetType(playbooktest.VulnerablePackages, about(playbooktest.Deployment))
 			},
-			false, configv1alpha1.ReasonInvalid, "spec.findings.type: example.vulnerable-packages.v1alpha1 is about " +
+			false, configv1beta1.ReasonInvalid, "spec.findings.type: example.vulnerable-packages.v1alpha1 is about " +
 				"apps/Deployment, not the subject kind vexplain.bedag.ch/Image"},
 		{"a namespace selector that doesn't parse", roleReview, brokenNamespaces,
-			false, configv1alpha1.ReasonInvalid, `spec.match.namespaces: "Near" is not a valid label selector operator`},
+			false, configv1beta1.ReasonInvalid, `spec.match.namespaces: "Near" is not a valid label selector operator`},
 		{"a cluster selector that doesn't parse", roleReview,
-			func(f fixtures) { f.pb.Spec.Match = &configv1alpha1.PlaybookMatch{Clusters: near} },
-			false, configv1alpha1.ReasonInvalid, `spec.match.clusters: "Near" is not a valid label selector operator`},
+			func(f fixtures) { f.pb.Spec.Match = &configv1beta1.PlaybookMatch{Clusters: near} },
+			false, configv1beta1.ReasonInvalid, `spec.match.clusters: "Near" is not a valid label selector operator`},
 		{"a key on an input whose record follows from the subject", roleReview,
 			func(f fixtures) { f.rules[playbooktest.ReadOnly].Spec.Inputs[0].Key = ptr.To("'admin'") },
-			false, configv1alpha1.ReasonRuleInvalid,
+			false, configv1beta1.ReasonRuleInvalid,
 			"the rule read-only doesn't compile: spec.inputs[role].key: its type example.grants.v1alpha1 is about " +
 				"rbac.authorization.k8s.io/Role, whose record follows from the subject, so it takes no key"},
 		{"keys on an input whose record follows from the subject", roleReview,
 			func(f fixtures) { f.rules[playbooktest.ReadOnly].Spec.Inputs[0].Keys = ptr.To("['admin']") },
-			false, configv1alpha1.ReasonRuleInvalid,
+			false, configv1beta1.ReasonRuleInvalid,
 			"the rule read-only doesn't compile: spec.inputs[role].keys: its type example.grants.v1alpha1 is about " +
 				"rbac.authorization.k8s.io/Role, whose record follows from the subject, so it takes no keys"},
 		{"a key on an input whose record follows from the resource", cves,
 			func(f fixtures) { f.rules[playbooktest.MitigatedByConfig].Spec.Inputs[0].Key = ptr.To("'shop'") },
-			false, configv1alpha1.ReasonRuleInvalid,
+			false, configv1beta1.ReasonRuleInvalid,
 			"the rule mitigated-by-config doesn't compile: spec.inputs[config].key: its type " +
 				"example.workload-config.v1alpha1 is about apps/Deployment, whose record follows from the subject, " +
 				"so it takes no key"},
 		{"an input of the resource's namespace without a key", cves,
 			func(f fixtures) {
 				r := f.rules[playbooktest.MitigatedByConfig]
-				r.Spec.Inputs = append(r.Spec.Inputs, configv1alpha1.RuleInput{Name: "policy", Type: playbooktest.NamespacePolicy})
+				r.Spec.Inputs = append(r.Spec.Inputs, configv1beta1.RuleInput{Name: "policy", Type: playbooktest.NamespacePolicy})
 			},
-			true, configv1alpha1.ReasonValid, readyMessage},
+			true, configv1beta1.ReasonValid, readyMessage},
 		{"an input about another kind without key or keys", roleReview,
 			func(f fixtures) {
 				r := f.rules[playbooktest.ReadOnly]
-				r.Spec.Inputs = append(r.Spec.Inputs, configv1alpha1.RuleInput{Name: answersName, Type: playbooktest.HostAnswers})
+				r.Spec.Inputs = append(r.Spec.Inputs, configv1beta1.RuleInput{Name: answersName, Type: playbooktest.HostAnswers})
 			},
-			false, configv1alpha1.ReasonRuleInvalid,
+			false, configv1beta1.ReasonRuleInvalid,
 			"the rule read-only doesn't compile: spec.inputs[answers]: its type example.host-answers.v1alpha1 is about " +
 				"example.com/Host, so it needs key or keys"},
 		{"a missing Rule and an unknown subject kind: the kind first", roleReview,
 			func(f fixtures) { withoutReadOnly(f); unknownSubject(f) },
-			false, configv1alpha1.ReasonKindNotFound, "the subject kind example.com/Unknown"},
+			false, configv1beta1.ReasonKindNotFound, "the subject kind example.com/Unknown"},
 		{"a missing Rule and a selector that doesn't parse: the selector first", roleReview,
 			func(f fixtures) { withoutReadOnly(f); brokenNamespaces(f) },
-			false, configv1alpha1.ReasonInvalid, "spec.match.namespaces: "},
+			false, configv1beta1.ReasonInvalid, "spec.match.namespaces: "},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -249,7 +244,7 @@ func TestReadiness(t *testing.T) {
 		require.NoError(t, err)
 		got := plan.Readiness()
 		require.False(t, got.Ready)
-		require.Equal(t, configv1alpha1.ReasonKindNotFound, got.Reason)
+		require.Equal(t, configv1beta1.ReasonKindNotFound, got.Reason)
 		require.Contains(t, got.Message, "no cluster serves the subject kind rbac.authorization.k8s.io/Role")
 	})
 }
@@ -259,7 +254,7 @@ func TestUnfedRulesAreListedAndThePlaybookStaysReady(t *testing.T) {
 	f.rules[playbooktest.ReadOnly].Spec.Inputs[0].Type = "example.unknown.v1alpha1"
 	plan := f.compile(t)
 	want := playbook.Readiness{
-		Ready: true, Reason: configv1alpha1.ReasonValid, Message: readyMessage, Unfed: []string{playbooktest.ReadOnly},
+		Ready: true, Reason: configv1beta1.ReasonValid, Message: readyMessage, Unfed: []string{playbooktest.ReadOnly},
 	}
 	require.Equal(t, want, plan.Readiness())
 
@@ -274,7 +269,7 @@ func TestAConflictingTypeKeepsItsRulesFromCompiling(t *testing.T) {
 		f := roleReview()
 		f.catalog.SetType(playbooktest.Grants, playbook.Type{Subjects: []schema.GroupKind{playbooktest.Role}, Conflict: conflict})
 		got := f.compile(t).Readiness()
-		require.Equal(t, configv1alpha1.ReasonRuleInvalid, got.Reason)
+		require.Equal(t, configv1beta1.ReasonRuleInvalid, got.Reason)
 		require.Equal(t, "the rule platform-default doesn't compile: spec.inputs[role]: its type example.grants.v1alpha1 is "+
 			conflict, got.Message)
 		require.Empty(t, got.Unfed, "a type in conflict has producers")
@@ -284,7 +279,7 @@ func TestAConflictingTypeKeepsItsRulesFromCompiling(t *testing.T) {
 		f.catalog.SetType(playbooktest.VulnerablePackages,
 			playbook.Type{Subjects: []schema.GroupKind{playbooktest.Image}, Conflict: conflict})
 		got := f.compile(t).Readiness()
-		require.Equal(t, configv1alpha1.ReasonInvalid, got.Reason)
+		require.Equal(t, configv1beta1.ReasonInvalid, got.Reason)
 		require.Equal(t, "spec.findings.type: example.vulnerable-packages.v1alpha1 is "+conflict, got.Message)
 	})
 }
@@ -301,7 +296,7 @@ func TestATypeReadByKeyHasOneSubjectKind(t *testing.T) {
 
 	f.catalog.SetType(playbooktest.HostAnswers, about(playbooktest.Host, address))
 	got := f.compile(t).Readiness()
-	require.Equal(t, configv1alpha1.ReasonRuleInvalid, got.Reason)
+	require.Equal(t, configv1beta1.ReasonRuleInvalid, got.Reason)
 	require.Equal(t, "the rule read-only doesn't compile: spec.inputs[answers]: its type example.host-answers.v1alpha1 is "+
 		"about example.com/Host and example.com/Address, and a key names a subject of one kind", got.Message)
 }
@@ -316,7 +311,7 @@ func TestSchemasTypeTheInputsAndTheFinding(t *testing.T) {
 
 	// typedGrants leaves read-only alone in the role review, since platform-default reads a field that the schema lacks.
 	typedGrants := func(f fixtures) {
-		f.pb.Spec.Rules = []configv1alpha1.PlaybookRule{{Rule: playbooktest.ReadOnly}}
+		f.pb.Spec.Rules = []configv1beta1.PlaybookRule{{Rule: playbooktest.ReadOnly}}
 		f.catalog.SetType(playbooktest.Grants, playbook.Type{Subjects: []schema.GroupKind{playbooktest.Role}, Schema: grants})
 	}
 	typedFindings := func(f fixtures) {
@@ -329,36 +324,36 @@ func TestSchemasTypeTheInputsAndTheFinding(t *testing.T) {
 		reason   string
 		message  []string // parts of the message
 	}{
-		{"the design's read-only over typed grants", roleReview, typedGrants, configv1alpha1.ReasonValid,
+		{"the design's read-only over typed grants", roleReview, typedGrants, configv1beta1.ReasonValid,
 			[]string{readyMessage}},
 		{"a misspelt field of a typed input", roleReview,
 			func(f fixtures) {
 				typedGrants(f)
 				f.rules[playbooktest.ReadOnly].Spec.Condition = "role.rulez.size() > 0"
 			},
-			configv1alpha1.ReasonRuleInvalid,
+			configv1beta1.ReasonRuleInvalid,
 			[]string{"the rule read-only doesn't compile: spec.condition: ", "undefined field 'rulez'"}},
-		{"a finding of the typed entries", cves, typedFindings, configv1alpha1.ReasonValid, []string{readyMessage}},
+		{"a finding of the typed entries", cves, typedFindings, configv1beta1.ReasonValid, []string{readyMessage}},
 		{"a misspelt field of a typed finding", cves,
 			func(f fixtures) {
 				typedFindings(f)
 				f.rules[playbooktest.Affected].Spec.MessageExpression = ptr.To("'the image holds ' + finding.packageNmae")
 			},
-			configv1alpha1.ReasonRuleInvalid,
+			configv1beta1.ReasonRuleInvalid,
 			[]string{"the rule affected doesn't compile: spec.messageExpression: ", "undefined field 'packageNmae'"}},
 		{"each naming a string", cves,
 			func(f fixtures) {
 				f.catalog.SetType(playbooktest.VulnerablePackages, playbook.Type{Subjects: images,
 					Schema: &openapi.Schema{Schema: object().SetProperty("vulnerabilities", *spec.StringProperty())}})
 			},
-			configv1alpha1.ReasonInvalid,
+			configv1beta1.ReasonInvalid,
 			[]string{"spec.findings.each: vulnerabilities is not a list in the schema of example.vulnerable-packages.v1alpha1"}},
 		{"a key field that the entries lack", cves,
 			func(f fixtures) {
 				typedFindings(f)
 				f.pb.Spec.Findings.Key = []string{"vulnerabilityID", "severity"}
 			},
-			configv1alpha1.ReasonInvalid,
+			configv1beta1.ReasonInvalid,
 			[]string{"spec.findings.key: severity is not a field of an entry of vulnerabilities"}},
 	}
 	for _, tc := range tests {
@@ -395,48 +390,48 @@ func TestARuleWritesNothingThatItsTypesWithhold(t *testing.T) {
 		{"a finding's field in a message", func(f fixtures) {
 			withheld(f, playbooktest.VulnerablePackages, "/vulnerabilities/*/match", "/other/*/packageID")
 			message(f, playbooktest.Affected, "'the image holds ' + finding.match")
-		}, configv1alpha1.ReasonRuleInvalid,
+		}, configv1beta1.ReasonRuleInvalid,
 			"the rule affected doesn't compile: spec.messageExpression: reads finding.match" + kept},
 		{"a field beside it", func(f fixtures) {
 			withheld(f, playbooktest.VulnerablePackages, "/vulnerabilities/*/match", "/other/*/packageID")
-		}, configv1alpha1.ReasonValid, readyMessage},
+		}, configv1beta1.ReasonValid, readyMessage},
 		{"a condition on it", func(f fixtures) {
 			withheld(f, playbooktest.VulnerablePackages, "/vulnerabilities/*/match")
 			f.rules[playbooktest.Affected].Spec.Condition = "finding.match.startsWith('AKIA')"
-		}, configv1alpha1.ReasonValid, readyMessage},
+		}, configv1beta1.ReasonValid, readyMessage},
 		{"an input's field in a message", func(f fixtures) {
 			withheld(f, playbooktest.WorkloadConfig, "/owner")
 			message(f, playbooktest.MitigatedByConfig, "'ask ' + config.owner")
-		}, configv1alpha1.ReasonRuleInvalid,
+		}, configv1beta1.ReasonRuleInvalid,
 			"the rule mitigated-by-config doesn't compile: spec.messageExpression: reads config.owner" + kept},
 		{"a list that is withheld whole", func(f fixtures) {
 			withheld(f, playbooktest.VulnerablePackages, "/vulnerabilities")
 			f.pb.Spec.Findings.Key = f.pb.Spec.Findings.Key[:1]
-		}, configv1alpha1.ReasonInvalid, "spec.findings.key: vulnerabilityID is a field that " +
+		}, configv1beta1.ReasonInvalid, "spec.findings.key: vulnerabilityID is a field that " +
 			playbooktest.VulnerablePackages + " withholds from models (x-vexplain-withheld), and a key shows in names"},
 		{"a field of the key, of a type that reads untyped", func(f fixtures) {
 			f.catalog.SetType(playbooktest.VulnerablePackages, playbook.Type{Subjects: images})
 			withheld(f, playbooktest.VulnerablePackages, "/vulnerabilities/*/packageID")
-		}, configv1alpha1.ReasonInvalid, "spec.findings.key: packageID is a field that " +
+		}, configv1beta1.ReasonInvalid, "spec.findings.key: packageID is a field that " +
 			playbooktest.VulnerablePackages + " withholds from models (x-vexplain-withheld), and a key shows in names"},
 		{"a built-in type's field that nothing produces yet", func(f fixtures) {
-			f.rules[playbooktest.MitigatedByConfig].Spec.Inputs[0] = configv1alpha1.RuleInput{Name: "config",
+			f.rules[playbooktest.MitigatedByConfig].Spec.Inputs[0] = configv1beta1.RuleInput{Name: "config",
 				Type: evidence.TypePresence}
 			f.rules[playbooktest.MitigatedByConfig].Spec.Condition = isTrue
 			message(f, playbooktest.MitigatedByConfig, "string(config.workloads[0].labels)")
-		}, configv1alpha1.ReasonRuleInvalid,
+		}, configv1beta1.ReasonRuleInvalid,
 			"the rule mitigated-by-config doesn't compile: spec.messageExpression: reads config.workloads.*.labels" + kept},
 		{"a finding's field of a built-in type that nothing produces yet", func(f fixtures) {
-			f.pb.Spec.Findings = &configv1alpha1.PlaybookFindings{Type: evidence.TypePresence, Each: "workloads",
+			f.pb.Spec.Findings = &configv1beta1.PlaybookFindings{Type: evidence.TypePresence, Each: "workloads",
 				Key: []string{"name"}}
 			message(f, playbooktest.Affected, "string(finding.labels)")
-		}, configv1alpha1.ReasonRuleInvalid,
+		}, configv1beta1.ReasonRuleInvalid,
 			"the rule affected doesn't compile: spec.messageExpression: reads finding.labels" + kept},
 		{"a key of a built-in type that nothing produces yet", func(f fixtures) {
-			f.pb.Spec.Findings = &configv1alpha1.PlaybookFindings{Type: evidence.TypePresence, Each: "workloads",
+			f.pb.Spec.Findings = &configv1beta1.PlaybookFindings{Type: evidence.TypePresence, Each: "workloads",
 				Key: []string{"labels"}}
 			message(f, playbooktest.Affected, "'affected'")
-		}, configv1alpha1.ReasonInvalid, "spec.findings.key: labels is a field that " + evidence.TypePresence +
+		}, configv1beta1.ReasonInvalid, "spec.findings.key: labels is a field that " + evidence.TypePresence +
 			" withholds from models (x-vexplain-withheld), and a key shows in names"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -492,14 +487,14 @@ func TestResourcesOfFollowTheRecordsAndMatch(t *testing.T) {
 	prodLabels, scanLabels := labels.Set{"env": "prod"}, labels.Set{"scan": "enabled"}
 	prod := &metav1.LabelSelector{MatchLabels: prodLabels}
 	scanned := &metav1.LabelSelector{MatchLabels: scanLabels}
-	prodClusters := func(f fixtures) { f.pb.Spec.Match = &configv1alpha1.PlaybookMatch{Clusters: prod} }
-	scannedNamespaces := func(f fixtures) { f.pb.Spec.Match = &configv1alpha1.PlaybookMatch{Namespaces: scanned} }
+	prodClusters := func(f fixtures) { f.pb.Spec.Match = &configv1beta1.PlaybookMatch{Clusters: prod} }
+	scannedNamespaces := func(f fixtures) { f.pb.Spec.Match = &configv1beta1.PlaybookMatch{Namespaces: scanned} }
 	clusterRolesToo := func(f fixtures) {
 		f.pb.Spec.Report = append(f.pb.Spec.Report, playbooktest.APIKind(playbooktest.ClusterRole))
 		scannedNamespaces(f)
 	}
 	namespacesOnly := func(f fixtures) {
-		f.pb.Spec.Report = []configv1alpha1.GroupKind{playbooktest.APIKind(playbooktest.Namespace)}
+		f.pb.Spec.Report = []configv1beta1.GroupKind{playbooktest.APIKind(playbooktest.Namespace)}
 		scannedNamespaces(f)
 	}
 	clusterALabels := func(set labels.Set) playbooktest.Places {
@@ -544,7 +539,7 @@ func TestResourcesOfFollowTheRecordsAndMatch(t *testing.T) {
 			[]playbook.Record{{Resources: []playbook.Ref{namespace("team-b"), namespace(teamA)}}},
 			teamALabels(scanLabels), []playbook.Ref{namespace(teamA)}},
 		{"a plan that isn't Ready because its match doesn't parse ignores the match", cves,
-			func(f fixtures) { f.pb.Spec.Match = &configv1alpha1.PlaybookMatch{Clusters: prod, Namespaces: near} },
+			func(f fixtures) { f.pb.Spec.Match = &configv1beta1.PlaybookMatch{Clusters: prod, Namespaces: near} },
 			image, []playbook.Record{{Resources: []playbook.Ref{shop, canary, pod, shopWithoutCluster}}}, unknown,
 			[]playbook.Ref{shop, canary}},
 	}
@@ -562,24 +557,24 @@ func TestAPlanNamesItsPlaybook(t *testing.T) {
 	plan := roleReview().compile(t)
 	require.Equal(t, "role-review", plan.Name())
 	require.Equal(t, metav1.OwnerReference{
-		APIVersion: "config.vexplain.bedag.ch/v1alpha1", Kind: "Playbook", Name: "role-review", UID: "role-review-uid",
+		APIVersion: "config.vexplain.bedag.ch/v1beta1", Kind: "Playbook", Name: "role-review", UID: "role-review-uid",
 	}, plan.Owner())
 	require.Equal(t, playbooktest.Role, plan.Subject())
 	require.False(t, plan.MatchesClusters())
 
 	f := roleReview()
-	f.pb.Spec.Match = &configv1alpha1.PlaybookMatch{Clusters: &metav1.LabelSelector{}}
+	f.pb.Spec.Match = &configv1beta1.PlaybookMatch{Clusters: &metav1.LabelSelector{}}
 	require.True(t, f.compile(t).MatchesClusters())
 }
 
 func TestAPlanSaysWhetherItMatchesNamespaces(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
-		match *configv1alpha1.PlaybookMatch
+		match *configv1beta1.PlaybookMatch
 		want  bool
 	}{
-		{"match.namespaces", &configv1alpha1.PlaybookMatch{Namespaces: &metav1.LabelSelector{}}, true},
-		{"match.clusters alone", &configv1alpha1.PlaybookMatch{Clusters: &metav1.LabelSelector{}}, false},
+		{"match.namespaces", &configv1beta1.PlaybookMatch{Namespaces: &metav1.LabelSelector{}}, true},
+		{"match.clusters alone", &configv1beta1.PlaybookMatch{Clusters: &metav1.LabelSelector{}}, false},
 		{"no match", nil, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -592,14 +587,14 @@ func TestAPlanSaysWhetherItMatchesNamespaces(t *testing.T) {
 
 // An absent field stays absent: a Result's name and labels hash the JSON of a ref, which an empty string would change.
 func TestARefKeepsItsAbsentFieldsAbsent(t *testing.T) {
-	shop := fleetv1alpha1.ObjectRef{
+	shop := fleetv1beta1.ObjectRef{
 		Cluster: ptr.To("cluster-a"), Group: ptr.To("apps"), Kind: "Deployment", Namespace: ptr.To("team-a"), Name: shopName,
 	}
-	image := fleetv1alpha1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"}
+	image := fleetv1beta1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"}
 	require.Equal(t, playbook.Ref{Cluster: "cluster-a", Group: "apps", Kind: "Deployment", Namespace: "team-a", Name: "shop"},
 		playbook.RefOf(shop))
 	require.Equal(t, playbooktest.Deployment, playbook.RefOf(shop).GroupKind())
-	for _, ref := range []fleetv1alpha1.ObjectRef{shop, image} {
+	for _, ref := range []fleetv1beta1.ObjectRef{shop, image} {
 		require.Equal(t, ref, playbook.RefOf(ref).ObjectRef())
 	}
 }
@@ -613,7 +608,7 @@ func TestResourcesOfLetsAResourceWhoseLabelsAreUnknownWait(t *testing.T) {
 	prod := labels.Set{"tier": "prod"}
 	t.Run("a namespace whose labels aren't known yet", func(t *testing.T) {
 		f := cves()
-		f.pb.Spec.Match = &configv1alpha1.PlaybookMatch{Namespaces: &metav1.LabelSelector{MatchLabels: prod}}
+		f.pb.Spec.Match = &configv1beta1.PlaybookMatch{Namespaces: &metav1.LabelSelector{MatchLabels: prod}}
 		places := playbooktest.Places{
 			Clusters:   map[string]labels.Set{clusterB: {}},
 			Namespaces: map[string]map[string]labels.Set{clusterB: {teamA: prod, "team-c": {"tier": "dev"}}},
@@ -627,7 +622,7 @@ func TestResourcesOfLetsAResourceWhoseLabelsAreUnknownWait(t *testing.T) {
 	})
 	t.Run("a cluster whose labels aren't known yet", func(t *testing.T) {
 		f := cves()
-		f.pb.Spec.Match = &configv1alpha1.PlaybookMatch{Clusters: &metav1.LabelSelector{MatchLabels: prod}}
+		f.pb.Spec.Match = &configv1beta1.PlaybookMatch{Clusters: &metav1.LabelSelector{MatchLabels: prod}}
 		places := playbooktest.Places{Clusters: map[string]labels.Set{clusterA: prod}}
 		records := []playbook.Record{{Resources: []playbook.Ref{
 			deployment(clusterB, teamA), deployment(clusterA, teamA),

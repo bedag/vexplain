@@ -28,7 +28,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/collector/certs"
 	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 )
@@ -68,7 +68,7 @@ func (r *CollectorReconciler) grantObjectsOf(collector string) grantObjects {
 // such rule and the guard that refuses it, and so is a write of the grant that the API server refuses as forbidden,
 // with its message: the operator then takes back what it granted the collector, since a grant holds only while every
 // rule is allowed. In any other mode, it grants nothing.
-func (r *CollectorReconciler) permit(ctx context.Context, obj *configv1alpha1.Collector, account string,
+func (r *CollectorReconciler) permit(ctx context.Context, obj *configv1beta1.Collector, account string,
 	rules []*collectorv1beta1.PolicyRule, policy permissionPolicy) (changed bool, refused *refusal, err error) {
 	if !policy.grants() {
 		return false, nil, nil
@@ -77,7 +77,7 @@ func (r *CollectorReconciler) permit(ctx context.Context, obj *configv1alpha1.Co
 		if _, err := r.revoke(ctx, obj); err != nil {
 			return false, nil, err
 		}
-		return false, refuse(configv1alpha1.ReasonPermissionsNotAllowed,
+		return false, refuse(configv1beta1.ReasonPermissionsNotAllowed,
 			"The operator may not grant permissions that the collector declares: %s.", firstOf(notAllowed)), nil
 	}
 	changed, err = r.grant(ctx, obj, account, rules)
@@ -85,7 +85,7 @@ func (r *CollectorReconciler) permit(ctx context.Context, obj *configv1alpha1.Co
 		if _, revokeErr := r.revoke(ctx, obj); revokeErr != nil {
 			return false, nil, revokeErr
 		}
-		return false, refuse(configv1alpha1.ReasonPermissionsNotAllowed,
+		return false, refuse(configv1beta1.ReasonPermissionsNotAllowed,
 			"The API server refuses to grant the permissions that the collector declares: %v", err), nil
 	}
 	return changed, nil, err
@@ -98,7 +98,7 @@ func (r *CollectorReconciler) permit(ctx context.Context, obj *configv1alpha1.Co
 // longer declares goes, and a role that would hold none goes with its binding. A binding names account, the service
 // account that the collector's Deployment runs as, which a runtime config may change. grant returns whether it changed
 // anything.
-func (r *CollectorReconciler) grant(ctx context.Context, obj *configv1alpha1.Collector, account string,
+func (r *CollectorReconciler) grant(ctx context.Context, obj *configv1beta1.Collector, account string,
 	rules []*collectorv1beta1.PolicyRule) (bool, error) {
 	var clusterRules, namespacedRules []rbacv1.PolicyRule
 	for _, rule := range rules {
@@ -189,7 +189,7 @@ func canonical(rules []rbacv1.PolicyRule) []rbacv1.PolicyRule {
 // judges the rules that the grant holds, and asks the collector nothing, so that a collector that doesn't answer, or
 // answers what keeps it from being used, keeps no grant that the admin has since narrowed. It returns whether it took
 // anything back.
-func (r *CollectorReconciler) takeBack(ctx context.Context, obj *configv1alpha1.Collector, policy permissionPolicy) (
+func (r *CollectorReconciler) takeBack(ctx context.Context, obj *configv1beta1.Collector, policy permissionPolicy) (
 	bool, error) {
 	if policy.grants() {
 		held, err := r.grantedRules(ctx, obj)
@@ -206,7 +206,7 @@ func (r *CollectorReconciler) takeBack(ctx context.Context, obj *configv1alpha1.
 
 // grantedRules returns the rules that the grant of the collector of obj holds, as rules that a collector declares:
 // those of its ClusterRole across the cluster, and those of its Role in the collector's own namespace.
-func (r *CollectorReconciler) grantedRules(ctx context.Context, obj *configv1alpha1.Collector) (
+func (r *CollectorReconciler) grantedRules(ctx context.Context, obj *configv1beta1.Collector) (
 	[]*collectorv1beta1.PolicyRule, error) {
 	g := r.grantObjectsOf(obj.Name)
 	for _, role := range []client.Object{g.clusterRole, g.role} {
@@ -230,7 +230,7 @@ func declaredOf(rules []rbacv1.PolicyRule, namespaced bool) []*collectorv1beta1.
 
 // revoke takes back all that the operator granted the collector of obj, each binding before its role, and returns
 // whether it deleted anything.
-func (r *CollectorReconciler) revoke(ctx context.Context, obj *configv1alpha1.Collector) (bool, error) {
+func (r *CollectorReconciler) revoke(ctx context.Context, obj *configv1beta1.Collector) (bool, error) {
 	g := r.grantObjectsOf(obj.Name)
 	revoked := false
 	for _, object := range []client.Object{g.clusterBinding, g.clusterRole, g.binding, g.role} {
@@ -246,7 +246,7 @@ func (r *CollectorReconciler) revoke(ctx context.Context, obj *configv1alpha1.Co
 // deleteGranted deletes object, an object of the grant of the collector of obj, when the cache holds it with the
 // collector label of obj. The cache holds no such object without the label, so one that someone else made under the
 // name stays. It returns whether it deleted the object.
-func (r *CollectorReconciler) deleteGranted(ctx context.Context, obj *configv1alpha1.Collector, object client.Object) (bool, error) {
+func (r *CollectorReconciler) deleteGranted(ctx context.Context, obj *configv1beta1.Collector, object client.Object) (bool, error) {
 	if err := r.Get(ctx, client.ObjectKeyFromObject(object), object); err != nil {
 		if apierrors.IsNotFound(err) {
 			return false, nil

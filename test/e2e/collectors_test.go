@@ -43,9 +43,10 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	clusterv1beta1 "github.com/bedag/vexplain/api/cluster/v1beta1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/collector/records"
 	configcontroller "github.com/bedag/vexplain/internal/controller/config"
 	"github.com/bedag/vexplain/internal/controller/hub/reports"
@@ -110,9 +111,9 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 		// The last spec also reads the results of what needs action: the playbook goes first, then its Rules and records.
 		DeferCleanup(standInGone, e2eSource, hubCluster)
 		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", hubServer.evidences, "-l",
-			fleetv1alpha1.LabelSource+"="+e2eSource)
+			fleetv1beta1.LabelSource+"="+e2eSource)
 		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", spokeServer.evidences, "-l",
-			clusterv1alpha1.LabelSource+"="+e2eSource)
+			clusterv1beta1.LabelSource+"="+e2eSource)
 		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", "-f", sampleRules)
 		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", "playbooks.config.vexplain.bedag.ch", needsAction)
 		out, err := kubectl("apiVersion: v1\nkind: Namespace\nmetadata:\n  name: "+teamC+"\n  labels:\n    "+
@@ -139,9 +140,9 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 		ctx := context.Background()
 		for _, c := range builtInCollectors {
 			Eventually(func(g Gomega) {
-				var collector configv1alpha1.Collector
+				var collector configv1beta1.Collector
 				g.Expect(k8s.Get(ctx, client.ObjectKey{Name: c}, &collector)).To(Succeed())
-				ready := meta.FindStatusCondition(collector.Status.Conditions, configv1alpha1.ConditionReady)
+				ready := meta.FindStatusCondition(collector.Status.Conditions, configv1beta1.ConditionReady)
 				g.Expect(ready).NotTo(BeNil(), "the Collector %s has no Ready condition", c)
 				g.Expect(ready.Status).To(Equal(metav1.ConditionTrue), "the Collector %s: %s: %s", c, ready.Reason,
 					ready.Message)
@@ -185,15 +186,15 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 		ctx := context.Background()
 		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", "rules.config.vexplain.bedag.ch", collectedAffected)
 		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", "playbooks.config.vexplain.bedag.ch", collectedCVEs)
-		Expect(k8s.Create(ctx, &configv1alpha1.Rule{ObjectMeta: metav1.ObjectMeta{Name: collectedAffected},
-			Spec: ruleSpec(nil, "true", configv1alpha1.RuleOutcomeFail, "'the image holds ' + finding.packageID")})).
+		Expect(k8s.Create(ctx, &configv1beta1.Rule{ObjectMeta: metav1.ObjectMeta{Name: collectedAffected},
+			Spec: ruleSpec(nil, "true", configv1beta1.RuleOutcomeFail, "'the image holds ' + finding.packageID")})).
 			To(Succeed())
-		Expect(k8s.Create(ctx, &configv1alpha1.Playbook{
+		Expect(k8s.Create(ctx, &configv1beta1.Playbook{
 			ObjectMeta: metav1.ObjectMeta{Name: collectedCVEs},
-			Spec: configv1alpha1.PlaybookSpec{
+			Spec: configv1beta1.PlaybookSpec{
 				Subject: groupKind(evidence.KindImage.Group, evidence.KindImage.Kind),
-				Report:  []configv1alpha1.GroupKind{groupKind("apps", "Deployment")},
-				Findings: &configv1alpha1.PlaybookFindings{
+				Report:  []configv1beta1.GroupKind{groupKind("apps", "Deployment")},
+				Findings: &configv1beta1.PlaybookFindings{
 					Type: evidence.TypeVulnerablePackages, Each: reportsEach, Key: []string{reportsVulnerabilityID, reportsPackageID},
 				},
 				Rules: entries(collectedAffected),
@@ -218,7 +219,7 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 		Eventually(func(g Gomega) {
 			g.Expect(verdicts(resultsOf(g, collectedCVEs))).To(ContainElement(And(
 				HaveField("Subject", image), HaveField("Resource", deploymentInTeamC("linked")),
-				HaveField("Outcome", fleetv1alpha1.OutcomeFail), HaveField("Rule", collectedAffected),
+				HaveField("Outcome", fleetv1beta1.OutcomeFail), HaveField("Rule", collectedAffected),
 				HaveField("Finding", HaveKeyWithValue(reportsPackageID, BeElementOf(libxml2))),
 			), &failed))
 		}).WithTimeout(collectTimeout).Should(Succeed())
@@ -229,7 +230,7 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 		Eventually(func(g Gomega) {
 			_, view := reportsRead(g, client.ObjectKey{Namespace: teamC, Name: reports.Name("apps", "Deployment", "linked")})
 			g.Expect(view.Rows).To(ContainElement(reportsRow{Source: reports.Source, Policy: collectedCVEs,
-				Rule: collectedAffected, Result: clusterv1alpha1.ResultFail, Message: fail.Message,
+				Rule: collectedAffected, Result: clusterv1beta1.ResultFail, Message: fail.Message,
 				Properties: reportsProperties("Image.vexplain.bedag.ch/"+linkedDigest, fail.Finding)}))
 		}).WithTimeout(collectTimeout).Should(Succeed())
 	})
@@ -245,15 +246,15 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", "rules.config.vexplain.bedag.ch", cronJobAffected)
 		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", "playbooks.config.vexplain.bedag.ch", cronJobCVEs)
 		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", "cronjobs.batch", nightly, "-n", teamC)
-		Expect(k8s.Create(ctx, &configv1alpha1.Rule{ObjectMeta: metav1.ObjectMeta{Name: cronJobAffected},
-			Spec: ruleSpec(nil, "true", configv1alpha1.RuleOutcomeFail, "'the image holds ' + finding.packageID")})).
+		Expect(k8s.Create(ctx, &configv1beta1.Rule{ObjectMeta: metav1.ObjectMeta{Name: cronJobAffected},
+			Spec: ruleSpec(nil, "true", configv1beta1.RuleOutcomeFail, "'the image holds ' + finding.packageID")})).
 			To(Succeed())
-		Expect(k8s.Create(ctx, &configv1alpha1.Playbook{
+		Expect(k8s.Create(ctx, &configv1beta1.Playbook{
 			ObjectMeta: metav1.ObjectMeta{Name: cronJobCVEs},
-			Spec: configv1alpha1.PlaybookSpec{
+			Spec: configv1beta1.PlaybookSpec{
 				Subject: groupKind(evidence.KindImage.Group, evidence.KindImage.Kind),
-				Report:  []configv1alpha1.GroupKind{groupKind("batch", "CronJob")},
-				Findings: &configv1alpha1.PlaybookFindings{
+				Report:  []configv1beta1.GroupKind{groupKind("batch", "CronJob")},
+				Findings: &configv1beta1.PlaybookFindings{
 					Type: evidence.TypeVulnerablePackages, Each: reportsEach, Key: []string{reportsVulnerabilityID, reportsPackageID},
 				},
 				Rules: entries(cronJobAffected),
@@ -280,17 +281,17 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 		Expect(err).NotTo(HaveOccurred(), out)
 
 		By("waiting for the CronJob's fail by " + cronJobAffected + ", and its report")
-		cronJob := fleetv1alpha1.ObjectRef{Cluster: ptr.To(hubCluster), Group: ptr.To("batch"), Kind: "CronJob",
+		cronJob := fleetv1beta1.ObjectRef{Cluster: ptr.To(hubCluster), Group: ptr.To("batch"), Kind: "CronJob",
 			Namespace: ptr.To(teamC), Name: nightly}
 		Eventually(func(g Gomega) {
 			g.Expect(verdicts(resultsOf(g, cronJobCVEs))).To(ContainElement(And(HaveField("Resource", cronJob),
-				HaveField("Outcome", fleetv1alpha1.OutcomeFail), HaveField("Rule", cronJobAffected))))
+				HaveField("Outcome", fleetv1beta1.OutcomeFail), HaveField("Rule", cronJobAffected))))
 		}).WithTimeout(collectTimeout).Should(Succeed())
 		// The report is written once the results have been unchanged for some seconds, so they are all there then.
 		Eventually(func(g Gomega) {
 			_, view := reportsRead(g, client.ObjectKey{Namespace: teamC, Name: reports.Name("batch", "CronJob", nightly)})
 			g.Expect(view.Rows).To(ContainElement(And(HaveField("Policy", cronJobCVEs), HaveField("Rule", cronJobAffected),
-				HaveField("Result", clusterv1alpha1.ResultFail))))
+				HaveField("Result", clusterv1beta1.ResultFail))))
 		}).WithTimeout(collectTimeout).Should(Succeed())
 		resultTimes := func(g Gomega) map[string]time.Time {
 			times := map[string]time.Time{}
@@ -339,7 +340,7 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 				To(Succeed())
 			g.Expect(beat.Streams).To(HaveLen(1))
 			stream := beat.Streams[0]
-			g.Expect(stream.State).To(Equal(configv1alpha1.CollectorStreamLive))
+			g.Expect(stream.State).To(Equal(configv1beta1.CollectorStreamLive))
 			g.Expect(stream.Since.Before(&started)).To(BeFalse(), "Live since %s, before the new pod", stream.Since)
 			g.Expect(stream.RenewTime.Before(&started)).To(BeFalse(), "renewed at %s, before the new pod", stream.RenewTime)
 		}).WithTimeout(collectTimeout).Should(Succeed())
@@ -355,7 +356,7 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 		Eventually(func(g Gomega) {
 			out, err := kubectl("", "get", "evidencerows", "-o", "json")
 			g.Expect(err).NotTo(HaveOccurred(), out)
-			var rows fleetv1alpha1.EvidenceRowList
+			var rows fleetv1beta1.EvidenceRowList
 			g.Expect(json.Unmarshal([]byte(out), &rows)).To(Succeed())
 			current := map[string]int32{}
 			for _, row := range rows.Items {
@@ -373,7 +374,7 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 			out, err := kubectl("", "get", "evidencerows", "--field-selector",
 				"type="+evidence.TypeSBOM+",each=packages,subject.name="+linkedDigest, "-o", "json")
 			g.Expect(err).NotTo(HaveOccurred(), out)
-			var rows fleetv1alpha1.EvidenceRowList
+			var rows fleetv1beta1.EvidenceRowList
 			g.Expect(json.Unmarshal([]byte(out), &rows)).To(Succeed())
 			g.Expect(rows.Items).NotTo(BeEmpty())
 			g.Expect(rows.Items[0].SubjectName).To(HaveValue(HavePrefix(registry + "/linked")))
@@ -381,7 +382,7 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 	})
 
 	It("stores an SBOM above 64 KiB gzipped, and kubectl shows its encoding", func() {
-		name := fleetv1alpha1.EvidenceName(evidence.TypeSBOM, linkedImage(), scanner, nil)
+		name := fleetv1beta1.EvidenceName(evidence.TypeSBOM, linkedImage(), scanner, nil)
 		Eventually(func(g Gomega) {
 			out, err := utils.RunStdout(exec.Command("kubectl", "get", hubServer.evidences, name, "-o", "json"))
 			g.Expect(err).NotTo(HaveOccurred())
@@ -415,11 +416,11 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 		}))).To(Succeed())
 
 		Eventually(func(g Gomega) {
-			g.Expect(verdicts(resultsOf(g, configSecrets))).To(ContainElements(append(leakyAs(fleetv1alpha1.OutcomeFail,
+			g.Expect(verdicts(resultsOf(g, configSecrets))).To(ContainElements(append(leakyAs(fleetv1beta1.OutcomeFail,
 				knownFormat, leakyFails),
-				onConfigMap("suspicious", fleetv1alpha1.OutcomeWarn, suspiciousName,
+				onConfigMap("suspicious", fleetv1beta1.OutcomeWarn, suspiciousName,
 					"a key is named like a credential: db_password"),
-				onConfigMap("clean", fleetv1alpha1.OutcomePass, configSecretClean,
+				onConfigMap("clean", fleetv1beta1.OutcomePass, configSecretClean,
 					"no value or key name looks like a credential"))))
 		}).WithTimeout(collectTimeout).Should(Succeed())
 		// The builder writes the reports after the results: the check below reads them once they hold leaky's fail.
@@ -431,7 +432,7 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 			Eventually(func(g Gomega) {
 				_, view := reportsRead(g, key)
 				g.Expect(view.Rows).To(ContainElement(reportsRow{Source: reports.Source, Policy: configSecrets,
-					Rule: knownFormat, Result: clusterv1alpha1.ResultFail, Message: leakyFails,
+					Rule: knownFormat, Result: clusterv1beta1.ResultFail, Message: leakyFails,
 					Properties: reportsProperties("ConfigMap/"+teamC+"/leaky", ratedBy("Immediate", knownFormat))}))
 			}).WithTimeout(collectTimeout).Should(Succeed())
 		}
@@ -457,9 +458,9 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 				Ports: []corev1.ServicePort{{Port: 80}}}})).To(Succeed())
 
 		By("playing a collector that finds an exploited vulnerability in an image that both run")
-		standIn(e2eSource, hubCluster, configv1alpha1.CollectorCapabilities{
-			Kinds:    []configv1alpha1.IntroducedKind{reportsImageKind},
-			Produces: []configv1alpha1.ProducedType{declaring(findingsType, groupKind("vexplain.bedag.ch", "Image"))}})
+		standIn(e2eSource, hubCluster, configv1beta1.CollectorCapabilities{
+			Kinds:    []configv1beta1.IntroducedKind{reportsImageKind},
+			Produces: []configv1beta1.ProducedType{declaring(findingsType, groupKind("vexplain.bedag.ch", "Image"))}})
 		found := record(findingsType, image, map[string]any{vulnerabilities: []any{map[string]any{
 			reportsVulnerabilityID: exploitedCVE, reportsPackageID: exploitedPackage, "knownExploited": true,
 			"cvss": []any{map[string]any{"version": "3.1", "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}},
@@ -470,11 +471,11 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 		By("judging it with the sample's rules")
 		out, err := kubectl("", "apply", "-f", sampleRules)
 		Expect(err).NotTo(HaveOccurred(), out)
-		Expect(k8s.Create(ctx, &configv1alpha1.Playbook{ObjectMeta: metav1.ObjectMeta{Name: needsAction},
-			Spec: configv1alpha1.PlaybookSpec{
+		Expect(k8s.Create(ctx, &configv1beta1.Playbook{ObjectMeta: metav1.ObjectMeta{Name: needsAction},
+			Spec: configv1beta1.PlaybookSpec{
 				Subject: groupKind("vexplain.bedag.ch", "Image"),
-				Report:  []configv1alpha1.GroupKind{groupKind("apps", "Deployment")},
-				Findings: &configv1alpha1.PlaybookFindings{Type: findingsType, Each: "vulnerabilities",
+				Report:  []configv1beta1.GroupKind{groupKind("apps", "Deployment")},
+				Findings: &configv1beta1.PlaybookFindings{Type: findingsType, Each: "vulnerabilities",
 					Key: []string{"vulnerabilityID", "packageID"}},
 				Rules: entries(knownExploited, urgencyNotExposed, urgencyRated),
 			}})).To(Succeed())
@@ -496,8 +497,8 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 			g.Expect(needing).To(HaveKeyWithValue(needsAction+"/OutOfCycle",
 				float64(len(listed(g, needsAction, "OutOfCycle")))))
 
-			var held fleetv1alpha1.ResultList
-			g.Expect(k8s.List(ctx, &held, client.MatchingLabels{fleetv1alpha1.LabelCluster: hubCluster})).To(Succeed())
+			var held fleetv1beta1.ResultList
+			g.Expect(k8s.List(ctx, &held, client.MatchingLabels{fleetv1beta1.LabelCluster: hubCluster})).To(Succeed())
 			counted := map[string]float64{}
 			for _, r := range held.Items {
 				counted[string(r.Outcome)]++
@@ -536,28 +537,28 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 		for _, c := range away {
 			patch(c, `{"settings":{"e2eUnknown":true}}`)
 			Eventually(func(g Gomega) {
-				var collector configv1alpha1.Collector
+				var collector configv1beta1.Collector
 				g.Expect(k8s.Get(ctx, client.ObjectKey{Name: c}, &collector)).To(Succeed())
-				ready := meta.FindStatusCondition(collector.Status.Conditions, configv1alpha1.ConditionReady)
+				ready := meta.FindStatusCondition(collector.Status.Conditions, configv1beta1.ConditionReady)
 				g.Expect(ready).NotTo(BeNil())
 				g.Expect(ready.Status).To(Equal(metav1.ConditionFalse))
-				g.Expect(ready.Reason).To(Equal(configv1alpha1.ReasonSettingsInvalid))
+				g.Expect(ready.Reason).To(Equal(configv1beta1.ReasonSettingsInvalid))
 			}).WithTimeout(collectTimeout).Should(Succeed())
 		}
 
 		By("waiting for leaky's results to be held open once its records' heartbeat is stale")
 		Eventually(func(g Gomega) {
-			held := leakyAs(fleetv1alpha1.OutcomeWarn, knownFormat,
+			held := leakyAs(fleetv1beta1.OutcomeWarn, knownFormat,
 				"held open: "+knownFormat+" couldn't run: no fresh record of "+configSecretsType)
 			for i := range held {
 				v := held[i].(verdict)
-				v.Properties = map[string]string{fleetv1alpha1.PropertyMissingEvidence: configSecretsType}
+				v.Properties = map[string]string{fleetv1beta1.PropertyMissingEvidence: configSecretsType}
 				held[i] = v
 			}
 			g.Expect(verdicts(resultsOf(g, configSecrets))).To(ContainElements(held...))
 			// Nobody knows whether reader is reached, so it counts as reached, and both results say that it is assumed.
 			assumed := ratedBy("Immediate", urgencyRated)
-			assumed[fleetv1alpha1.PropertyUrgencyMissingEvidence] = evidence.TypeExposure
+			assumed[fleetv1beta1.PropertyUrgencyMissingEvidence] = evidence.TypeExposure
 			g.Expect(listed(g, needsAction, "Immediate")).To(ConsistOf("linked", "reader"))
 			g.Expect(verdicts(resultsOf(g, needsAction))).To(ContainElements(
 				And(HaveField("Resource", deploymentInTeamC("linked")), HaveField("Properties", Equal(assumed))),
@@ -569,7 +570,7 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 			patch(c, `{"settings":null}`)
 		}
 		Eventually(func(g Gomega) {
-			g.Expect(verdicts(resultsOf(g, configSecrets))).To(ContainElements(leakyAs(fleetv1alpha1.OutcomeFail,
+			g.Expect(verdicts(resultsOf(g, configSecrets))).To(ContainElements(leakyAs(fleetv1beta1.OutcomeFail,
 				knownFormat, leakyFails)))
 			g.Expect(listed(g, needsAction, "Immediate")).To(ConsistOf("linked"))
 			g.Expect(listed(g, needsAction, "OutOfCycle")).To(ConsistOf("reader"))
@@ -596,7 +597,7 @@ func notReady(files []string) string {
 	}
 	var lines []string
 	for _, o := range list.Items {
-		switch ready := meta.FindStatusCondition(o.Status.Conditions, configv1alpha1.ConditionReady); {
+		switch ready := meta.FindStatusCondition(o.Status.Conditions, configv1beta1.ConditionReady); {
 		case ready == nil:
 			lines = append(lines, o.Kind+" "+o.Metadata.Name+": no Ready condition")
 		case ready.Status != metav1.ConditionTrue:
@@ -608,8 +609,8 @@ func notReady(files []string) string {
 
 // linkedImage is the planted image linked, as the presence of its digest names it: a kind that the workloads collector
 // introduces, which belongs to no cluster.
-func linkedImage() fleetv1alpha1.ObjectRef {
-	return fleetv1alpha1.ObjectRef{Group: ptr.To(evidence.KindImage.Group), Kind: evidence.KindImage.Kind,
+func linkedImage() fleetv1beta1.ObjectRef {
+	return fleetv1beta1.ObjectRef{Group: ptr.To(evidence.KindImage.Group), Kind: evidence.KindImage.Kind,
 		Name: linkedDigest}
 }
 
@@ -634,11 +635,11 @@ func linkedDeployment(name string, envFrom ...corev1.EnvFromSource) *appsv1.Depl
 
 // hubRecordOf returns the data of the hub's record of evidenceType about subject from source, and from cluster; nil
 // for what the hub produces.
-func hubRecordOf(g Gomega, evidenceType string, subject fleetv1alpha1.ObjectRef, source string,
+func hubRecordOf(g Gomega, evidenceType string, subject fleetv1beta1.ObjectRef, source string,
 	cluster *string) []byte {
-	var e fleetv1alpha1.HubEvidence
+	var e fleetv1beta1.HubEvidence
 	g.Expect(k8s.Get(context.Background(), client.ObjectKey{
-		Name: fleetv1alpha1.EvidenceName(evidenceType, subject, source, cluster)}, &e)).To(Succeed(),
+		Name: fleetv1beta1.EvidenceName(evidenceType, subject, source, cluster)}, &e)).To(Succeed(),
 		"the hub's record of %s from %s", evidenceType, source)
 	data, err := records.Data(e.Data, e.BinaryData, string(ptr.Deref(e.DataContentEncoding, "")))
 	g.Expect(err).NotTo(HaveOccurred())
@@ -647,7 +648,7 @@ func hubRecordOf(g Gomega, evidenceType string, subject fleetv1alpha1.ObjectRef,
 
 // libxml2Of returns the IDs of the package libxml2 in the SBOM of image, by which a match of the hub's vulnerable
 // packages of image names its package, and fails g while they hold none.
-func libxml2Of(g Gomega, image fleetv1alpha1.ObjectRef) []string {
+func libxml2Of(g Gomega, image fleetv1beta1.ObjectRef) []string {
 	var packages evidence.VulnerablePackages
 	g.ExpectWithOffset(1, json.Unmarshal(hubRecordOf(g, evidence.TypeVulnerablePackages, image, vulnerabilities, nil),
 		&packages)).To(Succeed())
@@ -662,22 +663,22 @@ func libxml2Of(g Gomega, image fleetv1alpha1.ObjectRef) []string {
 }
 
 // deploymentInTeamC returns the Deployment name in team-c of the hub's own cluster, as a result names it.
-func deploymentInTeamC(name string) fleetv1alpha1.ObjectRef {
-	return fleetv1alpha1.ObjectRef{Cluster: ptr.To(hubCluster), Group: ptr.To("apps"), Kind: "Deployment",
+func deploymentInTeamC(name string) fleetv1beta1.ObjectRef {
+	return fleetv1beta1.ObjectRef{Cluster: ptr.To(hubCluster), Group: ptr.To("apps"), Kind: "Deployment",
 		Namespace: ptr.To(teamC), Name: name}
 }
 
 // configMapInTeamC returns the ConfigMap name in team-c of the hub's own cluster, as a result names it.
-func configMapInTeamC(name string) fleetv1alpha1.ObjectRef {
-	return fleetv1alpha1.ObjectRef{Cluster: ptr.To(hubCluster), Kind: "ConfigMap", Namespace: ptr.To(teamC), Name: name}
+func configMapInTeamC(name string) fleetv1beta1.ObjectRef {
+	return fleetv1beta1.ObjectRef{Cluster: ptr.To(hubCluster), Kind: "ConfigMap", Namespace: ptr.To(teamC), Name: name}
 }
 
 // listed returns the names of the resources whose results of the playbook need action at the urgency, by the label
 // alone.
 func listed(g Gomega, playbook, urgency string) []string {
-	var list fleetv1alpha1.ResultList
+	var list fleetv1beta1.ResultList
 	g.ExpectWithOffset(1, k8s.List(context.Background(), &list, client.MatchingLabels{
-		fleetv1alpha1.LabelPlaybook: playbook, fleetv1alpha1.LabelNeedsAction: urgency})).To(Succeed())
+		fleetv1beta1.LabelPlaybook: playbook, fleetv1beta1.LabelNeedsAction: urgency})).To(Succeed())
 	names := make([]string, len(list.Items))
 	for i, r := range list.Items {
 		names[i] = r.Resource.Name
@@ -687,15 +688,15 @@ func listed(g Gomega, playbook, urgency string) []string {
 
 // ratedBy are the properties of a result that needs action at the urgency that the rule gave.
 func ratedBy(urgency, rule string) map[string]string {
-	return map[string]string{fleetv1alpha1.PropertyUrgency: urgency, fleetv1alpha1.PropertyUrgencyRule: rule}
+	return map[string]string{fleetv1beta1.PropertyUrgency: urgency, fleetv1beta1.PropertyUrgencyRule: rule}
 }
 
 // onConfigMap returns what a result of config-secrets says about the ConfigMap name in team-c, on the ConfigMap itself:
 // no properties, but for how soon to act where the rule that settles it says so.
-func onConfigMap(name string, outcome fleetv1alpha1.Outcome, rule, message string) verdict {
+func onConfigMap(name string, outcome fleetv1beta1.Outcome, rule, message string) verdict {
 	v := verdict{Subject: configMapInTeamC(name), Resource: configMapInTeamC(name), Outcome: outcome, Rule: rule,
 		Message: message}
-	if rule == knownFormat && outcome == fleetv1alpha1.OutcomeFail {
+	if rule == knownFormat && outcome == fleetv1beta1.OutcomeFail {
 		v.Properties = ratedBy("Immediate", knownFormat)
 	}
 	return v
@@ -703,7 +704,7 @@ func onConfigMap(name string, outcome fleetv1alpha1.Outcome, rule, message strin
 
 // leakyAs returns what the results of config-secrets say about the ConfigMap leaky, on each resource that its record
 // names: the ConfigMap, and the Deployment reader, which reads it.
-func leakyAs(outcome fleetv1alpha1.Outcome, rule, message string) []any {
+func leakyAs(outcome fleetv1beta1.Outcome, rule, message string) []any {
 	onReader := onConfigMap("leaky", outcome, rule, message)
 	onReader.Resource = deploymentInTeamC("reader")
 	return []any{onConfigMap("leaky", outcome, rule, message), onReader}

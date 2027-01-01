@@ -19,6 +19,7 @@ limitations under the License.
 package fleet
 
 import (
+	"errors"
 	"regexp"
 	"strings"
 	"time"
@@ -31,6 +32,7 @@ import (
 	"k8s.io/utils/ptr"
 
 	v1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	v1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/apiserver/registry"
 )
 
@@ -46,17 +48,17 @@ var digest = regexp.MustCompile(`^[0-9a-f]{40}$`)
 // Kinds returns the kinds of the group, hubevidences, results, ledgerentries and collectorheartbeats, all cluster-scoped. The ledger's entries
 // are written once, and kept: they can't be rebuilt.
 func Kinds() []registry.Kind {
-	group := v1alpha1.SchemeGroupVersion.Group
+	group := v1beta1.SchemeGroupVersion.Group
 	return []registry.Kind{{
 		Resource:   schema.GroupResource{Group: group, Resource: "hubevidences"},
+		Version:    v1beta1.SchemeGroupVersion.Version,
 		Singular:   "hubevidence",
 		ShortNames: []string{"hev"},
-		New:        func() runtime.Object { return &v1alpha1.HubEvidence{} },
-		NewList:    func() runtime.Object { return &v1alpha1.HubEvidenceList{} },
-		Definition: v1alpha1.HubEvidence{}.OpenAPIModelName(),
-		Beta:       true,
+		New:        func() runtime.Object { return &v1beta1.HubEvidence{} },
+		NewList:    func() runtime.Object { return &v1beta1.HubEvidenceList{} },
+		Definition: v1beta1.HubEvidence{}.OpenAPIModelName(),
 		StandIn: func(obj runtime.Object) (runtime.Object, field.ErrorList) {
-			e := *obj.(*v1alpha1.HubEvidence)
+			e := *obj.(*v1beta1.HubEvidence)
 			var errs field.ErrorList
 			e.Data, errs = registry.StandInData(e.Data)
 			e.BinaryData = nil // the request limit bounds it, and the server never decodes it
@@ -64,11 +66,11 @@ func Kinds() []registry.Kind {
 		},
 		KeepsNoManagedFields: true,
 		Invariants: func(obj runtime.Object) field.ErrorList {
-			e := obj.(*v1alpha1.HubEvidence)
+			e := obj.(*v1beta1.HubEvidence)
 			errs := registry.EvidenceForm(e.Data, e.BinaryData, (*string)(e.DataContentEncoding))
 			// The engine, the copier and a reader of the triage plane find a record by its name and its labels, so a
 			// record whose own disagreed with its fields would hide from them or twin another.
-			errs = append(errs, registry.EvidenceIdentity(e.Name, v1alpha1.EvidenceName(e.Type, e.Subject, e.Source, e.Cluster),
+			errs = append(errs, registry.EvidenceIdentity(e.Name, v1beta1.EvidenceName(e.Type, e.Subject, e.Source, e.Cluster),
 				e.Labels, e.DerivedLabels())...)
 			// A record holds what one cluster delivered, so each cluster that it names is its own. What the hub produces,
 			// a record without a cluster, may name any: a hub collector's records about Kubernetes objects do.
@@ -88,39 +90,39 @@ func Kinds() []registry.Kind {
 		},
 		Columns: []registry.Column{
 			{Definition: registry.StringColumn("Type", "The evidence type."),
-				Cell: func(obj runtime.Object, _ time.Time) any { return obj.(*v1alpha1.HubEvidence).Type }},
+				Cell: func(obj runtime.Object, _ time.Time) any { return obj.(*v1beta1.HubEvidence).Type }},
 			{Definition: registry.StringColumn("Subject", "What the record is about."),
 				Cell: func(obj runtime.Object, _ time.Time) any {
-					s := obj.(*v1alpha1.HubEvidence).Subject
+					s := obj.(*v1beta1.HubEvidence).Subject
 					return registry.SubjectCell(s.Group, s.Kind, s.Namespace, s.Name)
 				}},
 			{Definition: registry.StringColumn("Source", "The Collector that delivered the record."),
-				Cell: func(obj runtime.Object, _ time.Time) any { return obj.(*v1alpha1.HubEvidence).Source }},
+				Cell: func(obj runtime.Object, _ time.Time) any { return obj.(*v1beta1.HubEvidence).Source }},
 			{Definition: registry.StringColumn("Cluster", "The cluster that the record came from."),
 				Cell: func(obj runtime.Object, _ time.Time) any {
-					if c := obj.(*v1alpha1.HubEvidence).Cluster; c != nil {
+					if c := obj.(*v1beta1.HubEvidence).Cluster; c != nil {
 						return *c
 					}
 					return nil
 				}},
 			{Definition: registry.StringColumn("Coverage", "How much of the subject the record covers."),
 				Cell: func(obj runtime.Object, _ time.Time) any {
-					return registry.CoverageCell(obj.(*v1alpha1.HubEvidence).CoveragePercent)
+					return registry.CoverageCell(obj.(*v1beta1.HubEvidence).CoveragePercent)
 				}},
 			{Definition: registry.StringColumn("Age", "How long ago the record was made."),
 				Cell: func(obj runtime.Object, now time.Time) any {
-					return registry.AgeCell(obj.(*v1alpha1.HubEvidence).Time.Time, now)
+					return registry.AgeCell(obj.(*v1beta1.HubEvidence).Time.Time, now)
 				}},
 		},
 	}, {
 		Resource:   schema.GroupResource{Group: group, Resource: "results"},
+		Version:    v1beta1.SchemeGroupVersion.Version,
 		Singular:   "result",
-		New:        func() runtime.Object { return &v1alpha1.Result{} },
-		NewList:    func() runtime.Object { return &v1alpha1.ResultList{} },
-		Definition: v1alpha1.Result{}.OpenAPIModelName(),
-		Beta:       true,
+		New:        func() runtime.Object { return &v1beta1.Result{} },
+		NewList:    func() runtime.Object { return &v1beta1.ResultList{} },
+		Definition: v1beta1.Result{}.OpenAPIModelName(),
 		Invariants: func(obj runtime.Object) field.ErrorList {
-			r := obj.(*v1alpha1.Result)
+			r := obj.(*v1beta1.Result)
 			var errs field.ErrorList
 			if r.Resource.Cluster == nil {
 				errs = append(errs, field.Required(field.NewPath("resource", "cluster"), "a result reaches a resource in one cluster"))
@@ -131,7 +133,7 @@ func Kinds() []registry.Kind {
 			derived := r.DerivedLabels()
 			errs = append(errs, registry.DerivedLabels(r.Labels, derived, "result")...)
 			errs = append(errs, registry.UnderivedLabels(r.Labels, derived, "result",
-				"fleet.vexplain.bedag.ch/", v1alpha1.FindingLabelPrefix)...)
+				"fleet.vexplain.bedag.ch/", v1beta1.FindingLabelPrefix)...)
 			// Only the name's form: the engine hashes the finding as the rule gave it, before it fits the finding into
 			// the result, so that two findings that read alike once they fit keep two names.
 			if d, ok := strings.CutPrefix(r.Name, r.Playbook+"-"); !ok || !digest.MatchString(d) {
@@ -155,35 +157,35 @@ func Kinds() []registry.Kind {
 		Columns: []registry.Column{
 			{Definition: registry.StringColumn("Cluster", "The cluster of the resource."),
 				Cell: func(obj runtime.Object, _ time.Time) any {
-					return ptr.Deref(obj.(*v1alpha1.Result).Resource.Cluster, "")
+					return ptr.Deref(obj.(*v1beta1.Result).Resource.Cluster, "")
 				}},
 			{Definition: registry.StringColumn("Resource", "The resource that the result is about."),
 				Cell: func(obj runtime.Object, _ time.Time) any {
-					r := obj.(*v1alpha1.Result).Resource
+					r := obj.(*v1beta1.Result).Resource
 					return registry.SubjectCell(nil, r.Kind, r.Namespace, r.Name)
 				}},
 			{Definition: registry.StringColumn("Outcome", "What the rule found."),
-				Cell: func(obj runtime.Object, _ time.Time) any { return string(obj.(*v1alpha1.Result).Outcome) }},
+				Cell: func(obj runtime.Object, _ time.Time) any { return string(obj.(*v1beta1.Result).Outcome) }},
 			{Definition: registry.StringColumn("Urgency", "How soon the result needs a person, where a rule says."),
 				Cell: func(obj runtime.Object, _ time.Time) any {
-					return nilIfEmpty(obj.(*v1alpha1.Result).Properties[v1alpha1.PropertyUrgency])
+					return nilIfEmpty(obj.(*v1beta1.Result).Properties[v1beta1.PropertyUrgency])
 				}},
 			{Definition: registry.StringColumn("Rule", "The rule that settled the result."),
 				Cell: func(obj runtime.Object, _ time.Time) any {
-					return nilIfEmpty(ptr.Deref(obj.(*v1alpha1.Result).Rule, ""))
+					return nilIfEmpty(ptr.Deref(obj.(*v1beta1.Result).Rule, ""))
 				}},
 			{Definition: registry.StringColumn("Message", "Why the rule found what it did."),
 				Cell: func(obj runtime.Object, _ time.Time) any {
-					return nilIfEmpty(ptr.Deref(obj.(*v1alpha1.Result).Message, ""))
+					return nilIfEmpty(ptr.Deref(obj.(*v1beta1.Result).Message, ""))
 				}},
 			{Definition: registry.StringColumn("Age", "How long ago the result last changed."),
 				Cell: func(obj runtime.Object, now time.Time) any {
-					return registry.AgeCell(obj.(*v1alpha1.Result).Time.Time, now)
+					return registry.AgeCell(obj.(*v1beta1.Result).Time.Time, now)
 				}},
 			{Definition: metav1.TableColumnDefinition{Name: "Finding", Type: "string", Priority: 1,
 				Description: "The fields of the finding that the result is about."},
 				Cell: func(obj runtime.Object, _ time.Time) any {
-					f := obj.(*v1alpha1.Result).Finding
+					f := obj.(*v1beta1.Result).Finding
 					if len(f) == 0 {
 						return nil
 					}
@@ -192,6 +194,7 @@ func Kinds() []registry.Kind {
 		},
 	}, {
 		Resource:   schema.GroupResource{Group: group, Resource: "ledgerentries"},
+		Version:    v1alpha1.SchemeGroupVersion.Version,
 		Singular:   "ledgerentry",
 		New:        func() runtime.Object { return &v1alpha1.LedgerEntry{} },
 		NewList:    func() runtime.Object { return &v1alpha1.LedgerEntryList{} },
@@ -262,6 +265,7 @@ func Kinds() []registry.Kind {
 		},
 	}, {
 		Resource:   schema.GroupResource{Group: group, Resource: "collectorheartbeats"},
+		Version:    v1alpha1.SchemeGroupVersion.Version,
 		Singular:   "collectorheartbeat",
 		New:        func() runtime.Object { return &v1alpha1.CollectorHeartbeat{} },
 		NewList:    func() runtime.Object { return &v1alpha1.CollectorHeartbeatList{} },
@@ -309,24 +313,20 @@ func nilIfEmpty(s string) any {
 	return s
 }
 
-// Install adds the group to scheme at v1alpha1 and at the internal version, and the beta kinds and the rows at v1beta1
-// too. It prefers v1beta1.
+// Install adds the group to scheme at the version of each kind, and at the internal version. It prefers v1beta1.
 func Install(scheme *runtime.Scheme) error {
-	if err := v1alpha1.AddToScheme(scheme); err != nil {
+	if err := errors.Join(v1beta1.AddToScheme(scheme), v1alpha1.AddToScheme(scheme)); err != nil {
 		return err
 	}
-	registry.AddInternalKinds(scheme, v1alpha1.SchemeGroupVersion, Kinds())
-	beta := registry.AddBetaKinds(scheme, v1alpha1.SchemeGroupVersion.Group, Kinds())
+	registry.AddInternalKinds(scheme, Kinds())
 	// The rows are no stored kind, so Kinds leaves them out; their storage is read-only and comes with their server.
-	for _, gv := range []schema.GroupVersion{beta, {Group: beta.Group, Version: runtime.APIVersionInternal}} {
-		scheme.AddKnownTypes(gv, &v1alpha1.EvidenceRow{}, &v1alpha1.EvidenceRowList{})
-	}
+	beta := v1beta1.SchemeGroupVersion
+	scheme.AddKnownTypes(schema.GroupVersion{Group: beta.Group, Version: runtime.APIVersionInternal},
+		&v1beta1.EvidenceRow{}, &v1beta1.EvidenceRowList{})
 	// Every field selector reaches the rows' storage, which says itself what it can't choose by, metadata.name included.
-	for _, gv := range []schema.GroupVersion{beta, v1alpha1.SchemeGroupVersion} {
-		if err := scheme.AddFieldLabelConversionFunc(gv.WithKind("EvidenceRow"),
-			func(label, value string) (string, string, error) { return label, value, nil }); err != nil {
-			return err
-		}
+	if err := scheme.AddFieldLabelConversionFunc(beta.WithKind("EvidenceRow"),
+		func(label, value string) (string, string, error) { return label, value, nil }); err != nil {
+		return err
 	}
 	return scheme.SetVersionPriority(beta, v1alpha1.SchemeGroupVersion)
 }

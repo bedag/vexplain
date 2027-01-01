@@ -27,8 +27,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/controller/hub/heartbeats"
 )
 
@@ -42,16 +42,16 @@ const sweepEvery = 10 * time.Minute
 // label, and stay, and so do its own Hub-role heartbeats, which its own writer sweeps. It looks a Spoke up right before
 // it deletes, so that what a Spoke's set writes during the sweep stays: its set starts only once the cache holds it.
 func (r *Reconciler) sweep(ctx context.Context) {
-	labelled, err := labels.NewRequirement(fleetv1alpha1.LabelCluster, selection.Exists, nil)
+	labelled, err := labels.NewRequirement(fleetv1beta1.LabelCluster, selection.Exists, nil)
 	if err != nil {
 		panic(err) // the label is a constant, which is a valid label key
 	}
 	gone := func(cluster string) (bool, error) {
-		err := r.Get(ctx, client.ObjectKey{Name: cluster}, &configv1alpha1.Spoke{})
+		err := r.Get(ctx, client.ObjectKey{Name: cluster}, &configv1beta1.Spoke{})
 		return apierrors.IsNotFound(err), client.IgnoreNotFound(err)
 	}
 	err = eachCopy(ctx, r.Hub, labels.NewSelector().Add(*labelled), func(m metav1.PartialObjectMetadata) error {
-		if ok, err := gone(m.Labels[fleetv1alpha1.LabelCluster]); !ok {
+		if ok, err := gone(m.Labels[fleetv1beta1.LabelCluster]); !ok {
 			return err
 		}
 		return deleteCopy(ctx, r.Hub, m.Name)
@@ -59,7 +59,7 @@ func (r *Reconciler) sweep(ctx context.Context) {
 	if err != nil {
 		logf.FromContext(ctx).Error(err, "Could not sweep the copies of clusters that no Spoke names, trying again later")
 	}
-	if err := heartbeats.DeleteGone(ctx, r.Hub, r.Hub, configv1alpha1.CollectorRoleSpoke, gone); err != nil {
+	if err := heartbeats.DeleteGone(ctx, r.Hub, r.Hub, configv1beta1.CollectorRoleSpoke, gone); err != nil {
 		logf.FromContext(ctx).Error(err, "Could not sweep the heartbeats of clusters that no Spoke names, trying again later")
 	}
 }

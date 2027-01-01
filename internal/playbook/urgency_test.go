@@ -25,17 +25,17 @@ import (
 	"github.com/stretchr/testify/require"
 	"k8s.io/utils/ptr"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/playbook"
 	"github.com/bedag/vexplain/internal/playbook/playbooktest"
 )
 
 // The steps, as a rule's CEL and a result hold them.
 const (
-	immediate  = string(configv1alpha1.RuleUrgencyImmediate)
-	outOfCycle = string(configv1alpha1.RuleUrgencyOutOfCycle)
-	scheduled  = string(configv1alpha1.RuleUrgencyScheduled)
+	immediate  = string(configv1beta1.RuleUrgencyImmediate)
+	outOfCycle = string(configv1beta1.RuleUrgencyOutOfCycle)
+	scheduled  = string(configv1beta1.RuleUrgencyScheduled)
 )
 
 // The names of the Rules of the entries test.
@@ -55,8 +55,8 @@ const (
 )
 
 // rates is a note over inputs that gives the urgency, a CEL expression, when condition holds.
-func rates(urgency, condition string, inputs ...configv1alpha1.RuleInput) *configv1alpha1.Rule {
-	return &configv1alpha1.Rule{Spec: configv1alpha1.RuleSpec{
+func rates(urgency, condition string, inputs ...configv1beta1.RuleInput) *configv1beta1.Rule {
+	return &configv1beta1.Rule{Spec: configv1beta1.RuleSpec{
 		Inputs: inputs, Condition: condition, UrgencyExpression: &urgency,
 	}}
 }
@@ -64,7 +64,7 @@ func rates(urgency, condition string, inputs ...configv1alpha1.RuleInput) *confi
 // rated is the role review with the rules named, in order, of testRules and of the notes that give an urgency.
 func rated(names ...string) fixtures {
 	f := review(names...)
-	maps.Copy(f.rules, map[string]*configv1alpha1.Rule{
+	maps.Copy(f.rules, map[string]*configv1beta1.Rule{
 		now1: rates("'Immediate'", "true"),
 		soon: rates("'OutOfCycle'", "true"),
 		wait: rates("'Scheduled'", "true"),
@@ -78,8 +78,8 @@ func rated(names ...string) fixtures {
 // urgencyOf are the properties of v that say how soon to act.
 func urgencyOf(v playbook.Verdict) map[string]string {
 	out := map[string]string{}
-	for _, key := range []string{fleetv1alpha1.PropertyUrgency, fleetv1alpha1.PropertyUrgencyRule,
-		fleetv1alpha1.PropertyUrgencyMissingEvidence} {
+	for _, key := range []string{fleetv1beta1.PropertyUrgency, fleetv1beta1.PropertyUrgencyRule,
+		fleetv1beta1.PropertyUrgencyMissingEvidence} {
 		if value, ok := v.Properties[key]; ok {
 			out[key] = value
 		}
@@ -89,19 +89,19 @@ func urgencyOf(v playbook.Verdict) map[string]string {
 
 // by are the properties of a finding that needs action: its step and the rule that gave it.
 func by(step, rule string) map[string]string {
-	return map[string]string{fleetv1alpha1.PropertyUrgency: step, fleetv1alpha1.PropertyUrgencyRule: rule}
+	return map[string]string{fleetv1beta1.PropertyUrgency: step, fleetv1beta1.PropertyUrgencyRule: rule}
 }
 
 // assumed are by's, with the evidence that a rule before rule lacked.
 func assumed(step, rule, evidenceType string) map[string]string {
 	out := by(step, rule)
-	out[fleetv1alpha1.PropertyUrgencyMissingEvidence] = evidenceType
+	out[fleetv1beta1.PropertyUrgencyMissingEvidence] = evidenceType
 	return out
 }
 
 // only is the step of a finding that can wait, or that is a pass or a skip.
 func only(step string) map[string]string {
-	return map[string]string{fleetv1alpha1.PropertyUrgency: step}
+	return map[string]string{fleetv1beta1.PropertyUrgency: step}
 }
 
 func TestTheFirstRuleThatGivesAnUrgencyDecides(t *testing.T) {
@@ -139,7 +139,7 @@ func TestARuleThatSettlesGivesItsUrgencyUnlessItPasses(t *testing.T) {
 		name    string
 		rules   []string
 		settles string // the rule that gets the urgency Immediate
-		outcome fleetv1alpha1.Outcome
+		outcome fleetv1beta1.Outcome
 		want    map[string]string
 	}{
 		{"a fail", []string{readsSecrets, soon}, readsSecrets, fail, by(immediate, readsSecrets)},
@@ -250,8 +250,8 @@ func TestAnUrgencyNamesTheEvidenceThatARuleBeforeItLacked(t *testing.T) {
 
 // The keys are the engine's: evidence that a rule hands on, such as an agent's proposal, never sets them.
 func TestNoRuleSetsTheUrgencyAsAProperty(t *testing.T) {
-	own := propertiesOf(property(fleetv1alpha1.PropertyUrgency, "'Scheduled'"),
-		property(fleetv1alpha1.PropertyUrgencyRule, "'mine'"), property(fleetv1alpha1.PropertyUrgencyMissingEvidence, "'mine'"),
+	own := propertiesOf(property(fleetv1beta1.PropertyUrgency, "'Scheduled'"),
+		property(fleetv1beta1.PropertyUrgencyRule, "'mine'"), property(fleetv1beta1.PropertyUrgencyMissingEvidence, "'mine'"),
 		property(team, "'a'"))
 	f := rated(fromVerdict, now1)
 	f.rules[fromVerdict].Spec.PropertiesExpression = own
@@ -271,9 +271,9 @@ func TestTheMostUrgentOfAFindingsEntriesStands(t *testing.T) {
 	shop := deploymentRef(clusterA, "shop")
 	f := cves()
 	f.catalog.SetMaxAge(playbooktest.VulnerablePackages, time.Hour)
-	f.rules = map[string]*configv1alpha1.Rule{
-		"guard":    ruleOf(configv1alpha1.RuleOutcomeWarn, "finding.exploited", "'exploited'"),
-		fixRule:    ruleOf(configv1alpha1.RuleOutcomeFail, "true", "'a fix exists'"),
+	f.rules = map[string]*configv1beta1.Rule{
+		"guard":    ruleOf(configv1beta1.RuleOutcomeWarn, "finding.exploited", "'exploited'"),
+		fixRule:    ruleOf(configv1beta1.RuleOutcomeFail, "true", "'a fix exists'"),
 		ratingRule: rates("finding.exploited ? 'Immediate' : 'Scheduled'", "true"),
 	}
 	f.pb.Spec.Rules = entries([]string{"guard", fixRule, ratingRule})
@@ -293,7 +293,7 @@ func TestTheMostUrgentOfAFindingsEntriesStands(t *testing.T) {
 	}
 
 	// A pass that only a stale record lists is held open, and the notes' urgency stays with it.
-	f.rules[fixRule] = ruleOf(configv1alpha1.RuleOutcomePass, "true", "'fixed'")
+	f.rules[fixRule] = ruleOf(configv1beta1.RuleOutcomePass, "true", "'fixed'")
 	f.pb.Spec.Rules = entries([]string{fixRule, ratingRule})
 	stale := findingsOf(t, "a", ptr.To[int32](100), vulnerabilities(saying(true)))
 	stale.Time = now.Add(-2 * time.Hour)
@@ -317,10 +317,10 @@ func TestAFindingWithTooManyPropertiesKeepsItsUrgency(t *testing.T) {
 			keys -= len(list)
 			name := fmt.Sprintf("note-%d", i)
 			f.rules[name] = noteOf(nil, "true", list...)
-			f.pb.Spec.Rules = append(f.pb.Spec.Rules, configv1alpha1.PlaybookRule{Rule: name})
+			f.pb.Spec.Rules = append(f.pb.Spec.Rules, configv1beta1.PlaybookRule{Rule: name})
 		}
 	}
-	noted(fleetv1alpha1.MaxResultProperties)
+	noted(fleetv1beta1.MaxResultProperties)
 	got := f.verdict(t, viewerEvidence(t), viewer)
 	require.Equal(t, failure, got.Outcome)
 	require.Equal(t, "the finding has 513 properties, more than the 512 properties of a result", got.Message)

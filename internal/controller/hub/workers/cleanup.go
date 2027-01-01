@@ -27,8 +27,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/controller/hub/heartbeats"
 	"github.com/bedag/vexplain/internal/controller/hub/reports"
 	"github.com/bedag/vexplain/internal/ctrlutil"
@@ -46,14 +46,14 @@ const (
 // copies and the Spoke-role heartbeats on the hub, removes Finalizer, and last forgets what the registry holds of the
 // cluster. Only an error of the hub's API servers returns, so that the request is tried again: a cluster that fails
 // never holds its Spoke.
-func (r *Reconciler) cleanUp(ctx context.Context, spoke *configv1alpha1.Spoke) error {
+func (r *Reconciler) cleanUp(ctx context.Context, spoke *configv1beta1.Spoke) error {
 	r.stop(ctx, spoke.Name)
 	r.backoff.Forget(spoke.Name)
 	r.deleteReports(ctx, spoke)
 	if err := r.deleteCopies(ctx, spoke.Name); err != nil {
 		return err
 	}
-	if err := heartbeats.DeleteCluster(ctx, r.Hub, r.Hub, spoke.Name, configv1alpha1.CollectorRoleSpoke); err != nil {
+	if err := heartbeats.DeleteCluster(ctx, r.Hub, r.Hub, spoke.Name, configv1beta1.CollectorRoleSpoke); err != nil {
 		return err
 	}
 	before := spoke.DeepCopy()
@@ -73,7 +73,7 @@ func (r *Reconciler) cleanUp(ctx context.Context, spoke *configv1alpha1.Spoke) e
 //
 // shortcut: a cluster with more reports than it deletes within cleanUpCap keeps the rest; raise the cap or delete in
 // rounds of their own if a live run shows it.
-func (r *Reconciler) deleteReports(ctx context.Context, spoke *configv1alpha1.Spoke) {
+func (r *Reconciler) deleteReports(ctx context.Context, spoke *configv1beta1.Spoke) {
 	ctx, cancel := context.WithTimeout(remote.Quiet(ctx), cleanUpCap)
 	defer cancel()
 	err := func() error {
@@ -113,7 +113,7 @@ func (b bounded) Delete(ctx context.Context, obj client.Object, opts ...client.D
 
 // deleteCopies deletes the hub's copies of the cluster's records one by one, listed by their metadata, in pages.
 func (r *Reconciler) deleteCopies(ctx context.Context, cluster string) error {
-	selector := labels.SelectorFromSet(labels.Set{fleetv1alpha1.LabelCluster: cluster})
+	selector := labels.SelectorFromSet(labels.Set{fleetv1beta1.LabelCluster: cluster})
 	return eachCopy(ctx, r.Hub, selector, func(m metav1.PartialObjectMetadata) error {
 		return deleteCopy(ctx, r.Hub, m.Name)
 	})
@@ -125,7 +125,7 @@ func eachCopy(ctx context.Context, hub client.Reader, selector labels.Selector,
 	var next string
 	for {
 		page := &metav1.PartialObjectMetadataList{}
-		page.SetGroupVersionKind(fleetv1alpha1.SchemeGroupVersion.WithKind("HubEvidenceList"))
+		page.SetGroupVersionKind(fleetv1beta1.SchemeGroupVersion.WithKind("HubEvidenceList"))
 		if err := hub.List(ctx, page, client.MatchingLabelsSelector{Selector: selector}, client.Limit(pageSize),
 			client.Continue(next)); err != nil {
 			return fmt.Errorf("list the hub's records: %w", err)
@@ -143,7 +143,7 @@ func eachCopy(ctx context.Context, hub client.Reader, selector labels.Selector,
 
 // deleteCopy deletes the hub's record named; one that is gone already is no error.
 func deleteCopy(ctx context.Context, hub client.Writer, name string) error {
-	err := hub.Delete(ctx, &fleetv1alpha1.HubEvidence{ObjectMeta: metav1.ObjectMeta{Name: name}})
+	err := hub.Delete(ctx, &fleetv1beta1.HubEvidence{ObjectMeta: metav1.ObjectMeta{Name: name}})
 	if client.IgnoreNotFound(err) != nil {
 		return fmt.Errorf("delete the copy %s: %w", name, err)
 	}

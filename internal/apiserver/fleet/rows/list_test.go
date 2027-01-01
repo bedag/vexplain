@@ -36,10 +36,11 @@ import (
 	"k8s.io/utils/ptr"
 
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	sdkevidence "github.com/bedag/vexplain/sdk/evidence"
 )
 
-func names(list *fleetv1alpha1.EvidenceRowList) []string {
+func names(list *fleetv1beta1.EvidenceRowList) []string {
 	out := make([]string, 0, len(list.Items))
 	for _, row := range list.Items {
 		out = append(out, row.Name)
@@ -66,18 +67,18 @@ func TestARowForEachRecordIsWhatAPlainWalkFinds(t *testing.T) {
 func TestARowShowsTheResourcesThatWereChosen(t *testing.T) {
 	w := theWorld(t)
 	sbom := w.recordOf(sdkevidence.TypeSBOM, aa11, "")
-	rowOf := func(selector string) fleetv1alpha1.EvidenceRow {
+	rowOf := func(selector string) fleetv1beta1.EvidenceRow {
 		for _, row := range w.list(w.choose(selector)).Items {
 			if row.Name == sbom {
 				return row
 			}
 		}
 		require.Failf(t, "no row", "of %s for %s", sbom, selector)
-		return fleetv1alpha1.EvidenceRow{}
+		return fleetv1beta1.EvidenceRow{}
 	}
 	chosen := rowOf("type=" + sdkevidence.TypeSBOM + ",resource.cluster=cluster-b")
 	require.Equal(t, ptr.To[int32](1), chosen.ResourceCount)
-	require.Equal(t, []fleetv1alpha1.ObjectRef{deploymentRef(clusterB, teamA, "shop")}, chosen.Resources)
+	require.Equal(t, []fleetv1beta1.ObjectRef{deploymentRef(clusterB, teamA, "shop")}, chosen.Resources)
 	all := rowOf("type=" + sdkevidence.TypeSBOM)
 	require.Equal(t, ptr.To[int32](3), all.ResourceCount)
 	require.Len(t, all.Resources, 3)
@@ -86,15 +87,15 @@ func TestARowShowsTheResourcesThatWereChosen(t *testing.T) {
 func TestTheRowOfAMissingSubject(t *testing.T) {
 	w := theWorld(t)
 	cart := deploymentRef(clusterA, teamB, "cart")
-	var found []fleetv1alpha1.EvidenceRow
+	var found []fleetv1beta1.EvidenceRow
 	for _, row := range w.list(w.choose("type=" + sdkevidence.TypeExposure + ",resource.cluster=cluster-a")).Items {
 		if row.Subject != nil && assert.ObjectsAreEqual(*row.Subject, cart) {
 			found = append(found, row)
 		}
 	}
-	require.Equal(t, []fleetv1alpha1.EvidenceRow{{ObjectMeta: found[0].ObjectMeta, Type: sdkevidence.TypeExposure,
-		Subject: &cart, State: ptr.To(fleetv1alpha1.EvidenceMissing), ResourceCount: ptr.To[int32](1),
-		Resources: []fleetv1alpha1.ObjectRef{cart}}}, found)
+	require.Equal(t, []fleetv1beta1.EvidenceRow{{ObjectMeta: found[0].ObjectMeta, Type: sdkevidence.TypeExposure,
+		Subject: &cart, State: ptr.To(fleetv1beta1.EvidenceMissing), ResourceCount: ptr.To[int32](1),
+		Resources: []fleetv1beta1.ObjectRef{cart}}}, found)
 	require.Equal(t, "missing-"+cart.LabelValue(), found[0].Name)
 }
 
@@ -218,7 +219,7 @@ func TestAPageOutlivesARestart(t *testing.T) {
 func TestAnAnswerIsWholeOrAnError(t *testing.T) {
 	w := theWorld(t)
 	c := w.choose("type=" + sdkevidence.TypeSBOM) // five rows
-	answerOf := func(limit int64, b bounds) (*fleetv1alpha1.EvidenceRowList, error) {
+	answerOf := func(limit int64, b bounds) (*fleetv1beta1.EvidenceRowList, error) {
 		return answer(t.Context(), w.tx, c, w.decl, w.now, limit, "", b)
 	}
 	list, err := answerOf(0, bounds{rows: 5, bytes: maxTestAnswerBytes})
@@ -306,7 +307,7 @@ func TestTheTableOfRecords(t *testing.T) {
 	require.Equal(t, []string{nameColumn, subjectColumn, resourcesColumn, stateColumn, coverageColumn, ageColumn}, heads)
 	require.Len(t, cells, 1)
 	require.Equal(t, []any{"Deployment.apps/team-a/shop", "cluster-a/team-a/Deployment/shop",
-		string(fleetv1alpha1.EvidenceCurrent)}, cells[0][1:4])
+		string(fleetv1beta1.EvidenceCurrent)}, cells[0][1:4])
 
 	_, cells = table("type=" + sdkevidence.TypeSBOM + ",subject.name=" + aa11 + ",resource.cluster=cluster-a")
 	require.Len(t, cells, 1)
@@ -346,7 +347,7 @@ func TestANegativeLimitIsNoLimit(t *testing.T) {
 }
 
 // rowsOf lists the rows that selector chooses, whole.
-func rowsOf(t *testing.T, st rest.Storage, selector string) *fleetv1alpha1.EvidenceRowList {
+func rowsOf(t *testing.T, st rest.Storage, selector string) *fleetv1beta1.EvidenceRowList {
 	t.Helper()
 	list, _, err := listed(t, st, selector, 0, "")
 	require.NoError(t, err, selector)
@@ -354,7 +355,7 @@ func rowsOf(t *testing.T, st rest.Storage, selector string) *fleetv1alpha1.Evide
 }
 
 // dataOf decodes the data of a row.
-func dataOf(t *testing.T, row fleetv1alpha1.EvidenceRow) map[string]any {
+func dataOf(t *testing.T, row fleetv1beta1.EvidenceRow) map[string]any {
 	t.Helper()
 	require.NotNil(t, row.Data, row.Name)
 	var data map[string]any
@@ -411,7 +412,7 @@ func TestAnImageThatNoLongerRunsIsLeftOut(t *testing.T) {
 		selector := sboms + more + ",resource.cluster!="
 		list := rowsOf(t, st, selector)
 		require.Equal(t, summary(1, 1, 0, ptr.To[int32](2)), list.Summary, selector)
-		require.False(t, slices.ContainsFunc(list.Items, func(r fleetv1alpha1.EvidenceRow) bool {
+		require.False(t, slices.ContainsFunc(list.Items, func(r fleetv1beta1.EvidenceRow) bool {
 			return r.Subject.Name == dd44
 		}), selector)
 	}
@@ -421,11 +422,11 @@ func TestAnImageThatNoLongerRunsIsLeftOut(t *testing.T) {
 func TestWhatRunsSomewhereHasACluster(t *testing.T) {
 	now := time.Now()
 	records, beats := fixture(t, now)
-	adrift := fleetv1alpha1.ObjectRef{Group: ptr.To(deploymentGK.Group), Kind: deploymentGK.Kind,
+	adrift := fleetv1beta1.ObjectRef{Group: ptr.To(deploymentGK.Group), Kind: deploymentGK.Kind,
 		Namespace: ptr.To(teamA), Name: shop}
 	running := deploymentRef(clusterA, teamB, shop)
 	const mixed, nowhere = "sha256:1111", "sha256:2222"
-	for digest, resources := range map[string][]fleetv1alpha1.ObjectRef{mixed: {adrift, running}, nowhere: {adrift}} {
+	for digest, resources := range map[string][]fleetv1beta1.ObjectRef{mixed: {adrift, running}, nowhere: {adrift}} {
 		e := sbomOf(t, digest, 100)
 		e.Resources = resources
 		e.Identify()
@@ -435,13 +436,13 @@ func TestWhatRunsSomewhereHasACluster(t *testing.T) {
 	sboms := "type=" + sdkevidence.TypeSBOM
 	require.Equal(t, summary(4, 1, 0, ptr.To[int32](2)), rowsOf(t, st, sboms).Summary)
 	for _, each := range []string{"", "each=packages"} {
-		of := func(more string) map[string][]fleetv1alpha1.ObjectRef {
+		of := func(more string) map[string][]fleetv1beta1.ObjectRef {
 			selector := join(sboms, each, more)
 			list := rowsOf(t, st, selector)
 			want, err := walk(records, beats, selector, now)
 			require.NoError(t, err, selector)
 			requireSameRows(t, want, list, selector)
-			out := map[string][]fleetv1alpha1.ObjectRef{}
+			out := map[string][]fleetv1beta1.ObjectRef{}
 			for _, r := range list.Items {
 				out[r.Subject.Name] = r.Resources
 			}
@@ -452,7 +453,7 @@ func TestWhatRunsSomewhereHasACluster(t *testing.T) {
 		require.Contains(t, all, nowhere, each)
 
 		somewhere := of("resource.cluster!=")
-		require.Equal(t, []fleetv1alpha1.ObjectRef{running}, somewhere[mixed], each)
+		require.Equal(t, []fleetv1beta1.ObjectRef{running}, somewhere[mixed], each)
 		require.NotContains(t, somewhere, nowhere, each)
 		require.Equal(t, summary(2, 1, 0, ptr.To[int32](2)),
 			rowsOf(t, st, join(sboms, each, "resource.cluster!=")).Summary)
@@ -480,7 +481,7 @@ func TestAnEntryWithoutAClusterIsLeftOut(t *testing.T) {
 	require.NoError(t, err)
 	requireSameRows(t, want, list, selector)
 	require.Len(t, list.Items, 1)
-	require.Equal(t, []fleetv1alpha1.ObjectRef{running}, list.Items[0].Resources)
+	require.Equal(t, []fleetv1beta1.ObjectRef{running}, list.Items[0].Resources)
 }
 
 func TestTheEntriesOfWorkloadsInANamespace(t *testing.T) {
@@ -512,7 +513,7 @@ func TestAnEntryThatNamesAPolicyRunsWhereTheRecordsResourcesAre(t *testing.T) {
 	require.Len(t, list.Items, 1)
 	row := list.Items[0]
 	require.Equal(t, "allow-monitoring", at(dataOf(t, row), "widenedBy", "name"))
-	require.Equal(t, []fleetv1alpha1.ObjectRef{deploymentRef(clusterA, teamA, shop)}, row.Resources)
+	require.Equal(t, []fleetv1beta1.ObjectRef{deploymentRef(clusterA, teamA, shop)}, row.Resources)
 	// A resource that isn't the Deployment's namespace finds none of its entries.
 	require.Empty(t, rowsOf(t, st, "type="+sdkevidence.TypeExposure+",each=widenedBy,resource.namespace="+teamB).Items)
 }
@@ -524,7 +525,7 @@ func TestAnEntryNarrowsToTheResourceItNames(t *testing.T) {
 	list := rowsOf(t, st, "type="+configSecretsType+",each=keys.readBy,resource.name=worker")
 	require.Len(t, list.Items, 1)
 	require.Equal(t, ptr.To[int32](1), list.Items[0].ResourceCount)
-	require.Equal(t, []fleetv1alpha1.ObjectRef{deploymentRef(clusterA, teamA, "worker")}, list.Items[0].Resources)
+	require.Equal(t, []fleetv1beta1.ObjectRef{deploymentRef(clusterA, teamA, "worker")}, list.Items[0].Resources)
 }
 
 func TestAnEntryWithoutANamespaceFollowsItsKey(t *testing.T) {
@@ -546,7 +547,7 @@ func TestAnEntryWithoutANamespaceFollowsItsKey(t *testing.T) {
 	require.Len(t, list.Items, 2)
 	for _, row := range list.Items {
 		require.Equal(t, ptr.To[int32](2), row.ResourceCount, row.Name)
-		require.Equal(t, []fleetv1alpha1.ObjectRef{deploymentRef(clusterA, teamA, shop),
+		require.Equal(t, []fleetv1beta1.ObjectRef{deploymentRef(clusterA, teamA, shop),
 			deploymentRef(clusterA, teamA, "worker")}, row.Resources)
 	}
 }
@@ -612,12 +613,12 @@ const titledSchema = `{"title":"Titled","type":"object","properties":{
 		"count":{"title":"state","type":"integer"}}}}}}`
 
 // titled returns records of the titled type for the subjects, each with items, and the heartbeat that declares it.
-func titled(t *testing.T, now time.Time, items map[string][]any) ([]fleetv1alpha1.HubEvidence,
+func titled(t *testing.T, now time.Time, items map[string][]any) ([]fleetv1beta1.HubEvidence,
 	[]fleetv1alpha1.CollectorHeartbeat) {
 	t.Helper()
 	beats := []fleetv1alpha1.CollectorHeartbeat{hubHeartbeat("titled", now, withSchema(produced(titledType, 0, imageKind),
 		titledSchema))}
-	records := make([]fleetv1alpha1.HubEvidence, 0, len(items))
+	records := make([]fleetv1beta1.HubEvidence, 0, len(items))
 	for _, digest := range slices.Sorted(maps.Keys(items)) {
 		records = append(records, hubRecord(t, "", titledType, "titled", imageRef(digest),
 			map[string]any{"region": "eu", itemsList: items[digest]}))
@@ -658,7 +659,7 @@ func TestAPageOfRecordsWithoutEntriesEndsEarlyWithContinue(t *testing.T) {
 		items[digest] = []any{}
 	}
 	records, beats := titled(t, time.Now(), items)
-	last := slices.MaxFunc(records, func(a, b fleetv1alpha1.HubEvidence) int { return strings.Compare(a.Name, b.Name) })
+	last := slices.MaxFunc(records, func(a, b fleetv1beta1.HubEvidence) int { return strings.Compare(a.Name, b.Name) })
 	for i := range records {
 		if records[i].Name == last.Name {
 			raw, err := json.Marshal(map[string]any{itemsList: []any{map[string]any{"id": "z"}}})

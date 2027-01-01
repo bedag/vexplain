@@ -39,6 +39,7 @@ import (
 	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/agent/gateway"
 	"github.com/bedag/vexplain/internal/setup"
 	"github.com/bedag/vexplain/internal/testenv"
@@ -110,7 +111,7 @@ var _ = Describe("MCPServer", func() {
 		Eventually(func(g Gomega) {
 			var obj configv1alpha1.MCPServer
 			g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, &obj)).To(Succeed())
-			ready = meta.FindStatusCondition(obj.Status.Conditions, configv1alpha1.ConditionReady)
+			ready = meta.FindStatusCondition(obj.Status.Conditions, configv1beta1.ConditionReady)
 			g.Expect(ready).NotTo(BeNil())
 			g.Expect(ready.ObservedGeneration).To(Equal(obj.Generation))
 			g.Expect(ready.Status).To(Equal(status))
@@ -157,7 +158,7 @@ var _ = Describe("MCPServer", func() {
 		up.down.Store(true)
 		server := up.registered(advisories, toolFetch, toolSearch)
 		name := register(server)
-		expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonUnreachable)
+		expectReady(name, metav1.ConditionFalse, configv1beta1.ReasonUnreachable)
 		Eventually(func() []string { return toolSeries(name) }, timeout, interval).Should(ConsistOf(
 			name+"__fetch/ok", name+"__fetch/error", name+"__fetch/refused",
 			name+"__search/ok", name+"__search/error", name+"__search/refused"))
@@ -168,35 +169,35 @@ var _ = Describe("MCPServer", func() {
 
 	It("lists the tools of a server that answers", func() {
 		name := register(up.registered(advisories, toolFetch, toolSearch))
-		obj, _ := expectReady(name, metav1.ConditionTrue, configv1alpha1.ReasonAvailable)
+		obj, _ := expectReady(name, metav1.ConditionTrue, configv1beta1.ReasonAvailable)
 		Expect(offered(obj)).To(ConsistOf(toolFetch, toolSearch, toolDeletePage, toolEcho, toolFail, toolBig, toolSlow, toolTwice, toolPicture),
 			"the status lists what the server offers, also what the MCPServer doesn't allow")
 		Expect(obj.Status.Tools).To(ContainElement(
 			configv1alpha1.MCPServerTool{Name: toolFetch, Description: ptr.To("Fetches a page.")}))
-		Expect(meta.FindStatusCondition(obj.Status.Conditions, configv1alpha1.ConditionStalled)).To(BeNil())
-		Expect(meta.FindStatusCondition(obj.Status.Conditions, configv1alpha1.ConditionReconciling)).To(BeNil())
+		Expect(meta.FindStatusCondition(obj.Status.Conditions, configv1beta1.ConditionStalled)).To(BeNil())
+		Expect(meta.FindStatusCondition(obj.Status.Conditions, configv1beta1.ConditionReconciling)).To(BeNil())
 	})
 
 	It("names an allowed tool that the server lacks", func() {
 		name := register(up.registered(advisories, toolFetch, "summarise", "translate"))
-		obj, ready := expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonToolNotOffered)
+		obj, ready := expectReady(name, metav1.ConditionFalse, configv1beta1.ReasonToolNotOffered)
 		Expect(ready.Message).To(And(ContainSubstring("summarise"), ContainSubstring("translate")))
 		Expect(ready.Message).NotTo(ContainSubstring(toolFetch))
 		Expect(offered(obj)).To(ContainElement(toolFetch))
-		Expect(meta.FindStatusCondition(obj.Status.Conditions, configv1alpha1.ConditionStalled)).NotTo(BeNil())
+		Expect(meta.FindStatusCondition(obj.Status.Conditions, configv1beta1.ConditionStalled)).NotTo(BeNil())
 	})
 
 	It("reports a server out of reach, and recovers", func() {
 		up.down.Store(true)
 		name := register(up.registered(advisories, toolFetch))
-		obj, _ := expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonUnreachable)
+		obj, _ := expectReady(name, metav1.ConditionFalse, configv1beta1.ReasonUnreachable)
 		Expect(obj.Status.Tools).To(BeEmpty())
-		Expect(meta.FindStatusCondition(obj.Status.Conditions, configv1alpha1.ConditionReconciling)).NotTo(BeNil(),
+		Expect(meta.FindStatusCondition(obj.Status.Conditions, configv1beta1.ConditionReconciling)).NotTo(BeNil(),
 			"the reconciler asks again")
 
 		By("answering again, with nothing changed on the MCPServer")
 		up.down.Store(false)
-		obj, _ = expectReady(name, metav1.ConditionTrue, configv1alpha1.ReasonAvailable)
+		obj, _ = expectReady(name, metav1.ConditionTrue, configv1beta1.ReasonAvailable)
 		Expect(offered(obj)).To(ContainElement(toolFetch))
 	})
 
@@ -210,15 +211,15 @@ var _ = Describe("MCPServer", func() {
 		DeferCleanup(func() { Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, secret))).To(Succeed()) })
 
 		name := register(withAuthorization(up.registered(advisories, toolFetch)))
-		_, ready := expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonHeaderSecretNotLabelled)
-		Expect(ready.Message).To(And(ContainSubstring(headerSecret), ContainSubstring(configv1alpha1.LabelMCPHeaders)))
+		_, ready := expectReady(name, metav1.ConditionFalse, configv1beta1.ReasonHeaderSecretNotLabelled)
+		Expect(ready.Message).To(And(ContainSubstring(headerSecret), ContainSubstring(configv1beta1.LabelMCPHeaders)))
 		Expect(up.requests.Load()).To(BeZero(), "the server was asked nothing")
 
 		By("labelling the Secret, and refusing the header that it holds")
 		up.refuse.Store(true)
-		secret.Labels = map[string]string{configv1alpha1.LabelMCPHeaders: "true"}
+		secret.Labels = map[string]string{configv1beta1.LabelMCPHeaders: "true"}
 		Expect(k8sClient.Update(ctx, secret)).To(Succeed())
-		_, ready = expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonUnreachable)
+		_, ready = expectReady(name, metav1.ConditionFalse, configv1beta1.ReasonUnreachable)
 		Expect(ready.Message).To(ContainSubstring(redacted))
 		Expect(ready.Message).NotTo(ContainSubstring(value))
 	})

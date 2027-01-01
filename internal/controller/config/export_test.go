@@ -24,7 +24,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 )
 
@@ -42,7 +42,7 @@ var EnsureDefaultRuntimeConfig = ensureDefaultRuntimeConfig
 
 // CapabilitiesOf returns what the deployer records of a collector's answer to GetCapabilities, or why the answer is
 // malformed.
-func CapabilitiesOf(answer *collectorv1beta1.GetCapabilitiesResponse) (*configv1alpha1.CollectorCapabilities, error) {
+func CapabilitiesOf(answer *collectorv1beta1.GetCapabilitiesResponse) (*configv1beta1.CollectorCapabilities, error) {
 	_, capabilities, _, err := capabilitiesOf(answer, "vexplain-system")
 	return capabilities, err
 }
@@ -59,7 +59,7 @@ func CheckInfo(answer *collectorv1beta1.GetInfoResponse) (version, reason, messa
 
 // FeedsOf returns what the deployer records of the feeds in a collector's answer to GetInfo, or the reason and the
 // message of a Ready condition that refuses it.
-func FeedsOf(answer *collectorv1beta1.GetInfoResponse) (feeds []configv1alpha1.CollectorFeed, reason, message string) {
+func FeedsOf(answer *collectorv1beta1.GetInfoResponse) (feeds []configv1beta1.CollectorFeed, reason, message string) {
 	declared, refused := feedsOf(answer)
 	if refused != nil {
 		return nil, refused.reason, refused.message
@@ -69,7 +69,7 @@ func FeedsOf(answer *collectorv1beta1.GetInfoResponse) (feeds []configv1alpha1.C
 
 // DefaultDeployment returns the Deployment that the deployer wants for the collector of obj when no template shapes
 // it: the defaults, with the contract set.
-func DefaultDeployment(obj *configv1alpha1.Collector, namespace string) *appsv1.Deployment {
+func DefaultDeployment(obj *configv1beta1.Collector, namespace string) *appsv1.Deployment {
 	d := defaultDeployment(obj, namespace)
 	setContract(d, obj, namespace)
 	return d
@@ -96,7 +96,7 @@ var CollectorChanged = collectorChanged
 
 // Covered says whether the operator may grant a rule that a collector declares, under the rules of a ceiling and the
 // deny list, and names the guard that refuses it when it may not.
-func Covered(ceiling []rbacv1.PolicyRule, denied []configv1alpha1.PermissionRule, rule *collectorv1beta1.PolicyRule) (
+func Covered(ceiling []rbacv1.PolicyRule, denied []configv1beta1.PermissionRule, rule *collectorv1beta1.PolicyRule) (
 	ok bool, guard string) {
 	return covered(ceiling, denied, rule)
 }
@@ -121,7 +121,7 @@ type Fire struct {
 
 // Fired returns what the scheduler recorded of the fires of the Collector c: the last fire of each schedule, by
 // name, and the run-now value that it handled last, or "" for none.
-func (s *Scheduler) Fired(c *configv1alpha1.Collector) (map[string]Fire, string) {
+func (s *Scheduler) Fired(c *configv1beta1.Collector) (map[string]Fire, string) {
 	recorded, handled := s.fired(c)
 	fires := make(map[string]Fire, len(recorded))
 	for name, f := range recorded {

@@ -39,6 +39,7 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/a2a"
@@ -167,7 +168,7 @@ func (r *assessments) check(ctx context.Context, a *triagev1alpha1.Assessment, n
 
 // readyReason returns the reason of the Assessment's Ready condition.
 func readyReason(a *triagev1alpha1.Assessment) string {
-	if ready := meta.FindStatusCondition(a.Status.Conditions, configv1alpha1.ConditionReady); ready != nil {
+	if ready := meta.FindStatusCondition(a.Status.Conditions, configv1beta1.ConditionReady); ready != nil {
 		return ready.Reason
 	}
 	return ""
@@ -440,7 +441,7 @@ func (r *assessments) judgedOn(ctx context.Context, a *triagev1alpha1.Assessment
 	if a.Status.InputHash != nil {
 		return nil
 	}
-	var pb configv1alpha1.Playbook
+	var pb configv1beta1.Playbook
 	switch err := r.Get(ctx, client.ObjectKey{Name: a.Spec.PlaybookRef.Name}, &pb); {
 	case apierrors.IsNotFound(err):
 		return nil

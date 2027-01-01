@@ -31,6 +31,7 @@ import (
 	"k8s.io/utils/ptr"
 
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/agent/evidence"
 	"github.com/bedag/vexplain/internal/agent/ledger"
 	"github.com/bedag/vexplain/internal/agent/proposal"
@@ -47,8 +48,8 @@ const (
 )
 
 // image returns the subject of the suite's records.
-func image() fleetv1alpha1.ObjectRef {
-	return fleetv1alpha1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"}
+func image() fleetv1beta1.ObjectRef {
+	return fleetv1beta1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"}
 }
 
 // at is a time of the suite: whole seconds in UTC, which the API keeps as they are.
@@ -98,7 +99,7 @@ func appendNumbersEntriesFromOne(t *testing.T, newLedger func() ledger.Ledger) {
 			Record: &evidence.Record{
 				Type: sbom, Source: source, Cluster: ptr.To("cluster-a"),
 				Subject: image(),
-				Resources: []fleetv1alpha1.ObjectRef{{
+				Resources: []fleetv1beta1.ObjectRef{{
 					Cluster: ptr.To("cluster-a"), Group: ptr.To("apps"), Kind: "Deployment", Namespace: ptr.To("team-a"),
 					Name: "shop",
 				}},
@@ -309,7 +310,7 @@ func anEntryReadsBackAsTheHubAPIServerKeepsIt(t *testing.T, newLedger func() led
 		Record: &evidence.Record{
 			Name: "evidence-a", Type: sbom, Source: source,
 			Subject:   image(),
-			Resources: []fleetv1alpha1.ObjectRef{}, Time: fine, Data: json.RawMessage(`{"packages":[]}`),
+			Resources: []fleetv1beta1.ObjectRef{}, Time: fine, Data: json.RawMessage(`{"packages":[]}`),
 			StaleSince: ptr.To(fine.Add(time.Second)),
 		},
 		Output: []byte(`{"packages":[]}`), Time: fine,
@@ -344,7 +345,7 @@ func entriesShareNothingWithTheLedger(t *testing.T, newLedger func() ledger.Ledg
 			Record: &evidence.Record{
 				Type: sbom, Source: source, Cluster: ptr.To("cluster-a"),
 				Subject:   image(),
-				Resources: []fleetv1alpha1.ObjectRef{{Kind: "Deployment", Namespace: ptr.To("team-a"), Name: "shop"}},
+				Resources: []fleetv1beta1.ObjectRef{{Kind: "Deployment", Namespace: ptr.To("team-a"), Name: "shop"}},
 				Time:      at(0), CoveragePercent: ptr.To[int32](95), StaleSince: ptr.To(at(1)),
 			},
 		}

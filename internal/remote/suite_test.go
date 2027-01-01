@@ -39,7 +39,7 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/remote"
 	"github.com/bedag/vexplain/internal/settings"
 	"github.com/bedag/vexplain/internal/setup"
@@ -162,19 +162,19 @@ func assetsDirectory() string {
 
 // newSpoke creates the admin's Secret with data, and a Spoke that names it, and returns the Spoke. Both go when the
 // test ends, with the hub's own Secret of the spoke.
-func newSpoke(t *testing.T, data map[string][]byte) *configv1alpha1.Spoke {
+func newSpoke(t *testing.T, data map[string][]byte) *configv1beta1.Spoke {
 	t.Helper()
 	return namedSpoke(t, fmt.Sprintf("cluster-%d", spokes.Add(1)), data)
 }
 
 // namedSpoke is newSpoke, for a Spoke of the name.
-func namedSpoke(t *testing.T, name string, data map[string][]byte) *configv1alpha1.Spoke {
+func namedSpoke(t *testing.T, name string, data map[string][]byte) *configv1beta1.Spoke {
 	t.Helper()
 	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name + "-credentials"}, Data: data}
 	require.NoError(t, hub.client.Create(ctx, secret))
-	obj := &configv1alpha1.Spoke{
+	obj := &configv1beta1.Spoke{
 		ObjectMeta: metav1.ObjectMeta{Name: name},
-		Spec:       configv1alpha1.SpokeSpec{CredentialsSecretRef: configv1alpha1.SecretReference{Name: secret.Name}},
+		Spec:       configv1beta1.SpokeSpec{CredentialsSecretRef: configv1beta1.SecretReference{Name: secret.Name}},
 	}
 	require.NoError(t, hub.client.Create(ctx, obj))
 	t.Cleanup(func() {
@@ -219,7 +219,7 @@ func dueRenewer() *remote.Renewer {
 }
 
 // adminSecret returns the admin's Secret of obj, as the hub holds it.
-func adminSecret(t *testing.T, obj *configv1alpha1.Spoke) *corev1.Secret {
+func adminSecret(t *testing.T, obj *configv1beta1.Spoke) *corev1.Secret {
 	t.Helper()
 	var secret corev1.Secret
 	require.NoError(t, hub.client.Get(ctx, client.ObjectKey{Namespace: namespace,
@@ -228,7 +228,7 @@ func adminSecret(t *testing.T, obj *configv1alpha1.Spoke) *corev1.Secret {
 }
 
 // ownSecret returns the hub's own Secret of obj.
-func ownSecret(t *testing.T, obj *configv1alpha1.Spoke) *corev1.Secret {
+func ownSecret(t *testing.T, obj *configv1beta1.Spoke) *corev1.Secret {
 	t.Helper()
 	var secret corev1.Secret
 	require.NoError(t, hub.client.Get(ctx, client.ObjectKey{Namespace: namespace,
@@ -256,12 +256,12 @@ func spokeID(t *testing.T) string {
 // inClusterSpoke creates a Spoke of the hub's own cluster, which names account in the operator's namespace, and returns
 // it. It goes when the test ends, with the hub's own Secret of it. The tests take the spoke's API server for the hub's
 // own cluster, where the hub's ServiceAccount is.
-func inClusterSpoke(t *testing.T, account string) *configv1alpha1.Spoke {
+func inClusterSpoke(t *testing.T, account string) *configv1beta1.Spoke {
 	t.Helper()
-	obj := &configv1alpha1.Spoke{
+	obj := &configv1beta1.Spoke{
 		ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("cluster-%d", spokes.Add(1))},
-		Spec: configv1alpha1.SpokeSpec{InCluster: configv1alpha1.SpokeInCluster{
-			ServiceAccountRef: configv1alpha1.ServiceAccountReference{Namespace: namespace, Name: account}}},
+		Spec: configv1beta1.SpokeSpec{InCluster: configv1beta1.SpokeInCluster{
+			ServiceAccountRef: configv1beta1.ServiceAccountReference{Namespace: namespace, Name: account}}},
 	}
 	require.NoError(t, hub.client.Create(ctx, obj))
 	t.Cleanup(func() {
@@ -275,7 +275,7 @@ func inClusterSpoke(t *testing.T, account string) *configv1alpha1.Spoke {
 
 // writeOwnToken writes token into the hub's own Secret of obj, pinned to server and the CA bundle ca, as if the hub had
 // renewed it there.
-func writeOwnToken(t *testing.T, obj *configv1alpha1.Spoke, token, server string, ca []byte) {
+func writeOwnToken(t *testing.T, obj *configv1beta1.Spoke, token, server string, ca []byte) {
 	t.Helper()
 	own := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: remote.TokenSecretName(obj.Name)}}
 	_, err := controllerutil.CreateOrUpdate(ctx, hub.client, own, func() error {

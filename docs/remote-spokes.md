@@ -366,20 +366,27 @@ kubectl delete investigations --all --all-namespaces
 kubectl delete assessments --all
 kubectl delete spokes --all
 kubectl delete collectors --all
-kubectl delete apiservices v1alpha1.cluster.vexplain.bedag.ch v1beta1.cluster.vexplain.bedag.ch \
-  v1alpha1.fleet.vexplain.bedag.ch v1beta1.fleet.vexplain.bedag.ch
-kubectl delete -k my-vexplain/
+kubectl delete apiservices v1beta1.cluster.vexplain.bedag.ch v1alpha1.fleet.vexplain.bedag.ch \
+  v1beta1.fleet.vexplain.bedag.ch
+kubectl delete --ignore-not-found -k my-vexplain/
 ```
 
+The last command also names what the ones before it deleted, so it takes `--ignore-not-found`. For an install without an
+overlay, run `kubectl delete --ignore-not-found -f <the install.yaml that you applied>` in its place. If
+`monitoring.yaml` was applied, delete it the same way before that, or before `make undeploy`: its two
+ClusterRoleBindings are in no namespace, and stay behind otherwise.
+
 A remote cluster has no Investigations and no Assessments. Delete its `Spoke` on the hub first. On the cluster,
-`make undeploy DEPLOY_CONFIG=../cluster-b` in the checkout does the rest, or by hand:
+`make undeploy DEPLOY_CONFIG=../cluster-b ignore-not-found=true` in the checkout does the rest, or by hand:
 
 ```sh
 kubectl --context cluster-b delete collectors --all
-kubectl --context cluster-b delete apiservices v1alpha1.cluster.vexplain.bedag.ch \
-  v1beta1.cluster.vexplain.bedag.ch
-kubectl --context cluster-b delete -k cluster-b/
+kubectl --context cluster-b delete apiservices v1beta1.cluster.vexplain.bedag.ch
+kubectl --context cluster-b delete --ignore-not-found -k cluster-b/
 ```
+
+If `monitoring.yaml` was applied there too, delete it with `kubectl --context cluster-b` before `make undeploy`, or
+before the last command.
 
 **A `Spoke` that won't go,** because the hub's manager is gone for good, as when the hub was uninstalled first, keeps
 its finalizer. Remove it by hand:
@@ -391,20 +398,7 @@ kubectl patch spoke cluster-b --type=merge -p '{"metadata":{"finalizers":null}}'
 The hub then cleans up nothing for that cluster: the reports that it wrote there stay until the cluster's spoke is
 uninstalled.
 
-## Upgrading
+## Moving to a newer release
 
-The hub goes first. A cluster may follow at any time while the hub serves both versions of the APIs, and is judged like
-the others until then. [Upgrading](upgrading.md) has the steps.
-
-## Upgrading from before phase 6
-
-An install from before phase 6 ran one manager, in `vexplain-system`. Uninstall it on every cluster, in the order
-above, and install again. Applying the new install over it doesn't work. `kubectl apply` deletes nothing, so the old
-manager's bindings, `vexplain-manager-hub`, would stay and give the hub's rights to the spoke's manager, which keeps the
-old manager's account, and the old scanner's and vulnerabilities collector's Deployments would stay in
-`vexplain-system`. And a Collector's `spec.role` is immutable: the old `scanner` and `vulnerabilities` took the default
-role, `Spoke`, and the API server refuses the new ones, which name `Hub`.
-
-The uninstall deletes the hub API server's volume claim, and with it the ledger, `kept.db`: back it up first
-([what to back up](triage.md#what-to-back-up)). Create the `Spoke`s of the remote clusters again, with their Secrets in
-the hub's namespace.
+Until version 1, vexplain isn't upgraded: uninstall it on every cluster, and install the newer release. All clusters run
+the same release. [Moving to a newer release](upgrading.md) has the steps.

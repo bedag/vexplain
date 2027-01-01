@@ -33,8 +33,9 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/yaml"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/apiserver/fleet"
 	"github.com/bedag/vexplain/internal/apiserver/registry"
 )
@@ -59,26 +60,26 @@ func validate(t *testing.T, obj runtime.Object) field.ErrorList {
 }
 
 // shop returns the Deployment shop in team-a of cluster.
-func shop(cluster string) fleetv1alpha1.ObjectRef {
-	return fleetv1alpha1.ObjectRef{
+func shop(cluster string) fleetv1beta1.ObjectRef {
+	return fleetv1beta1.ObjectRef{
 		Cluster: ptr.To(cluster), Group: ptr.To("apps"), Kind: "Deployment", Namespace: ptr.To("team-a"), Name: "shop",
 	}
 }
 
 func TestAnEvidenceHoldsOneClustersRecord(t *testing.T) {
-	image := fleetv1alpha1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"}
+	image := fleetv1beta1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"}
 	for name, tc := range map[string]struct {
 		cluster   *string
-		subject   fleetv1alpha1.ObjectRef
-		resources []fleetv1alpha1.ObjectRef
+		subject   fleetv1beta1.ObjectRef
+		resources []fleetv1beta1.ObjectRef
 		refused   string // the field refused; empty when the record passes
 	}{
 		"a subject of another cluster":          {ptr.To(clusterA), shop(clusterB), nil, "subject.cluster"},
-		"a resource of another cluster":         {ptr.To(clusterA), image, []fleetv1alpha1.ObjectRef{shop(clusterA), shop(clusterB)}, "resources[1].cluster"},
-		"an image and resources of its cluster": {ptr.To(clusterA), image, []fleetv1alpha1.ObjectRef{shop(clusterA), shop(clusterA)}, ""},
+		"a resource of another cluster":         {ptr.To(clusterA), image, []fleetv1beta1.ObjectRef{shop(clusterA), shop(clusterB)}, "resources[1].cluster"},
+		"an image and resources of its cluster": {ptr.To(clusterA), image, []fleetv1beta1.ObjectRef{shop(clusterA), shop(clusterA)}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			e := &fleetv1alpha1.HubEvidence{
+			e := &fleetv1beta1.HubEvidence{
 				Cluster:   tc.cluster,
 				Type:      "example.sbom.v1alpha1",
 				Source:    "workloads",
@@ -101,9 +102,9 @@ func TestAnEvidenceHoldsOneClustersRecord(t *testing.T) {
 	}
 }
 
-// resultExample is the Result of the test of its shape in api/fleet/v1alpha1.
+// resultExample is the Result of the test of its shape in api/fleet/v1beta1.
 const resultExample = `
-apiVersion: fleet.vexplain.bedag.ch/v1alpha1
+apiVersion: fleet.vexplain.bedag.ch/v1beta1
 kind: Result
 metadata:
   name: r1
@@ -124,11 +125,11 @@ time: "2026-11-27T10:00:00Z"
 `
 
 // example returns the Result of resultExample, with the name and the labels that the engine gives it.
-func example(t *testing.T) *fleetv1alpha1.Result {
+func example(t *testing.T) *fleetv1beta1.Result {
 	t.Helper()
-	r := &fleetv1alpha1.Result{}
+	r := &fleetv1beta1.Result{}
 	require.NoError(t, yaml.UnmarshalStrict([]byte(resultExample), r))
-	r.Name = fleetv1alpha1.ResultName(r.Playbook, r.Subject, r.Finding, r.Resource)
+	r.Name = fleetv1beta1.ResultName(r.Playbook, r.Subject, r.Finding, r.Resource)
 	r.Labels = r.DerivedLabels()
 	return r
 }
@@ -148,7 +149,7 @@ func TestAResultReachesAResourceInACluster(t *testing.T) {
 
 func TestAResultTakesWhatTheEngineWritesAndNoMore(t *testing.T) {
 	// full returns a result at the bounds: 512 properties and 8 finding fields, each value of 1024 characters.
-	full := func() *fleetv1alpha1.Result {
+	full := func() *fleetv1beta1.Result {
 		r := example(t)
 		r.Properties, r.Finding = map[string]string{}, map[string]string{}
 		for i := range 512 {
@@ -163,7 +164,7 @@ func TestAResultTakesWhatTheEngineWritesAndNoMore(t *testing.T) {
 	require.Empty(t, validate(t, full()))
 
 	// refused wants an error of typ at path; the schema's allOf adds a second one about a too long value.
-	refused := func(t *testing.T, r *fleetv1alpha1.Result, typ field.ErrorType, path string) {
+	refused := func(t *testing.T, r *fleetv1beta1.Result, typ field.ErrorType, path string) {
 		t.Helper()
 		errs := validate(t, r)
 		for _, err := range errs {
@@ -216,19 +217,19 @@ func TestAResultsLabelsAndNameFollowItsFields(t *testing.T) {
 	// change changes a Result as the engine writes it; typ and path are those of the one error that the change makes,
 	// typ "" when it makes none.
 	type change struct {
-		apply func(r *fleetv1alpha1.Result)
+		apply func(r *fleetv1beta1.Result)
 		typ   field.ErrorType
 		path  string
 	}
 	digest := strings.Repeat("ab", 20)
 	named := func(name string) change {
-		return change{func(r *fleetv1alpha1.Result) { r.Name = strings.ReplaceAll(name, "<playbook>", r.Playbook) },
+		return change{func(r *fleetv1beta1.Result) { r.Name = strings.ReplaceAll(name, "<playbook>", r.Playbook) },
 			field.ErrorTypeInvalid, metadataName}
 	}
 	cases := map[string]change{
-		"as the engine writes it":                {apply: func(*fleetv1alpha1.Result) {}},
-		"with another label besides":             {apply: func(r *fleetv1alpha1.Result) { r.Labels["example.com/team"] = "team-a" }},
-		"named by the digest of another finding": {apply: func(r *fleetv1alpha1.Result) { r.Name = r.Playbook + "-" + digest }},
+		"as the engine writes it":                {apply: func(*fleetv1beta1.Result) {}},
+		"with another label besides":             {apply: func(r *fleetv1beta1.Result) { r.Labels["example.com/team"] = "team-a" }},
+		"named by the digest of another finding": {apply: func(r *fleetv1beta1.Result) { r.Name = r.Playbook + "-" + digest }},
 		"named for another playbook":             named("role-review-" + digest),
 		"named by 39 hex digits":                 named("<playbook>-" + digest[1:]),
 		"named by 41 hex digits":                 named("<playbook>-a" + digest),
@@ -236,25 +237,25 @@ func TestAResultsLabelsAndNameFollowItsFields(t *testing.T) {
 		"named by its playbook alone":            named("<playbook>"),
 	}
 	for _, key := range []string{
-		fleetv1alpha1.LabelPlaybook, fleetv1alpha1.LabelSubject, fleetv1alpha1.LabelResource, fleetv1alpha1.LabelCluster,
-		fleetv1alpha1.LabelNamespace, fleetv1alpha1.FindingLabelPrefix + "vulnerabilityID",
+		fleetv1beta1.LabelPlaybook, fleetv1beta1.LabelSubject, fleetv1beta1.LabelResource, fleetv1beta1.LabelCluster,
+		fleetv1beta1.LabelNamespace, fleetv1beta1.FindingLabelPrefix + "vulnerabilityID",
 	} {
 		path := field.NewPath("metadata", "labels").Key(key).String()
-		cases["without "+key] = change{func(r *fleetv1alpha1.Result) { delete(r.Labels, key) }, field.ErrorTypeRequired, path}
-		cases["with another "+key] = change{func(r *fleetv1alpha1.Result) { r.Labels[key] = "other" }, field.ErrorTypeInvalid, path}
+		cases["without "+key] = change{func(r *fleetv1beta1.Result) { delete(r.Labels, key) }, field.ErrorTypeRequired, path}
+		cases["with another "+key] = change{func(r *fleetv1beta1.Result) { r.Labels[key] = "other" }, field.ErrorTypeInvalid, path}
 	}
 	forbidden := func(key, value string) change {
-		return change{func(r *fleetv1alpha1.Result) { r.Labels[key] = value }, field.ErrorTypeForbidden,
+		return change{func(r *fleetv1beta1.Result) { r.Labels[key] = value }, field.ErrorTypeForbidden,
 			field.NewPath("metadata", "labels").Key(key).String()}
 	}
-	cases["with a finding label of no field"] = forbidden(fleetv1alpha1.FindingLabelPrefix+"other", "x")
-	cases["with none as the finding beside one"] = forbidden(fleetv1alpha1.LabelFinding, fleetv1alpha1.FindingNone)
+	cases["with a finding label of no field"] = forbidden(fleetv1beta1.FindingLabelPrefix+"other", "x")
+	cases["with none as the finding beside one"] = forbidden(fleetv1beta1.LabelFinding, fleetv1beta1.FindingNone)
 	cases["with another label of the group"] = forbidden("fleet.vexplain.bedag.ch/other", "x")
-	cases["about a cluster-scoped resource, with a namespace label"] = change{func(r *fleetv1alpha1.Result) {
+	cases["about a cluster-scoped resource, with a namespace label"] = change{func(r *fleetv1beta1.Result) {
 		r.Resource.Namespace = nil
-		r.Name, r.Labels[fleetv1alpha1.LabelResource] = fleetv1alpha1.ResultName(r.Playbook, r.Subject, r.Finding,
+		r.Name, r.Labels[fleetv1beta1.LabelResource] = fleetv1beta1.ResultName(r.Playbook, r.Subject, r.Finding,
 			r.Resource), r.Resource.LabelValue()
-	}, field.ErrorTypeForbidden, field.NewPath("metadata", "labels").Key(fleetv1alpha1.LabelNamespace).String()}
+	}, field.ErrorTypeForbidden, field.NewPath("metadata", "labels").Key(fleetv1beta1.LabelNamespace).String()}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			r := example(t)
@@ -292,13 +293,13 @@ func TestAClusterIsADNSLabel(t *testing.T) {
 }
 
 // record returns a valid Evidence of cluster, nil for what the hub produces, with data, named and labelled by its fields.
-func record(cluster *string) *fleetv1alpha1.HubEvidence {
-	e := &fleetv1alpha1.HubEvidence{
+func record(cluster *string) *fleetv1beta1.HubEvidence {
+	e := &fleetv1beta1.HubEvidence{
 		Cluster: cluster,
 		Type:    "example.sbom.v1alpha1",
 		Source:  "workloads",
 		Time:    metav1.NewTime(time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)),
-		Subject: fleetv1alpha1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"},
+		Subject: fleetv1beta1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"},
 		Data:    runtime.RawExtension{Raw: []byte(`{}`)},
 	}
 	e.Identify()
@@ -311,11 +312,11 @@ func TestEvidenceHoldsDataOrBinaryData(t *testing.T) {
 	_, err := zw.Write([]byte(`{}`))
 	require.NoError(t, err)
 	require.NoError(t, zw.Close())
-	gz := ptr.To(fleetv1alpha1.DataContentEncodingGzip)
+	gz := ptr.To(fleetv1beta1.DataContentEncodingGzip)
 	for name, tc := range map[string]struct {
 		data     []byte
 		binary   []byte
-		encoding *fleetv1alpha1.DataContentEncoding
+		encoding *fleetv1beta1.DataContentEncoding
 		typ      field.ErrorType // empty when the record passes
 		path     string
 	}{
@@ -343,17 +344,17 @@ func TestEvidenceHoldsDataOrBinaryData(t *testing.T) {
 
 func TestEvidenceIsNamedAndLabelledByItsFields(t *testing.T) {
 	for name, tc := range map[string]struct {
-		mutate func(*fleetv1alpha1.HubEvidence)
+		mutate func(*fleetv1beta1.HubEvidence)
 		typ    field.ErrorType // empty when the record passes
 		path   string
 	}{
-		"a wrong name": {func(e *fleetv1alpha1.HubEvidence) { e.Name = "workloads-sbom" },
+		"a wrong name": {func(e *fleetv1beta1.HubEvidence) { e.Name = "workloads-sbom" },
 			field.ErrorTypeInvalid, metadataName},
-		"a missing label": {func(e *fleetv1alpha1.HubEvidence) { delete(e.Labels, fleetv1alpha1.LabelSubject) },
+		"a missing label": {func(e *fleetv1beta1.HubEvidence) { delete(e.Labels, fleetv1beta1.LabelSubject) },
 			field.ErrorTypeRequired, "metadata.labels[fleet.vexplain.bedag.ch/subject]"},
-		"another label's value": {func(e *fleetv1alpha1.HubEvidence) { e.Labels[fleetv1alpha1.LabelType] = "other" },
+		"another label's value": {func(e *fleetv1beta1.HubEvidence) { e.Labels[fleetv1beta1.LabelType] = "other" },
 			field.ErrorTypeInvalid, "metadata.labels[fleet.vexplain.bedag.ch/type]"},
-		"an extra label": {func(e *fleetv1alpha1.HubEvidence) { e.Labels["team"] = "a" }, "", ""},
+		"an extra label": {func(e *fleetv1beta1.HubEvidence) { e.Labels["team"] = "a" }, "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := record(ptr.To(clusterA))
@@ -386,7 +387,7 @@ func TestASourceIsADNSLabel(t *testing.T) {
 func TestWhatTheHubProducesMayNameAnyCluster(t *testing.T) {
 	hubs := record(nil)
 	hubs.Subject = shop(clusterA)
-	hubs.Resources = []fleetv1alpha1.ObjectRef{shop(clusterB)}
+	hubs.Resources = []fleetv1beta1.ObjectRef{shop(clusterB)}
 	hubs.Identify()
 	require.Empty(t, validate(t, hubs))
 }
@@ -419,7 +420,7 @@ func TestALedgerEntryIsNamedAndLabelledByItsFields(t *testing.T) {
 			r := record(ptr.To(clusterA))
 			e.Record = &fleetv1alpha1.LedgerRecord{
 				Type: r.Type, Source: r.Source, Cluster: r.Cluster, Subject: shop(clusterA),
-				Resources: []fleetv1alpha1.ObjectRef{shop(clusterA)}, Time: r.Time, CoveragePercent: ptr.To[int32](100),
+				Resources: []fleetv1beta1.ObjectRef{shop(clusterA)}, Time: r.Time, CoveragePercent: ptr.To[int32](100),
 				StaleSince: ptr.To(e.Time),
 			}
 		}, "", ""},
@@ -510,7 +511,7 @@ func TestAnOutputPastFourMebibytesIsRefused(t *testing.T) {
 // An encoding says how the output is stored, so an entry without output can't carry one.
 func TestAnOutputContentEncodingNeedsAnOutput(t *testing.T) {
 	e := entry(fleetv1alpha1.LedgerEntryToolResult)
-	e.OutputContentEncoding = ptr.To(fleetv1alpha1.DataContentEncodingGzip)
+	e.OutputContentEncoding = ptr.To(fleetv1beta1.DataContentEncodingGzip)
 	require.Empty(t, validate(t, e))
 
 	e.Output = nil
@@ -577,8 +578,8 @@ func TestHeartbeatColumns(t *testing.T) {
 		}
 	}
 	now := time.Date(2026, 12, 10, 9, 30, 0, 0, time.UTC)
-	stream := func(role configv1alpha1.CollectorRole, state configv1alpha1.CollectorStreamState, ago time.Duration) configv1alpha1.CollectorStream {
-		return configv1alpha1.CollectorStream{Role: role, State: state, RenewTime: metav1.NewTime(now.Add(-ago))}
+	stream := func(role configv1beta1.CollectorRole, state configv1beta1.CollectorStreamState, ago time.Duration) configv1beta1.CollectorStream {
+		return configv1beta1.CollectorStream{Role: role, State: state, RenewTime: metav1.NewTime(now.Add(-ago))}
 	}
 	row := func(h *fleetv1alpha1.CollectorHeartbeat) []any {
 		cells := make([]any, 0, len(columns))
@@ -588,7 +589,7 @@ func TestHeartbeatColumns(t *testing.T) {
 		return cells
 	}
 	h := &fleetv1alpha1.CollectorHeartbeat{Cluster: clusterB, Collector: workloadsName, Version: ptr.To(version), GraceSeconds: 300,
-		Streams: []configv1alpha1.CollectorStream{stream("Spoke", "Live", 19*time.Minute)}}
+		Streams: []configv1beta1.CollectorStream{stream("Spoke", "Live", 19*time.Minute)}}
 	names := make([]any, 0, len(columns))
 	for _, c := range columns {
 		names = append(names, c.Definition.Name)
@@ -596,7 +597,7 @@ func TestHeartbeatColumns(t *testing.T) {
 	require.Equal(t, []any{"Cluster", "Collector", "Version", "Stream", "Available", "Renewed"}, names)
 	require.Equal(t, []any{clusterB, workloadsName, version, "Live", "False", "19m"}, row(h))
 
-	h.Streams = []configv1alpha1.CollectorStream{stream("Spoke", "Live", 30*time.Second)}
+	h.Streams = []configv1beta1.CollectorStream{stream("Spoke", "Live", 30*time.Second)}
 	require.Equal(t, []any{clusterB, workloadsName, version, "Live", "True", "30s"}, row(h))
 
 	// Two entries: the states in order, unavailable if any is, and the oldest renewal.

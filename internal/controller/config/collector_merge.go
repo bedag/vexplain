@@ -34,7 +34,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	sigsjson "sigs.k8s.io/json"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 )
 
 // The deployer reads the runtime configs, and watches them, so that a change of one shapes the collectors again. It
@@ -61,17 +61,17 @@ type shape struct {
 // Collector names and that doesn't exist, and a template that doesn't decode, is a refusal for RuntimeConfigInvalid,
 // with what is wrong. A Collector that names no config is shaped by default, or by nothing while default is missing,
 // which equals the empty default that the operator creates at its start.
-func (r *CollectorReconciler) shapeOf(ctx context.Context, obj *configv1alpha1.Collector) (*shape, *refusal, error) {
+func (r *CollectorReconciler) shapeOf(ctx context.Context, obj *configv1beta1.Collector) (*shape, *refusal, error) {
 	name := defaultRuntimeConfig
 	if obj.Spec.RuntimeConfigRef != nil {
 		name = obj.Spec.RuntimeConfigRef.Name
 	}
-	var config configv1alpha1.CollectorRuntimeConfig
+	var config configv1beta1.CollectorRuntimeConfig
 	switch err := r.Get(ctx, client.ObjectKey{Name: name}, &config); {
 	case apierrors.IsNotFound(err) && obj.Spec.RuntimeConfigRef == nil:
 		// Nothing shapes the collector, as the empty default wouldn't.
 	case apierrors.IsNotFound(err):
-		return nil, refuse(configv1alpha1.ReasonRuntimeConfigInvalid,
+		return nil, refuse(configv1beta1.ReasonRuntimeConfigInvalid,
 			"The CollectorRuntimeConfig %q, which the Collector names, doesn't exist.", name), nil
 	case err != nil:
 		return nil, nil, fmt.Errorf("read the CollectorRuntimeConfig %q: %w", name, err)
@@ -79,14 +79,14 @@ func (r *CollectorReconciler) shapeOf(ctx context.Context, obj *configv1alpha1.C
 
 	deployment, err := mergeDeployment(defaultDeployment(obj, r.OperatorNamespace), config.Spec.DeploymentTemplate)
 	if err != nil {
-		return nil, refuse(configv1alpha1.ReasonRuntimeConfigInvalid,
+		return nil, refuse(configv1beta1.ReasonRuntimeConfigInvalid,
 			"The deployment template of the CollectorRuntimeConfig %q doesn't decode as a Deployment: %v", name, err), nil
 	}
 	setContract(deployment, obj, r.OperatorNamespace)
 	var account accountTemplate
 	if template := config.Spec.ServiceAccountTemplate; template != nil && len(template.Raw) > 0 {
 		if err := decodeStrict(template.Raw, &account); err != nil {
-			return nil, refuse(configv1alpha1.ReasonRuntimeConfigInvalid,
+			return nil, refuse(configv1beta1.ReasonRuntimeConfigInvalid,
 				"The service account template of the CollectorRuntimeConfig %q doesn't decode as the labels and the "+
 					"annotations of a service account: %v", name, err), nil
 		}
@@ -140,7 +140,7 @@ func decodeStrict(raw []byte, v any) error {
 // collectorsShapedBy maps a runtime config to the Collectors that it shapes: those that name it, and, for default,
 // those that name none.
 func (r *CollectorReconciler) collectorsShapedBy(ctx context.Context, config client.Object) []reconcile.Request {
-	var collectors configv1alpha1.CollectorList
+	var collectors configv1beta1.CollectorList
 	if err := r.List(ctx, &collectors); err != nil {
 		logf.FromContext(ctx).Error(err, "Could not list the Collectors that a runtime config shapes; the resync shapes them")
 		return nil
@@ -158,7 +158,7 @@ func (r *CollectorReconciler) collectorsShapedBy(ctx context.Context, config cli
 // ensureDefaultRuntimeConfig creates the runtime config named default, empty, when it is missing, and leaves one
 // that exists as it is, whatever an admin made of it.
 func ensureDefaultRuntimeConfig(ctx context.Context, c client.Client) error {
-	err := c.Create(ctx, &configv1alpha1.CollectorRuntimeConfig{ObjectMeta: metav1.ObjectMeta{Name: defaultRuntimeConfig}})
+	err := c.Create(ctx, &configv1beta1.CollectorRuntimeConfig{ObjectMeta: metav1.ObjectMeta{Name: defaultRuntimeConfig}})
 	if apierrors.IsAlreadyExists(err) {
 		return nil
 	}

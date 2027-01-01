@@ -31,7 +31,7 @@ import (
 	"k8s.io/apiserver/pkg/cel/common"
 	"k8s.io/utils/ptr"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/evidenceschema"
@@ -69,9 +69,9 @@ func HeartbeatsOf(h *fleetv1alpha1.CollectorHeartbeat) []Heartbeat {
 	for _, s := range h.Streams {
 		var cluster string
 		switch s.Role {
-		case configv1alpha1.CollectorRoleSpoke:
+		case configv1beta1.CollectorRoleSpoke:
 			cluster = h.Cluster
-		case configv1alpha1.CollectorRoleHub:
+		case configv1beta1.CollectorRoleHub:
 		default:
 			continue
 		}
@@ -568,7 +568,7 @@ func declarationsOf(heartbeats []Heartbeat) (map[string][]declared[records.Decla
 // them takes a while, and heartbeats are renewed every minute. c.mu is held.
 func (c *Catalog) entryOf(evidenceType string, decls []declared[records.DeclaredType]) entry {
 	e := entry{maxAges: map[string]time.Duration{}}
-	var subjects []configv1alpha1.GroupKind
+	var subjects []configv1beta1.GroupKind
 	for _, d := range decls {
 		subjects = append(subjects, d.of.Subjects...)
 		if maxAge := time.Duration(ptr.Deref(d.of.MaxAgeSeconds, 0)) * time.Second; maxAge > 0 &&
@@ -696,7 +696,7 @@ func (c *Catalog) schemaOf(raw string) common.Schema {
 }
 
 // kindSet returns kinds sorted, each once.
-func kindSet(kinds []configv1alpha1.GroupKind) []schema.GroupKind {
+func kindSet(kinds []configv1beta1.GroupKind) []schema.GroupKind {
 	out := make([]schema.GroupKind, len(kinds))
 	for i, k := range kinds {
 		out[i] = schema.GroupKind{Group: ptr.Deref(k.Group, ""), Kind: k.Kind}

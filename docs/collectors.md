@@ -72,16 +72,10 @@ The services and their messages are defined in
 [`sdk/proto/vexplain/collector/v1beta1/collector.proto`](../sdk/proto/vexplain/collector/v1beta1/collector.proto): a
 collector in another language generates its gRPC code from it.
 
-**The API is beta** ([what vexplain promises](design/api-versions.md#4-what-vexplain-promises)): within `v1beta1` no
-field goes or changes its meaning, and an enum may get more values. vexplain refuses a collector that declares a role, a
-scope, a `when` or an `onChange` that it doesn't know, and ends a stream at an item that it doesn't know
-([streams](#streams)).
-
-**A collector answers under two names.** gRPC finds a service by its full name, which holds the version. vexplain asks
-under `v1beta1`, and the vexplain of a cluster that isn't upgraded yet under `v1alpha2`, with the same messages. A
-collector built with the SDK serves both, and `GetInfo` lists both. One in another language that runs in such a cluster
-registers its services under both names too, and lists both versions in `GetInfo`: the vexplain of that cluster refuses
-an answer without `v1alpha2`.
+**The API is beta** ([what vexplain promises](design/api-versions.md#4-what-vexplain-promises)): from version 1 on, no
+field goes or changes its meaning within `v1beta1`. An enum may get more values. vexplain refuses a collector that
+declares a role, a scope, a `when` or an `onChange` that it doesn't know, and ends a stream at an item that it doesn't
+know ([streams](#streams)).
 
 Every `Watch`, `Invoke` and `Fire` carries the collector's settings and vexplain's **context** of the cluster, so that
 a collector keeps no configuration of its own: the cluster's name, the operator's namespace, the label of vexplain's
@@ -443,8 +437,6 @@ What the collectors declare reaches the hub as their heartbeats, and becomes the
   `evidence.TypePattern` is the pattern, and `evidence.ValidType` checks a name against it.
 - **The number at the end of the name counts the type's schemas.** It changes when a rule that reads the type would
   break. A new optional field or a text doesn't change it. A type of your own may start at `v1`.
-- **Six built-in types have new names** ([the new names](upgrading.md#the-new-names)). A collector that takes or
-  delivers one of them names the new one, and goes together with the hub.
 - **Each type declares** its subject kinds, one or more when its facts take one shape about each, such as exposure
   about every kind of workload; its resource kinds; the JSON Schema 2020-12 of its data, without which it is read
   untyped; and its maximum age, 0 for current until replaced, else from a minute to 30 days in whole seconds. A type
@@ -626,7 +618,7 @@ more than nine columns.
 A Rule states what it concludes as CEL: `outcomeExpression` gives `Pass`, `Fail`, `Skip`, `Warn` or `''`, and
 `propertiesExpression` gives a map of strings to strings.
 
-- **Upgrade:** a Rule that still sets `outcome` or `properties` stops compiling, and its playbooks turn not Ready until
+- **`outcome` and `properties` are refused:** a Rule that sets one doesn't compile, and its playbooks aren't Ready until
   it moves. `outcome: Fail` becomes `outcomeExpression: "'Fail'"`, and a property `key` with its `valueExpression`
   becomes an entry of the map that `propertiesExpression` gives.
 - **What a rule says has readers, an analyst and a model:** its message, its properties, and its `description`, which
@@ -646,9 +638,7 @@ A Rule states what it concludes as CEL: `outcomeExpression` gives `Pass`, `Fail`
   `CoverageUnknown`, `SourceStale` or `LabelsUnknown` on a warn, and `FindingsStale`, `FindingsMissing`,
   `FindingsMalformed` or `PlaybookNotReady` on an error. More reasons may follow. A report or a dashboard can
   group by it. A site's rule may still write a property `reason` of its own, and a dashboard over all results then mixes
-  both. At an upgrade
-  from a version without `reason`, these results and their reports are written once more, with a new time: their
-  reports' timestamps, and how long they have been open, start again.
+  both.
 - **The row without a vulnerability is about the check itself:** `pass` means that enough of the image was checked. What
   was found is in the other rows.
 
@@ -671,16 +661,6 @@ finding of `Immediate` or `OutOfCycle` that doesn't pass or skip carries the lab
 - **A rule that opens a finding with `Warn` for one workload** lets a Verdict decide for the other workloads of the
   image too, since a Verdict holds for the image. For one workload alone, lower its step or skip the finding.
 - **`urgency`, `urgencyRule` and `urgencyMissingEvidence` are the engine's.** A rule's value for them is dropped.
-
-**Upgrade.** None of this fails; it stops working without an error:
-
-- A rule that gives `urgency` as a property still compiles, and the property is dropped. Until a site replaces
-  `exposed-to-internet` by `urgency-not-exposed` and `urgency`, no finding has an urgency.
-- A condition of an Investigation, or of a playbook's `triage` section, that asks for an old word selects nothing once
-  the new rules run, such as `'high' in case.results.propertyValues.urgency`.
-- Whoever filters reports or results by `urgency: high` finds nothing.
-
-Take the new sample rules and playbook, and apply them in the order that [upgrading](upgrading.md) gives.
 
 ## Limits
 

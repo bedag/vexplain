@@ -37,7 +37,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	"sigs.k8s.io/controller-runtime/pkg/source"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/conditions"
 	"github.com/bedag/vexplain/internal/playbook"
 	"github.com/bedag/vexplain/internal/text"
@@ -101,7 +101,7 @@ type PlaybookReconciler struct {
 // cluster's API, says nothing of the kinds, so it is returned, and the playbook compiled again; one that says that the
 // hub has no Spoke makes a plan that isn't Ready, which says so.
 func (r *PlaybookReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	var pb configv1alpha1.Playbook
+	var pb configv1beta1.Playbook
 	if err := r.Get(ctx, req.NamespacedName, &pb); err != nil {
 		if apierrors.IsNotFound(err) {
 			r.Plans.DeletePlan(req.Name)
@@ -109,13 +109,13 @@ func (r *PlaybookReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	if !r.Catalog.Synced() {
-		return r.wait(ctx, &pb, configv1alpha1.ReasonCatalogLoading, "the engine hasn't loaded the hub's evidence yet",
+		return r.wait(ctx, &pb, configv1beta1.ReasonCatalogLoading, "the engine hasn't loaded the hub's evidence yet",
 			catalogWait)
 	}
 	generation := r.Plans.CatalogGeneration()
-	byName := make(map[string]*configv1alpha1.Rule, len(pb.Spec.Rules))
+	byName := make(map[string]*configv1beta1.Rule, len(pb.Spec.Rules))
 	for _, entry := range pb.Spec.Rules {
-		var rule configv1alpha1.Rule
+		var rule configv1beta1.Rule
 		switch err := r.Get(ctx, client.ObjectKey{Name: entry.Rule}, &rule); {
 		case err == nil:
 			byName[entry.Rule] = &rule
@@ -126,7 +126,7 @@ func (r *PlaybookReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	plan, err := playbook.Compile(&pb, byName, r.Catalog, generation, r.Kinds)
 	if errors.Is(err, playbook.ErrUnread) {
 		// A Spoke that is never Ready leaves its cluster unread for as long.
-		return r.wait(ctx, &pb, configv1alpha1.ReasonClustersLoading, err.Error(), kindWait)
+		return r.wait(ctx, &pb, configv1beta1.ReasonClustersLoading, err.Error(), kindWait)
 	}
 	if err != nil {
 		return ctrl.Result{}, err
@@ -152,7 +152,7 @@ func (r *PlaybookReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		return ctrl.Result{}, err
 	}
 	var wait time.Duration
-	if readiness.Reason == configv1alpha1.ReasonKindNotFound {
+	if readiness.Reason == configv1beta1.ReasonKindNotFound {
 		wait = kindWait
 	}
 	// A type or a kind that changed since the generation was read may be missing from the plan, and Changes names only
@@ -165,7 +165,7 @@ func (r *PlaybookReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 
 // wait gives a Playbook without a status Ready Unknown, with reason and message, and Reconciling, while the controller
 // can't compile it yet, and looks again after the time given.
-func (r *PlaybookReconciler) wait(ctx context.Context, pb *configv1alpha1.Playbook, reason, message string,
+func (r *PlaybookReconciler) wait(ctx context.Context, pb *configv1beta1.Playbook, reason, message string,
 	after time.Duration) (ctrl.Result, error) {
 	if pb.Status.ObservedGeneration == nil {
 		waiting := metav1.Condition{Status: metav1.ConditionUnknown, Reason: reason,
@@ -180,7 +180,7 @@ func (r *PlaybookReconciler) wait(ctx context.Context, pb *configv1alpha1.Playbo
 
 // playbooksNaming maps a Rule to the playbooks that name it.
 func (r *PlaybookReconciler) playbooksNaming(ctx context.Context, rule client.Object) []reconcile.Request {
-	var list configv1alpha1.PlaybookList
+	var list configv1beta1.PlaybookList
 	if err := r.List(ctx, &list, client.MatchingFields{ruleIndex: rule.GetName()}); err != nil {
 		logf.FromContext(ctx).Error(err, "Could not list the Playbooks that name a Rule", "rule", rule.GetName())
 		return nil
@@ -194,7 +194,7 @@ func (r *PlaybookReconciler) playbooksNaming(ctx context.Context, rule client.Ob
 
 // rulesNamed returns the names of the Rules that a Playbook names: its values in ruleIndex.
 func rulesNamed(obj client.Object) []string {
-	pb := obj.(*configv1alpha1.Playbook)
+	pb := obj.(*configv1beta1.Playbook)
 	names := make([]string, len(pb.Spec.Rules))
 	for i, entry := range pb.Spec.Rules {
 		names[i] = entry.Rule
@@ -204,16 +204,16 @@ func rulesNamed(obj client.Object) []string {
 
 // SetupWithManager sets up the controller with the Manager, and the field index of its watch of Rules.
 func (r *PlaybookReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	if err := mgr.GetFieldIndexer().IndexField(context.Background(), &configv1alpha1.Playbook{}, ruleIndex,
+	if err := mgr.GetFieldIndexer().IndexField(context.Background(), &configv1beta1.Playbook{}, ruleIndex,
 		rulesNamed); err != nil {
 		return fmt.Errorf("index the Playbooks by the Rules that they name: %w", err)
 	}
 	b := ctrl.NewControllerManagedBy(mgr).
 		// Only a new object or a changed spec needs a reconcile. The controller's own status writes must not start
 		// another one.
-		For(&configv1alpha1.Playbook{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		For(&configv1beta1.Playbook{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		// A Rule that appears, goes or changes its spec changes the plans that name it. Its status changes none.
-		Watches(&configv1alpha1.Rule{}, handler.EnqueueRequestsFromMapFunc(r.playbooksNaming),
+		Watches(&configv1beta1.Rule{}, handler.EnqueueRequestsFromMapFunc(r.playbooksNaming),
 			builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Named("config-playbook")
 	if r.Changes != nil {
@@ -236,7 +236,7 @@ func (r *PlaybookReconciler) watchClusters(ctx context.Context,
 				return
 			case <-r.Clusters:
 			}
-			var list configv1alpha1.PlaybookList
+			var list configv1beta1.PlaybookList
 			if err := r.List(ctx, &list); err != nil {
 				logf.FromContext(ctx).Error(err, "Could not list the Playbooks to compile again for a change of the clusters")
 				continue

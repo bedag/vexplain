@@ -26,7 +26,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/utils/ptr"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/engine"
 	"github.com/bedag/vexplain/internal/playbook"
 	"github.com/bedag/vexplain/internal/playbook/playbooktest"
@@ -74,7 +74,7 @@ func record(name, evidenceType string, subject playbook.Ref) playbook.Record {
 }
 
 // compile compiles pb with the Rules, the catalog and the kinds of playbooktest.
-func compile(t *testing.T, pb *configv1alpha1.Playbook) *playbook.Plan {
+func compile(t *testing.T, pb *configv1beta1.Playbook) *playbook.Plan {
 	t.Helper()
 	plan, err := playbook.Compile(pb, playbooktest.Rules(), playbooktest.NewCatalog(), 0, playbooktest.NewKinds())
 	require.NoError(t, err)
@@ -82,7 +82,7 @@ func compile(t *testing.T, pb *configv1alpha1.Playbook) *playbook.Plan {
 }
 
 // newEngine returns an engine over playbooktest's catalog that holds the plans of pbs.
-func newEngine(t *testing.T, pbs ...*configv1alpha1.Playbook) *engine.Engine {
+func newEngine(t *testing.T, pbs ...*configv1beta1.Playbook) *engine.Engine {
 	t.Helper()
 	e := engine.New(engine.Options{Bodies: &Bodies{}, Places: playbooktest.Places{}, Catalog: playbooktest.NewCatalog()})
 	for _, pb := range pbs {
@@ -226,8 +226,8 @@ func TestSetPlanQueuesTheSubjectsOfItsKind(t *testing.T) {
 // queues its subjects.
 func TestSetPlanQueuesNothingForAPlanCompiledFromTheSameInputs(t *testing.T) {
 	type inputs struct {
-		pb         *configv1alpha1.Playbook
-		rules      map[string]*configv1alpha1.Rule
+		pb         *configv1beta1.Playbook
+		rules      map[string]*configv1beta1.Rule
 		generation uint64 // the catalog's
 		kinds      playbooktest.Kinds
 	}
@@ -279,7 +279,7 @@ func TestMarkSyncedQueuesEverySubjectOfEveryPlan(t *testing.T) {
 
 func TestAChangedSpokeQueuesThePlaybooksThatMatchClusters(t *testing.T) {
 	inProduction := playbooktest.CVEs()
-	inProduction.Spec.Match = &configv1alpha1.PlaybookMatch{
+	inProduction.Spec.Match = &configv1beta1.PlaybookMatch{
 		Clusters: &metav1.LabelSelector{MatchLabels: map[string]string{"env": "prod"}},
 	}
 	e := newEngine(t, playbooktest.RoleReview(), inProduction)
@@ -290,17 +290,17 @@ func TestAChangedSpokeQueuesThePlaybooksThatMatchClusters(t *testing.T) {
 
 func TestNamespaceChangedKeysThePlansThatMatchNamespaces(t *testing.T) {
 	scanned := playbooktest.CVEs()
-	scanned.Spec.Match = &configv1alpha1.PlaybookMatch{
+	scanned.Spec.Match = &configv1beta1.PlaybookMatch{
 		Namespaces: &metav1.LabelSelector{MatchLabels: map[string]string{"scan": "enabled"}},
 	}
 	for _, tc := range []struct {
 		name string
-		pbs  []*configv1alpha1.Playbook
+		pbs  []*configv1beta1.Playbook
 		want []engine.Key
 	}{
-		{"a plan that matches namespaces", []*configv1alpha1.Playbook{playbooktest.RoleReview(), scanned},
+		{"a plan that matches namespaces", []*configv1beta1.Playbook{playbooktest.RoleReview(), scanned},
 			[]engine.Key{{Playbook: cves, Subject: image}}},
-		{"no such plan", []*configv1alpha1.Playbook{playbooktest.RoleReview(), playbooktest.CVEs()}, nil},
+		{"no such plan", []*configv1beta1.Playbook{playbooktest.RoleReview(), playbooktest.CVEs()}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEngine(t, tc.pbs...)
@@ -317,7 +317,7 @@ func TestNamespaceChangedKeysThePlansThatMatchNamespaces(t *testing.T) {
 // with a record from the cluster, or one that names a resource in it, and no other cluster's.
 func TestNamespaceChangedQueuesOnlyTheSubjectsWithResourcesInThatCluster(t *testing.T) {
 	scanned := playbooktest.CVEs()
-	scanned.Spec.Match = &configv1alpha1.PlaybookMatch{
+	scanned.Spec.Match = &configv1beta1.PlaybookMatch{
 		Namespaces: &metav1.LabelSelector{MatchLabels: map[string]string{"scan": "enabled"}},
 	}
 	e := newEngine(t, playbooktest.RoleReview(), scanned)

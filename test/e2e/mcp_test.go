@@ -45,6 +45,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/agent/identity"
 	"github.com/bedag/vexplain/internal/controller/hub/cabundle"
 	"github.com/bedag/vexplain/test/utils"
@@ -254,7 +255,7 @@ var _ = Describe("Phase 7: vexplain-mcp", func() {
 			var server configv1alpha1.MCPServer
 			g.Expect(k8s.Get(ctx, client.ObjectKey{Name: advisoriesServer}, &server)).To(Succeed())
 			g.Expect(server.Spec.CABundle).To(BeEmpty())
-			ready := meta.FindStatusCondition(server.Status.Conditions, configv1alpha1.ConditionReady)
+			ready := meta.FindStatusCondition(server.Status.Conditions, configv1beta1.ConditionReady)
 			g.Expect(ready).NotTo(BeNil())
 			g.Expect(ready.Status).To(Equal(metav1.ConditionTrue), ready.Message)
 			g.Expect(server.Status.Tools).To(HaveLen(1))
