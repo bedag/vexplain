@@ -134,8 +134,8 @@ type state struct {
 	truncated     []string
 }
 
-// build reads the pods, the namespaces and the nodes of the cluster through r, and returns the presence of each
-// digest that a pod in scope runs, as the rules say, with every workload that runs it.
+// build reads the pods, the CronJobs, the namespaces and the nodes of the cluster through r, and returns the presence
+// of each digest that a pod in scope runs, as the rules say, with every workload that runs it.
 //
 //   - A pod is in scope when the scope selects it and its namespace, and it isn't one of vexplain's own. A pod whose
 //     namespace r doesn't hold yet waits for it.
@@ -148,9 +148,11 @@ type state struct {
 //     metadata, and none while r doesn't hold the object yet. Any other workload's labels are its pods': when they
 //     differ in an allowlisted label, the first pod by name decides.
 //
-// Every pod counts, whatever its phase, so that the image of a finished Job doesn't come and go. The order of what
-// build returns depends on the cluster alone, so that the same cluster gives the same records.
-func build(ctx context.Context, r client.Reader, rl rules) (state, error) {
+// Every pod counts, whatever its phase, so that the image of a finished Job doesn't come and go. Only of a CronJob, a
+// pod that has ended and is older than the last one with all its images doesn't count, and that last one still counts
+// once it is gone from the cluster, as last keeps it. The order of what build returns depends on the cluster and on
+// last alone, so that the same cluster gives the same records.
+func build(ctx context.Context, r client.Reader, rl rules, last *LastPods) (state, error) {
 	namespaces, err := listMetadata(ctx, r, namespaceKind)
 	if err != nil {
 		return state{}, err
@@ -159,15 +161,19 @@ func build(ctx context.Context, r client.Reader, rl rules) (state, error) {
 	if err != nil {
 		return state{}, err
 	}
-	var pods corev1.PodList
-	// The pods are only read, so the cache needn't copy them.
-	if err := r.List(ctx, &pods, client.UnsafeDisableDeepCopy); err != nil {
-		return state{}, fmt.Errorf("list the pods: %w", err)
+	platforms := make(map[string]string, len(nodes))
+	for i := range nodes {
+		if platform, ok := platformOf(&nodes[i]); ok {
+			platforms[nodes[i].Name] = platform
+		}
+	}
+	pods, _, err := last.count(ctx, r, platforms)
+	if err != nil {
+		return state{}, err
 	}
 	b := &builder{
 		rules:         rl,
 		namespaces:    make(map[string]*metav1.PartialObjectMetadata, len(namespaces)),
-		platforms:     make(map[string]string, len(nodes)),
 		owners:        map[workloads.WorkloadRef]ownLabels{},
 		images:        map[string]*image{},
 		withoutDigest: map[string]int{},
@@ -176,19 +182,7 @@ func build(ctx context.Context, r client.Reader, rl rules) (state, error) {
 	for i := range namespaces {
 		b.namespaces[namespaces[i].Name] = &namespaces[i]
 	}
-	for i := range nodes {
-		if platform, ok := platformOf(&nodes[i]); ok {
-			b.platforms[nodes[i].Name] = platform
-		}
-	}
-	ordered := make([]*corev1.Pod, 0, len(pods.Items))
-	for i := range pods.Items {
-		ordered = append(ordered, &pods.Items[i])
-	}
-	slices.SortFunc(ordered, func(a, b *corev1.Pod) int {
-		return cmp.Or(cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Name, b.Name))
-	})
-	for _, pod := range ordered {
+	for _, pod := range pods {
 		if err := b.add(ctx, r, pod); err != nil {
 			return state{}, err
 		}
@@ -221,8 +215,6 @@ func platformOf(node *metav1.PartialObjectMetadata) (string, bool) {
 type builder struct {
 	rules      rules
 	namespaces map[string]*metav1.PartialObjectMetadata
-	// platforms are the platforms of the nodes, by name, of those whose labels say one.
-	platforms map[string]string
 	// owners holds the labels of the workloads that the build read them of, so that each is read once.
 	owners        map[workloads.WorkloadRef]ownLabels
 	images        map[string]*image
@@ -253,7 +245,8 @@ type image struct {
 
 // add adds what a pod runs, when it is in scope, and counts the containers of it whose image has no digest, by why. An
 // image without a digest is kept as a Reference image, so that the workload that runs it isn't left out.
-func (b *builder) add(ctx context.Context, r client.Reader, pod *corev1.Pod) error {
+func (b *builder) add(ctx context.Context, r client.Reader, c counted) error {
+	pod := c.pod
 	namespace, known := b.namespaces[pod.Namespace]
 	if !known || !b.rules.scope.Matches(namespace.Labels, pod.Labels) ||
 		workloads.IsOwnPod(pod, b.rules.ownPodLabel, b.rules.operatorNamespace) {
@@ -265,9 +258,14 @@ func (b *builder) add(ctx context.Context, r client.Reader, pod *corev1.Pod) err
 	if len(images) == 0 {
 		return nil
 	}
-	owner, err := workloads.ResolveOwner(ctx, r, pod)
-	if err != nil {
-		return err
+	var owner workloads.WorkloadRef
+	if c.owner != nil {
+		owner = *c.owner
+	} else {
+		var err error
+		if owner, err = workloads.ResolveOwner(ctx, r, pod); err != nil {
+			return err
+		}
 	}
 	own, err := b.labelsOf(ctx, r, owner)
 	if err != nil {
@@ -279,7 +277,7 @@ func (b *builder) add(ctx context.Context, r client.Reader, pod *corev1.Pod) err
 		resource = collector.Ref{Kind: podKind.Kind, Namespace: pod.Namespace, Name: pod.Name}
 	}
 	for _, ref := range images {
-		running := evidence.PresencePod{Name: pod.Name, Node: pod.Spec.NodeName, Platform: b.platforms[pod.Spec.NodeName]}
+		running := evidence.PresencePod{Name: pod.Name, Node: pod.Spec.NodeName, Platform: c.platform}
 		containers := ref.Containers
 		if len(containers) > maxContainersPerPod {
 			b.truncated[pod.Namespace+"/"+pod.Name] = true
@@ -352,9 +350,19 @@ func (b *builder) labelsOf(ctx context.Context, r client.Reader, owner workloads
 // pending counts the containers of a pod that have no image ID yet, as while their images are pulled. A pod that has
 // ended never gets one, so none of its containers counts.
 func pending(pod *corev1.Pod) int {
-	if pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
+	if ended(pod) {
 		return 0
 	}
+	return withoutImageID(pod)
+}
+
+// ended says whether a pod has run to its end, whether it succeeded or failed.
+func ended(pod *corev1.Pod) bool {
+	return pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed
+}
+
+// withoutImageID counts the init containers and the containers of a pod whose status has no image ID.
+func withoutImageID(pod *corev1.Pod) int {
 	reported := map[string]bool{}
 	for _, status := range slices.Concat(pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses) {
 		if status.ImageID != "" {

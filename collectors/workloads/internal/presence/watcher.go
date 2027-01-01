@@ -95,6 +95,8 @@ type Options struct {
 	WithoutDigest *WithoutDigest
 	// SyncTimeout is how long a Watch waits for the informers to sync before its first build. Zero means a minute.
 	SyncTimeout time.Duration
+	// LastPods keeps the last pod of each CronJob, for every Watch. Nil keeps them in memory alone.
+	LastPods *LastPods
 }
 
 // Watcher is the workloads collector. It reads the cluster through informers that it shares between its Watches,
@@ -125,16 +127,17 @@ func transform(obj any) (any, error) {
 	return cache.TransformStripManagedFields()(obj)
 }
 
-// trimPod keeps what build and podChanged read of a pod: what the informers need of its metadata, its labels, its
-// owner references and whether it is a mirror pod; its node; the name and the image of each container, and the
-// restart policy of each init container, which tells a sidecar; its phase, and the name and the image ID that each
-// container reports.
+// trimPod keeps what build and podChanged read of a pod: what the informers need of its metadata, when it was created,
+// its labels, its owner references and whether it is a mirror pod; its node; the name and the image of each container,
+// and the restart policy of each init container, which tells a sidecar; its phase, and the name and the image ID that
+// each container reports.
 func trimPod(pod *corev1.Pod) *corev1.Pod {
 	trimmed := &corev1.Pod{
 		TypeMeta: pod.TypeMeta,
 		ObjectMeta: metav1.ObjectMeta{
 			Name: pod.Name, Namespace: pod.Namespace, UID: pod.UID, ResourceVersion: pod.ResourceVersion,
-			Generation: pod.Generation, Labels: pod.Labels, OwnerReferences: pod.OwnerReferences,
+			Generation: pod.Generation, CreationTimestamp: pod.CreationTimestamp, Labels: pod.Labels,
+			OwnerReferences: pod.OwnerReferences,
 		},
 		Spec: corev1.PodSpec{
 			NodeName:       pod.Spec.NodeName,
@@ -189,6 +192,9 @@ func NewWatcher(informers cache.Cache, opts Options) *Watcher {
 	}
 	if opts.SyncTimeout == 0 {
 		opts.SyncTimeout = defaultSyncTimeout
+	}
+	if opts.LastPods == nil {
+		opts.LastPods = NewLastPods()
 	}
 	return &Watcher{informers: informers, opts: opts}
 }
@@ -314,7 +320,7 @@ type built struct {
 func (w *Watcher) build(ctx context.Context, watch uint64, cluster string, rl rules, logged map[string]bool) (
 	map[string]built, error) {
 	w.builds.Add(1)
-	state, err := build(ctx, w.informers, rl)
+	state, err := build(ctx, w.informers, rl, w.opts.LastPods)
 	if err != nil {
 		return nil, err
 	}

@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
@@ -98,13 +99,15 @@ func TestThePodCacheKeepsOnlyWhatPresenceReads(t *testing.T) {
 	always := corev1.ContainerRestartPolicyAlways
 	owner := metav1.OwnerReference{APIVersion: "apps/v1", Kind: "ReplicaSet", Name: "web-5d8f9", UID: "uid-rs",
 		Controller: ptr.To(true)}
+	created := metav1.Date(2026, time.December, 1, 2, 0, 3, 0, time.UTC)
 	full := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: webPod, Namespace: team, UID: "uid-pod", ResourceVersion: "42", Generation: 3,
-			Labels:          map[string]string{appLabel: web},
-			Annotations:     map[string]string{corev1.MirrorPodAnnotationKey: "mirror", "example.com/note": secret},
-			OwnerReferences: []metav1.OwnerReference{owner},
-			ManagedFields:   []metav1.ManagedFieldsEntry{{Manager: "kubelet"}},
+			CreationTimestamp: created,
+			Labels:            map[string]string{appLabel: web},
+			Annotations:       map[string]string{corev1.MirrorPodAnnotationKey: "mirror", "example.com/note": secret},
+			OwnerReferences:   []metav1.OwnerReference{owner},
+			ManagedFields:     []metav1.ManagedFieldsEntry{{Manager: "kubelet"}},
 		},
 		Spec: corev1.PodSpec{
 			NodeName:           nodeAMD64,
@@ -130,9 +133,10 @@ func TestThePodCacheKeepsOnlyWhatPresenceReads(t *testing.T) {
 	require.Equal(t, &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: webPod, Namespace: team, UID: "uid-pod", ResourceVersion: "42", Generation: 3,
-			Labels:          map[string]string{appLabel: web},
-			Annotations:     map[string]string{corev1.MirrorPodAnnotationKey: "mirror"},
-			OwnerReferences: []metav1.OwnerReference{owner},
+			CreationTimestamp: created,
+			Labels:            map[string]string{appLabel: web},
+			Annotations:       map[string]string{corev1.MirrorPodAnnotationKey: "mirror"},
+			OwnerReferences:   []metav1.OwnerReference{owner},
 		},
 		Spec: corev1.PodSpec{
 			NodeName:       nodeAMD64,

@@ -38,13 +38,20 @@ import (
 	"github.com/bedag/vexplain/sdk/evidence"
 )
 
-// buildFor builds the presence of the cluster as a Watch with the context sees it.
+// buildFor builds the presence of the cluster as a Watch with the context sees it, of a collector that has kept no pod
+// yet.
 func buildFor(t *testing.T, c collector.Context) state {
+	t.Helper()
+	return buildWith(t, NewLastPods(), c)
+}
+
+// buildWith is buildFor with the pods that last keeps.
+func buildWith(t *testing.T, last *LastPods, c collector.Context) state {
 	t.Helper()
 	_, informers := startAPI(t)
 	r, err := rulesOf(c)
 	require.NoError(t, err)
-	built, err := build(t.Context(), informers, r)
+	built, err := build(t.Context(), informers, r, last)
 	require.NoError(t, err)
 	return built
 }
