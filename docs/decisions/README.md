@@ -56,7 +56,7 @@ One short file per decision, numbered in order.
 | [0046](0046-models-read-what-rules-write.md) | A model reads what rules write, and a rule may not write what its type withholds |
 | [0047](0047-a-persons-agent-reads-as-the-person.md) | A person's own agent reads what the person may read |
 | [0048](0048-find-by-a-part-and-count.md) | The hub finds a value by a part of it, and counts who holds it |
-| [0049](0049-beta-is-what-works-without-the-agent.md) | What works without the agent is beta, and is served beside the version before |
+| [0049](0049-beta-is-what-works-without-the-agent.md) | What works without the agent is beta, and every kind has one version |
 | [0050](0050-a-types-version-counts-its-schemas.md) | The number in an evidence type's name counts its schemas |
 | [0053](0053-a-collector-may-keep-a-file.md) | A collector may keep a small file, and makes its records from the cluster and that file |
 | [0054](0054-a-vanished-finding-is-logged.md) | A finding that vanishes leaves a line in the hub's log |
