@@ -55,3 +55,34 @@ spec:
           - name: tmp
             emptyDir:
               sizeLimit: 1Gi
+---
+# The workloads collector keeps the last pod of each CronJob in a file, so this gives it the volume claim that keeps the
+# file across restarts.
+apiVersion: config.vexplain.bedag.ch/v1beta1
+kind: CollectorRuntimeConfig
+metadata:
+  name: workloads
+  labels:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  deploymentTemplate:
+    spec:
+      # The claim can be mounted by one pod only, as the claim of the vulnerabilities collector's database.
+      strategy:
+        type: Recreate
+      template:
+        spec:
+          # The collector runs as 65532: fsGroup gives its group write access to the claim.
+          securityContext:
+            fsGroup: 65532
+            fsGroupChangePolicy: OnRootMismatch
+          containers:
+          - name: collector
+            volumeMounts:
+            - name: state
+              mountPath: /state
+          volumes:
+          - name: state
+            persistentVolumeClaim:
+              claimName: vexplain-collector-workloads-state

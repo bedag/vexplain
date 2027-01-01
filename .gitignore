@@ -28,3 +28,6 @@ Dockerfile.cross
 
 # Output of make build-installer
 dist/
+
+# A contributor's own rules for their agents
+AGENTS.local.md

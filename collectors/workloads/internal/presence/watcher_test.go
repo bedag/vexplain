@@ -24,6 +24,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -330,13 +331,15 @@ func TestAnAnnotationOfAReplicaSetBuildsNothingAndALabelDoes(t *testing.T) {
 }
 
 // Each kind that the collector reads as metadata builds again on what presence reads of it, and on nothing else:
-// a namespace's labels and annotations, a node's labels, and a workload's labels and owner references.
+// a namespace's labels and annotations, a node's labels, and a workload's labels, owner references and UID. An object
+// that was deleted and created again while the informer's watch was down comes as one update, with another UID.
 func TestEachKindBuildsAgainOnWhatPresenceReadsOfIt(t *testing.T) {
 	type part int
 	const (
 		labels part = iota
 		annotations
 		owners
+		uid
 	)
 	before := &metav1.PartialObjectMetadata{ObjectMeta: metav1.ObjectMeta{
 		Labels: map[string]string{appLabel: web}, Annotations: map[string]string{contactAnnotation: contact},
@@ -347,6 +350,7 @@ func TestEachKindBuildsAgainOnWhatPresenceReadsOfIt(t *testing.T) {
 		owners: func(o *metav1.PartialObjectMetadata) {
 			o.OwnerReferences = []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "Deployment", Name: web, UID: "u"}}
 		},
+		uid: func(o *metav1.PartialObjectMetadata) { o.UID = "another" },
 	}
 	for _, tc := range []struct {
 		kind    string
@@ -355,7 +359,7 @@ func TestEachKindBuildsAgainOnWhatPresenceReadsOfIt(t *testing.T) {
 	}{
 		{"namespace", namespaceChanged, map[part]bool{labels: true, annotations: true}},
 		{"node", nodeChanged, map[part]bool{labels: true}},
-		{"workload", workloadChanged, map[part]bool{labels: true, owners: true}},
+		{"workload", workloadChanged, map[part]bool{labels: true, owners: true, uid: true}},
 	} {
 		for changed, change := range changing {
 			t.Run(fmt.Sprintf("%s/%d", tc.kind, changed), func(t *testing.T) {
@@ -365,6 +369,102 @@ func TestEachKindBuildsAgainOnWhatPresenceReadsOfIt(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A volume can hang for as long as it likes. The records of every workload go on, and the file catches up once the write
+// returns.
+func TestTheRecordsDontWaitForTheFile(t *testing.T) {
+	_, informers := startAPI(t)
+	ns, c := ownScope(t)
+	cronJob := newCronJob(t, ns)
+	digest := newDigest()
+	cronJobPod(t, cronJob, 1, digest, corev1.PodSucceeded)
+	path := newFile(t)
+	last := OpenLastPods(path)
+	logs := recordLogs(t)
+	hangs, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	last.slow = time.Millisecond
+	last.write = func(path string, state []byte) error {
+		once.Do(func() {
+			close(hangs)
+			<-release
+		})
+		return writeFile(path, state)
+	}
+	save(t, last)
+	returns := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(returns)
+	buildWith(t, last, c)
+	select {
+	case <-hangs:
+	case <-time.After(wait):
+		require.FailNow(t, "Save wrote nothing")
+	}
+
+	sink := watch(t, NewWatcher(informers, Options{Settle: settle, LastPods: last}), c)
+
+	_, ok := sink.inSnapshot(t, digest)
+	require.True(t, ok)
+	after := newDigest()
+	_, next := cronJobPod(t, cronJob, 2, after, corev1.PodSucceeded)
+	require.Equal(t, nightly, dataOf(t, sink.nextChange(t, after, 0)).Workloads[0].Name)
+	require.Eventually(t, func() bool { return strings.Contains(logs.String(), "level=WARN") }, wait, tick,
+		"a write that takes too long is logged")
+	require.NoFileExists(t, path)
+
+	returns()
+	written(t, path, cronJob, next)
+}
+
+// latest returns the data of the last record about each image that the Watch sent, without those it deleted.
+func (s *recordingSink) latest() map[string]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	records := map[string]string{}
+	for _, r := range s.snapshot {
+		records[r.Subject.Name] = string(r.Data)
+	}
+	for _, ch := range s.changes {
+		if ch.record != nil {
+			records[ch.record.Subject.Name] = string(ch.record.Data)
+		} else {
+			delete(records, ch.tombstone)
+		}
+	}
+	return records
+}
+
+// vexplain opens a new stream before the old one has ended, so two Watches read and write the kept pods at once.
+func TestTwoWatchesShareTheKeptPods(t *testing.T) {
+	_, informers := startAPI(t)
+	ns, c := ownScope(t)
+	cronJob := newCronJob(t, ns)
+	path := newFile(t)
+	last := OpenLastPods(path)
+	save(t, last)
+	w := NewWatcher(informers, Options{Settle: time.Millisecond, LastPods: last})
+	one, other := watch(t, w, c), watch(t, w, c)
+
+	var digest string
+	var ran *corev1.Pod
+	for n := range 10 {
+		digest = newDigest()
+		_, ran = cronJobPod(t, cronJob, n, digest, corev1.PodSucceeded)
+		if n%2 == 0 {
+			deletePod(t, ran)
+		}
+	}
+
+	for _, sink := range []*recordingSink{one, other} {
+		require.Eventually(t, func() bool {
+			records := sink.latest()
+			_, ok := records[digest]
+			return ok && len(records) == 1
+		}, wait, tick, "the image of the last run alone is left")
+	}
+	require.Equal(t, one.latest(), other.latest())
+	written(t, path, cronJob, ran)
 }
 
 // A collector whose service account lacks a right that it declares can't list a kind, and the informer of that kind
@@ -479,6 +579,52 @@ vexplain_containers_without_digest{cluster="cluster-a",reason="Unparsable"} 1
 	require.NoError(t, err)
 	require.Zero(t, count, "no series once the Watch has ended")
 	require.NoError(t, client.IgnoreNotFound(c.Delete(context.Background(), tagged)))
+}
+
+// vexplain_cronjobs_without_image counts the CronJobs in the scope of which no run is known whose images all have an
+// ID: they have no findings, which would read as clean. The log names each once.
+func TestACronJobWithoutACompletePodIsCounted(t *testing.T) {
+	ns, c := ownScope(t)
+	newCronJobNamed(t, ns, "never-ran", false)
+	newCronJobNamed(t, ns, "suspended", true)
+	half := newCronJobNamed(t, ns, "half", false)
+	job := newJob(t, ns, "half-00000001", controlledBy(half, batchVersion, cronJobKind.Kind))
+	incomplete := pod{namespace: ns, name: job.Name + "-x2k4p", node: nodeAMD64,
+		owner: controlledBy(job, batchVersion, jobKind.Kind), sidecar: repository + "-proxy:1.0"}.create(t)
+	known, kept := newDigest(), newDigest()
+	report(t, incomplete, corev1.PodPending, known, "")
+	cronJobPod(t, newCronJob(t, ns), 1, kept, corev1.PodSucceeded)
+	newCronJob(t, newNamespace(t, nil, nil).Name)
+	withoutImage := NewWithoutDigest()
+	registry := prometheus.NewRegistry()
+	require.NoError(t, registry.Register(withoutImage))
+	logs := recordLogs(t)
+	expect := func() {
+		t.Helper()
+		require.NoError(t, testutil.GatherAndCompare(registry, strings.NewReader(`
+# HELP vexplain_cronjobs_without_image The CronJobs in the namespaces in scope of which no run is known whose images all have an ID, by the cluster that its context names. They have no findings.
+# TYPE vexplain_cronjobs_without_image gauge
+vexplain_cronjobs_without_image{cluster="cluster-a"} 3
+`), "vexplain_cronjobs_without_image"))
+	}
+
+	sink, stop := startWatch(t, newWatcher(t, withoutImage), c)
+
+	expect()
+	require.Contains(t, sink.latest(), known, "what the pod says counts while it exists")
+	require.Contains(t, sink.latest(), kept)
+	deletePod(t, incomplete)
+	require.Eventually(t, func() bool { _, ok := sink.latest()[known]; return !ok }, wait, tick)
+	expect()
+
+	stop()
+	count, err := testutil.GatherAndCount(registry, "vexplain_cronjobs_without_image")
+	require.NoError(t, err)
+	require.Zero(t, count, "no series once the Watch has ended")
+	require.Equal(t, 3, strings.Count(logs.String(), "so it has no findings"), "each is named once: %s", logs)
+	for _, name := range []string{"never-ran", "suspended", "half"} {
+		require.Contains(t, logs.String(), "cronjob="+ns+"/"+name)
+	}
 }
 
 // gaugeValue returns the value of vexplain_containers_without_digest for the cluster of the tests and the reason, or -1

@@ -208,7 +208,7 @@ func TestARunStoresOneResultPerPlaybookSubjectFindingAndResource(t *testing.T) {
 		require.Equal(t, []fleetv1alpha1.Result{{
 			ObjectMeta: resultMeta("cves-52e9db66f0347a8ba62ff2a1fe7ce8517aeb7762", cves, imageDigest, shopDigest, nil),
 			Playbook:   cves, Subject: image.ObjectRef(), Resource: shopRef,
-			Outcome: fleetv1alpha1.OutcomePass, Message: ptr.To("1 finding; the findings source covers 100% of the subject"),
+			Outcome: fleetv1alpha1.OutcomePass, Message: ptr.To("Checked: 100%, required: 90%. 1 finding."),
 			Properties: map[string]string{"findings": "1", "coveragePercent": "100"}, Time: metav1.NewTime(now),
 		}, {
 			ObjectMeta: resultMeta("cves-a77f3c8d7a99f7803e689fab1116909715efd48e", cves, imageDigest, shopDigest, finding),

@@ -30,6 +30,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -55,8 +56,8 @@ import (
 // any kind that the built-in collectors name, which each record names as its one resource, and which stays until the
 // workload changes. It reads, in the whole cluster, what decides exposure: pods, namespaces, Services and EndpointSlices,
 // Ingresses, NetworkPolicies, the Gateway API's Gateways and routes, Cilium's two kinds of policy, and the
-// ReplicaSets and Jobs through which it finds a pod's workload, and the nodes, on whose addresses node ports and host
-// ports are reached. It only lists and watches.
+// ReplicaSets and Jobs through which it finds a pod's workload, the CronJobs, whose pod templates it judges, and the
+// nodes, on whose addresses node ports and host ports are reached. It only lists and watches.
 func TestTheCapabilities(t *testing.T) {
 	caps := newWatcher(t).Capabilities()
 
@@ -85,7 +86,7 @@ func TestTheCapabilities(t *testing.T) {
 		{APIGroups: []string{"cilium.io"}, Resources: []string{"ciliumnetworkpolicies",
 			"ciliumclusterwidenetworkpolicies"}, Verbs: listAndWatch},
 		{APIGroups: []string{appsGroup}, Resources: []string{"replicasets"}, Verbs: listAndWatch},
-		{APIGroups: []string{"batch"}, Resources: []string{"jobs"}, Verbs: listAndWatch},
+		{APIGroups: []string{"batch"}, Resources: []string{"jobs", "cronjobs"}, Verbs: listAndWatch},
 	}, caps.Permissions)
 }
 
@@ -190,6 +191,57 @@ func TestOnlyWorkloadsInScopeGetEventsButEveryWorkloadCounts(t *testing.T) {
 	require.False(t, sink.mentions(t, front), "a workload outside the scope gets no event")
 	require.False(t, sink.mentions(t, podSubject(inside, "scan-0")), "vexplain's own pod gets no event")
 	require.True(t, sink.inSnapshot(t, back).Indirect)
+}
+
+// A CronJob is in the scope of a Watch by the labels of its namespace and of its pod template, as its pods are. One
+// outside either has no record.
+func TestACronJobOutsideTheScopeHasNoRecord(t *testing.T) {
+	inside := newNamespace(t, map[string]string{"vexplain": "on"}).Name
+	outside := newNamespace(t, nil).Name
+	inScope := cronJob(t, inside, web, asItIs)
+	byNamespace, byPod := cronJob(t, outside, web, asItIs), cronJob(t, inside, backend, asItIs)
+	scope := json.RawMessage(`{"includeNamespaces": {"matchLabels": {"vexplain": "on"}},
+		"excludePods": {"matchLabels": {"app": "backend"}}}`)
+
+	sink := startWatch(t, newWatcher(t), collector.WatchRequest{
+		Role: collector.RoleSpoke, Settings: settingsOf(""), Context: contextWith(scope),
+	})
+
+	require.True(t, sink.mentions(t, inScope))
+	require.False(t, sink.mentions(t, byNamespace), "its namespace is outside the scope")
+	require.False(t, sink.mentions(t, byPod), "its pod template is outside the scope")
+}
+
+// A change of a CronJob's pod template counts at once, without a pod of it: a label that a Service selects exposes it.
+func TestAChangedTemplateCountsAtOnce(t *testing.T) {
+	ns := newNamespace(t, nil).Name
+	cj := cronJobOf(ns, backend)
+	create(t, cj)
+	subject := cronJobSubject(ns, backend)
+	svc := service(t, ns, web, corev1.ServiceTypeNodePort, web, nil, true)
+	sink := watch(t, newWatcher(t), "")
+	require.Equal(t, notExposed, sink.inSnapshot(t, subject).External)
+
+	cj.Spec.JobTemplate.Spec.Template.Labels = map[string]string{appLabel: web}
+	rewrite(t, cj)
+
+	require.Equal(t,
+		exposedThrough(entryPoint(serviceRef(ns, web), svc.Spec.Ports[0].NodePort, tcp, nodeAddresses()...)),
+		dataOf(t, sink.nextChange(t, subject, 0)).External)
+}
+
+// A CronJob without a pod that is deleted loses its record: its template no longer counts.
+func TestADeletedCronJobLosesItsRecord(t *testing.T) {
+	ns := newNamespace(t, nil).Name
+	cj := cronJobOf(ns, web)
+	create(t, cj)
+	subject := cronJobSubject(ns, web)
+	sink := watch(t, newWatcher(t), "")
+	require.True(t, sink.mentions(t, subject))
+
+	remove(t, cj)
+
+	require.Equal(t, change{deleted: &subject}, sink.nextChange(t, subject, 0))
 }
 
 // A context or settings that the collector can't read fully are refused before the snapshot: a scope applied in part
@@ -559,7 +611,8 @@ func changedBy[T client.Object](t *testing.T, check func(old, updated any) bool,
 // The informers hold the objects trimmed, and each change check compares what the trims keep for the entry points: a
 // change of a node's addresses, of a pod's node or of the protocol of its host port, of a Service's ports or of the
 // addresses of its load balancer, of an Ingress's hosts or of its status's addresses, of a Gateway's listeners or of
-// its status's addresses, or of a route's hostnames can change exposure.
+// its status's addresses, or of a route's hostnames can change exposure. So can a change of the label or the host port
+// of a CronJob's pod template, and the time of its last run, which each run writes, can't.
 func TestTheChangeChecksCompareWhatTheTrimsKeep(t *testing.T) {
 	node := &corev1.Node{Status: corev1.NodeStatus{Addresses: []corev1.NodeAddress{
 		{Type: corev1.NodeInternalIP, Address: "198.51.100.14"},
@@ -567,6 +620,8 @@ func TestTheChangeChecksCompareWhatTheTrimsKeep(t *testing.T) {
 	pod := podOf(teamA, web, map[string]string{appLabel: web})
 	withHostPort(pod)
 	pod.Spec.NodeName = nodeA
+	cj := cronJobOf(teamA, web)
+	cj.Spec.JobTemplate.Spec.Template.Spec.Containers[0].Ports = []corev1.ContainerPort{{HostPort: 8080}}
 	svc := &corev1.Service{
 		Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeLoadBalancer, Ports: []corev1.ServicePort{
 			{Port: 443, Protocol: corev1.ProtocolTCP, NodePort: 30443},
@@ -611,6 +666,15 @@ spec:
 		"the protocol of a host port": {changedBy(t, podChanged, pod, func(p *corev1.Pod) {
 			p.Spec.Containers[0].Ports[0].Protocol = corev1.ProtocolUDP
 		}), true},
+		"a label of a CronJob's template": {changedBy(t, cronJobChanged, cj, func(c *batchv1.CronJob) {
+			c.Spec.JobTemplate.Spec.Template.Labels[tierLabel] = frontend
+		}), true},
+		"a host port of a CronJob's template": {changedBy(t, cronJobChanged, cj, func(c *batchv1.CronJob) {
+			c.Spec.JobTemplate.Spec.Template.Spec.Containers[0].Ports[0].HostPort = 9090
+		}), true},
+		"the time of a CronJob's last run": {changedBy(t, cronJobChanged, cj, func(c *batchv1.CronJob) {
+			c.Status.LastScheduleTime = ptr.To(metav1.Now())
+		}), false},
 		"a Service's port": {changedBy(t, serviceChanged, svc, func(s *corev1.Service) {
 			s.Spec.Ports[0].Port = 8443
 		}), true},
@@ -645,6 +709,40 @@ spec:
 	} {
 		t.Run(name, func(t *testing.T) { require.Equal(t, tc.want, tc.got) })
 	}
+}
+
+// The cache holds of a CronJob its identity, and of its pod template the labels, the service account, whether it uses
+// its node's network, and the host ports, those of its init containers included. It holds no environment variable.
+func TestTheTrimOfACronJobDropsWhatExposureDoesntRead(t *testing.T) {
+	const marker = "not-for-the-cache"
+	cj := cronJobOf(teamA, web)
+	cj.UID, cj.ResourceVersion = "u-cronjob", "7"
+	cj.Annotations = map[string]string{lastApplied: marker}
+	template := &cj.Spec.JobTemplate.Spec.Template
+	template.Annotations = map[string]string{"example.com/note": marker}
+	template.Spec.ServiceAccountName, template.Spec.HostNetwork = web, true
+	template.Spec.InitContainers = []corev1.Container{{Name: "proxy", Image: image, Ports: []corev1.ContainerPort{
+		{ContainerPort: 53, HostPort: 5353, Protocol: corev1.ProtocolUDP},
+	}}}
+	template.Spec.Containers[0].Env = []corev1.EnvVar{{Name: "PASSWORD", Value: marker}}
+	template.Spec.Containers[0].Args = []string{marker}
+	want := &batchv1.CronJob{ObjectMeta: metav1.ObjectMeta{
+		Namespace: teamA, Name: web, UID: "u-cronjob", ResourceVersion: "7",
+	}}
+	want.Spec.JobTemplate.Spec.Template = corev1.PodTemplateSpec{
+		ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{appLabel: web}},
+		Spec: corev1.PodSpec{ServiceAccountName: web, HostNetwork: true, Containers: []corev1.Container{{
+			Ports: []corev1.ContainerPort{{HostPort: 5353, Protocol: corev1.ProtocolUDP}},
+		}}},
+	}
+
+	trimmed, err := transform(cj)
+
+	require.NoError(t, err)
+	require.Equal(t, want, trimmed)
+	raw, err := json.Marshal(trimmed)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), marker)
 }
 
 // The collector reads an optional kind in the version that its group prefers, and in another version that serves it

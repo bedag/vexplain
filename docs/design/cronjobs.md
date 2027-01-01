@@ -84,8 +84,8 @@ CronJob, cut down to the fields that it reads of any pod, in `/state/cronjobs.js
   stream's heartbeat went on and old passes stood. The collector writes a new file and renames it over the old one, so a
   crash never leaves half a file. A crash just before a write loses at most the newest run, whose pod is usually still
   there.
-- **It is read once, when the collector starts** and before it serves. If that hangs, the collector doesn't become Ready,
-  which shows.
+- **It is read once, when the collector starts** and before it serves. If that hangs, the collector doesn't become Ready
+  and Kubernetes restarts it, which shows.
 - **The file is for CronJobs alone.** Another use gets a file of its own beside it, and another collector its own volume.
 - **The file holds** names, labels, image references and digests. The labels are all of the pod's, since the scope can
   select by any of them. It holds no environment variables and no commands.
@@ -98,8 +98,8 @@ the volume needs no backup.
 **The file can't be written,** or a write hasn't finished after a minute: the collector goes on from its memory, says so
 in its log, and tries again at the next change.
 
-**No volume is mounted** **[call]**: the same, and it says so once when it starts. A site without storage can leave the
-volume out, and CronJobs without a pod then go at each restart of the collector.
+**No volume is mounted** **[call]**: the same, and it says so once when it starts. CronJobs without a pod then go at
+each restart of the collector.
 
 ## 5. The volume
 
@@ -127,11 +127,10 @@ spec:
 - **Every cluster gets one more claim,** `vexplain-collector-workloads-state`, of 1 GiB **[call]**. The file is far
   smaller, and many storage classes give no less. The spoke API server has a claim in the same namespace already, so a
   cluster needs nothing that it doesn't have.
-- **A cluster without a default storage class has to name one for this claim too,** or leave the volume out. Otherwise
-  the claim stays `Pending`, and `Recreate` has stopped the old pod by then. `workloads` doesn't come back, and past the
-  grace nothing in that cluster that rests on presence can pass, of any workload.
-- **Such a collector shows** in `kubectl get collectors` as not Ready, first `Progressing` and then `CollectorFailing`,
-  and the claim's own events say why. After 15 minutes, the hub's alert `VexplainNotReady` names it.
+- **A cluster without a default storage class has to name one for this claim too.** Otherwise the claim stays `Pending`
+  and `workloads` doesn't start, so nothing in that cluster that rests on presence can pass, of any workload.
+- **Such a collector shows** in `kubectl get collectors` as not Ready, first `Progressing` and after 10 minutes
+  `CollectorFailing`, and the claim's own events say why. After 15 minutes, the hub's alert `VexplainNotReady` names it.
 - **The collector no longer uses the runtime config `default`,** since it names its own. A site that sets its node pool
   or a proxy in `default` sets it in `workloads` too.
 - **An update of the collector has a gap** of the seconds that its pod takes to start, since the old pod stops first.
@@ -143,7 +142,8 @@ spec:
   `default`, and starts on another node without its file. Taking only the volume out isn't enough: tried on kind, a
   Deployment that is still `Recreate` waits for the pod on the dead node to end, and starts none.
 - **With volumes that are local to a node,** as on kind, the claim ties the collector to its node, and a drain keeps it
-  away until the node takes pods again. The same way out helps.
+  away until the node takes pods again. The same way out helps. If the node won't come back, the claim has to be deleted
+  as well, before the install is applied again: it stays tied to that node. The file then fills again from the cluster.
 
 ## 6. Reachability: the pod template
 
@@ -152,15 +152,17 @@ reached from outside ([0040](../decisions/0040-a-vulnerability-follows-ssvc.md))
 attack can be automated would read `Immediate` for that reason alone.
 
 All that it reads of a pod is also in the CronJob's pod template: labels, service account, host network and host ports.
-So it judges the template as one more pod, always, beside those that exist. Nothing is kept, and a changed template
-counts at once.
+So it judges the template as one more pod, always, beside those that exist. Nothing is kept. What a changed template
+opens counts at once. What it no longer opens counts until the pods of earlier runs are gone, finished ones too.
 
 - It reads CronJobs in the whole cluster, which needs `list` and `watch` on `cronjobs`. The operator's ceiling for
   collectors holds both already.
 - Its cache keeps those fields of a CronJob and drops the rest, such as the environment variables of the template.
 - A host port of a CronJob without a pod has no node yet, so its address is unknown. It counts as exposed all the same.
 - A Service or a policy that selects a pod by a label that the Job controller adds, such as `job-name`, matches only
-  while a pod exists.
+  while a pod exists. So does a Service without a selector whose EndpointSlices name the pod. A CronJob that is reached
+  only that way counts as not reached between its runs, and its urgency can be lower then. A policy that selects by such
+  a label alone never narrows the reach, since the template counts too.
 
 ## 7. Limits
 
@@ -182,35 +184,30 @@ counts at once.
   still work. An image that was scanned stays scanned until something has every image scanned again, as the new names of
   the evidence types do in the same release. An image that needs the pod's pull secret then fails while no pod exists,
   and reads as not judged until the next run. Whether the scanner goes on using the pods' pull secrets is a decision of
-  its own, which the plan of this build looks at again.
+  its own, which the plan of this build looks at again. The scanner reads at most 16 pods of an image for their pull
+  secrets, those of CronJobs last, since they may be gone. On an image that only CronJobs run, 16 that are gone can
+  still come before one that exists.
 
 ## 8. What people see
 
 - **Teams** get a report for each CronJob in their namespace.
 - **The start page** says in the description of "Immediate: vulnerabilities": "A fixed version (for a CronJob, after its
   next run), a Verdict (pass or skip) or a lower urgency removes it."
-- **The guide says how to finish after a fix** without waiting for the next run:
-  `kubectl create job --from=cronjob/<name> <name>-now`. It also says that this really runs the job, such as a backup, a
-  cleanup or a mailing, with all its effects, and that waiting for the next run is fine.
+- **The guide says how to finish after a fix** without waiting for the next run: `kubectl create job
+  --from=cronjob/<name> <name>-now`. It also says that this really runs the job, such as a backup, a cleanup or a
+  mailing, with all its effects, and that the next run does the same.
 - **The guide says how a suspended CronJob loses its findings:** by one run with a newer image, or when it is deleted.
-- **The release note:** "CronJobs are judged from this release on. Their findings are new on the day of the update, the
-  counts go up once, and each CronJob gets a report in its namespace. An enabled Investigation that repeats can pick up
-  the new cases too, up to its `maxCases`. `VexplainActionNeeded` can tell of findings that were there before, and
-  `VexplainNotJudged` of a CronJob whose image can't be scanned." The first steps of section 9 stand in it as well.
 - **No alert's rule changes.**
 
-## 9. The order of an update
+## 9. What an install needs
 
-These steps stand on `docs/upgrading.md`, which comes with the versions of the APIs. That page has an admin apply the
-release's playbooks with the hub's update, so it says that the CronJob line waits for step 3.
+vexplain has no release yet, and the owner decided on 2027-01-01 that the installs of today are removed and installed
+again. So there are no steps for an upgrade, and the playbook's line comes with the release's sample playbook.
 
-1. In every cluster, before the update: name the storage class for the new claim where there is no default, or leave the
-   volume out, and carry what the site sets in the runtime config `default` over to `workloads`.
-2. The new collectors, in every cluster. Each `workloads` collector is Ready and its claim `Bound` before the next step.
-   That holds for `network-reach` too: without it, a CronJob without a pod has no exposure (section 6).
-3. Then the playbook's line on the hub, as a step of its own and not with the hub's update: the hub is updated first, and
-   other clusters may follow at any time. The release note and the sample playbook say so. A cluster whose collector is
-   older loses and regains the results of its CronJobs with their pods, each time with a new date.
+The README says under "Installing" what a site sets before it installs:
+
+- the storage class of the install's volume claims, where the cluster has no default. One patch covers all of them;
+- in the runtime config `workloads`, what it sets in `default`, such as a node pool or a proxy (section 5).
 
 ## 10. Approaches
 
@@ -234,25 +231,34 @@ a claim for its working directory, which a `DeploymentRuntimeConfig` mounts
 with the pod, without the pod and its Job, and after a restart with the node gone too; a new image replaces the old one
 once its pod is complete, and not before, also while the pods of older runs, a failed one among them, are still there; an
 old pod that still runs counts; an unreadable file starts empty and fills again; a deleted CronJob goes.
-What happens after a crash of the node, and with a newer run that never got all its images, was reasoned from the code
-and not tried.
+What happens with a newer run that never got all its images was reasoned from the code and not tried.
 
-**Not tried:** a real cluster, the volume, and everything about `network-reach`.
+**Tried on kind** on 2027-01-01, with both pull requests, on a control plane and three workers:
 
-**The build tests, on kind:**
+- **Runs every minute,** with `ttlSecondsAfterFinished: 0` and with 60: the names and times of the results stayed. Of
+  ten runs of `true` that were gone at once, the collector missed none.
+- **A new image,** with the default history limits and an older failed Job still there: after one run, the results of the
+  old image were gone.
+- **The node of the last pod** was stopped while the pod ran, started again, drained and deleted, with the collector on
+  another node: nothing changed. After the crash the pod had failed, and its status still had the image's ID.
+- **The collector restarted** between two runs: with its file, nothing changed. With an empty volume, the results of the
+  CronJobs without a pod went, and the next run of one brought its results back.
+- **A write that never returned:** new CronJobs got their records and results within seconds, and the log said so after
+  a minute. Once the volume answered, the next change wrote the file.
+- **A read that never returned** when the collector started: it didn't become Ready, and Kubernetes restarted it three
+  times in three minutes. `kubectl get collectors` said `CollectorFailing`, and the results stayed meanwhile.
+- **A claim without a class, and one with a class that doesn't exist:** the Collector was `Progressing`, and after 10
+  minutes `CollectorFailing`. Its message names only the rollout; the claim's events name the class. The README's patch
+  gave the first its class. The second had to be deleted first.
+- **The collector's node was stopped:** the collector didn't start elsewhere. Without `runtimeConfigRef` it started on
+  another node, without its file. With the node back and the install applied again, it had its file. With the node gone
+  for good, it started once the claim was deleted and the install applied again.
+- **A known exploited finding** was `OutOfCycle` on a CronJob that nothing reaches, and `Immediate` on one behind a
+  NodePort Service, each without a pod, with one, and without one again.
 
-- A CronJob with `ttlSecondsAfterFinished: 0`, and one with 60: results and dates stay over several runs.
-- The default history limits and a new image: after one run, the results of the old image are gone, also with an older
-  failed Job still there.
-- A write of the file that never returns: the records go on.
-- The node of the last pod is drained and removed. On kind the claim is local to its node, so the collector runs on
-  another node than that pod.
-- The collector restarts between two runs, with its volume and with an empty one.
-- An update with a claim that can't be bound: what the Collector's status and the alerts say, and how it recovers once
-  the class is named.
-- `kubectl create job --from=cronjob/<name>`: its pods count for the CronJob.
-- A CronJob with a known exploited finding and no pod isn't `Immediate`.
-- A CronJob with a host port, or behind a Service, is exposed with a pod and without.
+**Not tried:** a storage other than kind's, whose volumes are local to a node; the alert on a claim that can't be bound;
+a host port of a CronJob on a cluster, which only tests hold; and a private image that is first scanned once its pod is
+gone.
 
 ## 12. Size, and the documents that change
 
@@ -273,8 +279,7 @@ the second.
   volume needs no backup either.
 - The schema of presence says under `pods`, in the text that comes with the versions of the APIs, that finished pods
   count too. It gets: of a CronJob, a finished pod that is older than the last one with all its images doesn't count.
-- `docs/upgrading.md`: section 9.
-- `docs/metrics.md`: the gauge. `README.md`: the claim, under Development.
+- `docs/metrics.md`: the gauge. `README.md`: section 9 under Installing, and the claim under Development.
 - `docs/design/casework-after-trial.md` says that the playbook doesn't report on CronJobs.
 - `config/hub/part` and `config/spoke/part` list the collectors' parts by name: a hub without the `workloads` collector
   leaves out its runtime config and its claim.

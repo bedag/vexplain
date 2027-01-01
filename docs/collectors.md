@@ -649,6 +649,8 @@ A Rule states what it concludes as CEL: `outcomeExpression` gives `Pass`, `Fail`
   both. At an upgrade
   from a version without `reason`, these results and their reports are written once more, with a new time: their
   reports' timestamps, and how long they have been open, start again.
+- **The row without a vulnerability is about the check itself:** `pass` means that enough of the image was checked. What
+  was found is in the other rows.
 
 ### Giving an urgency
 
@@ -838,6 +840,12 @@ that check from Go, with a test cluster's client.
   the contract's fields last: the image, the certificates, the ports and the environment above. A collector gets no
   proxy but its runtime config's. Write access to a `Collector` or a `CollectorRuntimeConfig` amounts to creating pods
   in vexplain's namespace, so it is only for people who are trusted with that namespace.
+- **A collector may keep a small file of its own** on a volume that its runtime config mounts, for what the cluster no
+  longer shows. It makes all its records from the cluster and that file, and sends them all when a stream opens, as
+  any collector does. The records never wait for the file. The collector also starts with an empty volume, and fills it
+  again from the cluster: what is lost is only what the cluster no longer shows. Beside the pod's labels, which the
+  scope selects by, the file holds nothing that a record may not hold, so never the value of a Secret or of an
+  environment variable.
 
 ## The built-in collectors
 
@@ -872,7 +880,44 @@ maximum age.
 - A record names 4096 resources at most, the SDK's limit. The record of an image that more workloads run names the
   first 4096 by kind, namespace and name, and the collector logs the cut; its data still lists every workload. The
   workloads past the cut get no results of the image in their reports.
+- It keeps the last pod of each CronJob in a file on the claim `vexplain-collector-workloads-state`, so that the image
+  of a CronJob stays between two runs. A finished pod that is older than the one it keeps doesn't count. A lost file
+  fills again from the pods in the cluster and from every later run, so it needs no backup.
+- **When its node dies,** the volume stays with the node until the node is back or its Node object is deleted. Until
+  then the collector doesn't start elsewhere, and past the Collector's grace nothing that rests on presence passes in
+  this cluster. A drain with volumes that are local to a node does the same until the node takes pods again.
+  - If the node won't come back, delete its Node object.
+  - To run the collector meanwhile without its file, take the reference to its runtime config out:
+
+    ```sh
+    kubectl patch collectors.config.vexplain.bedag.ch workloads --type=merge -p '{"spec":{"runtimeConfigRef":null}}'
+    ```
+
+    It then uses the runtime config `default`, and CronJobs without a pod have no findings until their next run. A tool
+    that keeps the install as Git says puts the reference back, so there take it out in Git.
+  - Once the node is back, apply the install again. For a node that won't come back, with a volume that isn't local to
+    it, apply it once the Node object is deleted.
+  - Where volumes are local to a node and the node won't come back, deleting the Node object frees nothing, and the
+    install alone brings back the same claim. With the Node object deleted and the reference taken out, delete the claim,
+    then apply the install again. The file fills again by itself.
+
+    ```sh
+    kubectl delete pvc -n vexplain-system vexplain-collector-workloads-state
+    ```
 - It takes no settings: what it reports follows the context's scope and owner attribution.
+
+#### CronJobs
+
+A CronJob keeps the findings of its image from its first run until it is deleted, also while none of its pods exist.
+They are those of the image that ran last. What `config-secrets` finds stays on the ConfigMap, and is on the CronJob
+only while a pod exists.
+
+- **After a fix,** the findings go with the next run. To see it sooner, start one: `kubectl create job
+  --from=cronjob/<name> <name>-now`. This really runs the job, such as a backup, a cleanup or a mailing, with all its
+  effects. Or wait for the next run, which uses the new image.
+- **A suspended CronJob keeps its findings.** They go with one run of a newer image, or when it is deleted.
+- **A CronJob that never ran has no findings,** since nothing says which image its tag stands for. The gauge
+  `vexplain_cronjobs_without_image` counts them, and the collector's log names them.
 
 ### network-reach
 
@@ -880,6 +925,14 @@ maximum age.
   whether something outside the cluster reaches it, through which entry points, how far its ingress policies let the
   rest of the cluster reach it and what set that, whether an exposed workload reaches it one hop away, and what the
   collector couldn't evaluate.
+- It judges a CronJob by its pod template too, so its reach is known while no pod exists. A Service or a policy that
+  selects a pod by a label that the Job controller adds, such as `job-name`, matches only while a pod exists. So does a
+  Service without a selector whose EndpointSlices name the pod. A CronJob that is reached only that way counts as not
+  reached between its runs, and its urgency can be lower then. A policy that selects by such a label alone never narrows
+  the reach, since the template counts too. What an admission webhook adds to a pod, such as a label or a port, isn't in
+  the template, so it too counts only while a pod exists. A way in that the template no longer opens counts until the
+  pods of earlier runs are gone, finished ones too.
+- An exposed CronJob counts as a way to other workloads between its runs too, for their `indirect`.
 - It reads Kubernetes NetworkPolicies and Cilium's two policy kinds. Where another policy engine allows more, a
   workload's reach may be wider than reported: `unseen` names SIG Network's admin and cluster network policies and
   Calico's policies when the cluster serves them, and Antrea's are neither read nor named.

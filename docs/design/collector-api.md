@@ -130,9 +130,7 @@ New:
   A refused record is missing evidence, never a pass, and the status says why.
 - **A collector speaks the API versions it declares.** `GetInfo` lists its versions, as today. This contract is
   `vexplain.collector.v1beta1`: a collector whose `GetInfo` doesn't list `v1beta1`, or that serves the API under
-  another version's name alone, gets the condition `UnsupportedAPIVersion`, rather than records that fail one by one. A
-  collector built with the SDK answers under `v1alpha2` too, whose messages are the same, for a cluster that isn't
-  upgraded yet.
+  another version's name alone, gets the condition `UnsupportedAPIVersion`, rather than records that fail one by one.
 - **An enum may get more values.** vexplain refuses a collector that declares a role, a scope, a `when` or an
   `onChange` that it doesn't know. What it does with an event that it doesn't know is in section 7.
 
@@ -495,9 +493,9 @@ open finding or an error, never as a false pass.
 - **The conformance kit** drives a collector over gRPC and checks it against this contract, as CSI's `csi-sanity`
   does for storage drivers, as today. It also ships as a command, so that a collector in any language can run it
   against its own build **[call]**.
-- **`v1beta1` is beta:** within it no field goes or changes its meaning, and an enum may get more values
-  ([the versions of the APIs, section 4](api-versions.md#4-what-vexplain-promises)). The SDK has version numbers of its
-  own, and the promise doesn't cover its Go code.
+- **`v1beta1` is beta:** from version 1 on no field goes or changes its meaning within it, and an enum may get more
+  values ([the versions of the APIs, section 4](api-versions.md#4-what-vexplain-promises)). The SDK has version numbers
+  of its own, and the promise doesn't cover its Go code.
 
 ## 15. With kubectl
 

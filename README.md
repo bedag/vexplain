@@ -147,8 +147,8 @@ overview counts, and who may read which type.
 
 CI publishes the eleven images to `ghcr.io/bedag/vexplain/<name>`, for amd64: `manager`, `apiserver`, `mcp`, `agent`,
 `advisories`, `workloads`, `scanner`, `vulnerabilities`, `network-reach`, `config-secrets` and `triage`. A push to
-`main` tags `main` and `sha-<short sha>`, and a tag `v*` tags its version. To install a release, apply the
-`install.yaml` that the release carries; it names that version's images:
+`main` tags `main` and `sha-<short sha>`, unless it changes only documentation, and a tag `v*` tags its version. To
+install a release, apply the `install.yaml` that the release carries; it names that version's images:
 
 ```sh
 kubectl apply -f https://github.com/bedag/vexplain/releases/download/<version>/install.yaml
@@ -194,8 +194,28 @@ new names:
 The collectors' heartbeats, records of the type `ch.bedag.vexplain.collector.v1alpha1` before, are
 `collectorheartbeats.fleet.vexplain.bedag.ch` on the hub.
 
+**Storage.** Each volume claim of an install takes the cluster's default storage class: 10 GiB for each API server,
+20 GiB for the vulnerability database and 1 GiB for the collector `workloads`. Where the cluster has no default class,
+name one for all of them in [an overlay](docs/remote-spokes.md#installing-on-one-cluster). Otherwise the claims stay
+`Pending`, and the API servers and these two collectors don't start:
+
+```yaml
+patches:
+- target: {kind: PersistentVolumeClaim}
+  patch: |-
+    - op: add
+      path: /spec/storageClassName
+      value: <class>
+```
+
+If you applied the install already, apply the overlay over it: a claim without a class takes one later. One that names
+a class which doesn't exist has to be deleted first, since a class can't be changed.
+
 **Placement.** The installer places vexplain's pods, in three places. A patch of the install places vexplain's own
 Deployments. The `default` CollectorRuntimeConfig, or the one a Collector names, places each collector's Deployment.
+The collectors `workloads` and `vulnerabilities` each name one of their own, so what you set in `default`, such as a
+node pool or a proxy, you set there too. kustomize replaces a list in it, so a patch that lists `containers` has to
+repeat what the list holds: for `workloads` the mount of `/state`, without which it keeps nothing across a restart.
 The scanner's `scanPod` setting places its scan Jobs. In each, a node selector such as `example.com/pool: services`
 puts the pods on the nodes of that pool; vexplain ships none, since a node pool's label is the platform's own.
 
@@ -218,7 +238,8 @@ Collectors and the APIServices, and then the rest. It deletes people's work for 
 
 `make deploy` also deploys the six built-in Collectors, under their default image names such as `scanner:latest`
 unless the `*_IMG` variables name others, and the vulnerabilities collector's database: a volume claim of 20 GiB, which
-the collector fills by download and updates every six hours.
+the collector fills by download and updates every six hours. The `workloads` collector gets a volume claim of 1 GiB for
+the file in which it keeps the last pod of each CronJob.
 
 The default and hub installs also deploy the triage plane's `vexplain-mcp`, `vexplain-agent` and advisories server, under
 `mcp:latest`, `agent:latest` and `advisories:latest` unless `MCP_IMG`, `AGENT_IMG` and `ADVISORIES_IMG` name others.

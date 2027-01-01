@@ -186,7 +186,7 @@ func TestWhatCouldNotBeJudgedGroupsByReason(t *testing.T) {
 		r.Message = ptr.To(message)
 		return r
 	}
-	covers := func(percent string) string { return "the findings source covers " + percent + "% of the subject" }
+	covers := func(percent string) string { return "Checked: " + percent + "%, required: 90%. 3 findings." }
 	below, stale := fleetv1alpha1.ReasonCoverageBelowMinimum, fleetv1alpha1.ReasonSourceStale
 	for name, tc := range map[string]struct {
 		minimum *int32

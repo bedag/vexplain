@@ -44,6 +44,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -77,12 +78,12 @@ const (
 	defaultDiscoveryInterval = 5 * time.Minute
 )
 
-// permissions are what the collector reads in the whole cluster: the pods and their namespaces; the Services,
-// EndpointSlices and Ingresses, and the Gateway API's Gateways and routes, which expose them; the nodes, on whose
-// addresses node ports and host ports are reached; the NetworkPolicies and Cilium's policies, which decide how far
-// they are reached; and the ReplicaSets and Jobs that workloads.ResolveOwner looks through. It reads the namespaces,
-// ReplicaSets and Jobs as metadata, and the Gateway API's and Cilium's kinds only where the cluster serves them. It
-// reads no other kind, and writes nothing.
+// permissions are what the collector reads in the whole cluster: the pods and their namespaces; the CronJobs, whose pod
+// templates count as pods; the Services, EndpointSlices and Ingresses, and the Gateway API's Gateways and routes, which
+// expose them; the nodes, on whose addresses node ports and host ports are reached; the NetworkPolicies and Cilium's
+// policies, which decide how far they are reached; and the ReplicaSets and Jobs that workloads.ResolveOwner looks
+// through. It reads the namespaces, ReplicaSets and Jobs as metadata, and the Gateway API's and Cilium's kinds only
+// where the cluster serves them. It reads no other kind, and writes nothing.
 var permissions = []collector.Permission{
 	{APIGroups: []string{corev1.GroupName}, Resources: []string{"pods", "namespaces", "services", nodesResource},
 		Verbs: listAndWatch},
@@ -94,7 +95,7 @@ var permissions = []collector.Permission{
 	{APIGroups: []string{ciliumGroup}, Resources: []string{ciliumPoliciesResource, clusterwidePoliciesResource},
 		Verbs: listAndWatch},
 	{APIGroups: []string{replicaSetKind.Group}, Resources: []string{"replicasets"}, Verbs: listAndWatch},
-	{APIGroups: []string{jobKind.Group}, Resources: []string{"jobs"}, Verbs: listAndWatch},
+	{APIGroups: []string{jobKind.Group}, Resources: []string{"jobs", "cronjobs"}, Verbs: listAndWatch},
 }
 
 // The resources of the nodes and of the optional kinds, as the API discovery and RBAC name them.
@@ -393,6 +394,7 @@ func staticKinds() []kind {
 	}
 	return []kind{
 		{kind: podKind.GroupKind(), object: typed(&corev1.Pod{}), changed: podChanged, local: true},
+		{kind: cronJobKind.GroupKind(), object: typed(&batchv1.CronJob{}), changed: cronJobChanged, local: true},
 		{kind: namespaceKind.GroupKind(), object: metadata(namespaceKind), changed: labelsChanged},
 		{kind: nodeKind.GroupKind(), object: typed(&corev1.Node{}), changed: nodeChanged},
 		{kind: serviceKind.GroupKind(), object: typed(&corev1.Service{}), changed: serviceChanged, local: true},
@@ -780,6 +782,14 @@ func podChanged(old, updated any) bool {
 		!equality.Semantic.DeepEqual(metav1.GetControllerOfNoCopy(before), metav1.GetControllerOfNoCopy(after))
 }
 
+// cronJobChanged says whether an update of a CronJob can change exposure: what podChanged compares, of its pod
+// template. Each run changes its status, and exposure reads none of it.
+func cronJobChanged(old, updated any) bool {
+	before, ok := old.(*batchv1.CronJob)
+	after, alsoOK := updated.(*batchv1.CronJob)
+	return !ok || !alsoOK || podChanged(templatePod(before), templatePod(after))
+}
+
 // serviceChanged says whether an update of a Service can change exposure: its type, selector, ports, with their
 // protocols and node ports, external IPs, the addresses of its load balancer, or annotations, which the settings can
 // name as internal. The conditions of its status change on their own, and exposure reads none of them.
@@ -873,6 +883,8 @@ func transform(obj any) (any, error) {
 	switch o := obj.(type) {
 	case *corev1.Pod:
 		return trimPod(o), nil
+	case *batchv1.CronJob:
+		return trimCronJob(o), nil
 	case *corev1.Node:
 		return trimNode(o), nil
 	case *corev1.Service:
@@ -932,6 +944,15 @@ func trimPod(pod *corev1.Pod) *corev1.Pod {
 	if mirror, ok := pod.Annotations[corev1.MirrorPodAnnotationKey]; ok {
 		trimmed.Annotations = map[string]string{corev1.MirrorPodAnnotationKey: mirror}
 	}
+	return trimmed
+}
+
+// trimCronJob keeps what the collector reads of a CronJob: of its pod template, what trimPod keeps of a pod. The rest
+// of the template, such as its environment variables, doesn't reach the cache.
+func trimCronJob(cj *batchv1.CronJob) *batchv1.CronJob {
+	trimmed := &batchv1.CronJob{ObjectMeta: identity(cj.ObjectMeta)}
+	pod, template := trimPod(templatePod(cj)), &trimmed.Spec.JobTemplate.Spec.Template
+	template.Labels, template.Spec = pod.Labels, pod.Spec
 	return trimmed
 }
 

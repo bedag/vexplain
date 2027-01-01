@@ -246,6 +246,7 @@ spec:
   - {group: apps, kind: Deployment}
   - {group: apps, kind: StatefulSet}
   - {group: apps, kind: DaemonSet}
+  - {group: batch, kind: CronJob}
   findings:                                             # each vulnerable package is a finding
     type: ch.bedag.vexplain.vulnerable-packages.v1
     each: vulnerabilities
@@ -460,6 +461,7 @@ a cluster's Results by the cluster label.
 - When the last record about a subject goes, its results go, and the reports that held them are rebuilt.
 - When no record names a resource any more, its results go, and the report builder deletes its report from its
   cluster.
+- A CronJob without a pod is still named by the presence of the image that ran last, until it is deleted.
 - **A finding that goes while its subject is still judged leaves a line in the hub's log,** with what it was and what
   is new for the same key, at most 20 for a subject in one run: the vulnerability data can change while the image
   stays ([a finding that vanishes](vanished-findings.md)).
@@ -718,7 +720,8 @@ reports stay as built: type, subject, source, coverage and age, and on the hub t
 - **Nothing in a spoke's store needs a backup, and nothing in the hub's but the ledger, which lives in a file of its
   own.** A spoke that loses its store gets its reports again from the hub and its evidence from its collectors; a hub
   that loses its store pulls and scans again. The fleet view's rows are one more file, which the hub fills again from
-  its evidence.
+  its evidence. The volume of the `workloads` collector, with the last pod of each CronJob, needs no backup either: a
+  lost file fills again from the cluster.
 
 ### 8.3 What the hub's credential on a spoke allows
 

@@ -169,7 +169,7 @@ find the others.
   of the key that holds the value; a value that stands in two of them takes two lists. The hub pages such a list as it
   pages every other.
 - **Only the group's cases:** a value's rows also name subjects without a case, such as images that nothing runs any
-  more, whose records stay, and images that only a CronJob or a bare Pod runs, which the playbook doesn't report on.
+  more, whose records stay, and images that only a bare Pod or a Job runs, which the playbook doesn't report on.
   The page matches each of its cases to its row by the fields of the key.
 - **Where two clusters' records hold one finding,** the page shows a row that isn't stale before one that is, and then
   the newer **[call]**. A case without a row, as of a type without a schema, shows the fields of its key alone.
@@ -505,7 +505,7 @@ covered at all, and different causes that share a long start read alike.
     "means": "The findings of these subjects are judged; what can't be said is that a subject holds no others.",
     "coveragePercent": {"min": 40, "max": 72}, "minCoveragePercent": 90,
     "messages": [{
-      "message": {"quoted": "the findings source covers 61% of the subject, below the playbook's minimum of 90%"},
+      "message": {"quoted": "Checked: 61%, required: 90%. 3 findings."},
       "subjects": 3
     }],
     "messagesLeft": 7

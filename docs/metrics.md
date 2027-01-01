@@ -63,6 +63,7 @@ Add a row to this table for every series that vexplain gains: the name in backti
 | `vexplain_scanner_scans_total` | scans of images | `cluster`; `result`: `Succeeded`, the reason of the failure, or `Error` for a scan that couldn't run |
 | `vexplain_scanner_scan_duration_seconds` | how long a scan held its slot (histogram) | `cluster`; `result` |
 | `vexplain_containers_without_digest` | containers in scope whose image has no digest | `cluster`; `reason`: `Unparsable`, `Pending` |
+| `vexplain_cronjobs_without_image` | CronJobs in the namespaces in scope of which no image is known, so they have no findings: they never ran, or no run got as far as its images. The collector's log names them | `cluster` |
 | `vexplain_up_to_date_timestamp_seconds` | when a part of the picture was last up to date: each part is in the table below | `part`: `collector`, `evidence`, `reports`, `rows`, `results`, `decisions`, `answers`; `cluster`; `name`, the collector |
 | `vexplain_ready` | 1 for an object whose `Ready` condition is `True` and whose status speaks about its latest change, else 0: Spokes, Rules, Playbooks, ModelConfigs, MCPServers, and the Collectors of every cluster while the hub reads them (those of a cluster whose Spoke is not Ready have no series) | `kind`; `name`; `cluster`, the Spoke's name for a Spoke, the cluster of a Collector, else empty |
 | `vexplain_records_refused_total` | records of a collector that its cluster's manager refused, or that the hub did not copy; a counter that only grows. The hub offers a refused record again every 10 minutes and counts it each time, so one record counts many times. What was refused before the hub knew the cluster does not show as an increase: the series appears with that sum, and an increase counts from a series' first value | `cluster`; `name`, the Collector |
@@ -145,8 +146,9 @@ kubectl --context <cluster> get collectors
 ```
 
 A Spoke or a Collector that isn't Ready is told by [VexplainNotReady](#vexplainnotready) and not here, so a cluster
-that is shut down alerts once. If the cluster is fine, the part that the text names is the one that hangs. The table
-above says what each part waits for.
+that is shut down alerts once. One that goes back and forth is told here, once something is old: look first at the
+connection to the cluster, or at the collector's pod if the text names a collector. If they are fine, the part that the
+text names is the one that hangs. The table above says what each part waits for.
 
 If the evidence is out of date and the log says `Not copying a collector's records until the hub holds its heartbeat`,
 the cluster holds records of the collector that the line names, and the hub has no heartbeat of it with what it
@@ -202,7 +204,10 @@ isn't in effect, or its last change wasn't picked up. The alert names its kind, 
 kubectl describe <kind> <name>
 ```
 
-For a Collector, run it on its cluster: `kubectl --context <cluster> describe collector <name>`.
+For a Collector, run it on its cluster: `kubectl --context <cluster> describe collector <name>`. A Collector whose
+volume claim is `Pending` is first `Progressing`, and after 10 minutes `CollectorFailing`. For `workloads`,
+`kubectl --context <cluster> describe pvc -n vexplain-system vexplain-collector-workloads-state` says why, often a
+missing storage class.
 
 The message of its `Ready` condition says why. A Playbook that isn't Ready judges nothing, and its findings are not on
 the list of what needs action. A broken Rule makes the Playbooks that use it not Ready, so several alerts may come
