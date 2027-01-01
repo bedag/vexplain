@@ -36,7 +36,7 @@ image that can be pulled.
    "Uninstalling" in `docs/remote-spokes.md` at that release's tag. This release's guide doesn't name what only the
    older one installed, and an APIService that stays behind keeps every namespace of the cluster from being deleted. If
    the older guide doesn't start with these two commands, run them on the hub before its first one, while the hub's
-   manager runs. The second deletes the ledger's entries too:
+   manager and API server run. The second deletes the ledger's entries too:
 
    ```sh
    kubectl delete investigations --all --all-namespaces
@@ -45,7 +45,8 @@ image that can be pulled.
 
 4. **Change your files:**
    - Write the names and fields of the new release into them. Search their conditions and validations for names that are
-     gone, since vexplain can't report one there: `!ledger.exists(e, e.type == "<old name>")` is always true.
+     gone, since vexplain can't report one there:
+     `!ledger.exists(e, e.kind == "Evidence" && e.type == "<old name>")` is always true.
    - Point your overlays at the new release: its URL and its images, or the checkout that they name, which moves to the
      release's tag.
    - In an overlay, take the version out of each `target` and `select`. One that names a version which the kind no
