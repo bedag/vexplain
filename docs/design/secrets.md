@@ -2,7 +2,8 @@
 
 - **Status:** approved by the owner on 2026-12-30. Statements marked **[call]** were the designer's proposals. The owner
   approved them with the design, so they stand, and they are the first candidates to revisit. Section 6 came later: the
-  owner picked it on 2027-01-01. The [plan](../plans/2027-01-01-secrets.md) builds both.
+  owner picked it on 2027-01-01. That a collector notices by itself when it can't read came last. It waits
+  for the owner, and the [plan](../plans/2027-01-01-secrets.md) and decision 0058 don't have it yet.
 - **Part of:** the [architecture](architecture.md). It adds a namespace to those of decision
   [0012](../decisions/0012-hub-and-spoke.md).
 - **Covers:** which program of vexplain can read which Secrets, the namespace of `vexplain-mcp`, `vexplain-agent` and
@@ -58,7 +59,7 @@ table.
 | The scanner | the pull secrets of the pods that run an image, and the registry logins that an admin adds | any, by its name | the same |
 | `vexplain-agent` | the models' keys | all in `vexplain-hub` | all in `vexplain-triage` |
 | `vexplain-mcp` | the MCP servers' headers | all in `vexplain-hub` | all in `vexplain-triage` |
-| A collector that somebody adds | what its author declares | any, by its name, if it asks for it | what an admin binds to it |
+| A collector that somebody adds | what its author says | any, by its name, if it asks for it | what an admin binds to it |
 | The advisories server, the pods that unpack images | none | none | none |
 
 **Kubernetes can't draw the line more finely.** A permission on Secrets holds for the cluster, for a namespace, or for
@@ -130,20 +131,18 @@ and a test looks through both ways for a default name that was left behind.
 
 ## 6. Whoever installs a collector binds its permissions
 
-A collector declares what it needs from the Kubernetes API. Until now vexplain granted it, within two ceilings that the
+Until now a collector told vexplain which permissions it needs, and vexplain granted them, within two ceilings that the
 built-in collectors set. So any collector got what one of these has, by asking: `get` on every Secret by its name, and
 `list` on every ConfigMap. Both managers held all of it, since Kubernetes lets them grant only what they hold.
 
-**vexplain grants nothing any more.** Whoever installs a collector binds a role with the permissions that it declares to
-its account, `vexplain-collector-<name>`:
+**vexplain grants nothing any more, and a collector declares nothing.** Whoever installs a collector binds a role to its
+account, `vexplain-collector-<name>`:
 
 | Who | Does what |
 |---|---|
-| The author | builds the collector's image, and ships one YAML file with it. The file holds the `Collector`. If the collector reads the Kubernetes API, it also holds a role with the permissions that the collector declares, and the binding to its account |
+| The author | builds the collector's image, and ships one YAML file with it. The file holds the `Collector`. If the collector reads the Kubernetes API, it also holds a role with the permissions that it needs, and the binding to its account |
 | An admin | reads in that file what the collector may do, and applies it: on each cluster that it reads for the role `Spoke`, on the hub's cluster for the role `Hub` |
-| vexplain | makes the Deployment, the Service, the account and the certificate. It asks the collector what it declares, and the API server every 30 seconds whether the account holds it |
-
-While a permission is missing, the collector is `MissingPermissions`, with the list, and vexplain uses nothing of it.
+| vexplain | makes the Deployment, the Service, the account and the certificate |
 
 - **The built-in collectors work the same way.** Their files come with the install, and also hold the account, so that
   each binding follows it into any namespace. The `vulnerabilities` collector reads nothing of the Kubernetes API, so it
@@ -151,24 +150,23 @@ While a permission is missing, the collector is `MissingPermissions`, with the l
 - **Both managers lose what they held only to grant it:** the permissions on Secrets, pods and ConfigMaps of every
   namespace, and those to change roles and bindings.
 - **What goes:** `spec.collectors` of the OperatorConfig, with the mode and the deny list; both ceilings and their
-  labels; the reason `PermissionsNotAllowed`; and the rule that keeps three names from Collectors.
-- **Some names stay as they are from version 1 on,** since others write them into files of their own: that of the
-  account, those of the managers' namespaces, and those of the roles `vexplain-collector-<name>` and
-  `vexplain-scanner-pull-secrets`.
+  labels; the reason `PermissionsNotAllowed`; the rule that keeps three names from Collectors; the permissions that a
+  collector declares, and the manager's check of them every 30 seconds, with the reason `MissingPermissions`.
 
-**A declared permission that goes missing never leads to a pass.** The collector's stream ends, and its records count as
-stale once its grace is over, 300 seconds by default. The findings that rest on them are then held open.
+**A collector notices by itself when it can't read its cluster,** whether a permission, its token or the network is the
+reason. vexplain asks each collector every 30 seconds whether it is healthy, as today. From now on, the SDK reads one
+object of each kind that the collector watches before it answers, and leaves out what the object holds.
 
-**One that isn't declared can.** vexplain looks at the declared permissions alone. If a role gives its collector more,
-and the collector loses that part while it runs, its old records go on counting, and a pass that rests on them stands
-until the collector starts again. Until now this took an admin who binds more than a collector declares. From now on,
-whoever writes a collector's role has to keep the two alike:
-
-- For each built-in collector, a test compares its role with what it declares, in both directions. The one exception is
-  the scanner's permission on pull secrets (section 7).
-- The guide tells authors to declare every permission that they use. The SDK's conformance kit makes the same
-  comparison, for a test of their own.
-- **What remains is an author who does neither.**
+- **An author adds one line** that gives the SDK the collector's access to its cluster. The SDK sees in the collector's
+  own requests what it watches. So there is no list to write, and none to keep up to date.
+- **If a read fails, the collector is `CollectorFailing`,** with the API server's message. vexplain closes its stream,
+  and its records count as stale once its grace is over, 300 seconds by default. The findings that rest on them are then
+  held open, so no old pass stands.
+- **This is a health check, and it controls nothing.** An author can leave the line out, just as any program can give a
+  wrong answer to a readiness probe. The old records of such a collector then go on counting after a failure. What a
+  collector may do is up to the role that an admin binds, and whether it tells the truth is up to its author. So an
+  admin installs only collectors that they trust.
+- **A collector with another source,** such as a repository, can give the SDK a check of its own.
 
 ## 7. Only the scanner reads Secrets of other namespaces
 
@@ -179,8 +177,8 @@ it. The managers need no Secret of another namespace, but for the three certific
 - **The install binds the ClusterRole `vexplain-scanner-pull-secrets` to the scanner's account,** with a
   ClusterRoleBinding of the same name, where the hub watches its own cluster. A hub that doesn't watch it gets no
   binding: the scanner reads the pods of the hub's own cluster alone.
-- **The scanner doesn't declare this permission,** since it also works without it. That is safe here: it only reads
-  while it scans an image, and a read that is refused fails that scan.
+- **The scanner works without it too,** and is healthy then. It watches nothing, and reads a pull secret only while it
+  scans an image. If no login works, that scan fails.
 
 **An admin who wants less** leaves the binding out, or binds the same ClusterRole in single namespaces. Where the
 scanner may not read a pod that runs the image, it goes on:
@@ -218,7 +216,9 @@ APIs](api-versions.md#4-what-vexplain-promises)). Teams' pull secrets are the de
 - **Deleting a `Collector` leaves its role and its binding.** `kubectl delete -f` with the collector's file takes them
   along. A built-in collector comes back with the next `kubectl apply` of the install.
 - **An update that needs more permissions needs its file too.** Until that is applied, the collector is
-  `MissingPermissions`, and `VexplainNotReady` reports it after 15 minutes.
+  `CollectorFailing`, and `VexplainNotReady` reports it after 15 minutes.
+- **When a collector can read again, an old record can count for up to a minute more,** until its watches have caught
+  up.
 - **Whoever may write a `Collector` or a `CollectorRuntimeConfig` can run an image of their own with a collector's
   permissions,** as today. Both are only for people who are trusted with vexplain's namespaces.
 - **The scanner looks at 16 pods of an image at most,** as today. Bound in single namespaces, it can miss the one whose
@@ -239,8 +239,9 @@ once, and an MCPServer at its next check, some minutes later. Until the model's 
 tries, about four minutes, as `NoVerdict`, and its finding stays as it was.
 
 Whoever adds a collector applies its file, with the `Collector`, its role and the binding. Without the role, the
-`Collector` says what is missing: `The service account vexplain-collector-hello lacks permissions that the collector
-declares: list pods across the cluster; watch pods across the cluster.`
+`Collector` says so within half a minute: `the collector can't read its source: pods is forbidden: User
+"system:serviceaccount:vexplain-system:vexplain-collector-hello" cannot list resource "pods" in API group "" at the
+cluster scope`.
 
 Teams see nothing of this. The address of `vexplain-mcp` inside the cluster is `vexplain-mcp.vexplain-triage.svc`. The
 address that people use stays, since the Ingress keeps its host name.
@@ -256,6 +257,9 @@ address that people use stays, since the Ingress keeps its host name.
 | **Whoever installs a collector binds its permissions** | vexplain holds none of them; an admin can read them in one file; fewer settings | that file has to be applied at an update too | the owner's pick |
 | vexplain grants them, without the deny list | a collector needs no file for it | any collector gets what a built-in one has, and both managers hold it all | dropped |
 | vexplain binds roles that the install brings | the same | both managers hold all of it, or may bind it to any account, their own too | dropped |
+| **A collector notices by itself that it can't read,** at its start and while it runs | sees a missing permission, a refused token and a broken network; an author lists nothing | an author can leave it out | proposed; the owner wants the collector to do it |
+| The manager compares what a collector declares with what its account holds | it needs no help from the collector | it sees no token and no network, and no permission that an author forgot to declare; some 80 questions to the API server every 30 seconds | the owner found it too much |
+| A check at the collector's start alone | the least work | a permission or the network can also go while the collector runs, and then an old pass stands | not proposed |
 | **The permission on pull secrets, bound to the scanner by the install** | nothing to add for teams' images; both managers lose it | the permission no longer follows the Collector | the owner's idea, chosen |
 | A scanner that uses only the admin's logins | no permission on other namespaces at all | every private image on the hub's cluster loses its findings until an admin adds a login for it | dropped; an admin can still choose it |
 | The managers keep the permission | nothing changes | a mistake in either can read every Secret of the cluster | dropped |
@@ -273,6 +277,12 @@ address that people use stays, since the Ingress keeps its host name.
   out](https://github.com/crossplane/crossplane/issues/6487), since its maintainers knew of no use. The Kubernetes
   provider's example has [a binding beside the
   provider](https://github.com/crossplane-contrib/provider-kubernetes/blob/v1.5.0/examples/cluster/provider/provider-in-cluster.yaml).
+- Crossplane doesn't check a provider's permissions. A provider is healthy when [its Deployment is
+  available](https://github.com/crossplane/crossplane/blob/v2.5.0/internal/controller/pkg/runtime/runtime_provider.go#L197-L213),
+  and the rest is up to the provider.
+- kube-state-metrics and the Prometheus Operator count their own failed reads while they run, and ship
+  [alerts](https://github.com/kubernetes/kube-state-metrics/blob/v2.21.0/jsonnet/kube-state-metrics-mixin/alerts.libsonnet)
+  [on them](https://github.com/prometheus-operator/prometheus-operator/blob/v0.96.0/jsonnet/mixin/alerts/alerts.libsonnet).
 - OpenTelemetry Operator's chart doesn't let it [grant its collectors
   anything](https://github.com/open-telemetry/opentelemetry-helm-charts/blob/opentelemetry-operator-0.132.0/charts/opentelemetry-operator/values.yaml)
   by default.
@@ -301,38 +311,48 @@ The collectors' permissions, as a first install on an empty cluster:
 
 - **Every built-in collector that ran was Ready within seconds.** Both managers were refused roles, bindings, and the
   Secrets, pods and ConfigMaps of other namespaces. A team's private image was scanned here too.
-- **A collector from elsewhere,** `network-reach` from a file of its own: `MissingPermissions` without its role, Ready
-  within 30 seconds after it came, and nothing was left after `kubectl delete -f`.
-- **A declared permission that goes while the collector runs,** with a grace of 120 seconds: the pass was gone 122
-  seconds after the last heartbeat. Once the install was applied again, the result was correct within 30 seconds.
-- **One that isn't declared:** the pass stood until the collector was started again after three and a half minutes,
-  although the ConfigMap had got a key named `db_password`.
+- **A collector from elsewhere,** `network-reach` from a file of its own: not ready without its role, Ready within 30
+  seconds after it came, and nothing was left after `kubectl delete -f`. The manager still made its check then.
 - **Removing vexplain** left no role, no binding and no namespace of it.
 
+A collector that can't read its cluster any more:
+
+- **Without a check of its own, an old pass stood** for as long as the trial lasted, three and a half minutes each,
+  although the ConfigMap had got a key named `db_password`: once after a permission went that the collector hadn't
+  declared, and once with its network cut.
+- **With the check, and its network cut,** `config-secrets` was `CollectorFailing` after 13 seconds, and the pass was
+  gone after 127, with a grace of 120. The result was held open until the network was back, and right 30 seconds later.
+- **Its binding deleted:** it was no longer ready after 10 seconds. The watch that was open still brought the next
+  change.
+- **The four others that ran** stayed healthy all the while. Those that watch had the check too.
+- **Against an API server alone:** a token that is refused, and a collector that never had its permission, fail the
+  check too. Connections that break every few seconds don't.
+
 **Not tried:** the end-to-end suite, a second cluster, the `vulnerabilities` collector, one namespace or other names
-together with the collectors' permissions, removing vexplain and installing it again, the scanner's sentence on what it
-may not read and the order of the repositories on a cluster, sign-in through an Ingress, a real Prometheus, and a GitOps
-tool.
+together with the collectors' permissions, the collectors' own check on a large cluster, where a collector sends all its
+records again after each failure, removing vexplain and installing it again, the scanner's sentence on what it may not
+read and the order of the repositories on a cluster, sign-in through an Ingress, a real Prometheus, and a GitOps tool.
 
 **The build tests:** the end-to-end suite in the new layout, and on kind both halves together: a first install of two
-clusters by the guides, a permission that goes while its collector runs, a collector from elsewhere, everything in one
-namespace, names of one's own, a newer version over the install, and vexplain removed and installed again, as the plan
-lists it.
+clusters by the guides, a collector that loses a permission, its token or the network, a collector from elsewhere,
+everything in one namespace, names of one's own, a newer version over the install, and vexplain removed and installed
+again, as the plan lists it.
 
 ## 12. Size, and the documents that change
 
-Three pull requests: the namespace, the collectors' permissions, and the scanner's. Without documents, tests and
-generated files, the first adds some 180 lines, the second takes out some 600 more than it adds, and the third adds some
-70.
+Three pull requests: the namespace, the collectors' permissions with their own check, and the scanner's. Without
+documents, tests and generated files, the first adds some 180 lines, the second takes out some 900 more than it adds,
+and the third adds some 70. The check itself takes some 110 lines in the SDK, and a line in each of the four built-in
+collectors that watch.
 
 - **Guides:** `docs/remote-spokes.md`, on namespaces, private registries and uninstalling. `docs/triage.md`, every
   `vexplain-hub` that means a Secret of the agent's side, and "What each part can reach". `docs/collectors.md`, on
-  permissions, the conformance kit and the scanner. `docs/metrics.md` and `README.md`, the namespace. `AGENTS.md` and
+  permissions, the health check and the scanner. `docs/metrics.md` and `README.md`, the namespace. `AGENTS.md` and
   the collector template's `README.md`, who gives a collector its permissions.
 - **Designs:** [the architecture](architecture.md), sections 5, 11 and 12; [the triage plane](triage-plane.md),
   sections 15, 16 and 21; [remote spokes](remote-spokes.md), sections 3 and 10; [the collector API](collector-api.md),
-  section 5; [CronJobs](cronjobs.md), sections 6 and 7; [the versions of the APIs](api-versions.md), section 4,
-  already with this design; decision [0012](../decisions/0012-hub-and-spoke.md), its status line.
+  section 5, which loses the declared permissions; [CronJobs](cronjobs.md), sections 6 and 7; decision
+  [0012](../decisions/0012-hub-and-spoke.md), its status line.
 - **The Helm chart, when it comes:** a value for the namespace's name and one for not creating it, one switch for the
   whole part, and a value that leaves the scanner's binding out. Each built-in collector comes with its account, its
   role and its binding, and one that is switched off takes them along. An uninstall keeps the namespace, since an
