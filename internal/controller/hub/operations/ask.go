@@ -37,7 +37,7 @@ import (
 	"github.com/bedag/vexplain/internal/catalog"
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/playbook"
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
@@ -546,15 +546,15 @@ func (r *Runtime) question(k askKey) (question, bool) {
 // request returns the InvokeRequest of q about k's subject, its inputs read whole, and the stamp of those of a type
 // that q's operation is asked again for; nil when one of them went meanwhile.
 func (r *Runtime) request(ctx context.Context, k askKey, q question, settings []byte) (
-	*collectorv1alpha2.InvokeRequest, string, error) {
+	*collectorv1beta1.InvokeRequest, string, error) {
 	cluster, err := r.opts.Context(ctx)
 	if err != nil {
 		return nil, "", fmt.Errorf("read the context of the cluster: %w", err)
 	}
 	s := k.subject
-	req := &collectorv1alpha2.InvokeRequest{
+	req := &collectorv1beta1.InvokeRequest{
 		Operation: k.operation, Settings: settings, Context: cluster,
-		Subject: &collectorv1alpha2.ObjectReference{Cluster: s.Cluster, Group: s.Group, Kind: s.Kind,
+		Subject: &collectorv1beta1.ObjectReference{Cluster: s.Cluster, Group: s.Group, Kind: s.Kind,
 			Namespace: s.Namespace, Name: s.Name},
 	}
 	var asking []string
@@ -592,7 +592,7 @@ func (r *Runtime) request(ctx context.Context, k askKey, q question, settings []
 // shortcut: an input is read decoded and encoded again, which holds several times its JSON in memory for the length of
 // the ask, as many times at once as the collector takes asks; send the JSON that the hub stores, or its gzip, when
 // inputs of several MiB, such as SBOMs, make the manager's memory tight.
-func inputOf(rec playbook.Record) (*collectorv1alpha2.Record, error) {
+func inputOf(rec playbook.Record) (*collectorv1beta1.Record, error) {
 	r, err := recordOf(rec)
 	if err != nil {
 		return nil, err

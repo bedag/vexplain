@@ -47,7 +47,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/protobuf/encoding/protojson"
 
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
 	"github.com/bedag/vexplain/sdk/conformance"
 )
@@ -160,7 +160,7 @@ func readInvocations(file string) ([]conformance.Invocation, error) {
 	}
 	invocations := make([]conformance.Invocation, 0, len(entries))
 	for i, entry := range entries {
-		var subject collectorv1alpha2.ObjectReference
+		var subject collectorv1beta1.ObjectReference
 		if err := protojson.Unmarshal(entry.Subject, &subject); err != nil {
 			return nil, fmt.Errorf("-invocations: the subject of entry %d: %w", i, err)
 		}
@@ -169,7 +169,7 @@ func readInvocations(file string) ([]conformance.Invocation, error) {
 			Namespace: subject.GetNamespace(), Name: subject.GetName(),
 		}}
 		for n, raw := range entry.Inputs {
-			var p collectorv1alpha2.Record
+			var p collectorv1beta1.Record
 			if err := protojson.Unmarshal(raw, &p); err != nil {
 				return nil, fmt.Errorf("-invocations: input %d of entry %d: %w", n, i, err)
 			}

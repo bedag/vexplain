@@ -13,8 +13,8 @@ playbook. The [architecture](docs/design/architecture.md) has the whole picture.
 
 ## Status
 
-The kinds that work without the agent are beta, `v1beta1`. The agent and its kinds are a preview, `v1alpha1`
-([what vexplain promises](docs/design/api-versions.md#4-what-vexplain-promises)).
+The kinds that work without the agent are beta, `v1beta1`, and so is the collector API. The agent and its kinds are a
+preview, `v1alpha1` ([what vexplain promises](docs/design/api-versions.md#4-what-vexplain-promises)).
 
 V1 is built layer by layer. Phase 1 laid the contracts: the `config` kinds, the Go types of the `cluster` and `fleet`
 API groups, the storage contract of the API servers, and an end-to-end harness on kind. Phase 2 added the aggregated API
@@ -59,7 +59,7 @@ for the spoke keeps the most cautious results, failures first, and its summary s
 writes each cluster's reports into that cluster. It needs Kubernetes 1.34 or later: from 1.34 the garbage collector
 never deletes a result that the engine has just given to a re-created playbook.
 
-Phase 3 moved the collectors to the collector API `vexplain.collector.v1alpha2`, and they deliver the evidence now.
+Phase 3 moved the collectors to the collector API, `vexplain.collector.v1beta1`, and they deliver the evidence now.
 vexplain checks each record that a collector delivers against what the collector declared, and writes it into the
 spoke API server of the collector's cluster. The hub copies every cluster's records into the hub API server, and asks
 the collectors' operations there, such as the scan of an image. The catalog of what the collectors declare, which the

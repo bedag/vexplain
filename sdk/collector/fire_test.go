@@ -24,14 +24,14 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
-func fireRequest(schedule string) *collectorv1alpha2.FireRequest {
-	return &collectorv1alpha2.FireRequest{
+func fireRequest(schedule string) *collectorv1beta1.FireRequest {
+	return &collectorv1beta1.FireRequest{
 		Schedule: schedule, Settings: []byte(validSettings),
-		Context: &collectorv1alpha2.Context{Cluster: clusterA, OperatorNamespace: operatorNamespace},
+		Context: &collectorv1beta1.Context{Cluster: clusterA, OperatorNamespace: operatorNamespace},
 	}
 }
 

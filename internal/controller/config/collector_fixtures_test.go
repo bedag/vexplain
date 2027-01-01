@@ -49,7 +49,7 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/collector/certs"
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
@@ -193,17 +193,20 @@ func listen(t fixtureT) net.Listener {
 // and the standard health service, with whatever answers the test gives it, as a collector that isn't built with the
 // SDK can. It answers SERVING until the test says otherwise, and takes every fire until the test says otherwise.
 type fakeCollector struct {
-	collectorv1alpha2.UnimplementedIdentityServer
-	collectorv1alpha2.UnimplementedEvidenceServer
+	collectorv1beta1.UnimplementedIdentityServer
+	collectorv1beta1.UnimplementedEvidenceServer
 	health *health.Server
+	// unknown makes the collector register no service of the collector API, as one that knows it under another version's
+	// name alone. It is set before start.
+	unknown bool
 
 	mu           sync.Mutex
-	info         *collectorv1alpha2.GetInfoResponse
-	capabilities *collectorv1alpha2.GetCapabilitiesResponse
+	info         *collectorv1beta1.GetInfoResponse
+	capabilities *collectorv1beta1.GetCapabilitiesResponse
 	problems     []string
 	// inTurn are the lists of permissions that GetCapabilities answers in turn, one per call, when there are any, and
 	// calls counts the calls.
-	inTurn [][]*collectorv1alpha2.PolicyRule
+	inTurn [][]*collectorv1beta1.PolicyRule
 	calls  int
 	// fired are the schedules that Fire was called for, in order, and fireError what Fire answers, nil for a fire
 	// that the collector takes.
@@ -211,68 +214,68 @@ type fakeCollector struct {
 	fireError error
 }
 
-// newFakeCollector returns a collector that speaks v1alpha2, and whose capabilities are helloCapabilities.
+// newFakeCollector returns a collector that speaks v1beta1, and whose capabilities are helloCapabilities.
 func newFakeCollector() *fakeCollector {
 	return &fakeCollector{
 		health:       health.NewServer(),
-		info:         &collectorv1alpha2.GetInfoResponse{Name: helloName, Version: "0.1.0", ApiVersions: []string{speaks}},
+		info:         &collectorv1beta1.GetInfoResponse{Name: helloName, Version: "0.1.0", ApiVersions: []string{speaks}},
 		capabilities: helloCapabilities(),
 	}
 }
 
 // helloCapabilities is what the fake collector answers to GetCapabilities until a test changes it: the spoke role,
 // both roles, one type of evidence with its schema, a watch, and one operation.
-func helloCapabilities() *collectorv1alpha2.GetCapabilitiesResponse {
-	return &collectorv1alpha2.GetCapabilitiesResponse{
-		Roles: []collectorv1alpha2.Role{collectorv1alpha2.Role_ROLE_SPOKE, collectorv1alpha2.Role_ROLE_HUB},
-		Produces: []*collectorv1alpha2.EvidenceType{{
-			Type: helloType, Subjects: []*collectorv1alpha2.GroupKind{{Kind: helloKind}}, Schema: []byte(`{"type": "object"}`),
+func helloCapabilities() *collectorv1beta1.GetCapabilitiesResponse {
+	return &collectorv1beta1.GetCapabilitiesResponse{
+		Roles: []collectorv1beta1.Role{collectorv1beta1.Role_ROLE_SPOKE, collectorv1beta1.Role_ROLE_HUB},
+		Produces: []*collectorv1beta1.EvidenceType{{
+			Type: helloType, Subjects: []*collectorv1beta1.GroupKind{{Kind: helloKind}}, Schema: []byte(`{"type": "object"}`),
 		}},
 		Watches: true,
-		Operations: []*collectorv1alpha2.Operation{{
-			Name: greet, Subject: &collectorv1alpha2.GroupKind{Kind: helloKind}, Produces: []string{helloType},
-			When: collectorv1alpha2.When_WHEN_EVERY_SUBJECT,
+		Operations: []*collectorv1beta1.Operation{{
+			Name: greet, Subject: &collectorv1beta1.GroupKind{Kind: helloKind}, Produces: []string{helloType},
+			When: collectorv1beta1.When_WHEN_EVERY_SUBJECT,
 		}},
 		SettingsSchema: []byte(helloSettingsSchema),
 	}
 }
 
-func (f *fakeCollector) GetInfo(context.Context, *collectorv1alpha2.GetInfoRequest) (*collectorv1alpha2.GetInfoResponse, error) {
+func (f *fakeCollector) GetInfo(context.Context, *collectorv1beta1.GetInfoRequest) (*collectorv1beta1.GetInfoResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.info, nil
 }
 
-func (f *fakeCollector) GetCapabilities(context.Context, *collectorv1alpha2.GetCapabilitiesRequest) (
-	*collectorv1alpha2.GetCapabilitiesResponse, error) {
+func (f *fakeCollector) GetCapabilities(context.Context, *collectorv1beta1.GetCapabilitiesRequest) (
+	*collectorv1beta1.GetCapabilitiesResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if len(f.inTurn) == 0 {
 		return f.capabilities, nil
 	}
 	// A copy, since the server encodes the answer after the lock is released.
-	answer, _ := proto.Clone(f.capabilities).(*collectorv1alpha2.GetCapabilitiesResponse)
+	answer, _ := proto.Clone(f.capabilities).(*collectorv1beta1.GetCapabilitiesResponse)
 	answer.Permissions = f.inTurn[f.calls%len(f.inTurn)]
 	f.calls++
 	return answer, nil
 }
 
 // answerInTurn makes the collector answer GetCapabilities with each of the lists of permissions in turn, one per call.
-func (f *fakeCollector) answerInTurn(permissions ...[]*collectorv1alpha2.PolicyRule) {
+func (f *fakeCollector) answerInTurn(permissions ...[]*collectorv1beta1.PolicyRule) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.inTurn = permissions
 }
 
-func (f *fakeCollector) ValidateSettings(context.Context, *collectorv1alpha2.ValidateSettingsRequest) (
-	*collectorv1alpha2.ValidateSettingsResponse, error) {
+func (f *fakeCollector) ValidateSettings(context.Context, *collectorv1beta1.ValidateSettingsRequest) (
+	*collectorv1beta1.ValidateSettingsResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return &collectorv1alpha2.ValidateSettingsResponse{Problems: f.problems}, nil
+	return &collectorv1beta1.ValidateSettingsResponse{Problems: f.problems}, nil
 }
 
 // answer changes what the collector answers to GetInfo and GetCapabilities.
-func (f *fakeCollector) answer(change func(*collectorv1alpha2.GetInfoResponse, *collectorv1alpha2.GetCapabilitiesResponse)) {
+func (f *fakeCollector) answer(change func(*collectorv1beta1.GetInfoResponse, *collectorv1beta1.GetCapabilitiesResponse)) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	change(f.info, f.capabilities)
@@ -286,14 +289,14 @@ func (f *fakeCollector) refuseSettings(problems ...string) {
 }
 
 // Fire notes the schedule, and answers with what failFires said last.
-func (f *fakeCollector) Fire(_ context.Context, req *collectorv1alpha2.FireRequest) (*collectorv1alpha2.FireResponse, error) {
+func (f *fakeCollector) Fire(_ context.Context, req *collectorv1beta1.FireRequest) (*collectorv1beta1.FireResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.fired = append(f.fired, req.GetSchedule())
 	if f.fireError != nil {
 		return nil, f.fireError
 	}
-	return &collectorv1alpha2.FireResponse{}, nil
+	return &collectorv1beta1.FireResponse{}, nil
 }
 
 // fires returns the schedules that Fire was called for, in order.
@@ -335,8 +338,10 @@ func (f *fakeCollector) start(t fixtureT, dir string) string {
 		ClientAuth:   tls.RequireAndVerifyClientCert,
 		ClientCAs:    clients,
 	})))
-	collectorv1alpha2.RegisterIdentityServer(server, f)
-	collectorv1alpha2.RegisterEvidenceServer(server, f)
+	if !f.unknown {
+		collectorv1beta1.RegisterIdentityServer(server, f)
+		collectorv1beta1.RegisterEvidenceServer(server, f)
+	}
 	healthpb.RegisterHealthServer(server, f.health)
 	listener := listen(t)
 	done := make(chan struct{})

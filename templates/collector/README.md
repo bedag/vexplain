@@ -39,7 +39,8 @@ contract, such as the type's name in `collector.go` or the data in `Watch`, and 
    go mod tidy
    ```
 
-   The SDK is `v1alpha2`, like the API that it serves: it makes no compatibility promise yet.
+   The SDK has version numbers of its own. The API that it serves is beta, `v1beta1`, and that promise doesn't cover
+   the SDK's Go code.
 4. Name your type in reverse-DNS, with a domain of your own and a version, and describe its data in its schema. Say in
    the schema what each field means, and what the records' `coveragePercent` counts. Keep the schema typed, so that
    rules are checked against it: the guide says what reads untyped.

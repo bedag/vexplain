@@ -39,7 +39,7 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
 	"github.com/bedag/vexplain/sdk/conformance"
 )
@@ -57,7 +57,7 @@ const (
 	typeUndeclared = "com.example.undeclared.v1alpha1"
 	operationGreet = "greet"
 	scheduleName   = "refresh"
-	apiVersion     = "v1alpha2"
+	apiVersion     = "v1beta1"
 
 	helloSchema    = `{"type": "object", "properties": {"greeting": {"type": "string"}}, "required": ["greeting"]}`
 	settingsSchema = `{
@@ -87,7 +87,7 @@ const (
 // subtests are. The tests serve collectors that take the hub role alone, unless one says otherwise.
 const (
 	checkDial        = "Dial"
-	checkInfo        = "GetInfo/has a name, a version and v1alpha2"
+	checkInfo        = "GetInfo/has a name, a version and v1beta1"
 	checkFeeds       = "GetInfo/every feed has a name and a version"
 	checkAnswers     = "GetCapabilities/answers"
 	checkDeclaration = "GetCapabilities/CapabilitiesOf accepts the declaration"
@@ -433,50 +433,50 @@ func TestACollectorWithoutBookmarksFailsTheBookmarkCheck(t *testing.T) {
 
 // watchStream and invokeStream are the server side of the two streams.
 type (
-	watchStream  = grpc.ServerStreamingServer[collectorv1alpha2.WatchResponse]
-	invokeStream = grpc.ServerStreamingServer[collectorv1alpha2.InvokeResponse]
+	watchStream  = grpc.ServerStreamingServer[collectorv1beta1.WatchResponse]
+	invokeStream = grpc.ServerStreamingServer[collectorv1beta1.InvokeResponse]
 )
 
 // watchFunc is a collector's Watch. call counts the Watches that the collector has had, from 1.
 type watchFunc func(call int, stream watchStream) error
 
 // invokeFunc is a collector's Invoke.
-type invokeFunc func(req *collectorv1alpha2.InvokeRequest, stream invokeStream) error
+type invokeFunc func(req *collectorv1beta1.InvokeRequest, stream invokeStream) error
 
 // fake speaks the collector API itself, and not through the SDK's server, so that it can break the contract that
 // the server keeps for every collector that uses it. A collector in any other language could. It conforms until a
 // test changes one of its parts.
 type fake struct {
-	collectorv1alpha2.UnimplementedIdentityServer
-	collectorv1alpha2.UnimplementedEvidenceServer
-	info     *collectorv1alpha2.GetInfoResponse
-	caps     *collectorv1alpha2.GetCapabilitiesResponse
+	collectorv1beta1.UnimplementedIdentityServer
+	collectorv1beta1.UnimplementedEvidenceServer
+	info     *collectorv1beta1.GetInfoResponse
+	caps     *collectorv1beta1.GetCapabilitiesResponse
 	capsErr  error // what GetCapabilities answers instead of caps, when it is set
 	problems func(settings []byte) ([]string, error)
 	watch    watchFunc
 	invoke   invokeFunc
-	fire     func(ctx context.Context, req *collectorv1alpha2.FireRequest) error
+	fire     func(ctx context.Context, req *collectorv1beta1.FireRequest) error
 
 	mu      sync.Mutex
 	watches int
 }
 
-func (f *fake) GetInfo(context.Context, *collectorv1alpha2.GetInfoRequest) (*collectorv1alpha2.GetInfoResponse, error) {
+func (f *fake) GetInfo(context.Context, *collectorv1beta1.GetInfoRequest) (*collectorv1beta1.GetInfoResponse, error) {
 	return f.info, nil
 }
 
-func (f *fake) GetCapabilities(context.Context, *collectorv1alpha2.GetCapabilitiesRequest) (
-	*collectorv1alpha2.GetCapabilitiesResponse, error) {
+func (f *fake) GetCapabilities(context.Context, *collectorv1beta1.GetCapabilitiesRequest) (
+	*collectorv1beta1.GetCapabilitiesResponse, error) {
 	return f.caps, f.capsErr
 }
 
-func (f *fake) ValidateSettings(_ context.Context, req *collectorv1alpha2.ValidateSettingsRequest) (
-	*collectorv1alpha2.ValidateSettingsResponse, error) {
+func (f *fake) ValidateSettings(_ context.Context, req *collectorv1beta1.ValidateSettingsRequest) (
+	*collectorv1beta1.ValidateSettingsResponse, error) {
 	problems, err := f.problems(req.GetSettings())
-	return &collectorv1alpha2.ValidateSettingsResponse{Problems: problems}, err
+	return &collectorv1beta1.ValidateSettingsResponse{Problems: problems}, err
 }
 
-func (f *fake) Watch(_ *collectorv1alpha2.WatchRequest, stream watchStream) error {
+func (f *fake) Watch(_ *collectorv1beta1.WatchRequest, stream watchStream) error {
 	f.mu.Lock()
 	f.watches++
 	call := f.watches
@@ -484,37 +484,37 @@ func (f *fake) Watch(_ *collectorv1alpha2.WatchRequest, stream watchStream) erro
 	return f.watch(call, stream)
 }
 
-func (f *fake) Invoke(req *collectorv1alpha2.InvokeRequest, stream invokeStream) error {
+func (f *fake) Invoke(req *collectorv1beta1.InvokeRequest, stream invokeStream) error {
 	return f.invoke(req, stream)
 }
 
-func (f *fake) Fire(ctx context.Context, req *collectorv1alpha2.FireRequest) (*collectorv1alpha2.FireResponse, error) {
-	return &collectorv1alpha2.FireResponse{}, f.fire(ctx, req)
+func (f *fake) Fire(ctx context.Context, req *collectorv1beta1.FireRequest) (*collectorv1beta1.FireResponse, error) {
+	return &collectorv1beta1.FireResponse{}, f.fire(ctx, req)
 }
 
-func groupKind(gk schema.GroupKind) *collectorv1alpha2.GroupKind {
-	return &collectorv1alpha2.GroupKind{Group: gk.Group, Kind: gk.Kind}
+func groupKind(gk schema.GroupKind) *collectorv1beta1.GroupKind {
+	return &collectorv1beta1.GroupKind{Group: gk.Group, Kind: gk.Kind}
 }
 
 // goodCaps are the capabilities of a collector that conforms: it takes the hub role, produces typeHello and
 // typeOther, watches, has a schedule, and has an operation that consumes typeInput and produces typeHello.
-func goodCaps() *collectorv1alpha2.GetCapabilitiesResponse {
-	return &collectorv1alpha2.GetCapabilitiesResponse{
-		Roles: []collectorv1alpha2.Role{collectorv1alpha2.Role_ROLE_HUB},
-		Produces: []*collectorv1alpha2.EvidenceType{
-			{Type: typeHello, Subjects: []*collectorv1alpha2.GroupKind{groupKind(deployment)}, Schema: []byte(helloSchema),
+func goodCaps() *collectorv1beta1.GetCapabilitiesResponse {
+	return &collectorv1beta1.GetCapabilitiesResponse{
+		Roles: []collectorv1beta1.Role{collectorv1beta1.Role_ROLE_HUB},
+		Produces: []*collectorv1beta1.EvidenceType{
+			{Type: typeHello, Subjects: []*collectorv1beta1.GroupKind{groupKind(deployment)}, Schema: []byte(helloSchema),
 				MaxAgeSeconds: 3600},
-			{Type: typeOther, Subjects: []*collectorv1alpha2.GroupKind{groupKind(deployment)}, Schema: []byte(helloSchema)},
+			{Type: typeOther, Subjects: []*collectorv1beta1.GroupKind{groupKind(deployment)}, Schema: []byte(helloSchema)},
 		},
 		Watches: true,
-		Operations: []*collectorv1alpha2.Operation{{
+		Operations: []*collectorv1beta1.Operation{{
 			Name:     operationGreet,
 			Subject:  groupKind(deployment),
 			Produces: []string{typeHello},
-			Consumes: []*collectorv1alpha2.ConsumedType{{Type: typeInput}},
-			When:     collectorv1alpha2.When_WHEN_ON_REQUEST,
+			Consumes: []*collectorv1beta1.ConsumedType{{Type: typeInput}},
+			When:     collectorv1beta1.When_WHEN_ON_REQUEST,
 		}},
-		Schedules:      []*collectorv1alpha2.Schedule{{Name: scheduleName, Cron: "0 */6 * * *"}},
+		Schedules:      []*collectorv1beta1.Schedule{{Name: scheduleName, Cron: "0 */6 * * *"}},
 		SettingsSchema: []byte(settingsSchema),
 	}
 }
@@ -523,7 +523,7 @@ func goodCaps() *collectorv1alpha2.GetCapabilitiesResponse {
 // every so often, its operation answers with one record, and it answers Fire at once.
 func newFake() *fake {
 	return &fake{
-		info: &collectorv1alpha2.GetInfoResponse{
+		info: &collectorv1beta1.GetInfoResponse{
 			Name: collectorName, Version: collectorVersion, ApiVersions: []string{apiVersion},
 		},
 		caps:     goodCaps(),
@@ -536,8 +536,8 @@ func newFake() *fake {
 
 // refusesUnknown is a Fire that does what a collector must: it answers for the schedules that it declares, and
 // refuses any other name with InvalidArgument.
-func refusesUnknown(declared ...string) func(context.Context, *collectorv1alpha2.FireRequest) error {
-	return func(_ context.Context, req *collectorv1alpha2.FireRequest) error {
+func refusesUnknown(declared ...string) func(context.Context, *collectorv1beta1.FireRequest) error {
+	return func(_ context.Context, req *collectorv1beta1.FireRequest) error {
 		if slices.Contains(declared, req.GetSchedule()) {
 			return nil
 		}
@@ -550,8 +550,8 @@ func serveRaw(t *testing.T, f *fake) dialer {
 	t.Helper()
 	listener := bufconn.Listen(bufferSize)
 	server := grpc.NewServer()
-	collectorv1alpha2.RegisterIdentityServer(server, f)
-	collectorv1alpha2.RegisterEvidenceServer(server, f)
+	collectorv1beta1.RegisterIdentityServer(server, f)
+	collectorv1beta1.RegisterEvidenceServer(server, f)
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(server.Stop)
 	return dialerFor(listener)
@@ -573,9 +573,9 @@ func rawTarget(t *testing.T, f *fake) conformance.Target {
 	return target
 }
 
-type watchItem = *collectorv1alpha2.WatchResponse
+type watchItem = *collectorv1beta1.WatchResponse
 
-func wireOf(r collector.Record) *collectorv1alpha2.Record {
+func wireOf(r collector.Record) *collectorv1beta1.Record {
 	p, err := r.Proto()
 	if err != nil {
 		panic(err)
@@ -583,37 +583,37 @@ func wireOf(r collector.Record) *collectorv1alpha2.Record {
 	return p
 }
 
-func eventOf(kind collectorv1alpha2.EventType, r *collectorv1alpha2.Record, end bool) watchItem {
-	return &collectorv1alpha2.WatchResponse{Item: &collectorv1alpha2.WatchResponse_Event{
-		Event: &collectorv1alpha2.WatchEvent{Type: kind, Record: r, InitialEventsEnd: end},
+func eventOf(kind collectorv1beta1.EventType, r *collectorv1beta1.Record, end bool) watchItem {
+	return &collectorv1beta1.WatchResponse{Item: &collectorv1beta1.WatchResponse_Event{
+		Event: &collectorv1beta1.WatchEvent{Type: kind, Record: r, InitialEventsEnd: end},
 	}}
 }
 
 func added(r collector.Record) watchItem {
-	return eventOf(collectorv1alpha2.EventType_EVENT_TYPE_ADDED, wireOf(r), false)
+	return eventOf(collectorv1beta1.EventType_EVENT_TYPE_ADDED, wireOf(r), false)
 }
 
 func modified(r collector.Record) watchItem {
-	return eventOf(collectorv1alpha2.EventType_EVENT_TYPE_MODIFIED, wireOf(r), false)
+	return eventOf(collectorv1beta1.EventType_EVENT_TYPE_MODIFIED, wireOf(r), false)
 }
 
 func deleted(recordType string, about collector.Ref) watchItem {
-	return eventOf(collectorv1alpha2.EventType_EVENT_TYPE_DELETED,
-		&collectorv1alpha2.Record{Type: recordType, Subject: &collectorv1alpha2.ObjectReference{
+	return eventOf(collectorv1beta1.EventType_EVENT_TYPE_DELETED,
+		&collectorv1beta1.Record{Type: recordType, Subject: &collectorv1beta1.ObjectReference{
 			Group: about.Group, Kind: about.Kind, Namespace: about.Namespace, Name: about.Name}}, false)
 }
 
 func initialEnd() watchItem {
-	return eventOf(collectorv1alpha2.EventType_EVENT_TYPE_BOOKMARK, nil, true)
+	return eventOf(collectorv1beta1.EventType_EVENT_TYPE_BOOKMARK, nil, true)
 }
 
 func bookmark() watchItem {
-	return eventOf(collectorv1alpha2.EventType_EVENT_TYPE_BOOKMARK, nil, false)
+	return eventOf(collectorv1beta1.EventType_EVENT_TYPE_BOOKMARK, nil, false)
 }
 
 func feedChange() watchItem {
-	return &collectorv1alpha2.WatchResponse{Item: &collectorv1alpha2.WatchResponse_FeedChange{
-		FeedChange: &collectorv1alpha2.FeedChange{Feed: &collectorv1alpha2.Feed{Name: "db", Version: "1"}},
+	return &collectorv1beta1.WatchResponse{Item: &collectorv1beta1.WatchResponse_FeedChange{
+		FeedChange: &collectorv1beta1.FeedChange{Feed: &collectorv1beta1.Feed{Name: "db", Version: "1"}},
 	}}
 }
 
@@ -665,9 +665,9 @@ func ends(items ...watchItem) watchFunc {
 
 // answer is an Invoke that sends the records.
 func answer(records ...collector.Record) invokeFunc {
-	return func(_ *collectorv1alpha2.InvokeRequest, stream invokeStream) error {
+	return func(_ *collectorv1beta1.InvokeRequest, stream invokeStream) error {
 		for _, r := range records {
-			if err := stream.Send(&collectorv1alpha2.InvokeResponse{Record: wireOf(r)}); err != nil {
+			if err := stream.Send(&collectorv1beta1.InvokeResponse{Record: wireOf(r)}); err != nil {
 				return err
 			}
 		}
@@ -698,7 +698,7 @@ func TestEachBreakOfTheContractFailsOneNamedCheck(t *testing.T) {
 		second bool
 	}{
 		{
-			name:   "no v1alpha2 in GetInfo",
+			name:   "no v1beta1 in GetInfo",
 			change: func(f *fake, _ *conformance.Target) { f.info.ApiVersions = []string{"v1alpha1"} },
 			check:  checkInfo,
 			why:    apiVersion,
@@ -706,7 +706,7 @@ func TestEachBreakOfTheContractFailsOneNamedCheck(t *testing.T) {
 		{
 			name: "a feed without a version",
 			change: func(f *fake, _ *conformance.Target) {
-				f.info.Feeds = []*collectorv1alpha2.Feed{{Name: "db"}}
+				f.info.Feeds = []*collectorv1beta1.Feed{{Name: "db"}}
 			},
 			check: checkFeeds,
 			why:   "db",
@@ -824,6 +824,38 @@ func TestEachBreakOfTheContractFailsOneNamedCheck(t *testing.T) {
 			why:   "BOOKMARK",
 		},
 		{
+			name: "an item that is neither an event nor a feed change inside the initial events",
+			change: func(f *fake, _ *conformance.Target) {
+				f.watch = plan(&collectorv1beta1.WatchResponse{}, initialEnd(), bookmarks())
+			},
+			check: checkOrder,
+			why:   "neither an event nor a feed change",
+		},
+		{
+			name: "an event of an unknown type after the initial events",
+			change: func(f *fake, _ *conformance.Target) {
+				f.watch = plan(initialEnd(), eventOf(99, nil, false), bookmarks())
+			},
+			check: checkBookmark,
+			why:   "of the type 99",
+		},
+		{
+			name: "an event without a type after the initial events",
+			change: func(f *fake, _ *conformance.Target) {
+				f.watch = plan(initialEnd(), eventOf(0, nil, false), bookmarks())
+			},
+			check: checkBookmark,
+			why:   "without a type",
+		},
+		{
+			name: "an item that is neither an event nor a feed change after the initial events",
+			change: func(f *fake, _ *conformance.Target) {
+				f.watch = plan(initialEnd(), &collectorv1beta1.WatchResponse{}, bookmarks())
+			},
+			check: checkBookmark,
+			why:   "neither an event nor a feed change",
+		},
+		{
 			name: "a second Watch that doesn't start over",
 			change: func(f *fake, _ *conformance.Target) {
 				first := plan(added(newRecord(typeHello, web)), initialEnd(), bookmarks())
@@ -874,7 +906,7 @@ func TestEachBreakOfTheContractFailsOneNamedCheck(t *testing.T) {
 		{
 			name: "an Invoke that never answers",
 			change: func(f *fake, target *conformance.Target) {
-				f.invoke = func(_ *collectorv1alpha2.InvokeRequest, stream invokeStream) error {
+				f.invoke = func(_ *collectorv1beta1.InvokeRequest, stream invokeStream) error {
 					<-stream.Context().Done()
 					return stream.Context().Err()
 				}
@@ -924,7 +956,7 @@ func TestEachBreakOfTheContractFailsOneNamedCheck(t *testing.T) {
 		{
 			name: "a Fire that takes longer than 10 seconds",
 			change: func(f *fake, _ *conformance.Target) {
-				f.fire = func(ctx context.Context, req *collectorv1alpha2.FireRequest) error {
+				f.fire = func(ctx context.Context, req *collectorv1beta1.FireRequest) error {
 					if req.GetSchedule() != scheduleName {
 						return status.Error(codes.InvalidArgument, "no such schedule")
 					}
@@ -938,7 +970,7 @@ func TestEachBreakOfTheContractFailsOneNamedCheck(t *testing.T) {
 		{
 			name: "a Fire that accepts an undeclared schedule",
 			change: func(f *fake, _ *conformance.Target) {
-				f.fire = func(context.Context, *collectorv1alpha2.FireRequest) error { return nil }
+				f.fire = func(context.Context, *collectorv1beta1.FireRequest) error { return nil }
 			},
 			check: checkFireUnknown,
 			why:   "accepted",
@@ -946,7 +978,7 @@ func TestEachBreakOfTheContractFailsOneNamedCheck(t *testing.T) {
 		{
 			name: "a Fire that refuses an undeclared schedule with another code",
 			change: func(f *fake, _ *conformance.Target) {
-				f.fire = func(_ context.Context, req *collectorv1alpha2.FireRequest) error {
+				f.fire = func(_ context.Context, req *collectorv1beta1.FireRequest) error {
 					if req.GetSchedule() == scheduleName {
 						return nil
 					}
@@ -990,32 +1022,32 @@ func TestEachBreakOfTheContractFailsOneNamedCheck(t *testing.T) {
 func TestCapabilitiesThatBreakTheContract(t *testing.T) {
 	tests := []struct {
 		name   string
-		change func(caps *collectorv1alpha2.GetCapabilitiesResponse)
+		change func(caps *collectorv1beta1.GetCapabilitiesResponse)
 		check  string
 		why    string
 	}{
-		{"a type without subjects", func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+		{"a type without subjects", func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			c.Produces[1].Subjects = nil
 		}, checkDeclaration, typeOther},
-		{"a type off the pattern", func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+		{"a type off the pattern", func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			c.Produces[1].Type = "other"
 		}, checkDeclaration, "other"},
-		{"a type schema that doesn't compile", func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+		{"a type schema that doesn't compile", func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			c.Produces[1].Schema = []byte(`{"required": "greeting"}`)
 		}, checkDeclaration, typeOther},
-		{"a maxAge of 10 seconds", func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+		{"a maxAge of 10 seconds", func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			c.Produces[1].MaxAgeSeconds = 10
 		}, checkDeclaration, typeOther},
-		{"an operation that produces an undeclared type", func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+		{"an operation that produces an undeclared type", func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			c.Operations[0].Produces = []string{typeHello, typeUndeclared}
 		}, checkDeclaration, typeUndeclared},
-		{"a settings schema that isn't JSON", func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+		{"a settings schema that isn't JSON", func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			c.SettingsSchema = []byte("{")
 		}, checkSchema, aboutSettings},
-		{"a settings schema that doesn't compile", func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+		{"a settings schema that doesn't compile", func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			c.SettingsSchema = []byte(`{"type": 5}`)
 		}, checkSchema, aboutSettings},
-		{"a settings schema that refers outside itself", func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+		{"a settings schema that refers outside itself", func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			c.SettingsSchema = []byte(`{"$ref": "https://schemas.example/settings.json"}`)
 		}, checkSchema, aboutSettings},
 	}
@@ -1045,13 +1077,13 @@ func TestNothingRunsOnceTheDeclarationIsRefused(t *testing.T) {
 }
 
 func TestGetInfoThatBreaksTheContract(t *testing.T) {
-	tests := map[string]*collectorv1alpha2.GetInfoResponse{
+	tests := map[string]*collectorv1beta1.GetInfoResponse{
 		"no name":                  {Version: collectorVersion, ApiVersions: []string{apiVersion}},
 		"no version":               {Name: collectorName, ApiVersions: []string{apiVersion}},
 		"no API version":           {Name: collectorName, Version: collectorVersion},
 		"another API version only": {Name: collectorName, Version: collectorVersion, ApiVersions: []string{"v9"}},
 		"a version that only looks like it": {
-			Name: collectorName, Version: collectorVersion, ApiVersions: []string{"v1alpha20"},
+			Name: collectorName, Version: collectorVersion, ApiVersions: []string{"v1beta10"},
 		},
 	}
 	for name, info := range tests {

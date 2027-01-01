@@ -35,7 +35,7 @@ import (
 	"github.com/bedag/vexplain/internal/collector/certs"
 	configcontroller "github.com/bedag/vexplain/internal/controller/config"
 	"github.com/bedag/vexplain/internal/settings"
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 )
 
 // The ceilings, as the install names them: what the operator may grant a collector across the cluster, and what it
@@ -66,20 +66,20 @@ const (
 )
 
 // The rules that the specs' collectors declare.
-func listDeployments() *collectorv1alpha2.PolicyRule {
-	return &collectorv1alpha2.PolicyRule{
+func listDeployments() *collectorv1beta1.PolicyRule {
+	return &collectorv1beta1.PolicyRule{
 		ApiGroups: []string{groupApps}, Resources: []string{resourceDeployments}, Verbs: []string{verbList, verbWatch},
 	}
 }
 
-func getPodLogs() *collectorv1alpha2.PolicyRule {
-	return &collectorv1alpha2.PolicyRule{
+func getPodLogs() *collectorv1beta1.PolicyRule {
+	return &collectorv1beta1.PolicyRule{
 		ApiGroups: []string{""}, Resources: []string{podLogs}, Verbs: []string{verbGet}, Namespaced: true,
 	}
 }
 
 // rbacRule is the RBAC rule of a declared rule.
-func rbacRule(rule *collectorv1alpha2.PolicyRule) rbacv1.PolicyRule {
+func rbacRule(rule *collectorv1beta1.PolicyRule) rbacv1.PolicyRule {
 	return rbacv1.PolicyRule{APIGroups: rule.GetApiGroups(), Resources: rule.GetResources(), Verbs: rule.GetVerbs()}
 }
 
@@ -102,9 +102,9 @@ var (
 )
 
 // declaring returns a collector that declares the rules.
-func declaring(rules ...*collectorv1alpha2.PolicyRule) *fakeCollector {
+func declaring(rules ...*collectorv1beta1.PolicyRule) *fakeCollector {
 	f := newFakeCollector()
-	f.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
+	f.answer(func(_ *collectorv1beta1.GetInfoResponse, caps *collectorv1beta1.GetCapabilitiesResponse) {
 		caps.Permissions = rules
 	})
 	return f
@@ -257,7 +257,7 @@ var _ = Describe("Granting a collector's permissions", func() {
 
 	It("writes the rules once, whatever order the collector answers them in, and reviews them", func() {
 		gateways := []string{groupGateway}
-		inOrder := []*collectorv1alpha2.PolicyRule{
+		inOrder := []*collectorv1beta1.PolicyRule{
 			listDeployments(),
 			{ApiGroups: gateways, Resources: []string{resourceGateways, resourceHTTPRoutes}, Verbs: []string{verbList, verbWatch}},
 			{ApiGroups: []string{""}, Resources: []string{resourceSecrets}, Verbs: []string{verbGet}},
@@ -265,7 +265,7 @@ var _ = Describe("Granting a collector's permissions", func() {
 				Namespaced: true},
 		}
 		// The same rules, in another order, with each list turned around and a verb repeated.
-		reordered := []*collectorv1alpha2.PolicyRule{
+		reordered := []*collectorv1beta1.PolicyRule{
 			{ApiGroups: []string{groupBatch}, Resources: []string{resourceJobs}, Verbs: []string{verbDelete, verbCreate},
 				Namespaced: true},
 			{ApiGroups: []string{""}, Resources: []string{resourceSecrets}, Verbs: []string{verbGet}},
@@ -286,8 +286,8 @@ var _ = Describe("Granting a collector's permissions", func() {
 
 	It("reviews a collector whose answer alternates between two allowed sets, though each check changes its grant", func() {
 		f := newFakeCollector()
-		f.answerInTurn([]*collectorv1alpha2.PolicyRule{listDeployments()},
-			[]*collectorv1alpha2.PolicyRule{listDeployments(), getPodLogs()})
+		f.answerInTurn([]*collectorv1beta1.PolicyRule{listDeployments()},
+			[]*collectorv1beta1.PolicyRule{listDeployments(), getPodLogs()})
 		name := newCollector(helloSpec(""))
 		// The spec binds what both sets declare to the collector's service account itself, so that each review allows
 		// it, however long the API server's authorizer takes to learn of the operator's grant.
@@ -312,8 +312,8 @@ var _ = Describe("Granting a collector's permissions", func() {
 		name := running(helloSpec(""), f)
 		grantOf(name)
 
-		f.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
-			caps.Permissions = []*collectorv1alpha2.PolicyRule{
+		f.answer(func(_ *collectorv1beta1.GetInfoResponse, caps *collectorv1beta1.GetCapabilitiesResponse) {
+			caps.Permissions = []*collectorv1beta1.PolicyRule{
 				{ApiGroups: []string{groupApps}, Resources: []string{resourceDeployments}, Verbs: []string{verbList}},
 			}
 		})
@@ -354,7 +354,7 @@ var _ = Describe("Granting a collector's permissions", func() {
 	})
 
 	DescribeTable("refuses a rule that it may not grant, naming the rule and what refuses it, and grants none of the collector's rules",
-		func(rules []*collectorv1alpha2.PolicyRule, refusedRule, guard string) {
+		func(rules []*collectorv1beta1.PolicyRule, refusedRule, guard string) {
 			name := running(helloSpec(""), declaring(rules...))
 
 			_, ready := expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonPermissionsNotAllowed)
@@ -362,13 +362,13 @@ var _ = Describe("Granting a collector's permissions", func() {
 			Expect(ready.Message).NotTo(ContainSubstring(resourceDeployments), "the rules that the ceiling allows aren't named")
 			Consistently(granted(name), "2s", deployPoll).Should(BeEmpty())
 		},
-		Entry("a rule outside the ceiling", []*collectorv1alpha2.PolicyRule{
+		Entry("a rule outside the ceiling", []*collectorv1beta1.PolicyRule{
 			listDeployments(), {ApiGroups: []string{""}, Resources: []string{resourceConfigMaps}, Verbs: []string{verbGet}},
 		}, "get configmaps across the cluster", "ceiling"),
-		Entry("a rule of the collector's own namespace outside both ceilings", []*collectorv1alpha2.PolicyRule{
+		Entry("a rule of the collector's own namespace outside both ceilings", []*collectorv1beta1.PolicyRule{
 			{ApiGroups: []string{""}, Resources: []string{resourceConfigMaps}, Verbs: []string{verbCreate}, Namespaced: true},
 		}, "create configmaps in "+operatorNamespace, "namespaced ceiling"),
-		Entry("a rule that the deny list refuses, though the ceiling covers it", []*collectorv1alpha2.PolicyRule{
+		Entry("a rule that the deny list refuses, though the ceiling covers it", []*collectorv1beta1.PolicyRule{
 			listDeployments(), {ApiGroups: []string{""}, Resources: []string{resourceSecrets}, Verbs: []string{verbList}},
 		}, "list secrets across the cluster", "deny list"),
 	)
@@ -395,7 +395,7 @@ var _ = Describe("Granting a collector's permissions", func() {
 		grantOf(name)
 
 		By("making the collector answer GetInfo with no version of the collector API that the operator speaks")
-		f.answer(func(info *collectorv1alpha2.GetInfoResponse, _ *collectorv1alpha2.GetCapabilitiesResponse) {
+		f.answer(func(info *collectorv1beta1.GetInfoResponse, _ *collectorv1beta1.GetCapabilitiesResponse) {
 			info.ApiVersions = []string{"v0"}
 		})
 		expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonUnsupportedAPIVersion)
@@ -459,7 +459,7 @@ func TestAGrantThatTheAPIServerRefusesIsPermissionsNotAllowed(t *testing.T) {
 			e.serve()
 			if tc.granted {
 				grantAndReview(e, r)
-				e.collector.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
+				e.collector.answer(func(_ *collectorv1beta1.GetInfoResponse, caps *collectorv1beta1.GetCapabilitiesResponse) {
 					caps.Permissions[0].Verbs = append(caps.Permissions[0].Verbs, verbGet)
 				})
 			}
@@ -489,8 +489,8 @@ func declareUnderACeiling(e *graceEnv) {
 			APIGroups: []string{groupApps}, Resources: []string{resourceDeployments}, Verbs: []string{verbGet, verbList, verbWatch},
 		}},
 	}))
-	e.collector.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
-		caps.Permissions = []*collectorv1alpha2.PolicyRule{listDeployments()}
+	e.collector.answer(func(_ *collectorv1beta1.GetInfoResponse, caps *collectorv1beta1.GetCapabilitiesResponse) {
+		caps.Permissions = []*collectorv1beta1.PolicyRule{listDeployments()}
 	})
 }
 

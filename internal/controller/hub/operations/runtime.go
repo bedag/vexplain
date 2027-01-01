@@ -40,7 +40,7 @@ import (
 	"github.com/bedag/vexplain/internal/collector/streams"
 	"github.com/bedag/vexplain/internal/engine"
 	"github.com/bedag/vexplain/internal/playbook"
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
@@ -58,8 +58,8 @@ const (
 
 // Invoker asks a collector's operation, as collectorclient.Pool does.
 type Invoker interface {
-	Invoke(ctx context.Context, name string, req *collectorv1alpha2.InvokeRequest) (
-		grpc.ServerStreamingClient[collectorv1alpha2.InvokeResponse], error)
+	Invoke(ctx context.Context, name string, req *collectorv1beta1.InvokeRequest) (
+		grpc.ServerStreamingClient[collectorv1beta1.InvokeResponse], error)
 }
 
 // Options are what a Runtime reads and writes through.
@@ -70,7 +70,7 @@ type Options struct {
 	Store      streams.Store // the hub store, which keeps the answers
 	Collectors client.Reader // each Collector's settings and maxConcurrentOperations, from the manager's cache
 	// Context builds what each ask tells the collector about the cluster, as collectorclient.ClusterContext does.
-	Context func(context.Context) (*collectorv1alpha2.Context, error)
+	Context func(context.Context) (*collectorv1beta1.Context, error)
 	// Readers are the runs that read a type about a subject, the engine's, and Queue queues runs, the Hub's: a why that
 	// changes queues the runs that read the type about the subject.
 	Readers func(evidenceType string, about playbook.Ref) []engine.Key

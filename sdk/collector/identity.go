@@ -23,12 +23,13 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 )
 
-// APIVersion is the version of the collector API that this SDK speaks. GetInfo lists it, and vexplain
-// uses the newest version that both sides know.
-const APIVersion = "v1alpha2"
+// APIVersion is the version of the collector API that this SDK speaks. vexplain asks under it, and
+// refuses a collector whose GetInfo doesn't list it. GetInfo lists formerAPIVersion too, for the
+// vexplain of a cluster that isn't upgraded yet.
+const APIVersion = "v1beta1"
 
 // Role is where a collector runs. The zero value is no role.
 type Role int
@@ -36,9 +37,9 @@ type Role int
 // The roles, with the numbers of the API's enum.
 const (
 	// RoleSpoke runs in a cluster with the spoke role, next to its workloads.
-	RoleSpoke = Role(collectorv1alpha2.Role_ROLE_SPOKE)
+	RoleSpoke = Role(collectorv1beta1.Role_ROLE_SPOKE)
 	// RoleHub runs on the hub.
-	RoleHub = Role(collectorv1alpha2.Role_ROLE_HUB)
+	RoleHub = Role(collectorv1beta1.Role_ROLE_HUB)
 )
 
 // KindScope says where the subjects of an introduced kind are known. The zero value is no scope.
@@ -47,9 +48,9 @@ type KindScope int
 // The scopes of a kind, with the numbers of the API's enum.
 const (
 	// KindScopeFleet subjects are the same in every cluster, such as an image by its digest.
-	KindScopeFleet = KindScope(collectorv1alpha2.KindScope_KIND_SCOPE_FLEET)
+	KindScopeFleet = KindScope(collectorv1beta1.KindScope_KIND_SCOPE_FLEET)
 	// KindScopeCluster subjects belong to one cluster.
-	KindScopeCluster = KindScope(collectorv1alpha2.KindScope_KIND_SCOPE_CLUSTER)
+	KindScopeCluster = KindScope(collectorv1beta1.KindScope_KIND_SCOPE_CLUSTER)
 )
 
 // When says when vexplain asks an operation. The zero value is unset, which a declaration refuses.
@@ -58,9 +59,9 @@ type When int
 // The values of When, with the numbers of the API's enum.
 const (
 	// WhenEverySubject asks for every subject of the operation's kind, without anything needing it.
-	WhenEverySubject = When(collectorv1alpha2.When_WHEN_EVERY_SUBJECT)
+	WhenEverySubject = When(collectorv1beta1.When_WHEN_EVERY_SUBJECT)
 	// WhenOnRequest asks only when a rule needs the answer.
-	WhenOnRequest = When(collectorv1alpha2.When_WHEN_ON_REQUEST)
+	WhenOnRequest = When(collectorv1beta1.When_WHEN_ON_REQUEST)
 )
 
 // OnChange says what vexplain does with an answer when an input of it changes. The zero value is
@@ -70,9 +71,9 @@ type OnChange int
 // The values of OnChange, with the numbers of the API's enum.
 const (
 	// OnChangeAsk asks again.
-	OnChangeAsk = OnChange(collectorv1alpha2.OnChange_ON_CHANGE_ASK)
+	OnChangeAsk = OnChange(collectorv1beta1.OnChange_ON_CHANGE_ASK)
 	// OnChangeIgnore keeps the answer until it is deleted or ages out.
-	OnChangeIgnore = OnChange(collectorv1alpha2.OnChange_ON_CHANGE_IGNORE)
+	OnChangeIgnore = OnChange(collectorv1beta1.OnChange_ON_CHANGE_IGNORE)
 )
 
 // Info is what GetInfo answers: the collector's name and version, which the Collector's status
@@ -195,21 +196,21 @@ type Collector interface {
 
 // identityServer serves the Identity service from what the collector declared when Serve started.
 type identityServer struct {
-	collectorv1alpha2.UnimplementedIdentityServer
+	collectorv1beta1.UnimplementedIdentityServer
 	info         Info
 	feeder       Feeder // nil for a collector without feeds of its own
-	capabilities *collectorv1alpha2.GetCapabilitiesResponse
+	capabilities *collectorv1beta1.GetCapabilitiesResponse
 	settings     *settingsCheck
 }
 
-func (s *identityServer) GetInfo(context.Context, *collectorv1alpha2.GetInfoRequest) (
-	*collectorv1alpha2.GetInfoResponse, error) {
-	resp := &collectorv1alpha2.GetInfoResponse{
-		Name: s.info.Name, Version: s.info.Version, ApiVersions: []string{APIVersion},
+func (s *identityServer) GetInfo(context.Context, *collectorv1beta1.GetInfoRequest) (
+	*collectorv1beta1.GetInfoResponse, error) {
+	resp := &collectorv1beta1.GetInfoResponse{
+		Name: s.info.Name, Version: s.info.Version, ApiVersions: []string{APIVersion, formerAPIVersion},
 	}
 	if s.feeder != nil {
 		for _, feed := range s.feeder.Feeds() {
-			item := &collectorv1alpha2.Feed{Name: feed.Name, Version: feed.Version}
+			item := &collectorv1beta1.Feed{Name: feed.Name, Version: feed.Version}
 			if !feed.BuiltTime.IsZero() {
 				item.BuiltTime = timestamppb.New(feed.BuiltTime)
 			}
@@ -219,39 +220,39 @@ func (s *identityServer) GetInfo(context.Context, *collectorv1alpha2.GetInfoRequ
 	return resp, nil
 }
 
-func (s *identityServer) GetCapabilities(context.Context, *collectorv1alpha2.GetCapabilitiesRequest) (
-	*collectorv1alpha2.GetCapabilitiesResponse, error) {
+func (s *identityServer) GetCapabilities(context.Context, *collectorv1beta1.GetCapabilitiesRequest) (
+	*collectorv1beta1.GetCapabilitiesResponse, error) {
 	return s.capabilities, nil
 }
 
 // ValidateSettings checks the settings against their schema first. Only settings that pass it reach
 // the collector's own validator, which may rely on the schema.
-func (s *identityServer) ValidateSettings(_ context.Context, req *collectorv1alpha2.ValidateSettingsRequest) (
-	*collectorv1alpha2.ValidateSettingsResponse, error) {
+func (s *identityServer) ValidateSettings(_ context.Context, req *collectorv1beta1.ValidateSettingsRequest) (
+	*collectorv1beta1.ValidateSettingsResponse, error) {
 	_, problems := s.settings.problems(req.GetSettings())
-	return &collectorv1alpha2.ValidateSettingsResponse{Problems: problems}, nil
+	return &collectorv1beta1.ValidateSettingsResponse{Problems: problems}, nil
 }
 
-func groupKindProto(gk schema.GroupKind) *collectorv1alpha2.GroupKind {
-	return &collectorv1alpha2.GroupKind{Group: gk.Group, Kind: gk.Kind}
+func groupKindProto(gk schema.GroupKind) *collectorv1beta1.GroupKind {
+	return &collectorv1beta1.GroupKind{Group: gk.Group, Kind: gk.Kind}
 }
 
-func groupKindsProto(gks []schema.GroupKind) []*collectorv1alpha2.GroupKind {
+func groupKindsProto(gks []schema.GroupKind) []*collectorv1beta1.GroupKind {
 	if len(gks) == 0 {
 		return nil
 	}
-	out := make([]*collectorv1alpha2.GroupKind, 0, len(gks))
+	out := make([]*collectorv1beta1.GroupKind, 0, len(gks))
 	for _, gk := range gks {
 		out = append(out, groupKindProto(gk))
 	}
 	return out
 }
 
-func groupKindOf(p *collectorv1alpha2.GroupKind) schema.GroupKind {
+func groupKindOf(p *collectorv1beta1.GroupKind) schema.GroupKind {
 	return schema.GroupKind{Group: p.GetGroup(), Kind: p.GetKind()}
 }
 
-func groupKindsOf(ps []*collectorv1alpha2.GroupKind) []schema.GroupKind {
+func groupKindsOf(ps []*collectorv1beta1.GroupKind) []schema.GroupKind {
 	if len(ps) == 0 {
 		return nil
 	}
@@ -263,21 +264,21 @@ func groupKindsOf(ps []*collectorv1alpha2.GroupKind) []schema.GroupKind {
 }
 
 // Proto is the capabilities as GetCapabilities answers them.
-func (c Capabilities) Proto() *collectorv1alpha2.GetCapabilitiesResponse {
-	resp := &collectorv1alpha2.GetCapabilitiesResponse{
+func (c Capabilities) Proto() *collectorv1beta1.GetCapabilitiesResponse {
+	resp := &collectorv1beta1.GetCapabilitiesResponse{
 		Watches:        c.Watches,
 		SettingsSchema: c.SettingsSchema,
 	}
 	for _, role := range c.Roles {
-		resp.Roles = append(resp.Roles, collectorv1alpha2.Role(role))
+		resp.Roles = append(resp.Roles, collectorv1beta1.Role(role))
 	}
 	for _, kind := range c.Kinds {
-		resp.Kinds = append(resp.Kinds, &collectorv1alpha2.IntroducedKind{
-			Kind: groupKindProto(kind.GroupKind), Key: kind.Key, Scope: collectorv1alpha2.KindScope(kind.Scope),
+		resp.Kinds = append(resp.Kinds, &collectorv1beta1.IntroducedKind{
+			Kind: groupKindProto(kind.GroupKind), Key: kind.Key, Scope: collectorv1beta1.KindScope(kind.Scope),
 		})
 	}
 	for _, produced := range c.Produces {
-		resp.Produces = append(resp.Produces, &collectorv1alpha2.EvidenceType{
+		resp.Produces = append(resp.Produces, &collectorv1beta1.EvidenceType{
 			Type:          produced.Type,
 			Subjects:      groupKindsProto(produced.Subjects),
 			Resources:     groupKindsProto(produced.Resources),
@@ -286,26 +287,26 @@ func (c Capabilities) Proto() *collectorv1alpha2.GetCapabilitiesResponse {
 		})
 	}
 	for _, op := range c.Operations {
-		item := &collectorv1alpha2.Operation{
+		item := &collectorv1beta1.Operation{
 			Name:           op.Name,
 			Description:    op.Description,
 			Subject:        groupKindProto(op.Subject),
 			Produces:       op.Produces,
-			When:           collectorv1alpha2.When(op.When),
+			When:           collectorv1beta1.When(op.When),
 			TimeoutSeconds: int64(op.Timeout / time.Second),
 		}
 		for _, consumed := range op.Consumes {
-			item.Consumes = append(item.Consumes, &collectorv1alpha2.ConsumedType{
-				Type: consumed.Type, OnChange: collectorv1alpha2.OnChange(consumed.OnChange),
+			item.Consumes = append(item.Consumes, &collectorv1beta1.ConsumedType{
+				Type: consumed.Type, OnChange: collectorv1beta1.OnChange(consumed.OnChange),
 			})
 		}
 		resp.Operations = append(resp.Operations, item)
 	}
 	for _, schedule := range c.Schedules {
-		resp.Schedules = append(resp.Schedules, &collectorv1alpha2.Schedule{Name: schedule.Name, Cron: schedule.Cron})
+		resp.Schedules = append(resp.Schedules, &collectorv1beta1.Schedule{Name: schedule.Name, Cron: schedule.Cron})
 	}
 	for _, permission := range c.Permissions {
-		resp.Permissions = append(resp.Permissions, &collectorv1alpha2.PolicyRule{
+		resp.Permissions = append(resp.Permissions, &collectorv1beta1.PolicyRule{
 			ApiGroups:  permission.APIGroups,
 			Resources:  permission.Resources,
 			Verbs:      permission.Verbs,
@@ -316,7 +317,7 @@ func (c Capabilities) Proto() *collectorv1alpha2.GetCapabilitiesResponse {
 }
 
 // CapabilitiesOf converts what GetCapabilities answered, and checks it as CheckCapabilities does.
-func CapabilitiesOf(resp *collectorv1alpha2.GetCapabilitiesResponse) (Capabilities, error) {
+func CapabilitiesOf(resp *collectorv1beta1.GetCapabilitiesResponse) (Capabilities, error) {
 	c := Capabilities{Watches: resp.GetWatches(), SettingsSchema: resp.GetSettingsSchema()}
 	for _, role := range resp.GetRoles() {
 		c.Roles = append(c.Roles, Role(role))

@@ -26,7 +26,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
@@ -72,7 +72,7 @@ func (v *validated) take() []string {
 func (s *testServer) problems(t *testing.T, settings string) []string {
 	t.Helper()
 	resp, err := s.identityClient().ValidateSettings(callContext(t),
-		&collectorv1alpha2.ValidateSettingsRequest{Settings: []byte(settings)})
+		&collectorv1beta1.ValidateSettingsRequest{Settings: []byte(settings)})
 	require.NoError(t, err)
 	return resp.GetProblems()
 }

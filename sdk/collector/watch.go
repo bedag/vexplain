@@ -30,7 +30,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 )
 
 // BookmarkInterval is how often a live stream sends a bookmark, when Options.BookmarkInterval is 0.
@@ -55,7 +55,7 @@ type Context struct {
 	Scope, OwnerAttribution                 json.RawMessage
 }
 
-func contextOf(c *collectorv1alpha2.Context) Context {
+func contextOf(c *collectorv1beta1.Context) Context {
 	return Context{
 		Cluster:           c.GetCluster(),
 		OperatorNamespace: c.GetOperatorNamespace(),
@@ -98,7 +98,7 @@ type Watcher interface {
 
 // evidenceServer serves the Evidence service.
 type evidenceServer struct {
-	collectorv1alpha2.UnimplementedEvidenceServer
+	collectorv1beta1.UnimplementedEvidenceServer
 	watcher Watcher // nil for a collector that doesn't watch
 	invoker Invoker // nil for a collector without operations
 	firer   Firer   // nil for a collector without schedules
@@ -113,8 +113,8 @@ type evidenceServer struct {
 	stopping context.Context
 }
 
-func (s *evidenceServer) Watch(req *collectorv1alpha2.WatchRequest,
-	stream grpc.ServerStreamingServer[collectorv1alpha2.WatchResponse]) error {
+func (s *evidenceServer) Watch(req *collectorv1beta1.WatchRequest,
+	stream grpc.ServerStreamingServer[collectorv1beta1.WatchResponse]) error {
 	if s.watcher == nil {
 		return status.Error(codes.Unimplemented, "the collector doesn't watch")
 	}
@@ -174,7 +174,7 @@ type carriedKey struct {
 
 // sink is the Sink of one Watch. It keeps which records the stream carries, and none of their data.
 type sink struct {
-	stream   grpc.ServerStreamingServer[collectorv1alpha2.WatchResponse]
+	stream   grpc.ServerStreamingServer[collectorv1beta1.WatchResponse]
 	checker  *Checker
 	limit    int
 	interval time.Duration
@@ -199,17 +199,17 @@ func (s *sink) closedErr() error {
 }
 
 // send sends one response with mu held.
-func (s *sink) send(r *collectorv1alpha2.WatchResponse) error {
+func (s *sink) send(r *collectorv1beta1.WatchResponse) error {
 	if err := s.closedErr(); err != nil {
 		return err
 	}
 	return s.stream.Send(r)
 }
 
-func event(t collectorv1alpha2.EventType, r *collectorv1alpha2.Record,
-	initialEnd bool) *collectorv1alpha2.WatchResponse {
-	return &collectorv1alpha2.WatchResponse{Item: &collectorv1alpha2.WatchResponse_Event{
-		Event: &collectorv1alpha2.WatchEvent{Type: t, Record: r, InitialEventsEnd: initialEnd},
+func event(t collectorv1beta1.EventType, r *collectorv1beta1.Record,
+	initialEnd bool) *collectorv1beta1.WatchResponse {
+	return &collectorv1beta1.WatchResponse{Item: &collectorv1beta1.WatchResponse_Event{
+		Event: &collectorv1beta1.WatchEvent{Type: t, Record: r, InitialEventsEnd: initialEnd},
 	}}
 }
 
@@ -247,9 +247,9 @@ func (s *sink) Put(r Record) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	key := carriedKey{r.Type, r.Subject}
-	kind := collectorv1alpha2.EventType_EVENT_TYPE_ADDED
+	kind := collectorv1beta1.EventType_EVENT_TYPE_ADDED
 	if s.carried[key] {
-		kind = collectorv1alpha2.EventType_EVENT_TYPE_MODIFIED
+		kind = collectorv1beta1.EventType_EVENT_TYPE_MODIFIED
 	}
 	if err := s.send(event(kind, p, false)); err != nil {
 		return err
@@ -265,8 +265,8 @@ func (s *sink) Delete(evidenceType string, subject Ref) error {
 	if err := s.closedErr(); err != nil || !s.carried[key] {
 		return err
 	}
-	gone := &collectorv1alpha2.Record{Type: evidenceType, Subject: refProto(subject)}
-	if err := s.send(event(collectorv1alpha2.EventType_EVENT_TYPE_DELETED, gone, false)); err != nil {
+	gone := &collectorv1beta1.Record{Type: evidenceType, Subject: refProto(subject)}
+	if err := s.send(event(collectorv1beta1.EventType_EVENT_TYPE_DELETED, gone, false)); err != nil {
 		return err
 	}
 	delete(s.carried, key)
@@ -279,7 +279,7 @@ func (s *sink) Synced() error {
 	if s.synced {
 		return s.breaks(errors.New("Synced was called twice"))
 	}
-	if err := s.send(event(collectorv1alpha2.EventType_EVENT_TYPE_BOOKMARK, nil, true)); err != nil {
+	if err := s.send(event(collectorv1beta1.EventType_EVENT_TYPE_BOOKMARK, nil, true)); err != nil {
 		return err
 	}
 	s.synced = true
@@ -293,7 +293,7 @@ func (s *sink) bookmarks() {
 	defer ticker.Stop()
 	for range ticker.C {
 		s.mu.Lock()
-		err := s.send(event(collectorv1alpha2.EventType_EVENT_TYPE_BOOKMARK, nil, false))
+		err := s.send(event(collectorv1beta1.EventType_EVENT_TYPE_BOOKMARK, nil, false))
 		s.mu.Unlock()
 		if err != nil {
 			return
@@ -307,15 +307,15 @@ func (s *sink) FeedChanged(feed Feed, subjects ...Ref) error {
 	if !s.synced {
 		return s.breaks(errors.New("FeedChanged was called before Synced"))
 	}
-	f := &collectorv1alpha2.Feed{Name: feed.Name, Version: feed.Version}
+	f := &collectorv1beta1.Feed{Name: feed.Name, Version: feed.Version}
 	if !feed.BuiltTime.IsZero() {
 		f.BuiltTime = timestamppb.New(feed.BuiltTime)
 	}
-	change := &collectorv1alpha2.FeedChange{Feed: f}
+	change := &collectorv1beta1.FeedChange{Feed: f}
 	for _, subject := range subjects {
 		change.Subjects = append(change.Subjects, refProto(subject))
 	}
-	return s.send(&collectorv1alpha2.WatchResponse{Item: &collectorv1alpha2.WatchResponse_FeedChange{FeedChange: change}})
+	return s.send(&collectorv1beta1.WatchResponse{Item: &collectorv1beta1.WatchResponse_FeedChange{FeedChange: change}})
 }
 
 // end closes the sink once the Watch returned, which stops its bookmarks, and returns the break of

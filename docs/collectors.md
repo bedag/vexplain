@@ -3,7 +3,7 @@
 A collector brings evidence into vexplain: facts about a fleet's resources, from any source, such as the Kubernetes
 API, a registry, a feed or a Git repository. This guide is for whoever writes one. It says what a collector
 implements, what it delivers, how vexplain runs it and how to check it, on the collector API
-`vexplain.collector.v1alpha2`. The [collector API's design](design/collector-api.md) gives the reasons, and this guide
+`vexplain.collector.v1beta1`. The [collector API's design](design/collector-api.md) gives the reasons, and this guide
 links to its sections.
 
 Start from the [template collector](../templates/collector): a small collector that streams one record, with what
@@ -69,14 +69,25 @@ read the catalog.
 | Health | `grpc.health.v1` | `SERVING` or not. |
 
 The services and their messages are defined in
-[`sdk/proto/vexplain/collector/v1alpha2/collector.proto`](../sdk/proto/vexplain/collector/v1alpha2/collector.proto): a
+[`sdk/proto/vexplain/collector/v1beta1/collector.proto`](../sdk/proto/vexplain/collector/v1beta1/collector.proto): a
 collector in another language generates its gRPC code from it.
+
+**The API is beta** ([what vexplain promises](design/api-versions.md#4-what-vexplain-promises)): within `v1beta1` no
+field goes or changes its meaning, and an enum may get more values. vexplain refuses a collector that declares a role, a
+scope, a `when` or an `onChange` that it doesn't know, and ends a stream at an item that it doesn't know
+([streams](#streams)).
+
+**A collector answers under two names.** gRPC finds a service by its full name, which holds the version. vexplain asks
+under `v1beta1`, and the vexplain of a cluster that isn't upgraded yet under `v1alpha2`, with the same messages. A
+collector built with the SDK serves both, and `GetInfo` lists both. One in another language that runs in such a cluster
+registers its services under both names too, and lists both versions in `GetInfo`: the vexplain of that cluster refuses
+an answer without `v1alpha2`.
 
 Every `Watch`, `Invoke` and `Fire` carries the collector's settings and vexplain's **context** of the cluster, so that
 a collector keeps no configuration of its own: the cluster's name, the operator's namespace, the label of vexplain's
 own pods, which counts only in that namespace, and the OperatorConfig's `spec.scope` and `spec.ownerAttribution`, as
-JSON. A change in either opens a new stream. A collector that speaks no version of the API that vexplain knows gets
-the reason `UnsupportedAPIVersion`, rather than records that fail one by one.
+JSON. A change in either opens a new stream. A collector that doesn't speak `v1beta1` of the API gets the reason
+`UnsupportedAPIVersion`, rather than records that fail one by one: build it with an SDK of that version.
 
 ## The Collector resource
 
@@ -271,6 +282,9 @@ sequenceDiagram
   that only a stream delivers makes its records missing once they have stayed unchanged that long: give a streamed
   type none, unless its records change within it. `spec.produces` refuses one for such a type, as `ProducesInvalid`.
 - **A refused record** deletes the subject's earlier record of its type, and the stream goes on.
+- **An item that vexplain doesn't know ends the stream,** or the change in it would be lost and the old record would
+  stand. More types of events may follow, and more kinds of items beside an event and a feed change. A collector sends a
+  later one only when vexplain's request asks for it, as a Kubernetes client asks for bookmarks.
 - **Bookmarks say that the stream is alive:** a live stream sends one at least every 30 seconds.
 
 ### The heartbeat
@@ -679,7 +693,7 @@ A record past a limit is refused, never cut, and its subject reads as missing ev
 ## The Go SDK
 
 The Go SDK, `github.com/bedag/vexplain/sdk`, is a module of its own, so that a collector doesn't import the operator's
-dependencies. It is `v1alpha2` like the API that it serves, and makes no compatibility promise yet.
+dependencies. It has version numbers of its own, and the promise of the API that it serves doesn't cover its Go code.
 
 | Package | Holds |
 |---|---|
@@ -743,7 +757,7 @@ calls that run with `UNAVAILABLE`, so that a call cut short never looks complete
 
 **The conformance kit drives a collector over gRPC, as vexplain does, and checks it against the contract,** as CSI's
 `csi-sanity` does for storage drivers. Every built-in collector passes it, and so should yours, before vexplain runs
-it. A version of the API reaches `v1` together with it.
+it. It asks under `v1beta1` alone.
 
 ```go
 func TestConformance(t *testing.T) {
@@ -770,11 +784,12 @@ uses. The template's test serves its collector in the test's process, and dials 
 | `Client` | A Kubernetes client of a cluster for tests, which turns on the presence check. |
 | `BookmarkWithin` | How long the kit waits for a bookmark after the initial events: 45 seconds when it is 0. |
 
-**It checks** that `GetInfo` has a name, a version and `v1alpha2`, and every feed a name and a version; that
+**It checks** that `GetInfo` has a name, a version and `v1beta1`, and every feed a name and a version; that
 `collector.CapabilitiesOf` accepts the capabilities and the settings schema compiles; that the settings are accepted
 and the invalid ones refused; that each `Watch`, for each role, starts with `ADDED` events, and changes of the records
 that they carried, until `initial_events_end`, which comes within a minute, that every record passes the checker,
-that a bookmark follows in time, and that a second `Watch` starts over; that each invocation answers with records
+that a bookmark follows in time, with no item before it that vexplain doesn't know, and that a second `Watch` starts
+over; that each invocation answers with records
 that pass the checker, about its subject and of the operation's types, or with a status other than OK; and that
 `Fire` answers for each schedule within 10 seconds and refuses an undeclared one.
 

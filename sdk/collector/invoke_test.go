@@ -30,7 +30,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
@@ -66,8 +66,8 @@ func scanCaps() collector.Capabilities {
 	}
 }
 
-func imageRef() *collectorv1alpha2.ObjectReference {
-	return &collectorv1alpha2.ObjectReference{Group: image.Group, Kind: image.Kind, Name: digestA}
+func imageRef() *collectorv1beta1.ObjectReference {
+	return &collectorv1beta1.ObjectReference{Group: image.Group, Kind: image.Kind, Name: digestA}
 }
 
 func imageRecord(evidenceType string) collector.Record {
@@ -80,8 +80,8 @@ func imageRecord(evidenceType string) collector.Record {
 }
 
 // presenceInput is an input of the scan: presence about the image, from a source and a cluster.
-func presenceInput() *collectorv1alpha2.Record {
-	return &collectorv1alpha2.Record{
+func presenceInput() *collectorv1beta1.Record {
+	return &collectorv1beta1.Record{
 		Type: typePresence, Subject: imageRef(), Source: pods, Cluster: clusterA,
 		Time: timestamppb.New(imageRecord("").Time),
 		Data: []byte(`{"running": true}`),
@@ -110,16 +110,16 @@ func (s scanner) Invoke(ctx context.Context, req collector.InvokeRequest) ([]col
 	return s.invoke(ctx, req)
 }
 
-func scanRequest(inputs ...*collectorv1alpha2.Record) *collectorv1alpha2.InvokeRequest {
-	return &collectorv1alpha2.InvokeRequest{
+func scanRequest(inputs ...*collectorv1beta1.Record) *collectorv1beta1.InvokeRequest {
+	return &collectorv1beta1.InvokeRequest{
 		Operation: operationRun, Subject: imageRef(), Inputs: inputs, Settings: []byte(validSettings),
-		Context: &collectorv1alpha2.Context{Cluster: clusterA, OperatorNamespace: operatorNamespace},
+		Context: &collectorv1beta1.Context{Cluster: clusterA, OperatorNamespace: operatorNamespace},
 	}
 }
 
 // invoked calls Invoke, and returns what arrived and why the call ended.
-func invoked(t *testing.T, s *testServer, req *collectorv1alpha2.InvokeRequest, opts ...grpc.CallOption) (
-	[]*collectorv1alpha2.InvokeResponse, error) {
+func invoked(t *testing.T, s *testServer, req *collectorv1beta1.InvokeRequest, opts ...grpc.CallOption) (
+	[]*collectorv1beta1.InvokeResponse, error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), bigWait)
 	t.Cleanup(cancel)
@@ -231,36 +231,36 @@ func TestAFailureIsTheStatusThatInvokeReturns(t *testing.T) {
 }
 
 func TestInvokeRefusesWhatTheOperationDoesntTake(t *testing.T) {
-	withInput := func(change func(in *collectorv1alpha2.Record)) func(req *collectorv1alpha2.InvokeRequest) {
-		return func(req *collectorv1alpha2.InvokeRequest) {
+	withInput := func(change func(in *collectorv1beta1.Record)) func(req *collectorv1beta1.InvokeRequest) {
+		return func(req *collectorv1beta1.InvokeRequest) {
 			in := presenceInput()
 			change(in)
-			req.Inputs = []*collectorv1alpha2.Record{in}
+			req.Inputs = []*collectorv1beta1.Record{in}
 		}
 	}
 	tests := map[string]struct {
-		change func(req *collectorv1alpha2.InvokeRequest)
+		change func(req *collectorv1beta1.InvokeRequest)
 		code   codes.Code
 	}{
-		"an unknown operation": {func(req *collectorv1alpha2.InvokeRequest) { req.Operation = "wave" }, codes.Unimplemented},
+		"an unknown operation": {func(req *collectorv1beta1.InvokeRequest) { req.Operation = "wave" }, codes.Unimplemented},
 		"settings that fail their schema": {
-			func(req *collectorv1alpha2.InvokeRequest) { req.Settings = []byte(`{"greeting": 7}`) }, codes.InvalidArgument,
+			func(req *collectorv1beta1.InvokeRequest) { req.Settings = []byte(`{"greeting": 7}`) }, codes.InvalidArgument,
 		},
 		"settings that fail the collector's checks": {
-			func(req *collectorv1alpha2.InvokeRequest) { req.Settings = []byte(refusedSettings) }, codes.InvalidArgument,
+			func(req *collectorv1beta1.InvokeRequest) { req.Settings = []byte(refusedSettings) }, codes.InvalidArgument,
 		},
 		"a subject of another kind": {
-			func(req *collectorv1alpha2.InvokeRequest) { req.Subject.Kind = "Layer" }, codes.InvalidArgument,
+			func(req *collectorv1beta1.InvokeRequest) { req.Subject.Kind = "Layer" }, codes.InvalidArgument,
 		},
-		"no subject": {func(req *collectorv1alpha2.InvokeRequest) { req.Subject = nil }, codes.InvalidArgument},
+		"no subject": {func(req *collectorv1beta1.InvokeRequest) { req.Subject = nil }, codes.InvalidArgument},
 		"an input of a type that the operation doesn't consume": {
-			withInput(func(in *collectorv1alpha2.Record) { in.Type = typeOther }), codes.InvalidArgument,
+			withInput(func(in *collectorv1beta1.Record) { in.Type = typeOther }), codes.InvalidArgument,
 		},
 		"an input about another subject": {
-			withInput(func(in *collectorv1alpha2.Record) { in.Subject.Name = "sha256:bbbb" }), codes.InvalidArgument,
+			withInput(func(in *collectorv1beta1.Record) { in.Subject.Name = "sha256:bbbb" }), codes.InvalidArgument,
 		},
 		"an input that doesn't convert": {
-			withInput(func(in *collectorv1alpha2.Record) { in.DataContentEncoding = "br" }), codes.InvalidArgument,
+			withInput(func(in *collectorv1beta1.Record) { in.DataContentEncoding = "br" }), codes.InvalidArgument,
 		},
 	}
 	for name, tc := range tests {

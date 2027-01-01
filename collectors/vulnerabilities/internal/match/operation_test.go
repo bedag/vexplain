@@ -41,7 +41,7 @@ import (
 
 	"github.com/bedag/vexplain/collectors/vulnerabilities/internal/grype"
 	"github.com/bedag/vexplain/collectors/vulnerabilities/internal/match"
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
 	"github.com/bedag/vexplain/sdk/conformance"
 	"github.com/bedag/vexplain/sdk/evidence"
@@ -1178,8 +1178,8 @@ func serve(t *testing.T, m *match.Collector) *grpc.ClientConn {
 
 func validate(t *testing.T, conn *grpc.ClientConn, settings string) []string {
 	t.Helper()
-	resp, err := collectorv1alpha2.NewIdentityClient(conn).ValidateSettings(t.Context(),
-		&collectorv1alpha2.ValidateSettingsRequest{Settings: []byte(settings)})
+	resp, err := collectorv1beta1.NewIdentityClient(conn).ValidateSettings(t.Context(),
+		&collectorv1beta1.ValidateSettingsRequest{Settings: []byte(settings)})
 	require.NoError(t, err)
 	return resp.GetProblems()
 }
@@ -1231,13 +1231,13 @@ func TestANewDatabaseIsAFeedChangeWithoutSubjects(t *testing.T) {
 	conn := serve(t, m)
 	ctx, cancel := context.WithTimeout(t.Context(), wait)
 	defer cancel()
-	info, err := collectorv1alpha2.NewIdentityClient(conn).GetInfo(ctx, &collectorv1alpha2.GetInfoRequest{})
+	info, err := collectorv1beta1.NewIdentityClient(conn).GetInfo(ctx, &collectorv1beta1.GetInfoRequest{})
 	require.NoError(t, err)
 	require.Len(t, info.GetFeeds(), 1)
 	require.Equal(t, databaseFeed, info.GetFeeds()[0].GetName())
 	require.Equal(t, dbOne.Version, info.GetFeeds()[0].GetVersion())
-	stream, err := collectorv1alpha2.NewEvidenceClient(conn).Watch(ctx, &collectorv1alpha2.WatchRequest{
-		Role: collectorv1alpha2.Role_ROLE_HUB, Settings: []byte(`{}`), Context: &collectorv1alpha2.Context{Cluster: clusterName},
+	stream, err := collectorv1beta1.NewEvidenceClient(conn).Watch(ctx, &collectorv1beta1.WatchRequest{
+		Role: collectorv1beta1.Role_ROLE_HUB, Settings: []byte(`{}`), Context: &collectorv1beta1.Context{Cluster: clusterName},
 	})
 	require.NoError(t, err)
 	first, err := stream.Recv()
@@ -1257,7 +1257,7 @@ func TestANewDatabaseIsAFeedChangeWithoutSubjects(t *testing.T) {
 			break
 		}
 	}
-	info, err = collectorv1alpha2.NewIdentityClient(conn).GetInfo(ctx, &collectorv1alpha2.GetInfoRequest{})
+	info, err = collectorv1beta1.NewIdentityClient(conn).GetInfo(ctx, &collectorv1beta1.GetInfoRequest{})
 	require.NoError(t, err)
 	require.Equal(t, dbTwo.Version, info.GetFeeds()[0].GetVersion())
 }

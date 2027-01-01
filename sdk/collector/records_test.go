@@ -28,7 +28,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
@@ -118,7 +118,7 @@ func hugeData() io.Reader {
 }
 
 func TestRecordOfStopsDecodingAtTheCap(t *testing.T) {
-	p := &collectorv1alpha2.Record{
+	p := &collectorv1beta1.Record{
 		Type: typeHello, Time: timestamppb.Now(), DataContentEncoding: "gzip", Data: gzipOf(t, hugeData()),
 	}
 
@@ -140,20 +140,20 @@ func TestRecordOfRefusesAnUnknownEncodingAndASource(t *testing.T) {
 	p, err := helloRecord(100).Proto()
 	require.NoError(t, err)
 
-	br := proto.Clone(p).(*collectorv1alpha2.Record)
+	br := proto.Clone(p).(*collectorv1beta1.Record)
 	br.DataContentEncoding = "br"
 	_, err = collector.RecordOf(br)
 	var refusal *collector.Refusal
 	require.ErrorAs(t, err, &refusal)
 	require.Equal(t, collector.ReasonMalformed, refusal.Reason)
 
-	broken := proto.Clone(p).(*collectorv1alpha2.Record)
+	broken := proto.Clone(p).(*collectorv1beta1.Record)
 	broken.DataContentEncoding, broken.Data = "gzip", []byte("not gzip")
 	_, err = collector.RecordOf(broken)
 	require.ErrorAs(t, err, &refusal)
 	require.Equal(t, collector.ReasonMalformed, refusal.Reason)
 
-	fromVexplain := proto.Clone(p).(*collectorv1alpha2.Record)
+	fromVexplain := proto.Clone(p).(*collectorv1beta1.Record)
 	fromVexplain.Source, fromVexplain.Cluster = "scanner", clusterA
 	_, err = collector.RecordOf(fromVexplain)
 	require.ErrorAs(t, err, &refusal)

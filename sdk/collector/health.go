@@ -32,13 +32,15 @@ import (
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/status"
 
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 )
 
-// apiServices are the services of the collector API, whose calls the metrics count.
+// apiServices are the services of the collector API, under both their names, whose calls the metrics count.
 var apiServices = []string{
-	collectorv1alpha2.Identity_ServiceDesc.ServiceName,
-	collectorv1alpha2.Evidence_ServiceDesc.ServiceName,
+	collectorv1beta1.Identity_ServiceDesc.ServiceName,
+	collectorv1beta1.Evidence_ServiceDesc.ServiceName,
+	formerName(collectorv1beta1.Identity_ServiceDesc.ServiceName),
+	formerName(collectorv1beta1.Evidence_ServiceDesc.ServiceName),
 }
 
 // newHealthService is the standard gRPC health service. It answers SERVING for the server as a whole,
@@ -163,7 +165,7 @@ func count(requests *prometheus.CounterVec, fullMethod string, req any, err erro
 // clusterOf is the cluster that the context of a request names, and "" for a request without one.
 func clusterOf(req any) string {
 	if withContext, ok := req.(interface {
-		GetContext() *collectorv1alpha2.Context
+		GetContext() *collectorv1beta1.Context
 	}); ok {
 		return withContext.GetContext().GetCluster()
 	}

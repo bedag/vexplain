@@ -25,6 +25,8 @@ import (
 	"sync"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
@@ -54,7 +56,7 @@ import (
 	"github.com/bedag/vexplain/internal/ctrlutil"
 	"github.com/bedag/vexplain/internal/evidenceschema"
 	"github.com/bedag/vexplain/internal/text"
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	sdkcollector "github.com/bedag/vexplain/sdk/collector"
 )
 
@@ -294,8 +296,8 @@ func (r *CollectorReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 // that another controller owns. A transient error that keeps coming back counts as one that stays once it has gone on
 // for longer than the grace (failingPastGrace).
 func transient(err error) bool {
-	var status apierrors.APIStatus
-	if !errors.As(err, &status) {
+	var apiStatus apierrors.APIStatus
+	if !errors.As(err, &apiStatus) {
 		var owned *controllerutil.AlreadyOwnedError
 		return !errors.As(err, &owned)
 	}
@@ -446,13 +448,21 @@ func (r *CollectorReconciler) deploy(ctx context.Context, obj *configv1alpha1.Co
 // declares, and its settings, grants account, its service account, the permissions that it declares as policy allows,
 // checks that the service account holds them, and runs its health check, in that order: the first thing that keeps
 // the collector from being used makes the finding. A grant that changes ends the check, to be reviewed by the next. A
-// call that fails is the collector failing, or nothing yet within the grace.
+// call that fails is the collector failing, or nothing yet within the grace, but for Unimplemented from GetInfo, which
+// is a refusal.
 func (r *CollectorReconciler) ask(ctx context.Context, obj *configv1alpha1.Collector, account string,
 	policy permissionPolicy) (finding, error) {
 	name := obj.Name
-	info, err := ctrlutil.Within(ctx, func(ctx context.Context) (*collectorv1alpha2.GetInfoResponse, error) {
+	info, err := ctrlutil.Within(ctx, func(ctx context.Context) (*collectorv1beta1.GetInfoResponse, error) {
 		return r.Pool.Info(ctx, name)
 	})
+	// gRPC finds a service by its full name, which holds the version, so a collector that knows only another version's
+	// name has no GetInfo to answer with. It did answer, so the grace has nothing to wait for.
+	if status.Code(err) == codes.Unimplemented {
+		return refuse(configv1alpha1.ReasonUnsupportedAPIVersion,
+			"The collector doesn't speak %s of the collector API, which this operator speaks. "+
+				"Build it with an SDK of that version. Its answer: %v", sdkcollector.APIVersion, err).of(finding{}), nil
+	}
 	if err != nil {
 		return r.unreachable(name, err), nil
 	}
@@ -464,7 +474,7 @@ func (r *CollectorReconciler) ask(ctx context.Context, obj *configv1alpha1.Colle
 	if refused != nil {
 		return refused.of(finding{}), nil
 	}
-	answer, err := ctrlutil.Within(ctx, func(ctx context.Context) (*collectorv1alpha2.GetCapabilitiesResponse, error) {
+	answer, err := ctrlutil.Within(ctx, func(ctx context.Context) (*collectorv1beta1.GetCapabilitiesResponse, error) {
 		return r.Pool.Capabilities(ctx, name)
 	})
 	if err != nil {

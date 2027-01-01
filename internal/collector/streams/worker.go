@@ -30,7 +30,7 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/collector/records"
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
@@ -68,7 +68,7 @@ type worker struct {
 	state    records.Stream
 	bookmark time.Time
 	// opened is the context of the cluster that the stream last opened with; nil until it opens.
-	opened *collectorv1alpha2.Context
+	opened *collectorv1beta1.Context
 	// report is the role's stream as the worker's last beat left it, with the time of its last renewal; nil until the
 	// worker first renews it.
 	report *configv1alpha1.CollectorStream

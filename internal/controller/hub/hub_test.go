@@ -68,7 +68,7 @@ import (
 	"github.com/bedag/vexplain/internal/engine"
 	"github.com/bedag/vexplain/internal/playbook"
 	"github.com/bedag/vexplain/internal/playbook/playbooktest"
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	sdkcollector "github.com/bedag/vexplain/sdk/collector"
 )
 
@@ -1014,7 +1014,7 @@ func startGuarded(t *testing.T, invoker operations.Invoker, clk clock.WithTicker
 		ops = operations.New(operations.Options{
 			Pool: invoker, Catalog: h.Catalog(), Bodies: NewBodies(c), Store: NewStore(c, c),
 			Collectors: fake.NewClientBuilder().WithScheme(scheme).WithObjects(kev).Build(),
-			Context:    func(context.Context) (*collectorv1alpha2.Context, error) { return &collectorv1alpha2.Context{}, nil },
+			Context:    func(context.Context) (*collectorv1beta1.Context, error) { return &collectorv1beta1.Context{}, nil },
 			Readers:    h.Readers, Queue: h.Queue, Clock: clk,
 		})
 		ops.Sync(kev, declared)
@@ -1119,8 +1119,8 @@ func (n *notExploited) answering() chan struct{} {
 	return n.answered
 }
 
-func (n *notExploited) Invoke(ctx context.Context, _ string, req *collectorv1alpha2.InvokeRequest) (
-	grpc.ServerStreamingClient[collectorv1alpha2.InvokeResponse], error) {
+func (n *notExploited) Invoke(ctx context.Context, _ string, req *collectorv1beta1.InvokeRequest) (
+	grpc.ServerStreamingClient[collectorv1beta1.InvokeResponse], error) {
 	p := req.GetSubject()
 	subject := sdkcollector.Ref{Cluster: p.GetCluster(), Group: p.GetGroup(), Kind: p.GetKind(), Namespace: p.GetNamespace(),
 		Name: p.GetName()}
@@ -1141,7 +1141,7 @@ func (n *notExploited) Invoke(ctx context.Context, _ string, req *collectorv1alp
 	if err != nil {
 		return nil, err
 	}
-	return &answerStream{records: []*collectorv1alpha2.Record{record}}, nil
+	return &answerStream{records: []*collectorv1beta1.Record{record}}, nil
 }
 
 // subjects returns the subjects that n was asked about, in order.
@@ -1154,16 +1154,16 @@ func (n *notExploited) subjects() []sdkcollector.Ref {
 // answerStream is the stream of an answer that holds records, and ends well after them.
 type answerStream struct {
 	grpc.ClientStream // the runtime calls Recv alone
-	records           []*collectorv1alpha2.Record
+	records           []*collectorv1beta1.Record
 }
 
-func (s *answerStream) Recv() (*collectorv1alpha2.InvokeResponse, error) {
+func (s *answerStream) Recv() (*collectorv1beta1.InvokeResponse, error) {
 	if len(s.records) == 0 {
 		return nil, io.EOF
 	}
 	record := s.records[0]
 	s.records = s.records[1:]
-	return &collectorv1alpha2.InvokeResponse{Record: record}, nil
+	return &collectorv1beta1.InvokeResponse{Record: record}, nil
 }
 
 // Without places of its own, the hub reads the clusters' labels from the Spokes: a Spoke that appears, goes or changes

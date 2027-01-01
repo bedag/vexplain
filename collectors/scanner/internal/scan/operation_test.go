@@ -59,7 +59,7 @@ import (
 	"github.com/bedag/vexplain/collectors/scanner/internal/analyze"
 	"github.com/bedag/vexplain/collectors/scanner/internal/result"
 	"github.com/bedag/vexplain/collectors/scanner/internal/scan"
-	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
 	"github.com/bedag/vexplain/sdk/conformance"
 	"github.com/bedag/vexplain/sdk/evidence"
@@ -1454,8 +1454,8 @@ func serve(t *testing.T, s *scan.Scanner) *grpc.ClientConn {
 // validate asks the served scanner what is wrong with the settings.
 func validate(t *testing.T, conn *grpc.ClientConn, settings string) []string {
 	t.Helper()
-	resp, err := collectorv1alpha2.NewIdentityClient(conn).ValidateSettings(t.Context(),
-		&collectorv1alpha2.ValidateSettingsRequest{Settings: []byte(settings)})
+	resp, err := collectorv1beta1.NewIdentityClient(conn).ValidateSettings(t.Context(),
+		&collectorv1beta1.ValidateSettingsRequest{Settings: []byte(settings)})
 	require.NoError(t, err)
 	return resp.GetProblems()
 }
@@ -1570,9 +1570,9 @@ func TestAScanWithMaxConcurrentScansOfZeroIsRefused(t *testing.T) {
 	f := newFixture(t, newRunner(scanned))
 	conn := serve(t, f.scanner)
 
-	stream, err := collectorv1alpha2.NewEvidenceClient(conn).Invoke(t.Context(), &collectorv1alpha2.InvokeRequest{
+	stream, err := collectorv1beta1.NewEvidenceClient(conn).Invoke(t.Context(), &collectorv1beta1.InvokeRequest{
 		Operation: scanOperation,
-		Subject:   &collectorv1alpha2.ObjectReference{Group: evidence.KindImage.Group, Kind: evidence.KindImage.Kind, Name: digest},
+		Subject:   &collectorv1beta1.ObjectReference{Group: evidence.KindImage.Group, Kind: evidence.KindImage.Kind, Name: digest},
 		Settings:  []byte(`{"maxConcurrentScans": 0}`),
 	})
 	require.NoError(t, err)
