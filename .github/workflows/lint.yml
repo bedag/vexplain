@@ -3,6 +3,8 @@ name: Lint
 on:
   push:
     branches: [main]
+    # A push that changes only these files can't change the result.
+    paths-ignore: ['docs/**', '*.md', .gitignore, .worktreeinclude]
   pull_request:
 
 # A new push to a pull request cancels the run of the one before; runs on main never cancel each other.
