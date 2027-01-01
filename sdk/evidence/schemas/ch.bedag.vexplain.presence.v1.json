@@ -44,7 +44,7 @@
         "name": { "title": "Workload", "type": "string", "minLength": 1 },
         "uid": { "title": "Workload UID", "x-vexplain-wide": true, "type": "string", "minLength": 1 },
         "pods": {
-          "description": "The pods of the workload that run or ran the digest, or that name the image where digestKind is Reference. Finished ones can count too, and one that is gone may still be listed. At most 16 are listed, among them one of each platform that the workload runs on, and more only where it runs on more than 16 platforms.",
+          "description": "The pods of the workload that run or ran the digest, or that name the image where digestKind is Reference. Finished ones can count too, and one that is gone may still be listed. Of a CronJob, a finished pod that is older than the last one with all its images doesn't count. At most 16 are listed, among them one of each platform that the workload runs on, and more only where it runs on more than 16 platforms.",
           "type": "array",
           "items": { "$ref": "#/$defs/pod" }
         },

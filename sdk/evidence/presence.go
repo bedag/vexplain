@@ -95,8 +95,9 @@ type PresenceWorkload struct {
 	Name      string `json:"name"`
 	UID       string `json:"uid"`
 	// Pods are the pods of the workload that run or ran the digest, or that name the image where DigestKind is
-	// Reference. Finished ones can count too, and one that is gone may still be listed. At most 16 are listed, among
-	// them one of each platform that the workload runs on, and more only where it runs on more than 16 platforms.
+	// Reference. Finished ones can count too, and one that is gone may still be listed. Of a CronJob, a finished pod
+	// that is older than the last one with all its images doesn't count. At most 16 are listed, among them one of each
+	// platform that the workload runs on, and more only where it runs on more than 16 platforms.
 	Pods []PresencePod `json:"pods,omitempty"`
 	// Labels are the workload's labels that the owner attribution allows, and no others: those of its
 	// own object for a Deployment, a StatefulSet, a DaemonSet, a CronJob or a Job, and those of its

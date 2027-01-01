@@ -203,7 +203,9 @@ isn't in effect, or its last change wasn't picked up. The alert names its kind, 
 kubectl describe <kind> <name>
 ```
 
-For a Collector, run it on its cluster: `kubectl --context <cluster> describe collector <name>`.
+For a Collector, run it on its cluster: `kubectl --context <cluster> describe collector <name>`. A Collector whose
+volume claim is `Pending` stays `Progressing`: `kubectl describe pvc -n vexplain-system
+vexplain-collector-workloads-state` says why, often a missing storage class.
 
 The message of its `Ready` condition says why. A Playbook that isn't Ready judges nothing, and its findings are not on
 the list of what needs action. A broken Rule makes the Playbooks that use it not Ready, so several alerts may come

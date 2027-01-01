@@ -16,8 +16,8 @@ components:
 - ../../advisories/registration
 - ../../triage/manager-urls
 
-# The Collectors of the role Spoke run in the spoke's part, by name, so that a new default has to be named here to
-# stay out.
+# The Collectors of the role Spoke, and the runtime config and claim of the workloads collector, run in the spoke's
+# part, by name, so that a new default has to be named here to stay out.
 patches:
 - patch: |-
     $patch: delete
@@ -46,3 +46,21 @@ patches:
   target:
     kind: Collector
     name: config-secrets
+- patch: |-
+    $patch: delete
+    apiVersion: config.vexplain.bedag.ch/v1beta1
+    kind: CollectorRuntimeConfig
+    metadata:
+      name: removed
+  target:
+    kind: CollectorRuntimeConfig
+    name: workloads
+- patch: |-
+    $patch: delete
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: removed
+  target:
+    kind: PersistentVolumeClaim
+    name: vexplain-collector-workloads-state

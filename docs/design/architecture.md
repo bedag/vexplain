@@ -184,6 +184,7 @@ When the hub is down, owners still read their reports from their spoke; the repo
 |---|---|---|
 | Configuration: Collectors, Rules, Playbooks, Spokes, agent settings | CRDs | Git, as any configuration |
 | A spoke's own evidence | spoke API server | the spoke's collectors, which send a full snapshot when they start |
+| The last pod of each CronJob | a file on the volume of the `workloads` collector | the cluster's pods, as they run |
 | A spoke's reports | spoke API server | the hub, which writes them again |
 | Copies of every spoke's evidence, and the evidence the hub produces (scans, SBOMs) | hub API server | the spokes, and scanning again |
 | What each cluster's collectors declare, and whether they are available: in each Collector's status, and on the hub as `CollectorHeartbeat`s | Collector CRDs; hub API server | each cluster's manager asking its collectors |

@@ -18,6 +18,37 @@ when it suits you. The commands on this page run on the hub's cluster, unless a 
    - The [conformance kit](collectors.md#the-conformance-kit) shows what is refused now: evidence that is dated more
      than 5 minutes ahead where its type has a maximum age, and an operation that may take longer than two thirds of
      the maximum age of what it returns.
+   - Every cluster that runs the collector `workloads` gets one more volume claim,
+     `vexplain-collector-workloads-state`, of 1 GiB. Where the cluster has no default storage class, name one in your
+     overlay, or the collector `workloads` doesn't start again and nothing in that cluster passes. What you set in the
+     runtime config `default`, such as a node pool or a proxy, you set in `workloads` too, which this collector now
+     uses. A claim that is already `Pending` is deleted first, since its class can't be changed. This patch of an
+     overlay names the class:
+
+     ```yaml
+     patches:
+     - target: {kind: PersistentVolumeClaim, name: vexplain-collector-workloads-state}
+       patch: |-
+         - op: add
+           path: /spec/storageClassName
+           value: <class>
+     ```
+
+     To do without the volume, these take `runtimeConfigRef` out of the Collector and leave the claim out:
+
+     ```yaml
+     patches:
+     - target: {kind: Collector, name: workloads}
+       patch: |-
+         - op: remove
+           path: /spec/runtimeConfigRef
+     - patch: |-
+         $patch: delete
+         apiVersion: v1
+         kind: PersistentVolumeClaim
+         metadata:
+           name: vexplain-collector-workloads-state
+     ```
    - A Collector whose `spec.produces` sets a longer maximum age than its collector declares won't be Ready: shorten it.
    - Where Jobs get their owner from a label, set it on the Job, and not on its pod template alone. This holds where a
      Job has labels of its own: Kubernetes copies those of the pod template to a Job that has none.
@@ -174,10 +205,12 @@ As long as point 5 of the upgrade waits, nothing is scanned again on the way bac
 3. The other clusters that you upgraded go first, since the earlier hub doesn't know the new names. Apply
    [the CRDs alone](#the-crds-alone) there, those of the earlier release, without the wait, since they don't serve
    `v1beta1`. If you or a tool apply with `--server-side`, [clear the new version](#clear-the-new-version) next. Then
-   apply the earlier release, and start the tool again, as in point 2 of the upgrade.
+   apply the earlier release, and start the tool again, as in point 2 of the upgrade. Once the earlier release runs, the
+   claim and the runtime config `workloads` can be deleted, where the cluster has them.
 4. On the hub, stop the manager as in point 2 of the upgrade. Apply the earlier CRDs in the same way, clear the new
    version if you need to, and apply your manifests by hand. Then apply the earlier release and start the tool again, as
-   in that point too, and import the earlier dashboards.
+   in that point too, and import the earlier dashboards. Once the earlier release runs, the claim and the runtime config
+   `workloads` can be deleted, where the cluster has them.
 5. Delete what was scanned under the new names, by [the command above](#what-was-scanned-under-the-former-names) with
    the labels `0107eab22f44f76c041ad99bcb153ca66145a05c`, `6bc9f5ce4e890928678df559a2f225f420822c27` and
    `10999163db67a5a80dea59e188d27b1a0bbb7ac1`.

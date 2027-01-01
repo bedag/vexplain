@@ -217,7 +217,8 @@ the rest.
 
 `make deploy` also deploys the six built-in Collectors, under their default image names such as `scanner:latest`
 unless the `*_IMG` variables name others, and the vulnerabilities collector's database: a volume claim of 20 GiB, which
-the collector fills by download and updates every six hours.
+the collector fills by download and updates every six hours. The `workloads` collector gets a volume claim of 1 GiB for
+the file in which it keeps the last pod of each CronJob.
 
 The default and hub installs also deploy the triage plane's `vexplain-mcp`, `vexplain-agent` and advisories server, under
 `mcp:latest`, `agent:latest` and `advisories:latest` unless `MCP_IMG`, `AGENT_IMG` and `ADVISORIES_IMG` name others.
