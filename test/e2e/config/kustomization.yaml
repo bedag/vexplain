@@ -1,5 +1,5 @@
-# The install of the end-to-end suite: the default install, both parts with the hub's own Spoke, with the settings of a
-# cluster that has no internet and a registry of its own.
+# The install of the end-to-end suite: the default install, its three parts with the hub's own Spoke, with the settings
+# of a cluster that has no internet and a registry of its own.
 resources:
 - ../../../config/default
 # The account that scrapes the metrics, in every phase.

@@ -10,7 +10,7 @@ metadata:
   name: e2e-scripted
 spec:
   provider: OpenAICompatible
-  endpoint: https://e2e-model.vexplain-hub.svc/v1
+  endpoint: https://e2e-model.vexplain-triage.svc/v1
   model: e2e-scripted
   apiKeySecretRef:
     name: e2e-model-key
@@ -25,7 +25,7 @@ metadata:
   name: e2e-advisories
 spec:
   description: Returns a canned advisory page for the address of a case.
-  url: https://e2e-advisories.vexplain-hub.svc/mcp
+  url: https://e2e-advisories.vexplain-triage.svc/mcp
   headersFrom:
   - name: Authorization
     valueFrom:
@@ -72,10 +72,10 @@ spec:
   runner:
     type: External
     external:
-      url: https://e2e-foreign-agent.vexplain-hub.svc
+      url: https://e2e-foreign-agent.vexplain-triage.svc
       audience: e2e-foreign-agent
       serviceAccountRef:
-        namespace: vexplain-hub
+        namespace: vexplain-triage
         name: e2e-foreign-agent
   mcpServers:
   - name: e2e-advisories

@@ -6,27 +6,27 @@ apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: e2e-model
-  namespace: vexplain-hub
+  namespace: vexplain-triage
 ---
 # The foreign agent's own identity, which its AgentProfile names, and with which it calls vexplain-mcp.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: e2e-foreign-agent
-  namespace: vexplain-hub
+  namespace: vexplain-triage
 ---
 # The person whose read-only call of vexplain-mcp's people's view a spec makes.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: e2e-reviewer
-  namespace: vexplain-hub
+  namespace: vexplain-triage
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: e2e-triage-scripts
-  namespace: vexplain-hub
+  namespace: vexplain-triage
 rules:
 - apiGroups: [""]
   resources: [configmaps]
@@ -37,7 +37,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: e2e-triage-scripts
-  namespace: vexplain-hub
+  namespace: vexplain-triage
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -45,10 +45,10 @@ roleRef:
 subjects:
 - kind: ServiceAccount
   name: e2e-model
-  namespace: vexplain-hub
+  namespace: vexplain-triage
 - kind: ServiceAccount
   name: e2e-foreign-agent
-  namespace: vexplain-hub
+  namespace: vexplain-triage
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -70,7 +70,7 @@ roleRef:
 subjects:
 - kind: ServiceAccount
   name: e2e-reviewer
-  namespace: vexplain-hub
+  namespace: vexplain-triage
 ---
 # find_cases lists results and Assessments, which this role grants.
 apiVersion: rbac.authorization.k8s.io/v1
@@ -84,7 +84,7 @@ roleRef:
 subjects:
 - kind: ServiceAccount
   name: e2e-reviewer
-  namespace: vexplain-hub
+  namespace: vexplain-triage
 ---
 # The SOC of the identity provider's stand-in, as an admin binds it: it reads with soc-reader, starts Investigations
 # in team-t, the namespace of the triage specs, and records and takes back Verdicts for the cluster.
@@ -132,7 +132,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: e2e-model
-  namespace: vexplain-hub
+  namespace: vexplain-triage
 spec:
   replicas: 1
   selector:
@@ -187,7 +187,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: e2e-foreign-agent
-  namespace: vexplain-hub
+  namespace: vexplain-triage
 spec:
   replicas: 1
   selector:
@@ -255,7 +255,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: e2e-advisories
-  namespace: vexplain-hub
+  namespace: vexplain-triage
 spec:
   replicas: 1
   selector:
@@ -307,7 +307,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: e2e-idp
-  namespace: vexplain-hub
+  namespace: vexplain-triage
 spec:
   replicas: 1
   selector:
@@ -352,7 +352,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: e2e-idp
-  namespace: vexplain-hub
+  namespace: vexplain-triage
 spec:
   selector:
     app.kubernetes.io/component: e2e-idp
@@ -365,7 +365,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: e2e-model
-  namespace: vexplain-hub
+  namespace: vexplain-triage
 spec:
   selector:
     app.kubernetes.io/component: e2e-model
@@ -378,7 +378,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: e2e-foreign-agent
-  namespace: vexplain-hub
+  namespace: vexplain-triage
 spec:
   selector:
     app.kubernetes.io/component: e2e-foreign-agent
@@ -391,7 +391,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: e2e-advisories
-  namespace: vexplain-hub
+  namespace: vexplain-triage
 spec:
   selector:
     app.kubernetes.io/component: e2e-advisories

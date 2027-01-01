@@ -143,7 +143,7 @@ func ServingOf(mode Mode, triageNamespace string) []Serving {
 // EnsureServing issues each server's certificate, for the names of its Service in namespace, the servers', and
 // publishes the authority's certificate there for the servers' callers (cabundle.Publish). reader reads the bundle's
 // ConfigMap, without a cache; c writes it. Without servings it writes nothing, and creates no authority. Its rights
-// on the ConfigMap are the hub's, so it is for a manager that runs the hub role alone.
+// on the certificates and the ConfigMap come from the role manager-triage, which only the hub's manager holds.
 func EnsureServing(ctx context.Context, c client.Client, reader client.Reader, authority *certs.Authority,
 	namespace string, servings []Serving) error {
 	if len(servings) == 0 {
