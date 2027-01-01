@@ -172,27 +172,8 @@ kubectl apply -f https://github.com/bedag/vexplain/releases/download/<version>/m
 **Dashboards.** A release also carries the SOC's six dashboards for Grafana, as JSON files such as `needs-action.json`;
 [their guide](docs/dashboards.md) connects a Grafana to the hub.
 
-**Upgrading from a release before `v1beta1`.** Read [upgrading](docs/upgrading.md) first: six evidence types have new
-names, and the hub goes before the other clusters.
-
-**Upgrading from a release before the renamed kinds.** The API servers keep each object under the name of its
-resource, so an install upgraded in place keeps every object of the old resources, SBOM-sized evidence and the old
-heartbeat records among them, which no server serves or deletes any more. Once the release is applied, wipe the data
-plane: scale each API server's Deployment, `vexplain-spoke-apiserver` and, where the hub runs, `vexplain-hub-apiserver`,
-to zero, delete `store.db` with its `-wal` and `-shm` files from its volume claim of the same name, and scale it back
-to one. Keep the hub's `kept.db`, which holds the ledger ([what to back up](docs/triage.md#what-to-back-up)). The
-collectors and the playbooks fill the stores again. Roles and scripts of your own that name the old resources need the
-new names:
-
-| Before | Now |
-|---|---|
-| `evidences.cluster.vexplain.bedag.ch` | `spokeevidences.cluster.vexplain.bedag.ch` |
-| `reports.cluster.vexplain.bedag.ch` | `resourcereports.cluster.vexplain.bedag.ch` |
-| `clusterreports.cluster.vexplain.bedag.ch` | `clusterresourcereports.cluster.vexplain.bedag.ch` |
-| `evidences.fleet.vexplain.bedag.ch` | `hubevidences.fleet.vexplain.bedag.ch` |
-
-The collectors' heartbeats, records of the type `ch.bedag.vexplain.collector.v1alpha1` before, are
-`collectorheartbeats.fleet.vexplain.bedag.ch` on the hub.
+**A newer release.** Until version 1, remove vexplain and install the newer release.
+[Moving to a newer release](docs/upgrading.md) says what comes back by itself and what doesn't.
 
 **Storage.** Each volume claim of an install takes the cluster's default storage class: 10 GiB for each API server,
 20 GiB for the vulnerability database and 1 GiB for the collector `workloads`. Where the cluster has no default class,
@@ -258,7 +239,7 @@ with `-b`. Run `make help` for every target.
 - [How to write a collector](docs/collectors.md), on the [collector API](docs/design/collector-api.md)
 - [Running the triage plane](docs/triage.md), on its [design](docs/design/triage-plane.md)
 - [Remote spokes](docs/remote-spokes.md), for admins who add clusters, on its [design](docs/design/remote-spokes.md)
-- [Upgrading](docs/upgrading.md), for admins who move an install to a newer release
+- [Moving to a newer release](docs/upgrading.md), for the admins of an install
 - [Metrics](docs/metrics.md), for admins who scrape vexplain, on its [design](docs/design/metrics.md)
 - [The fleet view](docs/fleet-view.md), for the SOC and the admins who give rights to evidence, on its
   [design](docs/design/fleet-view.md)

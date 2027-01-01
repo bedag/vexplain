@@ -391,20 +391,7 @@ kubectl patch spoke cluster-b --type=merge -p '{"metadata":{"finalizers":null}}'
 The hub then cleans up nothing for that cluster: the reports that it wrote there stay until the cluster's spoke is
 uninstalled.
 
-## Upgrading
+## Moving to a newer release
 
-The hub goes first. A cluster may follow at any time while the hub serves both versions of the APIs, and is judged like
-the others until then. [Upgrading](upgrading.md) has the steps.
-
-## Upgrading from before phase 6
-
-An install from before phase 6 ran one manager, in `vexplain-system`. Uninstall it on every cluster, in the order
-above, and install again. Applying the new install over it doesn't work. `kubectl apply` deletes nothing, so the old
-manager's bindings, `vexplain-manager-hub`, would stay and give the hub's rights to the spoke's manager, which keeps the
-old manager's account, and the old scanner's and vulnerabilities collector's Deployments would stay in
-`vexplain-system`. And a Collector's `spec.role` is immutable: the old `scanner` and `vulnerabilities` took the default
-role, `Spoke`, and the API server refuses the new ones, which name `Hub`.
-
-The uninstall deletes the hub API server's volume claim, and with it the ledger, `kept.db`: back it up first
-([what to back up](triage.md#what-to-back-up)). Create the `Spoke`s of the remote clusters again, with their Secrets in
-the hub's namespace.
+Until version 1, vexplain isn't upgraded: uninstall it on every cluster, and install the newer release. All clusters run
+the same release. [Moving to a newer release](upgrading.md) has the steps.
