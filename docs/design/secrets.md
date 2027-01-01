@@ -3,7 +3,7 @@
 - **Status:** approved by the owner on 2026-12-30. Statements marked **[call]** were the designer's proposals. The owner
   approved them with the design, so they stand, and they are the first candidates to revisit. Section 6 came later: the
   owner picked it on 2027-01-01, and agreed the same day that each collector notices by itself when it can't read. The
-  [plan](../plans/2027-01-01-secrets.md) builds it all.
+  [plan](../plans/2027-01-01-secrets.md) builds it all, and the owner approved it on that day too.
 - **Part of:** the [architecture](architecture.md). It adds a namespace to those of decision
   [0012](../decisions/0012-hub-and-spoke.md).
 - **Covers:** which program of vexplain can read which Secrets, the namespace of `vexplain-mcp`, `vexplain-agent` and
