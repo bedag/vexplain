@@ -724,8 +724,8 @@ func (e *env) requireStamped(t *testing.T, subject playbook.Ref, built time.Time
 
 // The answers of a collector are as old as the oldest database that an answer in use rests on: of three answers with
 // two databases, the older one's time. Once the answer that rests on it is renewed, or its image runs nowhere any more,
-// the newer one's. An answer of a type that its collector gives no more isn't in use. While
-// the collector is away, nothing says which types it gives, so its answers count on.
+// the newer one's. An answer of a type that its collector gives no more isn't in use. While the collector is away,
+// nothing says which types it gives, so its answers count on.
 func TestTheOldestDatabaseInUseCounts(t *testing.T) {
 	// moved has two of the three answers asked again with newerDB, and returns the env.
 	moved := func(t *testing.T) *env {

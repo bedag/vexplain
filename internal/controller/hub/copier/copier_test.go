@@ -141,10 +141,14 @@ func (h *hubSpy) Update(ctx context.Context, obj client.Object, opts ...client.U
 }
 
 func (h *hubSpy) Delete(ctx context.Context, obj client.Object, opts ...client.DeleteOption) error {
+	var held fleetv1alpha1.HubEvidence // obj has a name alone
+	if err := h.Get(ctx, client.ObjectKeyFromObject(obj), &held); err != nil {
+		return err
+	}
 	if err := h.WithWatch.Delete(ctx, obj, opts...); err != nil {
 		return err
 	}
-	return h.reply(ctx, obj)
+	return h.reply(ctx, &held)
 }
 
 func (h *hubSpy) Watch(ctx context.Context, list client.ObjectList, opts ...client.ListOption) (watch.Interface, error) {
