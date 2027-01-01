@@ -1,6 +1,6 @@
 # 0059 Validations read evidence by name, and the Playbook alone checks them
 
-- **Status:** Proposed on 2027-01-01. The owner chose both directions that day; the design waits for their approval.
+- **Status:** Accepted on 2027-01-01, by the owner. The fourth limit below waits for their word.
 - **Design:** [triage plane](../design/triage-plane.md), sections 6.1, 12.1 and 12.2. It refines
   [0018](0018-two-stage-validator.md).
 
@@ -15,10 +15,12 @@ reading it.
 
 - **Each type under a playbook's `triage.evidence` has a `name`,** and a validation reads the records of an included type
   as `evidence.<name>`. The ledger is no variable any more.
-- **A name that isn't under `include` doesn't compile, and a name without a record fails.** Both refuse the pass.
+- **A name that isn't under `include` doesn't compile, and a name without a record fails.** Both refuse the pass. So does
+  a field that no record has, outside the record's `data`.
 - **The Playbook's controller alone checks the triage section,** and writes the condition `TriageValid` and an event.
   Investigations, queued cases, `take_case` and `submit_proposal` rely on the condition, and wait while it is older than
   the Playbook.
+- **The SOC is told.** `vexplain_ready` has a series for the triage section, and the alert on it fires.
 - **The condition depends on the Playbook's text alone.** Whether a type is served depends on the collectors, and stays
   with the Investigation.
 - **The triage section never holds up the rules,** and the controller that compiles them doesn't import the agent's code.
@@ -30,9 +32,11 @@ reading it.
 - Each edit of a Playbook holds its cases until the controller has checked it.
 - While the hub's manager is down, no case of a playbook that was just edited can be taken, and no proposal for it is
   accepted.
-- A wrong pass can still get through in three ways: a validation wants something absent of `proposal.cited`; it asks, as
-  with `has(…)`, whether a field is there, and the field's name is misspelled or gone; or it asks for one record that is
-  fine. The design's section 12.2 puts all three to the owner.
+- A case whose run ended without a verdict because of a wrong expression isn't asked again by itself. Deleting its
+  Assessment has it judged again.
+- A wrong pass can still get through in four ways: a validation wants something absent of `proposal.cited`; it asks, as
+  with `has(…)`, whether a field of a record's `data` is there, and the field's name is misspelled or gone; it asks for
+  one record that is fine; or it asks a list that the record cuts. The owner accepted the first three.
 
 **Considered:** one fixed form for reading the ledger, checked in the code; the names inside the ledger's entries; the
 guide alone; the same check in each place that relies on the Playbook; a list for the results of tools.

@@ -5,8 +5,9 @@
   day: section 10, the way back into reports, with what it changes in sections 1, 2, 7, 8, 9, 19, 20, 21 and 22. Its
   revision of 2026-12-17, from the owner's design session on [the SOC's casework](soc-casework.md), was approved by
   the owner that day: what people do through `vexplain-mcp`, in sections 3, 4, 7, 9, 10.5, 11, 13, 14, 16, 17 and 21.
-  Its revision of 2027-01-01 waits for the owner's approval: how validations read the evidence, and that the Playbook
-  alone checks its triage section, in sections 3, 6, 7, 12, 17, 19 and 21. It isn't built yet.
+  Its revision of 2027-01-01 was approved by the owner that day, but for the fourth limit of section 12.2, which waits for
+  them: how validations read the evidence, and that the Playbook alone checks its triage section, in sections 3, 6, 7,
+  12, 17, 19 and 21. It is built by the plan in [docs/plans](../plans/2027-01-01-playbook-validations.md).
 - **Part of:** the [architecture](architecture.md); it builds on the [data plane](data-plane.md) and the
   [collector API](collector-api.md). Statements marked **[call]** are the designer's proposals. The rest follows the
   owner's decisions of 2026-12-04 or the approved designs.
@@ -241,6 +242,8 @@ spec:
 - **`name` is what the validations call the type** (section 12.1). It has the form of a rule input's name, and a name
   and a type each stand once across the two lists. It is the key of each list, so the API server names an entry that
   comes twice. Everything else still goes by the type: the agent's tools, the ledger and a case's hash.
+- **A type has to be about the case's subject, or have a `key`.** An image's case that includes the exposure type, which
+  is about workloads, waits for a record that never comes, as every case of that playbook does.
 - **A type needs a producer.** Until the hub's catalog serves every type under `evidence`, an Investigation of the
   playbook reports `Ready=False`, reason `EvidenceTypeNotServed`, names the type and hands out nothing **[call]**. This
   check stays with the Investigation, since whether a type is served depends on the collectors and not on what is in
@@ -277,6 +280,11 @@ status:
   `observedGeneration` is the Playbook's generation is current, and one that is older or missing says nothing.
 - **The controller writes it before it waits for the catalog or a cluster,** so a cluster that the hub can't reach
   holds up no case of another.
+- **Its message is one line,** which says where the error is and, for a name that isn't there, which names are.
+- **A column and a metric show it too.** `kubectl get playbooks` has a column `Triage` with the condition's
+  status. The metric `vexplain_ready` has a series for the section, with the kind `Playbook triage`
+  ([metrics](metrics.md), section 4): 1 while the condition is true for the Playbook's generation, else 0, and none for
+  a playbook without the section. So the alert on `vexplain_ready` fires after 15 minutes.
 - **The triage section never holds up the rules.** When the condition can't be written, the rules take effect all the
   same, and the write is tried again.
 - **The triage plane owns the check.** The manager's setup hands it to the Playbook controller, as it hands in the
@@ -288,11 +296,24 @@ status:
 | A queued case | stays `Queued`, and its status isn't written | stays `Queued`, and says why |
 | `take_case` | refuses, and says to try again in a few seconds | refuses, and says why |
 | `submit_proposal` | the same, and it doesn't count as the run's one repair | refuses, and says why |
+| `start_investigation` | goes on, and the Investigation waits | starts none for the playbook, and asks nobody about it. Where it starts none at all, its answer lists the playbook and why under `notStarted` |
+
+Each of these answers names the Playbook.
 
 What this costs:
 
 - **One wrong expression stops every case of the playbook,** also one that would have ended in a fail or a warn. The
   results stay as the rules judged them.
+- **Such a case can end without a verdict, and isn't asked again by itself.** An agent that is at work when the section
+  breaks can't submit its proposal, and probably gives up. A validation that fails for every case refuses the proposal
+  twice. Either run is recorded for the case's evidence, and mending the expression changes no evidence. To have these
+  cases judged again, delete their Assessments, and start an Investigation if the last one is done. This also takes the
+  cases that the agent gave up for another reason:
+
+  ```sh
+  kubectl delete assessments \
+    -l triage.vexplain.bedag.ch/playbook=container-cves,triage.vexplain.bedag.ch/outcome=NoVerdict
+  ```
 - **Each edit of the Playbook holds its cases for a moment,** whatever was edited. An agent that submits just then has
   to submit again.
 - **`vexplain-mcp` and the triage controller now depend on the Playbook's controller.** While the hub's manager is down,
@@ -860,10 +881,13 @@ that a standing Verdict confirms without anyone reading them.
    - `case` (section 7);
    - `evidence.<name>`: the run's records of each type under `include` (section 12.1);
    - `proposal`: what was submitted, and `cited`, the entries that its claims cite. Each has `id`, `kind`, `tool`, `ok`
-     and `stale`, for a record its envelope and its `data`, and a `name`. The name is `""` on an entry that is no record
-     of a type under `evidence`, such as a tool's result or the entry of the case's finding.
+     and `stale`, for a record also `type`, `source`, `cluster`, `subject`, `resources`, `time`, `coveragePercent` and
+     `data`, and a `name`. The name is `""` on an entry that is no record of a type under `evidence`, such as a tool's
+     result or the entry of the case's finding.
 
    An expression that is false, fails or runs past its cost limit rejects the proposal, with the validation's message.
+   When it fails on a field that isn't there, the message names the field, if the expression itself reads a field of that
+   name. A record's value is never in it.
 3. **One repair.** A rejected proposal comes back to the agent with everything it missed. The agent may submit once
    more, or submit no verdict. A second rejection ends the run with no verdict, reason `ValidatorRejected`.
 
@@ -891,7 +915,10 @@ validations:
 - **Only validations read `evidence.<name>`.** The `matchConditions` and each `key` read `case` alone, since they are
   asked before the run has any record.
 - **`evidence.<name>` is a list,** since a type has a record for each cluster or source that delivers one. Each record
-  has the fields of a cited entry.
+  has the fields of a cited entry (section 12).
+- **A record's own fields have types, and its `data` is open.** So `r.coverage` in place of `r.coveragePercent`, or
+  `r.workloads` in place of `r.data.workloads`, doesn't compile, also inside `has(…)`. What a type has in its `data` is
+  in its schema, which the Playbook's text doesn't tell. A field of it that is misspelled fails in a run.
 - **A name that isn't under `include` doesn't compile,** and `TriageValid` says which (section 6.1). That holds for a
   name under `onDemand` too: the agent may not have asked for it, so nothing follows from its absence.
 - **A name without a record fails, and so the proposal is refused.** It is never an empty list, for which "no record
@@ -911,13 +938,14 @@ validations:
 
 ### 12.2 Where a wrong pass can still get through
 
-Three ways of writing a validation still let a pass through that it was meant to hold back. **The owner decides whether
-to accept them.** The recommendation is to accept all three as limits, each with a sentence in the guide:
+Four ways of writing a validation still let a pass through that it was meant to hold back. Each is a limit, with a
+sentence in the guide. The owner accepted the first three on 2027-01-01. **The fourth waits for the owner;** the
+recommendation is to accept it too.
 
 1. **`!proposal.cited.exists(…)`, for something that a record says.** The agent chooses what it cites, so it can read
    the record and not cite it. The guide says: ask `evidence.<name>` for what must not be. The other way is to refuse
    every expression with `!proposal.cited`, which also refuses fair ones, such as "the pass cites nothing stale".
-2. **Asking whether a field is there, in something that must not be:**
+2. **Asking whether a field of `data` is there, in something that must not be:**
 
    ```
    !evidence.presence.exists(r, has(r.data.workloads) && r.data.workloads.exists(w, w.namespace == "shop"))
@@ -941,6 +969,17 @@ to accept them.** The recommendation is to accept all three as limits, each with
    same. `!evidence.presence.exists(r, …)` and `evidence.presence.all(r, !…)` refuse the pass. The guide says so today
    and keeps the sentence: don't ask for one record that is fine. No check can refuse the form, since "one SBOM covers
    90% of the image" is a fair question of the same form.
+4. **Asking a list that the record cuts:**
+
+   ```
+   !evidence.presence.exists(r, r.data.workloads.exists(w, has(w.pods) && w.pods.exists(p, has(p.node) && p.node == "edge-1")))
+   ```
+
+   A presence record lists at most 16 pods of a workload, and every record names at most 4096 `resources`. When the 17th
+   pod runs on `edge-1`, this is true, and the pass gets through. `data.workloads` lists every workload, so a validation on
+   namespaces isn't affected. The guide says: don't ask `pods` or `resources` for what must not be there, since they can be
+   cut. The type's schema says which lists are. The other way is that a record says when a list was cut, and that a
+   validation asks for it. It needs a new field in each such type, and whoever forgets to ask still has the limit.
 
 No check can catch these:
 
@@ -1210,7 +1249,8 @@ kubectl delete verdict cve-2026-0001-fixed-in-bookworm                 # take a 
   - a Verdict with an empty selector is refused;
   - a pass that cites only context, a stale record or a failed call is rejected;
   - a playbook without validations gets no pass from the agent;
-  - a validation that names no type under `include` makes `TriageValid` false, however the name is written;
+  - a validation that names no type under `include` makes `TriageValid` false, however the name is written, and so does
+    one that reads a field which no record has;
   - a validation that wants something absent refuses a pass when the run holds no record of the type, only the entry of
     the finding, or an entry that lacks its record;
   - one cluster's record that says what must not be refuses a pass, whatever the other clusters' records say;
@@ -1229,6 +1269,8 @@ kubectl delete verdict cve-2026-0001-fixed-in-bookworm                 # take a 
   - a triage rule whose key literal leaves out a field matches no case;
   - a Verdict's property can't replace a `triage.*` key;
   - a case whose warn results are all held open for missing or stale evidence isn't handed out.
+- **No message repeats a record's value:** an expression that looks a value of a record up in a map, and fails, names
+  nothing.
 - **The rules of an edited playbook take effect** although writing `TriageValid` fails.
 - **Restarts:** the hub's manager restarts during a run, with and without a known task ID, and the case ends once.
 - **On kind,** on a cluster and a kubeconfig of the triage plane's own, with a scripted model: container CVEs, from an
@@ -1312,6 +1354,8 @@ Its revision of 2027-01-01, how validations read the evidence
 - **Decision [0050](../decisions/0050-a-types-version-counts-its-schemas.md) and
   [the versions of the APIs](api-versions.md), section 6:** they say that vexplain can't see a type's name inside a
   validation. That stays true for a condition alone.
+- **[The metrics](metrics.md), section 4, and [`docs/metrics.md`](../metrics.md):** `vexplain_ready` has the kind
+  `Playbook triage`, and the alert's text says that the object's conditions say why, not its `Ready` condition.
 - **[`docs/triage.md`](../triage.md), [`docs/upgrading.md`](../upgrading.md), `AGENTS.md` and the samples:** how to
   write a validation, the limits of section 12.2, the new condition, and that the Playbook controller is handed the
   check.

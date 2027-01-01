@@ -1,7 +1,7 @@
 # 0018 A deterministic validator checks every proposal; a playbook says what a pass needs
 
 - **Status:** Accepted on 2026-12-04, with the triage plane's design. Refined by
-  [0059](0059-validations-read-evidence-by-name.md), proposed on 2027-01-01: validations read the evidence by name.
+  [0059](0059-validations-read-evidence-by-name.md) on 2027-01-01: validations read the evidence by name.
 - **Design:** [triage plane](../design/triage-plane.md), sections 3 and 12.
 
 ## Context
