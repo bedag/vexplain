@@ -223,6 +223,8 @@ func TestTheGaugeOfContainersWithoutADigestIsServedOnMetrics(t *testing.T) {
 			assert.Contains(c, body, `vexplain_containers_without_digest{cluster="cluster-a",reason="Unparsable"} 1`)
 		}
 	}, wait, tick)
+	// The first write of the file may still run, and the removal of its directory would fail then.
+	require.Eventually(t, func() bool { _, err := os.Stat(s.lastPods); return err == nil }, wait, tick)
 }
 
 // scrape returns what the collector serves at url.

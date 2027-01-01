@@ -154,11 +154,15 @@ func decode(content []byte) (map[types.UID]lastPod, error) {
 	if json.Unmarshal(content, &state) != nil {
 		return nil, errFormat
 	}
+	// The collector writes an empty list when it keeps none.
+	if state.Runs == nil {
+		return nil, errors.New("it lacks its runs")
+	}
 	kept := make(map[types.UID]lastPod, len(state.Runs))
 	for i, run := range state.Runs {
 		cronJob, pod := run.CronJob, run.Pod
-		if cronJob.Namespace == "" || cronJob.Name == "" || cronJob.UID == "" || pod == nil || pod.UID == "" ||
-			pod.Namespace != cronJob.Namespace || len(pod.Spec.Containers) == 0 || withoutImageID(pod) > 0 {
+		if cronJob.Namespace == "" || cronJob.Name == "" || cronJob.UID == "" || pod == nil || pod.Name == "" ||
+			pod.UID == "" || pod.Namespace != cronJob.Namespace || len(pod.Spec.Containers) == 0 || withoutImageID(pod) > 0 {
 			return nil, fmt.Errorf("run %d of it lacks its CronJob, its pod or an image ID", i)
 		}
 		kept[cronJob.UID] = lastPod{platform: run.Platform, pod: pod, cronJob: workloads.WorkloadRef{

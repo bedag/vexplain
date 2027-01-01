@@ -697,6 +697,15 @@ func TestAFileThatCantBeReadStartsEmpty(t *testing.T) {
 		{"a run without a pod", replaced(`"pod":`, `"other":`), warn},
 		{"a run with an empty pod", replaced(`"pod":{`, `"pod":{},"other":{`), warn},
 		{"a run without the UID of its CronJob", replaced(`"uid":`, `"other":`), warn},
+		{"a container without an image ID", replaced(`"imageID":`, `"other":`), warn},
+		{"a pod of another namespace", func(valid string) string {
+			// The pod follows its CronJob, so its namespace is the last one.
+			at := strings.LastIndex(valid, `"namespace":"`) + len(`"namespace":"`)
+			return valid[:at] + "x" + valid[at:]
+		}, warn},
+		{"a pod without containers", replaced(`"containers":[`, `"containers":[],"other":[`), warn},
+		{"a pod without a name", replaced(`"pod":{"metadata":{"name":`, `"pod":{"metadata":{"other":`), warn},
+		{"no runs", replaced(`"runs":`, `"other":`), warn},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, informers := startAPI(t)
