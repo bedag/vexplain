@@ -23,7 +23,7 @@ version of each kind, and no upgrade before version 1.
 | # | Branch | What it brings | Size in the trial |
 |---|---|---|---|
 | 1 | `docs/one-api-version` | The design, both decisions and this plan | Documents alone |
-| 2 | `feat/one-type-name` | The former names of the evidence types and of the collector API go. The page on upgrading says how to install anew | 36 files, 119 lines more and 1407 fewer |
+| 2 | `feat/one-type-name` | The former names of the evidence types and of the collector API go. The page on upgrading says how to install anew | 36 files, 123 lines more and 1411 fewer |
 | 3 | `feat/one-api-version` | The beta kinds as `v1beta1` alone | 301 files by a script, 49 by hand |
 
 - **They start from the `main` that has the CronJobs,** once the coordinator has said so. Nothing else is built
@@ -57,7 +57,7 @@ would be code that no install runs.
 |---|---|---|
 | A kind in two versions, served over the same objects | Once a beta kind gets its `v1` | 45 lines in four files of the API servers, tried on 2027-01-01 with a `v1` beside `v1beta1` on the end state of this plan: three of `main`'s four tests on it pass, and of the servers' other tests only those fail that hold one version. The fourth wants the newer version first, and in the release that brings `v1` the older one has to stay first in `SetVersionPriority`, which also decides what is stored. Each API server needs one more APIService. For the CRDs it gets easier: the generator writes both versions from two packages, where `main` copies one with a patch. Where the fields differ, a conversion comes on top, which `main` doesn't have either |
 | The second name of the collector API in the SDK | Once the contract gets its next version | 44 lines and their test. They serve a newer collector under an older vexplain. The promise needs the other way round, and `main` doesn't have that either |
-| The translation of the types' names, and the copier's hand-over | Not by the design: the next version of a type is a type of its own, which a collector gives beside the older one. The hub then holds such a record twice for a while, as an SBOM | About 180 lines and 700 of tests, from the history. The fix of bedag/vexplain#96 (2dfc39af) belongs to them |
+| The translation of the types' names, and the copier's hand-over | Not by the design: the next version of a type is a type of its own, which a collector gives beside the older one. The hub then holds such a record twice for a while, such as an SBOM | About 180 lines and 700 of tests, from the history. The fix of bedag/vexplain#96 (2dfc39af) belongs to them |
 | The steps of an upgrade in `docs/upgrading.md` | With version 1 | Written anew, for the Helm chart |
 
 **Nothing of the hub's database goes.** When a server opens a file, it still adds the tables that are missing and fills
@@ -92,8 +92,8 @@ them (`fill` in `internal/apiserver/sqlstore/sqlstore.go`).
 | Claim | Shown by |
 |---|---|
 | No field, check or description of a CRD changed | `make generate manifests` changes six lines in `config/crd/bases`, `name: v1alpha1` to `name: v1beta1` |
-| No right changed, but for the one on an APIService that goes | It takes one line out of `config/rbac/role.yaml`, `v1alpha1.cluster.vexplain.bedag.ch` |
 | The same for the kinds of the API servers | The 88 definitions of `zz_generated.openapi.go` are the same but for the version in their names, as the trial compared them |
+| No right changed, but for the one on an APIService that goes | `make manifests` takes one line out of `config/rbac/role.yaml`, `v1alpha1.cluster.vexplain.bedag.ch` |
 | Each kind is there once, in its version | `TestEachKindHasOneVersion` for the CRDs; `discovery_test.go` and `TestEachGroupPrefersItsBeta` for the API servers; `TestEachKindIsStoredInItsVersion` for what they store |
 | Nothing still asks for the old version | The search of task 4, every suite, and the e2e suite |
 | An install can be removed and made again | The trial of task 6 |
