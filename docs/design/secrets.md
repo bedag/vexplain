@@ -220,7 +220,7 @@ APIs](api-versions.md#4-what-vexplain-promises)). Teams' pull secrets are the de
 - **An update that needs more permissions needs its file too.** Until that is applied, the collector is
   `CollectorFailing`, and `VexplainNotReady` reports it after 15 minutes.
 - **When a collector can read again, an old record can count for up to a minute more,** until its watches have caught
-  up.
+  up. So an old pass that was already held open can come back for that time. In the trial it was 32 seconds.
 - **A collector's health now depends on its cluster's API server.** When that restarts, all collectors there can become
   `CollectorFailing` at once, and they send all their records again afterwards. Within the grace, no result changes.
 - **Whoever may write a `Collector` or a `CollectorRuntimeConfig` can run an image of their own with a collector's
@@ -329,6 +329,10 @@ A collector that can't read its cluster any more:
 - **Its binding deleted:** it was no longer ready after 10 seconds. The watch that was open still brought the next
   change.
 - **The four others that ran** stayed healthy all the while. Those that watch had the check too.
+- **Three collectors at once, with the API server restarted:** `config-secrets` had lost its binding, `workloads` its
+  token and `network-reach` its network. Seven seconds later none of the three was ready, and each said why. The pass
+  was gone 112 seconds after the failure, with a grace of 120. After the repair it came back for 32 seconds, and then
+  the result was right. The refused token needed a new pod.
 - **Against an API server alone:** a token that is refused, and a collector that never had its permission, fail the
   check too. Connections that break every few seconds don't.
 - **A collector that sends everything again:** 10,000 unchanged records of 1 KB took the manager half a second, and it
