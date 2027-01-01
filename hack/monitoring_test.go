@@ -154,7 +154,7 @@ func TestTheMonitoringRendersWithoutAFile(t *testing.T) {
 }
 
 // TestTheHubsTriageServersAreScrapedWithTheHubsToken checks that one ServiceMonitor covers vexplain-mcp and
-// vexplain-agent, which the hub's part alone ships, with the token of the hub's scraper and no matchLabels, to which
+// vexplain-agent, which the triage plane's part ships, with the token of the hub's scraper and no matchLabels, to which
 // the part would add its own component.
 func TestTheHubsTriageServersAreScrapedWithTheHubsToken(t *testing.T) {
 	objects := renderMonitoring(t, defaultLines)

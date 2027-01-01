@@ -102,14 +102,15 @@ var (
 	AddToScheme = schemeBuilder.AddToScheme
 )
 
-// CacheOptions returns the options of the manager's cache. It holds no Secret: the manager reads
-// the Secrets of its certificates through the API reader. It never reads the LLM keys, so their values
-// stay out of the manager's memory, and it reads no Secret outside its namespace.
+// CacheOptions returns the options of the manager's cache. It holds no Secret: the manager reads the Secrets of its
+// certificates through the API reader. It never reads the LLM keys, so their values stay out of the manager's memory.
+// Outside its namespace, only the hub's manager reads a Secret or a ConfigMap: the certificates of the triage plane's
+// servers and the ConfigMap vexplain-ca, in their namespace, through the API reader (EnsureServing).
 //
-// It holds the Deployments, Services, service accounts and pods of operatorNamespace only, where the
-// deployer runs the collectors, so the operator needs no right on them elsewhere: the collectors
-// read the pods of the cluster, and the operator doesn't. It holds the ConfigMaps of operatorNamespace only too, which
-// are those of the AgentProfiles' instructions, and so it reads no ConfigMap elsewhere.
+// It holds the Deployments, Services, service accounts and pods of operatorNamespace only, where the deployer runs the
+// collectors, so the operator needs no right on them elsewhere: the collectors read the pods of the cluster, and the
+// operator doesn't. It holds the ConfigMaps of operatorNamespace only too, which are those of the AgentProfiles'
+// instructions, and so its cache holds no ConfigMap of another namespace.
 //
 // It holds the ClusterRoles, ClusterRoleBindings, and the Roles and RoleBindings of
 // operatorNamespace, that carry the collector label: those through which the deployer grants the

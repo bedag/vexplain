@@ -305,7 +305,7 @@ cluster-a   True    Connected   Available    5/5         1m
 | Work per cluster | a set per Spoke; one shared set; sharding; `multicluster-runtime` | **a set per Spoke,** as Istio, Cilium and Karmada; isolation per cluster |
 | A cluster out of reach | heartbeats only; a copy-progress signal; progress folded into heartbeats; workers gated on Ready | **gated on Ready:** client-go already ends hung watches; one rule, `Ready` unchanged |
 | Deployments | one manager in `HubAndSpoke`; two Deployments | **two,** as OCM's hub and agent; one failure domain each |
-| Namespaces | one; two; the admin's choice | **the admin's,** two by default, as OCM, Istio and Karmada let the admin choose |
+| Namespaces | one; two; the admin's choice | **the admin's,** as OCM, Istio and Karmada let the admin choose; one for each part by default, three in all |
 | Which manager deploys a Collector | learned from the package; a label; a field | **`spec.role`,** as `ingressClassName` names its controller |
 
 ## 12. Later, with their triggers

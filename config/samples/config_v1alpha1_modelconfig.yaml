@@ -16,7 +16,7 @@ spec:
   model: model-a
   # apiKeySecretRef names the Secret that holds the API key, and the key of its data. The Secret
   # must be in the namespace of vexplain-agent and carry the label vexplain.bedag.ch/llm-api-key: "true",
-  # as in config_v1alpha1_modelconfig_secret.yaml. The operator reads no other Secret.
+  # as in config_v1alpha1_modelconfig_secret.yaml. vexplain-agent reads no other Secret.
   apiKeySecretRef:
     name: llm-api-key
     key: api-key

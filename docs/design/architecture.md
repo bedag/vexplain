@@ -299,9 +299,8 @@ SQLite embedded first, PostgreSQL later through the same SQL, tested on both fro
 - **Three installs** ([0012](../decisions/0012-hub-and-spoke.md)): `config/default` on the hub's cluster, with both
   managers and the Spoke of the hub's own cluster, under the cluster's name, which an admin who changes it patches in
   the OperatorConfig and the Spoke alike; `config/spoke` on every other cluster; `config/hub` alone for a hub that
-  doesn't watch its own cluster. Each install's namespace is its admin's to choose. `config/default` and `config/hub`
-  have the agent's servers. Uninstalling deletes the Spokes before the managers, since a Spoke's finalizer needs the
-  hub's.
+  doesn't watch its own cluster. Each part's namespace is its admin's to choose. `config/default` and `config/hub` have
+  the agent's servers. Uninstalling deletes the Spokes before the managers, since a Spoke's finalizer needs the hub's.
 - **Until version 1 no install is upgraded:** it is removed and the newer release is installed, the same one on every
   cluster ([the versions of the APIs](api-versions.md), section 9). From then on an upgrade has to work, and section 10
   there says how one goes.

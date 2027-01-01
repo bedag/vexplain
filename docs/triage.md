@@ -26,8 +26,8 @@ flowchart LR
 - **The agent works through `vexplain-mcp` alone,** which gives it the case, reads evidence and calls tools for it,
   writes the ledger and checks every proposal. Whatever the agent reads lands in the ledger first.
 - **It runs on the hub.** The default install and the hub's install deploy `vexplain-mcp`, `vexplain-agent` (vexplain's
-  own runner) and the advisories server beside the manager; a spoke's install doesn't. The triage plane never writes a
-  result or a report.
+  own runner) and the advisories server in a namespace of their own, `vexplain-triage`; a spoke's install doesn't. The
+  triage plane never writes a result or a report.
 
 | Kind | Scope | Written by | Is |
 |---|---|---|---|
