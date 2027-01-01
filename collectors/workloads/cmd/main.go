@@ -40,6 +40,10 @@ import (
 // version is the version of the collector, which GetInfo reports. The build sets it.
 var version = "0.1.0"
 
+// lastPodsFile is where the collector keeps the last pod of each CronJob, where its runtime config mounts a volume at
+// /state.
+const lastPodsFile = "/state/cronjobs.json"
+
 func main() { os.Exit(run()) }
 
 func run() int {
@@ -58,17 +62,18 @@ func run() int {
 	}
 	// vexplain's deployer tells the collector where to listen, and where its TLS files are, in environment
 	// variables, which OptionsFromEnv reads.
-	if err := serve(ctx, cfg, collector.OptionsFromEnv()); err != nil {
+	if err := serve(ctx, cfg, collector.OptionsFromEnv(), lastPodsFile); err != nil {
 		slog.Error("The collector failed", "error", err)
 		return 1
 	}
 	return 0
 }
 
-// serve serves the collector until ctx ends. It reads the cluster of cfg through a
-// cache of informers of its own, which its Watches share, and serves vexplain_containers_without_digest with the
-// server's metrics. A cache that fails stops the collector: nothing that it reported would stay current.
-func serve(ctx context.Context, cfg *rest.Config, opts collector.Options) error {
+// serve serves the collector until ctx ends. It reads the cluster of cfg through a cache of informers of its own, which
+// its Watches share, keeps the last pods of the CronJobs in the file at lastPods, and serves
+// vexplain_containers_without_digest with the server's metrics. A cache that fails stops the collector: nothing that it
+// reported would stay current.
+func serve(ctx context.Context, cfg *rest.Config, opts collector.Options, lastPods string) error {
 	informers, err := cache.New(cfg, presence.CacheOptions())
 	if err != nil {
 		return fmt.Errorf("build the cache of the cluster: %w", err)
@@ -92,7 +97,12 @@ func serve(ctx context.Context, cfg *rest.Config, opts collector.Options) error 
 			cancel()
 		}
 	})
-	watcher := presence.NewWatcher(informers, presence.Options{Version: version, WithoutDigest: withoutDigest})
+	// The file is read before the collector serves, so that a volume that hangs shows: the collector doesn't get Ready.
+	kept := presence.OpenLastPods(lastPods)
+	// Nothing waits for the end of Save: a write that hangs would hold up the stop of the pod.
+	go kept.Save(ctx)
+	watcher := presence.NewWatcher(informers,
+		presence.Options{Version: version, WithoutDigest: withoutDigest, LastPods: kept})
 	serveErr := collector.Serve(ctx, watcher, opts)
 	cancel()
 	wg.Wait()

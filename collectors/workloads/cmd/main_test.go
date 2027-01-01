@@ -119,23 +119,26 @@ func assetsDirectory() string {
 	return ""
 }
 
-// served is a collector that a test serves: how to dial it, and where its /metrics are.
+// served is a collector that a test serves: how to dial it, where its /metrics are, and where it keeps the last pods of
+// the CronJobs.
 type served struct {
-	dial    func(ctx context.Context) (*grpc.ClientConn, error)
-	metrics string
+	dial     func(ctx context.Context) (*grpc.ClientConn, error)
+	metrics  string
+	lastPods string
 }
 
 // serveCollector serves the collector against the API server of the tests until the test ends, as main serves it.
 func serveCollector(t *testing.T) served {
 	t.Helper()
 	cfg, _ := startAPI(t)
+	lastPods := filepath.Join(t.TempDir(), "cronjobs.json")
 	listener := bufconn.Listen(1 << 20)
 	health, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	opts := collector.Options{Insecure: true, GRPCListener: listener, HealthListener: health}
-	go func() { done <- serve(ctx, cfg, opts) }()
+	go func() { done <- serve(ctx, cfg, opts, lastPods) }()
 	t.Cleanup(func() {
 		cancel()
 		select {
@@ -153,22 +156,26 @@ func serveCollector(t *testing.T) served {
 				}),
 				grpc.WithTransportCredentials(insecure.NewCredentials()))
 		},
-		metrics: "http://" + health.Addr().String() + "/metrics",
+		metrics:  "http://" + health.Addr().String() + "/metrics",
+		lastPods: lastPods,
 	}
 }
 
 // TestConformance runs the conformance suite of the SDK against the collector, with its presence check, which puts
 // nodes, namespaces and pods in the API server, and checks that the collector applies the scope, leaves out
-// vexplain's own pods and gives the node and the platform of each pod that it lists.
+// vexplain's own pods and gives the node and the platform of each pod that it lists. Its Watches leave the file of the
+// last pods.
 func TestConformance(t *testing.T) {
 	_, c := startAPI(t)
+	s := serveCollector(t)
 	conformance.Run(t, conformance.Target{
-		Dial: serveCollector(t).dial,
+		Dial: s.dial,
 		// The collector has no settings.
 		InvalidSettings: json.RawMessage(`{"interval": "1m"}`),
 		Context:         collector.Context{Cluster: "cluster-a"},
 		Client:          c,
 	})
+	require.Eventually(t, func() bool { _, err := os.Stat(s.lastPods); return err == nil }, wait, tick)
 }
 
 // The collector serves vexplain_containers_without_digest on /metrics, for the cluster that the context names.

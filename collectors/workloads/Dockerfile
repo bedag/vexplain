@@ -33,7 +33,7 @@ FROM gcr.io/distroless/static:nonroot
 WORKDIR /
 COPY --from=builder /workspace/workloads /workloads
 # vexplain runs the container as non-root, with a read-only root filesystem and no capabilities: the collector writes
-# nothing.
+# nothing but /state/cronjobs.json, where its runtime config mounts a volume at /state.
 USER 65532:65532
 # The collector API, with mutual TLS, and /healthz, /readyz and /metrics.
 EXPOSE 9443 8081

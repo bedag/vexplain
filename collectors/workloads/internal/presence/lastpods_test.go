@@ -21,15 +21,23 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/rand"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -369,15 +377,22 @@ func TestAChangedLabelOfAKeptPodCounts(t *testing.T) {
 	require.NotContains(t, buildWith(t, last, c).images, digest)
 }
 
+// newNode creates a node of the platform of nodeARM64, which a test can delete, and returns it once the cache holds it.
+func newNode(t *testing.T) *corev1.Node {
+	t.Helper()
+	c, _ := startAPI(t)
+	var arm64 corev1.Node
+	require.NoError(t, c.Get(t.Context(), client.ObjectKey{Name: nodeARM64}, &arm64))
+	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-" + rand.String(6), Labels: arm64.Labels}}
+	require.NoError(t, c.Create(t.Context(), node))
+	cached(t, node)
+	return node
+}
+
 // A node can go before the pod that ran on it, and its labels were all that said the pod's platform.
 func TestAKeptPodKeepsItsPlatformOnceItsNodeIsGone(t *testing.T) {
-	api, _ := startAPI(t)
 	ns, c := ownScope(t)
-	var arm64 corev1.Node
-	require.NoError(t, api.Get(t.Context(), client.ObjectKey{Name: nodeARM64}, &arm64))
-	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-" + rand.String(6), Labels: arm64.Labels}}
-	require.NoError(t, api.Create(t.Context(), node))
-	cached(t, node)
+	node := newNode(t)
 	job := newJob(t, ns, nightly+"-00000001", controlledBy(newCronJob(t, ns), batchVersion, cronJobKind.Kind))
 	ran := pod{namespace: ns, name: job.Name + "-x2k4p", node: node.Name,
 		owner: controlledBy(job, batchVersion, jobKind.Kind)}.create(t)
@@ -453,4 +468,354 @@ func TestACountThatFailsLeavesTheKeptPods(t *testing.T) {
 
 	deletePod(t, next)
 	require.Equal(t, before, buildWith(t, last, c))
+}
+
+// newFile returns a path for the file of a LastPods, in a directory of the test's own, which holds no file yet.
+func newFile(t *testing.T) string {
+	t.Helper()
+	return filepath.Join(t.TempDir(), "cronjobs.json")
+}
+
+// save runs Save until the test ends, or until the test calls the function that it returns, which waits for the end.
+func save(t *testing.T, last *LastPods) func() {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		last.Save(ctx)
+	}()
+	stop := func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(wait):
+			assert.Fail(t, "Save didn't end with its context")
+		}
+	}
+	t.Cleanup(stop)
+	return stop
+}
+
+// podsIn returns the pod that the file at path holds of each CronJob, both by their UIDs, and none when it holds no
+// whole state.
+func podsIn(path string) map[types.UID]types.UID {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var state stateFile
+	if err := json.Unmarshal(data, &state); err != nil {
+		return nil
+	}
+	pods := map[types.UID]types.UID{}
+	for _, run := range state.Runs {
+		if run.Pod != nil {
+			pods[run.CronJob.UID] = run.Pod.UID
+		}
+	}
+	return pods
+}
+
+// written waits until the file at path holds the pod as the last one of the CronJob.
+func written(t *testing.T, path string, cronJob *batchv1.CronJob, last *corev1.Pod) {
+	t.Helper()
+	require.Eventually(t, func() bool { return podsIn(path)[cronJob.UID] == last.UID }, wait, tick,
+		"the file holds pod %s", client.ObjectKeyFromObject(last))
+}
+
+// logLines collects what the collector logs during a test.
+type logLines struct {
+	mu   sync.Mutex
+	text strings.Builder
+}
+
+func (l *logLines) Write(line []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.Write(line)
+}
+
+func (l *logLines) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.String()
+}
+
+// recordLogs has slog write to the lines that it returns until the test ends.
+func recordLogs(t *testing.T) *logLines {
+	t.Helper()
+	lines := &logLines{}
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(lines, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	return lines
+}
+
+// inNamespace is a reader whose lists hold one namespace alone: the tests share a cluster, and a LastPods keeps the
+// CronJobs of all of it.
+type inNamespace struct {
+	client.Reader
+	namespace string
+}
+
+func (r inNamespace) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	return r.Reader.List(ctx, list, append(opts, client.InNamespace(r.namespace))...)
+}
+
+// The file says which images ran, and nothing that a pod was given to run with: an environment variable or a command
+// can hold a secret. The pod comes whole from the API server here, and not through the cache, which drops both itself.
+func TestTheFileHoldsTheLastPodAndNoMore(t *testing.T) {
+	const marker = "swordfish"
+	c, _ := startAPI(t)
+	ns, _ := ownScope(t)
+	cronJob := newCronJob(t, ns)
+	job := newJob(t, ns, nightly+"-00000001", controlledBy(cronJob, batchVersion, cronJobKind.Kind))
+	ran := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: ns, Name: job.Name + "-x2k4p", Labels: map[string]string{appLabel: nightly},
+			Annotations:     map[string]string{contactAnnotation: marker},
+			OwnerReferences: []metav1.OwnerReference{*controlledBy(job, batchVersion, jobKind.Kind)},
+		},
+		Spec: corev1.PodSpec{NodeName: nodeAMD64, Containers: []corev1.Container{{
+			Name: appContainer, Image: repository + ":1.0", Command: []string{"backup", "--password=" + marker},
+			Args: []string{marker}, Env: []corev1.EnvVar{{Name: "PASSWORD", Value: marker}},
+		}}},
+	}
+	require.NoError(t, c.Create(t.Context(), ran))
+	digest := newDigest()
+	report(t, ran, corev1.PodSucceeded, digest)
+	path := newFile(t)
+	last := OpenLastPods(path)
+	save(t, last)
+
+	_, _, err := last.count(t.Context(), inNamespace{c, ns}, map[string]string{nodeAMD64: platformAMD64})
+
+	require.NoError(t, err)
+	written(t, path, cronJob, ran)
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.JSONEq(t, fmt.Sprintf(`{
+		"version": 1,
+		"runs": [{
+			"cronJob": {"namespace": %[1]q, "name": "nightly", "uid": %[2]q},
+			"platform": "linux/amd64",
+			"pod": {
+				"metadata": {"namespace": %[1]q, "name": "nightly-00000001-x2k4p", "uid": %[3]q,
+					"creationTimestamp": %[4]q, "labels": {"app": "nightly"}},
+				"spec": {"nodeName": "node-amd64",
+					"containers": [{"name": "app", "image": "artifacts.example/team-a/app:1.0", "resources": {}}]},
+				"status": {"containerStatuses": [{"name": "app", "imageID": "artifacts.example/team-a/app@%[5]s",
+					"image": "", "ready": false, "restartCount": 0, "state": {}, "lastState": {}}]}
+			}
+		}]
+	}`, ns, cronJob.UID, ran.UID, ran.CreationTimestamp.UTC().Format(time.RFC3339), digest), string(data))
+	require.NotContains(t, string(data), marker)
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+}
+
+// A restart changes no record: what the collector knew of a pod that is gone comes from the file.
+func TestTheRecordIsTheSameAfterARestart(t *testing.T) {
+	ns, c := ownScope(t)
+	cronJob := newCronJob(t, ns)
+	node := newNode(t)
+	job := newJob(t, ns, nightly+"-00000001", controlledBy(cronJob, batchVersion, cronJobKind.Kind))
+	ran := pod{namespace: ns, name: job.Name + "-x2k4p", node: node.Name,
+		owner: controlledBy(job, batchVersion, jobKind.Kind)}.create(t)
+	digest := newDigest()
+	report(t, ran, corev1.PodSucceeded, digest)
+	path := newFile(t)
+	last := OpenLastPods(path)
+	stop := save(t, last)
+	before := buildWith(t, last, c)
+	require.Equal(t, []string{ofNightly}, workloadsOf(before, digest))
+	written(t, path, cronJob, ran)
+	stop()
+
+	deletePod(t, ran)
+	deleteObject(t, job, jobKind)
+	deleteObject(t, node, nodeKind)
+	last = OpenLastPods(path)
+	stop = save(t, last)
+	require.Equal(t, before, buildWith(t, last, c))
+	stop()
+
+	deleteObject(t, cronJob, cronJobKind)
+	last = OpenLastPods(path)
+	save(t, last)
+	require.Contains(t, podsIn(path), cronJob.UID)
+	require.NotContains(t, buildWith(t, last, c).images, digest)
+	require.Eventually(t, func() bool {
+		pods := podsIn(path)
+		_, held := pods[cronJob.UID]
+		return pods != nil && !held
+	}, wait, tick, "the next write leaves out the CronJob that is gone")
+}
+
+// A Job can go before its pod, and the collector can restart in between. The pod then says nothing of its CronJob, and
+// the file does.
+func TestAKeptPodKeepsItsCronJobAfterARestart(t *testing.T) {
+	ns, c := ownScope(t)
+	cronJob := newCronJob(t, ns)
+	digest := newDigest()
+	job, ran := cronJobPod(t, cronJob, 1, digest, corev1.PodSucceeded)
+	path := newFile(t)
+	last := OpenLastPods(path)
+	stop := save(t, last)
+	before := buildWith(t, last, c)
+	written(t, path, cronJob, ran)
+	stop()
+
+	deleteObject(t, job, jobKind)
+
+	after := buildWith(t, OpenLastPods(path), c)
+	require.Equal(t, before, after)
+	require.Equal(t, []string{ofNightly}, workloadsOf(after, digest), "the CronJob, and no Job")
+}
+
+// A file that can't be read is no reason to stop: the collector starts without what it held, says so without quoting
+// it, and replaces it with the next write.
+func TestAFileThatCantBeReadStartsEmpty(t *testing.T) {
+	const warn, info, marker = "level=WARN", "level=INFO", "swordfish"
+	replaced := func(old, by string) func(string) string {
+		return func(valid string) string { return strings.Replace(valid, old, by, 1) }
+	}
+	for _, tc := range []struct {
+		name string
+		// content makes the content of the file from a valid one that holds one run. Nil leaves the file out.
+		content func(valid string) string
+		level   string
+	}{
+		{"missing", nil, info},
+		{"empty", func(string) string { return "" }, warn},
+		{"half a JSON", func(valid string) string { return valid[:len(valid)/2] }, warn},
+		{"another version", replaced(`"version":1`, `"version":2`), warn},
+		{"a field of another type", replaced(`"platform":"linux/amd64"`, `"platform":["`+marker+`"]`), warn},
+		{"a time that is none", replaced(`"creationTimestamp":"`, `"creationTimestamp":"`+marker), warn},
+		{"a run without a pod", replaced(`"pod":`, `"other":`), warn},
+		{"a run with an empty pod", replaced(`"pod":{`, `"pod":{},"other":{`), warn},
+		{"a run without the UID of its CronJob", replaced(`"uid":`, `"other":`), warn},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, informers := startAPI(t)
+			ns, c := ownScope(t)
+			cronJob := newCronJob(t, ns)
+			digest := newDigest()
+			_, gone := cronJobPod(t, cronJob, 1, digest, corev1.PodSucceeded)
+			path := newFile(t)
+			first := OpenLastPods(path)
+			stop := save(t, first)
+			_, _, err := first.count(t.Context(), inNamespace{informers, ns}, map[string]string{nodeAMD64: platformAMD64})
+			require.NoError(t, err)
+			written(t, path, cronJob, gone)
+			stop()
+			deletePod(t, gone)
+			valid, err := os.ReadFile(path)
+			require.NoError(t, err)
+			if tc.content == nil {
+				require.NoError(t, os.Remove(path))
+			} else {
+				content := tc.content(string(valid))
+				require.NotEqual(t, string(valid), content)
+				require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+			}
+			logs := recordLogs(t)
+
+			last := OpenLastPods(path)
+
+			require.Equal(t, 1, strings.Count(logs.String(), "\n"), "one line: %s", logs)
+			require.Contains(t, logs.String(), tc.level)
+			require.NotContains(t, logs.String(), marker)
+			require.NotContains(t, logs.String(), digest)
+			save(t, last)
+			require.NotContains(t, buildWith(t, last, c).images, digest)
+			after := newDigest()
+			_, next := cronJobPod(t, cronJob, 2, after, corev1.PodSucceeded)
+			require.Equal(t, []string{ofNightly}, workloadsOf(buildWith(t, last, c), after))
+			written(t, path, cronJob, next)
+		})
+	}
+}
+
+// Without a volume there is no directory for the file. The collector makes none, and goes on from its memory.
+func TestWithoutItsDirectoryTheyStayInMemory(t *testing.T) {
+	ns, c := ownScope(t)
+	digest := newDigest()
+	_, ran := cronJobPod(t, newCronJob(t, ns), 1, digest, corev1.PodSucceeded)
+	directory := filepath.Join(t.TempDir(), "state")
+	logs := recordLogs(t)
+	last := OpenLastPods(filepath.Join(directory, "cronjobs.json"))
+	save(t, last)
+	before := buildWith(t, last, c)
+	require.Equal(t, []string{ofNightly}, workloadsOf(before, digest))
+
+	deletePod(t, ran)
+
+	require.Equal(t, before, buildWith(t, last, c))
+	require.Never(t, func() bool { _, err := os.Stat(directory); return err == nil }, quiet, tick)
+	require.Equal(t, 1, strings.Count(logs.String(), "\n"), "it says so once: %s", logs)
+	require.Contains(t, logs.String(), "level=INFO")
+}
+
+// A volume that is full or read-only stops no record, and the file catches up once a write succeeds.
+func TestAFailedWriteIsTriedAgainAtTheNextChange(t *testing.T) {
+	ns, c := ownScope(t)
+	_, otherScope := ownScope(t)
+	path := newFile(t)
+	last := OpenLastPods(path)
+	logs := recordLogs(t)
+	var writes atomic.Int64
+	last.write = func(path string, state []byte) error {
+		if writes.Add(1) == 1 {
+			return errors.New("no space left on device")
+		}
+		return writeFile(path, state)
+	}
+	save(t, last)
+	first, digest := newCronJob(t, ns), newDigest()
+	_, ran := cronJobPod(t, first, 1, digest, corev1.PodSucceeded)
+
+	require.Equal(t, []string{ofNightly}, workloadsOf(buildWith(t, last, c), digest))
+	require.Eventually(t, func() bool { return strings.Contains(logs.String(), "no space left on device") }, wait, tick)
+	require.Equal(t, 1, strings.Count(logs.String(), "level=WARN"))
+	require.NoFileExists(t, path)
+
+	elsewhere := newNamespace(t, nil, nil).Name
+	second := newCronJob(t, elsewhere)
+	_, alsoRan := cronJobPod(t, second, 1, newDigest(), corev1.PodSucceeded)
+	buildWith(t, last, otherScope)
+	written(t, path, first, ran)
+	written(t, path, second, alsoRan)
+	require.EqualValues(t, 2, writes.Load())
+}
+
+// Every change of the cluster builds again, and few of them change what is kept.
+func TestABuildThatChangesNothingWritesNothing(t *testing.T) {
+	ns, c := ownScope(t)
+	cronJob := newCronJob(t, ns)
+	_, ran := cronJobPod(t, cronJob, 1, newDigest(), corev1.PodSucceeded)
+	path := newFile(t)
+	var writes atomic.Int64
+	counting := func(last *LastPods) *LastPods {
+		last.write = func(path string, state []byte) error {
+			writes.Add(1)
+			return writeFile(path, state)
+		}
+		return last
+	}
+	last := counting(OpenLastPods(path))
+	stop := save(t, last)
+	buildWith(t, last, c)
+	written(t, path, cronJob, ran)
+
+	buildWith(t, last, c)
+	require.Never(t, func() bool { return writes.Load() > 1 }, quiet, tick)
+	stop()
+
+	last = counting(OpenLastPods(path))
+	save(t, last)
+	buildWith(t, last, c)
+	require.Never(t, func() bool { return writes.Load() > 1 }, quiet, tick, "the file holds it already")
 }

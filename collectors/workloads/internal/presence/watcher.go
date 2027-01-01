@@ -95,7 +95,8 @@ type Options struct {
 	WithoutDigest *WithoutDigest
 	// SyncTimeout is how long a Watch waits for the informers to sync before its first build. Zero means a minute.
 	SyncTimeout time.Duration
-	// LastPods keeps the last pod of each CronJob, for every Watch. Nil keeps them in memory alone.
+	// LastPods keeps the last pod of each CronJob, for every Watch. Whoever opens it with a file also runs its Save. Nil
+	// keeps them in memory alone.
 	LastPods *LastPods
 }
 
@@ -534,12 +535,14 @@ func nodeChanged(old, updated any) bool {
 	return !ok || !maps.Equal(before.Labels, after.Labels)
 }
 
-// workloadChanged says whether an update of a ReplicaSet, a Job, a Deployment, a StatefulSet, a DaemonSet or a
-// CronJob can change presence: its labels, which a record copies, or its owner references, which say its controller.
-// Its annotations change often, as a ReplicaSet's at every scale, and presence reads none of them.
+// workloadChanged says whether an update of a ReplicaSet, a Job, a Deployment, a StatefulSet, a DaemonSet or a CronJob
+// can change presence: its labels, which a record copies, its owner references, which say its controller, or its UID.
+// One that was deleted and created again while the informer's watch was down comes as one update, and another UID makes
+// it another workload, which has none of the earlier one's pods. Its annotations change often, as a ReplicaSet's at
+// every scale, and presence reads none of them.
 func workloadChanged(old, updated any) bool {
 	before, after, ok := metadataOf(old, updated)
-	return !ok || !maps.Equal(before.Labels, after.Labels) ||
+	return !ok || before.UID != after.UID || !maps.Equal(before.Labels, after.Labels) ||
 		!equality.Semantic.DeepEqual(before.OwnerReferences, after.OwnerReferences)
 }
 

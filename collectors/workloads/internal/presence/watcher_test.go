@@ -24,6 +24,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -330,13 +331,15 @@ func TestAnAnnotationOfAReplicaSetBuildsNothingAndALabelDoes(t *testing.T) {
 }
 
 // Each kind that the collector reads as metadata builds again on what presence reads of it, and on nothing else:
-// a namespace's labels and annotations, a node's labels, and a workload's labels and owner references.
+// a namespace's labels and annotations, a node's labels, and a workload's labels, owner references and UID. An object
+// that was deleted and created again while the informer's watch was down comes as one update, with another UID.
 func TestEachKindBuildsAgainOnWhatPresenceReadsOfIt(t *testing.T) {
 	type part int
 	const (
 		labels part = iota
 		annotations
 		owners
+		uid
 	)
 	before := &metav1.PartialObjectMetadata{ObjectMeta: metav1.ObjectMeta{
 		Labels: map[string]string{appLabel: web}, Annotations: map[string]string{contactAnnotation: contact},
@@ -347,6 +350,7 @@ func TestEachKindBuildsAgainOnWhatPresenceReadsOfIt(t *testing.T) {
 		owners: func(o *metav1.PartialObjectMetadata) {
 			o.OwnerReferences = []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "Deployment", Name: web, UID: "u"}}
 		},
+		uid: func(o *metav1.PartialObjectMetadata) { o.UID = "another" },
 	}
 	for _, tc := range []struct {
 		kind    string
@@ -355,7 +359,7 @@ func TestEachKindBuildsAgainOnWhatPresenceReadsOfIt(t *testing.T) {
 	}{
 		{"namespace", namespaceChanged, map[part]bool{labels: true, annotations: true}},
 		{"node", nodeChanged, map[part]bool{labels: true}},
-		{"workload", workloadChanged, map[part]bool{labels: true, owners: true}},
+		{"workload", workloadChanged, map[part]bool{labels: true, owners: true, uid: true}},
 	} {
 		for changed, change := range changing {
 			t.Run(fmt.Sprintf("%s/%d", tc.kind, changed), func(t *testing.T) {
@@ -365,6 +369,102 @@ func TestEachKindBuildsAgainOnWhatPresenceReadsOfIt(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A volume can hang for as long as it likes. The records of every workload go on, and the file catches up once the write
+// returns.
+func TestTheRecordsDontWaitForTheFile(t *testing.T) {
+	_, informers := startAPI(t)
+	ns, c := ownScope(t)
+	cronJob := newCronJob(t, ns)
+	digest := newDigest()
+	cronJobPod(t, cronJob, 1, digest, corev1.PodSucceeded)
+	path := newFile(t)
+	last := OpenLastPods(path)
+	logs := recordLogs(t)
+	hangs, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	last.slow = time.Millisecond
+	last.write = func(path string, state []byte) error {
+		once.Do(func() {
+			close(hangs)
+			<-release
+		})
+		return writeFile(path, state)
+	}
+	save(t, last)
+	returns := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(returns)
+	buildWith(t, last, c)
+	select {
+	case <-hangs:
+	case <-time.After(wait):
+		require.FailNow(t, "Save wrote nothing")
+	}
+
+	sink := watch(t, NewWatcher(informers, Options{Settle: settle, LastPods: last}), c)
+
+	_, ok := sink.inSnapshot(t, digest)
+	require.True(t, ok)
+	after := newDigest()
+	_, next := cronJobPod(t, cronJob, 2, after, corev1.PodSucceeded)
+	require.Equal(t, nightly, dataOf(t, sink.nextChange(t, after, 0)).Workloads[0].Name)
+	require.Eventually(t, func() bool { return strings.Contains(logs.String(), "level=WARN") }, wait, tick,
+		"a write that takes too long is logged")
+	require.NoFileExists(t, path)
+
+	returns()
+	written(t, path, cronJob, next)
+}
+
+// latest returns the data of the last record about each image that the Watch sent, without those it deleted.
+func (s *recordingSink) latest() map[string]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	records := map[string]string{}
+	for _, r := range s.snapshot {
+		records[r.Subject.Name] = string(r.Data)
+	}
+	for _, ch := range s.changes {
+		if ch.record != nil {
+			records[ch.record.Subject.Name] = string(ch.record.Data)
+		} else {
+			delete(records, ch.tombstone)
+		}
+	}
+	return records
+}
+
+// vexplain opens a new stream before the old one has ended, so two Watches read and write the kept pods at once.
+func TestTwoWatchesShareTheKeptPods(t *testing.T) {
+	_, informers := startAPI(t)
+	ns, c := ownScope(t)
+	cronJob := newCronJob(t, ns)
+	path := newFile(t)
+	last := OpenLastPods(path)
+	save(t, last)
+	w := NewWatcher(informers, Options{Settle: time.Millisecond, LastPods: last})
+	one, other := watch(t, w, c), watch(t, w, c)
+
+	var digest string
+	var ran *corev1.Pod
+	for n := range 10 {
+		digest = newDigest()
+		_, ran = cronJobPod(t, cronJob, n, digest, corev1.PodSucceeded)
+		if n%2 == 0 {
+			deletePod(t, ran)
+		}
+	}
+
+	for _, sink := range []*recordingSink{one, other} {
+		require.Eventually(t, func() bool {
+			records := sink.latest()
+			_, ok := records[digest]
+			return ok && len(records) == 1
+		}, wait, tick, "the image of the last run alone is left")
+	}
+	require.Equal(t, one.latest(), other.latest())
+	written(t, path, cronJob, ran)
 }
 
 // A collector whose service account lacks a right that it declares can't list a kind, and the informer of that kind
