@@ -60,3 +60,4 @@ One short file per decision, numbered in order.
 | [0050](0050-a-types-version-counts-its-schemas.md) | The number in an evidence type's name counts its schemas |
 | [0053](0053-a-collector-may-keep-a-file.md) | A collector may keep a small file, and makes its records from the cluster and that file |
 | [0054](0054-a-vanished-finding-is-logged.md) | A finding that vanishes leaves a line in the hub's log |
+| [0059](0059-validations-read-evidence-by-name.md) | Validations read evidence by name, and the Playbook alone checks them |

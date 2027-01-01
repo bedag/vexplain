@@ -5,6 +5,8 @@
   day: section 10, the way back into reports, with what it changes in sections 1, 2, 7, 8, 9, 19, 20, 21 and 22. Its
   revision of 2026-12-17, from the owner's design session on [the SOC's casework](soc-casework.md), was approved by
   the owner that day: what people do through `vexplain-mcp`, in sections 3, 4, 7, 9, 10.5, 11, 13, 14, 16, 17 and 21.
+  Its revision of 2027-01-01 waits for the owner's approval: how validations read the evidence, and that the Playbook
+  alone checks its triage section, in sections 3, 6, 7, 12, 17, 19 and 21. It isn't built yet.
 - **Part of:** the [architecture](architecture.md); it builds on the [data plane](data-plane.md) and the
   [collector API](collector-api.md). Statements marked **[call]** are the designer's proposals. The rest follows the
   owner's decisions of 2026-12-04 or the approved designs.
@@ -13,8 +15,9 @@
   What the agent learns from earlier decisions is designed next.
 - **Decisions:** [0015](../decisions/0015-mcp-deployment-and-collector-boundary.md),
   [0016](../decisions/0016-a2a-dispatch-for-triage.md), [0017](../decisions/0017-generic-verdicts.md),
-  [0018](../decisions/0018-two-stage-validator.md), [0028](../decisions/0028-triage-decisions-as-evidence.md); it
-  builds on [0027](../decisions/0027-rules-are-expressions.md), [0001](../decisions/0001-two-planes.md),
+  [0018](../decisions/0018-two-stage-validator.md), [0028](../decisions/0028-triage-decisions-as-evidence.md),
+  [0059](../decisions/0059-validations-read-evidence-by-name.md); it builds on
+  [0027](../decisions/0027-rules-are-expressions.md), [0001](../decisions/0001-two-planes.md),
   [0019](../decisions/0019-vexplain-writes-every-record.md) and [0021](../decisions/0021-no-is-an-answer.md), and
   changes [0013](../decisions/0013-what-stays-a-crd.md) (section 21).
 
@@ -104,6 +107,15 @@ through `vexplain-mcp` ([the SOC's casework](soc-casework.md), section 9).
 | Fresh evidence and the results of the registered MCP servers' tools; the playbook's validations say what a pass needs; a person accepts it | A CVE pass can rest on an advisory that a tool fetched. A page can be wrong or planted, so the person's review is the gate | **chosen** |
 | Collectors' records alone | Nothing from outside can support a pass. V1's collectors answer nothing about a fix, so the agent could never propose a CVE pass | dropped |
 | A second model judges the first | No rule to write. It costs twice, isn't deterministic and shares the first model's blind spots | dropped |
+
+**How a validation reads the evidence.** A validation that wants something absent, such as "no record says that the
+image runs in shop", is also true when nobody looked.
+
+| Approach | Trade-off | |
+|---|---|---|
+| By a name that the playbook gives each type: `evidence.sbom` is the list of its records | A name that isn't under `include` doesn't compile, and a name without a record fails. Short to read. Every validation that reads the ledger is rewritten | **chosen** by the owner on 2027-01-01 |
+| One fixed form for reading the ledger, `ledger.exists(e, …)` with the kind and the type in it | The ledger stays. The form has to be checked in the code, and some fair validations are refused | dropped |
+| Only the guide says how to write it | No code. A misspelled type lets every pass through, and nothing reports it | dropped |
 
 **Where the agent's tools are served.**
 
@@ -201,21 +213,20 @@ spec:
       configMapKeyRef: {name: container-cves-instructions, key: instructions.md}
     evidence:
       include:                                  # in the case from the start
-      - {type: ch.bedag.vexplain.sbom.v1}
+      - {name: sbom, type: ch.bedag.vexplain.sbom.v1}
       onDemand:                                 # the agent may ask for it
-      - {type: ch.bedag.vexplain.presence.v1}
+      - {name: presence, type: ch.bedag.vexplain.presence.v1}
     matchConditions:
     - name: only-open
       expression: case.results.warn > 0
     validations:
     - name: sbom-covers-the-image
       expression: >-
-        ledger.exists(e, e.kind == "Evidence" && !e.stale &&
-          e.type == "ch.bedag.vexplain.sbom.v1" && e.coveragePercent >= 90)
+        evidence.sbom.exists(r, !r.stale && r.coveragePercent >= 90)
       message: The SBOM covers less than 90% of the image, so a pass or a skip can't be proposed.
     - name: pass-cites-the-sbom-and-an-advisory
       expression: >-
-        proposal.cited.exists(e, e.kind == "Evidence" && e.type == "ch.bedag.vexplain.sbom.v1") &&
+        proposal.cited.exists(e, e.name == "sbom") &&
         proposal.cited.exists(e, e.kind == "ToolResult" && e.tool == "advisories__fetch")
       message: A pass must cite the SBOM and an advisory page.
 ```
@@ -225,16 +236,66 @@ spec:
   namespace. An AgentProfile's instructions take the same form.
 - **`evidence` is all the evidence the agent gets.** `include` lists the types that are in the case from the start.
   `onDemand` lists the types that aren't, and that the agent may read when it wants them, with `query_evidence`. Both
-  are records that the hub already holds. An entry is `{type, key?}`, as a rule's input: without a key it means the
-  records about the case's subject, and with a key, a CEL expression over `case`, the records about that key.
+  are records that the hub already holds. An entry is `{name, type, key?}`, as a rule's input: without a key it means
+  the records about the case's subject, and with a key, a CEL expression over `case`, the records about that key.
+- **`name` is what the validations call the type** (section 12.1). It has the form of a rule input's name, and a name
+  and a type each stand once across the two lists. It is the key of each list, so the API server names an entry that
+  comes twice. Everything else still goes by the type: the agent's tools, the ledger and a case's hash.
 - **A type needs a producer.** Until the hub's catalog serves every type under `evidence`, an Investigation of the
-  playbook reports `Ready=False`, reason `EvidenceTypeNotServed`, names the type and hands out nothing **[call]**.
+  playbook reports `Ready=False`, reason `EvidenceTypeNotServed`, names the type and hands out nothing **[call]**. This
+  check stays with the Investigation, since whether a type is served depends on the collectors and not on what is in
+  the Playbook.
 - **Asking a collector for a record that isn't there stays out of V1.** No built-in collector has an operation that
   answers on request. When one does, `query_evidence` of an `onDemand` type can ask vexplain on the hub for the
   record, as the engine asks for a rule's key, and neither the playbook nor the agent's tools change.
 - **`matchConditions`** narrow the playbook's cases for every Investigation.
 - **`validations`** say what a pass or a skip needs (section 12). A playbook without any gets no pass and no skip
   from the agent, only fail and warn.
+
+### 6.1 Only the Playbook checks its triage section
+
+The Playbook's own controller checks the section and writes what it found. Everything else relies on that condition, and
+checks nothing in the Playbook itself, as the owner decided on 2027-01-01. An AgentProfile works the same way.
+
+```yaml
+status:
+  conditions:
+  - type: Ready                                 # as before: the rules keep judging
+    status: "True"
+    reason: Valid
+  - type: TriageValid                           # only where the playbook has a triage section
+    status: "False"
+    reason: Invalid
+    message: 'validations[not-in-shop]: no type under include has the name "presense" (the names are sbom)'
+    observedGeneration: 4
+```
+
+- **It covers every expression of the section:** the `matchConditions`, each `key` and the `validations`. When the
+  condition turns false, the Playbook also gets one Warning event, `PlaybookTriageInvalid`.
+- **It depends on the Playbook's text alone,** never on a collector or a cluster. So a condition whose
+  `observedGeneration` is the Playbook's generation is current, and one that is older or missing says nothing.
+- **The controller writes it before it waits for the catalog or a cluster,** so a cluster that the hub can't reach
+  holds up no case of another.
+- **The triage section never holds up the rules.** When the condition can't be written, the rules take effect all the
+  same, and the write is tried again.
+- **The triage plane owns the check.** The manager's setup hands it to the Playbook controller, as it hands in the
+  catalog, so the controller that compiles the rules doesn't import the agent's code.
+
+| | While the condition is missing or old | While it is false |
+|---|---|---|
+| An Investigation | keeps its status, and looks again within 5 seconds | `Ready=False` with the condition's reason and message; it hands out nothing |
+| A queued case | stays `Queued`, and its status isn't written | stays `Queued`, and says why |
+| `take_case` | refuses, and says to try again in a few seconds | refuses, and says why |
+| `submit_proposal` | the same, and it doesn't count as the run's one repair | refuses, and says why |
+
+What this costs:
+
+- **One wrong expression stops every case of the playbook,** also one that would have ended in a fail or a warn. The
+  results stay as the rules judged them.
+- **Each edit of the Playbook holds its cases for a moment,** whatever was edited. An agent that submits just then has
+  to submit again.
+- **After an upgrade that makes the check stricter,** the old condition counts until the new manager has looked at the
+  Playbook, soon after its start.
 
 ## 7. Investigations and cases
 
@@ -269,6 +330,7 @@ spec:
   big fleet ([the SOC's casework](soc-casework.md), section 7.1). RBAC on Investigations decides who may spend tokens.
 - **A selected case is handed to the agent** when it has no Assessment for its current evidence. So a case is judged
   again only after its evidence changed or its Assessment was deleted.
+- **Nothing is handed out while the playbook's `TriageValid` isn't true** for its current generation (section 6.1).
 - **A case waits while its evidence isn't there** **[call]**: while one of its `include` records is missing or stale,
   the case isn't handed out, since the agent would judge on less than the playbook promises. So a collector's outage
   costs no tokens; `maxCases` bounds whatever else goes wrong.
@@ -792,9 +854,9 @@ that a standing Verdict confirms without anyone reading them.
    - a pass or a skip needs the playbook to have `validations`.
 2. **What the playbook asks,** for a pass or a skip: each of its `validations` is a CEL expression over
    - `case` (section 7);
-   - `proposal`: what was submitted, and `cited`, the entries that its claims cite;
-   - `ledger`: every entry of the run, each with `id`, `kind`, `tool`, `ok` and `stale`, and for a record its
-     envelope and `data`.
+   - `evidence.<name>`: the run's records of each type under `include` (section 12.1);
+   - `proposal`: what was submitted, and `cited`, the entries that its claims cite. Each has `id`, `kind`, `tool`, `ok`
+     and `stale`, and for a record its `name`, its envelope and its `data`.
 
    An expression that is false, fails or runs past its cost limit rejects the proposal, with the validation's message.
 3. **One repair.** A rejected proposal comes back to the agent with everything it missed. The agent may submit once
@@ -804,6 +866,70 @@ The check decides whether a proposal may reach a person, never whether it counts
 waits for a Verdict, and a person is the gate against a page that is wrong or was planted.
 
 `submit_no_verdict` takes a `message`, `claims` in the same form, and `missingEvidence`: what would settle the case.
+
+### 12.1 What a validation reads
+
+A playbook that holds a pass back because of what a record says includes the record's type, and asks for what must not
+be there:
+
+```yaml
+evidence:
+  include:
+  - {name: presence, type: ch.bedag.vexplain.presence.v1}
+validations:
+- name: not-in-shop
+  expression: >-
+    !evidence.presence.exists(r, r.data.workloads.exists(w, w.namespace == "shop"))
+  message: The image runs in the namespace shop, so a pass or a skip can't be proposed.
+```
+
+- **`evidence.<name>` is a list,** since a type has a record for each cluster or source that delivers one. Each record
+  has the fields of a cited entry.
+- **A name that isn't under `include` doesn't compile,** and `TriageValid` says which (section 6.1). That holds for a
+  name under `onDemand` too: the agent may not have asked for it, so nothing follows from its absence.
+- **A name without a record fails, and so the proposal is refused.** It is never an empty list, for which "no record
+  says shop" would be true. The same holds for every name while an entry of the run lacks its record, since nobody
+  knows its type.
+- **A list is read as a list.** An expression that reads it as a rule reads its input, `evidence.presence.workloads`,
+  doesn't compile.
+- **The record that the case's finding comes from isn't in a list.** Its entry holds the finding alone, and a
+  validation reads that as `case.finding`. If the playbook includes the finding's type, its whole record is under that
+  name.
+- **`ledger` is no variable any more,** and nothing takes its place for the results of tools. A validation sees only a
+  tool's name and whether the call worked, and `proposal.cited` has both.
+- **A new version of a type can keep the name,** and an expression stays as it is while the fields that it reads do.
+  The playbook's earlier decisions stop counting, since a case's hash covers the type (section 8). When a field is
+  gone, the expression fails and every pass is refused, which shows only after a run. So the guide says to run one
+  case first.
+
+### 12.2 Where a wrong pass can still get through
+
+Two ways of writing a validation still let a pass through that it was meant to hold back. **The owner decides whether to
+accept them.** The recommendation is to accept both as limits, each with a sentence in the guide:
+
+1. **`!proposal.cited.exists(…)`, for something that a record says.** The agent chooses what it cites, so it can read
+   the record and not cite it. The guide says: ask `evidence.<name>` for what must not be. The other way is to refuse
+   every expression with `!proposal.cited`, which also refuses fair ones, such as "the pass cites nothing stale".
+2. **`has(…)` in something that must not be:**
+
+   ```
+   !evidence.presence.exists(r, has(r.data.workloads) && r.data.workloads.exists(w, w.namespace == "shop"))
+   ```
+
+   When a new version of the type has the field under another name, this is true, and the pass gets through. Without
+   `has(…)`, it fails and the pass is refused. The guide says: use `has(…)` only for a field that the type's schema
+   leaves optional, and look at it again when you change the type's version. Rules have the same limit
+   ([collectors](../collectors.md)). The other way is to check each field against the type's schema. `TriageValid`
+   would then depend on the collectors, and it wouldn't catch an optional field.
+
+No check can catch these:
+
+- **A misspelled value,** such as the namespace `shpo`.
+- **A record that the hub doesn't hold yet,** as of a cluster whose collector hasn't delivered. The decision stops
+  counting when the record comes, since the case's hash then differs.
+- **A pass from before a validation was mended.** Mending the expression changes no hash, so earlier decisions stand,
+  and the guide says to look through them. Adding a type under `include` does change it, and every earlier decision of
+  the playbook stops counting.
 
 ## 13. The ledger
 
@@ -1026,6 +1152,7 @@ A field takes a name that its readers already know, wherever one exists.
 | `configMapKeyRef`, `secretKeyRef`, and `headersFrom` with `valueFrom` | A container's `env` in Kubernetes |
 | `caBundle` | Kubernetes' webhook and APIService configuration |
 | `schedule`, `startTime`, `completionTime`, `lastScheduleTime` | Kubernetes' Job and CronJob |
+| `name`, `type` and `key` of an entry under `evidence` | vexplain's own Rule, whose inputs have them |
 | `conditions`, `observedGeneration`; `message` for text and `reason` for one CamelCase word | Kubernetes' conditions and kstatus |
 | `outcome`, `message`, `properties` | vexplain's own Result, which follows OpenReports |
 | `url`, `description`, `headersFrom`, `toolNames` | kagent's RemoteMCPServer and Agent |
@@ -1037,8 +1164,8 @@ A field takes a name that its readers already know, wherever one exists.
 Kubernetes writes values in CamelCase, so the triage plane's kinds say `Pass` where a report says `pass`, as a Rule
 does. The mapping is explicit, and an unknown value maps to error, never to pass.
 
-Names without a standard behind them, each **[call]**: `evidence.include` and `onDemand`, `maxCases`, `context`,
-`findingKey`, `inputHash`, `proposal`, `claims`, `noVerdict` and `addressArguments`.
+Names without a standard behind them, each **[call]**: `evidence.include` and `onDemand`, `TriageValid`, `maxCases`,
+`context`, `findingKey`, `inputHash`, `proposal`, `claims`, `noVerdict` and `addressArguments`.
 
 ## 18. With kubectl
 
@@ -1063,6 +1190,12 @@ kubectl delete verdict cve-2026-0001-fixed-in-bookworm                 # take a 
   - a Verdict with an empty selector is refused;
   - a pass that cites only context, a stale record or a failed call is rejected;
   - a playbook without validations gets no pass from the agent;
+  - a validation that names no type under `include` makes `TriageValid` false, however the name is written;
+  - a validation that wants something absent refuses a pass when the run holds no record of the type, only the entry of
+    the finding, or an entry that lacks its record;
+  - one cluster's record that says what must not be refuses a pass, whatever the other clusters' records say;
+  - while `TriageValid` is false, missing or older than the Playbook, no case is handed out or taken, and nothing is
+    proposed;
   - an Assessment whose evidence changed no longer counts, whatever Verdict selects it;
   - a case isn't handed out while an `include` record is missing or stale;
   - a change of a Verdict counts for nothing until the triage controller has seen it, and until then what counts
@@ -1076,6 +1209,7 @@ kubectl delete verdict cve-2026-0001-fixed-in-bookworm                 # take a 
   - a triage rule whose key literal leaves out a field matches no case;
   - a Verdict's property can't replace a `triage.*` key;
   - a case whose warn results are all held open for missing or stale evidence isn't handed out.
+- **The rules of an edited playbook take effect** although writing `TriageValid` fails.
 - **Restarts:** the hub's manager restarts during a run, with and without a known task ID, and the case ends once.
 - **On kind,** on a cluster and a kubeconfig of the triage plane's own, with a scripted model: container CVEs, from an
   open finding over a proposed pass to an Assessment that counts once a Verdict confirms it, with one Verdict over
@@ -1148,6 +1282,19 @@ Its revision of 2026-12-13, the way back into reports (section 10), changes thes
 Its revision of 2026-12-17, what people do through `vexplain-mcp` ([the SOC's casework](soc-casework.md)), changes
 decisions [0015](../decisions/0015-mcp-deployment-and-collector-boundary.md) and
 [0016](../decisions/0016-a2a-dispatch-for-triage.md), which gain a note in their status line.
+
+Its revision of 2027-01-01, how validations read the evidence
+([decision 0059](../decisions/0059-validations-read-evidence-by-name.md)), changes these when it is built:
+
+- **Every playbook with a `triage` section:** each entry under `evidence` needs a `name`, and a validation that reads
+  `ledger` is rewritten. Nobody upgrades before version 1 ([the versions of the APIs](api-versions.md)), so nothing
+  converts an old one. `TriageValid` belongs to the preview, as the section does.
+- **Decision [0050](../decisions/0050-a-types-version-counts-its-schemas.md) and
+  [the versions of the APIs](api-versions.md), section 6:** they say that vexplain can't see a type's name inside a
+  validation. That stays true for a condition alone.
+- **[`docs/triage.md`](../triage.md), [`docs/upgrading.md`](../upgrading.md), `AGENTS.md` and the samples:** how to
+  write a validation, the limits of section 12.2, the new condition, and that the Playbook controller is handed the
+  check.
 
 The owner ruled on the agent before V1. Those rulings bind nothing by themselves in V1, and they are still the
 owner's last word on their questions. This design departs from them here:
