@@ -84,8 +84,8 @@ CronJob, cut down to the fields that it reads of any pod, in `/state/cronjobs.js
   stream's heartbeat went on and old passes stood. The collector writes a new file and renames it over the old one, so a
   crash never leaves half a file. A crash just before a write loses at most the newest run, whose pod is usually still
   there.
-- **It is read once, when the collector starts** and before it serves. If that hangs, the collector doesn't become Ready,
-  which shows.
+- **It is read once, when the collector starts** and before it serves. If that hangs, the collector doesn't become Ready
+  and Kubernetes restarts it, which shows.
 - **The file is for CronJobs alone.** Another use gets a file of its own beside it, and another collector its own volume.
 - **The file holds** names, labels, image references and digests. The labels are all of the pod's, since the scope can
   select by any of them. It holds no environment variables and no commands.
@@ -231,25 +231,34 @@ a claim for its working directory, which a `DeploymentRuntimeConfig` mounts
 with the pod, without the pod and its Job, and after a restart with the node gone too; a new image replaces the old one
 once its pod is complete, and not before, also while the pods of older runs, a failed one among them, are still there; an
 old pod that still runs counts; an unreadable file starts empty and fills again; a deleted CronJob goes.
-What happens after a crash of the node, and with a newer run that never got all its images, was reasoned from the code
-and not tried.
+What happens with a newer run that never got all its images was reasoned from the code and not tried.
 
-**Not tried:** a real cluster, the volume, and everything about `network-reach`.
+**Tried on kind** on 2027-01-01, with both pull requests, on a control plane and three workers:
 
-**The build tests, on kind:**
+- **Runs every minute,** with `ttlSecondsAfterFinished: 0` and with 60: the names and times of the results stayed. Of
+  ten runs of `true` that were gone at once, the collector missed none.
+- **A new image,** with the default history limits and an older failed Job still there: after one run, the results of the
+  old image were gone.
+- **The node of the last pod** was stopped while the pod ran, started again, drained and deleted, with the collector on
+  another node: nothing changed. After the crash the pod had failed, and its status still had the image's ID.
+- **The collector restarted** between two runs: with its file, nothing changed. With an empty volume, the results of the
+  CronJobs without a pod went, and the next run of one brought its results back.
+- **A write that never returned:** new CronJobs got their records and results within seconds, and the log said so after
+  a minute. Once the volume answered, the next change wrote the file.
+- **A read that never returned** when the collector started: it didn't become Ready, and Kubernetes restarted it three
+  times in three minutes. `kubectl get collectors` said `CollectorFailing`, and the results stayed meanwhile.
+- **A claim without a class, and one with a class that doesn't exist:** the Collector was `Progressing`, and after 10
+  minutes `CollectorFailing`. Its message names only the rollout; the claim's events name the class. The README's patch
+  gave the first its class. The second had to be deleted first.
+- **The collector's node was stopped:** the collector didn't start elsewhere. Without `runtimeConfigRef` it started on
+  another node, without its file. With the node back and the install applied again, it had its file. With the node gone
+  for good, it started once the claim was deleted and the install applied again.
+- **A known exploited finding** was `OutOfCycle` on a CronJob that nothing reaches, and `Immediate` on one behind a
+  NodePort Service, each without a pod, with one, and without one again.
 
-- A CronJob with `ttlSecondsAfterFinished: 0`, and one with 60: results and dates stay over several runs.
-- The default history limits and a new image: after one run, the results of the old image are gone, also with an older
-  failed Job still there.
-- A write of the file that never returns: the records go on.
-- The node of the last pod is drained and removed. On kind the claim is local to its node, so the collector runs on
-  another node than that pod.
-- The collector restarts between two runs, with its volume and with an empty one.
-- An install with a claim that can't be bound: what the Collector's status and the alerts say, and how it recovers once
-  the class is named.
-- `kubectl create job --from=cronjob/<name>`: its pods count for the CronJob.
-- A CronJob with a known exploited finding and no pod isn't `Immediate`.
-- A CronJob with a host port, or behind a Service, is exposed with a pod and without.
+**Not tried:** a storage other than kind's, whose volumes are local to a node; the alert on a claim that can't be bound;
+a host port of a CronJob on a cluster, which only tests hold; and a private image that is first scanned once its pod is
+gone.
 
 ## 12. Size, and the documents that change
 
