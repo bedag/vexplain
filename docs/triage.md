@@ -1050,16 +1050,19 @@ answer holds the manifest with the command that applies it.
   Investigations, and record and take back Verdicts, and nothing else. It never reads in a person's name, and an
   admin's rights and the group `system:masters` are refused to it. A stolen pod could do as much for anybody who may,
   and the audit log would name `vexplain-mcp` beside each.
-- **Add it above any overlay that moves `vexplain-mcp`'s namespace,** such as one that sets `namespace:` for the hub's
-  part: the component takes the namespace of `vexplain-mcp`'s account as the install has set it when the component
-  runs. Otherwise its binding names an account in a namespace that the install doesn't own, and whoever creates that
-  account there may act for anybody. In the layout of [two namespaces of your own](remote-spokes.md):
+- **Add it above any overlay that moves `vexplain-mcp`'s namespace,** such as one that sets `namespace:` for the
+  part of the agent's servers: the component takes the namespace of `vexplain-mcp`'s account as the install has set it
+  when the component runs. Otherwise its binding names an account in a namespace that the install doesn't own, and
+  whoever creates that account there may act for anybody. In the layout of
+  [three namespaces of your own](remote-spokes.md#namespaces), whose other entries stay:
 
   ```yaml
   # my-vexplain/kustomization.yaml, beside a checkout in vexplain/
   resources:
   - hub     # hub/kustomization.yaml: namespace security-hub, resources [../../vexplain/config/hub/part]
+  - triage  # triage/kustomization.yaml: namespace security-triage, resources [../../vexplain/config/triage/part]
   components:
+  - ../vexplain/config/components/triage
   - ../vexplain/config/components/mcp-acts-for-people
   ```
 

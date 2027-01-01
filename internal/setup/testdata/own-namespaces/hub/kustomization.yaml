@@ -1,0 +1,4 @@
+namespace: security-hub
+resources:
+- ../../../../../config/hub/part
+- ../../../../../config/monitoring/hub

@@ -17,11 +17,12 @@ Below, `kubectl --context cluster-b` runs on a remote cluster, and plain `kubect
 
 ## Installing on one cluster
 
-`config/default` installs both parts on the hub's cluster: the hub in the namespace `vexplain-hub`, the spoke in
-`vexplain-system`, the six built-in Collectors, and the cluster's own `Spoke`, `local`. The hub reaches its own
-cluster as it reaches any other, with a token of `vexplain-hub` that it requests there itself, so you add nothing by
-hand. A release's `install.yaml` is this install ([installing](../README.md#installing)); its `monitoring.yaml` adds
-what a Prometheus Operator needs to scrape both parts, which you apply after it ([metrics](metrics.md)).
+`config/default` installs everything on the hub's cluster: the hub in the namespace `vexplain-hub`, the agent's servers
+in `vexplain-triage`, the spoke in `vexplain-system`, the six built-in Collectors, and the cluster's own `Spoke`,
+`local`. The hub reaches its own cluster as it reaches any other, with a token of `vexplain-hub` that it requests there
+itself, so you add nothing by hand. A release's `install.yaml` is this install ([installing](../README.md#installing));
+its `monitoring.yaml` adds what a Prometheus Operator needs to scrape the hub, the agent's servers and the spoke, which
+you apply after it ([metrics](metrics.md)).
 
 The install names the cluster `local`, in the `OperatorConfig default` and in the `Spoke`. To name it otherwise, patch
 both alike in an overlay; the hub's own `Spoke` named otherwise than the hub's `OperatorConfig` stays
@@ -68,22 +69,22 @@ kubectl logs -n vexplain-hub deployment/vexplain-hub-controller-manager | grep "
 
 ## Namespaces
 
-- **Two, by default:** `vexplain-hub` for the hub and `vexplain-system` for the spoke. On the hub's cluster the spoke's
-  manager can still `get` any Secret by name, the hub's among them, in either layout: both managers hold the
+- **Three, by default:** `vexplain-hub` for the hub, `vexplain-triage` for `vexplain-mcp`, `vexplain-agent` and the
+  advisories server with the Secrets that you write for them, and `vexplain-system` for the spoke. On the hub's cluster
+  the spoke's manager can still `get` any Secret by name, the hub's among them, in either layout: both managers hold the
   collectors' ceiling `vexplain-collector`, which takes in the scanner's `get` on Secrets there. A cluster with the
   spoke alone runs no scanner, and its ceiling grants nothing on Secrets.
-- **One, shared:** an overlay of the install that sets one namespace, drops the second Namespace, and sets again the
-  two namespaces that the install takes from its accounts. The repository's render tests check this overlay on
-  `config/default`, as `internal/setup/testdata/one-namespace`:
+- **One, shared:** an overlay of the install that sets one namespace, drops the other two Namespaces, and sets again the
+  namespaces that the install takes from its accounts; add `monitoring.yaml` to `resources` if you install it. The
+  repository's render tests check this overlay on `config/default` and `config/monitoring`, as
+  `internal/setup/testdata/one-namespace`:
 
   ```yaml
   namespace: vexplain
   resources:
   - https://github.com/bedag/vexplain/releases/download/<version>/install.yaml
   patches:
-  - target:
-      kind: Namespace
-      name: vexplain-hub
+  - target: {kind: Namespace, name: vexplain-system|vexplain-triage}
     patch: |-
       $patch: delete
       apiVersion: v1
@@ -91,35 +92,36 @@ kubectl logs -n vexplain-hub deployment/vexplain-hub-controller-manager | grep "
       metadata:
         name: removed
   replacements:
-  - source:
-      kind: ServiceAccount
-      name: vexplain-hub
-      fieldPath: metadata.namespace
+  - source: {kind: ServiceAccount, name: vexplain-hub-controller-manager, fieldPath: metadata.namespace}
     targets:
-    - select:
-        kind: Spoke
-        name: local
-      fieldPaths:
-      - spec.inCluster.serviceAccountRef.namespace
-  - source:
-      kind: ServiceAccount
-      name: vexplain-hub-controller-manager
-      fieldPath: metadata.namespace
-    targets:
-    - select:
-        kind: RoleBinding
-        name: vexplain-hub-own-token
-      fieldPaths:
-      - subjects.0.namespace
+    - select: {kind: RoleBinding, labelSelector: app.kubernetes.io/name=vexplain}
+      fieldPaths: [subjects.0.namespace]
+    - select: {kind: ClusterRoleBinding, labelSelector: app.kubernetes.io/name=vexplain}
+      fieldPaths: [subjects.0.namespace]
+    - select: {kind: Spoke, name: local}
+      fieldPaths: [spec.inCluster.serviceAccountRef.namespace]
+    - select: {kind: Deployment, name: vexplain-hub-controller-manager}
+      fieldPaths: ["spec.template.spec.containers.[name=manager].env.[name=TRIAGE_NAMESPACE].value"]
+    - select: {kind: Deployment, name: vexplain-mcp}
+      fieldPaths: ["spec.template.spec.containers.[name=mcp].env.[name=HUB_NAMESPACE].value"]
+    - select: {kind: Deployment, name: vexplain-agent}
+      fieldPaths: ["spec.template.spec.containers.[name=agent].env.[name=HUB_NAMESPACE].value"]
+    - select: {kind: NetworkPolicy, name: vexplain-allow-manager-to-agent}
+      fieldPaths: ["spec.ingress.0.from.0.namespaceSelector.matchLabels.[kubernetes.io/metadata.name]"]
+    - select: {kind: ServiceMonitor, name: vexplain-hub-triage}
+      fieldPaths: [spec.namespaceSelector.matchNames.0]
   ```
 
-  It costs this: the spoke manager's Role in the namespace adds create, update and delete on the hub's Secrets, the
-  clusters' credentials among them, to the read that the ceiling gives it already; both managers' network policies for
-  the collectors select every collector of the namespace, so each manager's pods may reach every collector's API
-  port; and both ServiceMonitors, once you enable them, select every collector, so each is scraped twice.
-- **Two of your own:** compose the parts, each in an overlay that sets its namespace, with the CRDs, `config/shared`
-  and the component `config/components/own-cluster`. The component declares the `Spoke` `local` and grants the hub's
-  manager its token, and takes both namespaces from the parts' accounts:
+  It costs this: `vexplain-mcp` and `vexplain-agent`, which handle text from outside, can then read every Secret of the
+  namespace, the clusters' credentials and the key of vexplain's own authority among them; the spoke manager's Role in
+  the namespace adds create, update and delete on the hub's Secrets, the clusters' credentials among them, to the read
+  that the ceiling gives it already; both managers' network policies for the collectors select every collector of the
+  namespace, so each manager's pods may reach every collector's API port; and the hub's and the spoke's ServiceMonitors
+  for the collectors, once you enable them, each select every collector, so each is scraped twice.
+- **Three of your own:** compose the parts, each in an overlay that sets a namespace of its own, with the CRDs,
+  `config/shared` and the components `config/components/own-cluster` and `config/components/triage`. The component
+  `own-cluster` declares the `Spoke` `local` and grants the hub's manager its token. Both components take the namespaces
+  from the parts' accounts:
 
   ```yaml
   # my-vexplain/kustomization.yaml, beside a checkout in vexplain/
@@ -128,17 +130,24 @@ kubectl logs -n vexplain-hub deployment/vexplain-hub-controller-manager | grep "
   - ../vexplain/config/shared
   - hub     # hub/kustomization.yaml: namespace security-hub, resources [../../vexplain/config/hub/part]
   - spoke   # spoke/kustomization.yaml: namespace security-spoke, resources [../../vexplain/config/spoke/part]
+  - triage  # triage/kustomization.yaml: namespace security-triage, resources [../../vexplain/config/triage/part]
   components:
   - ../vexplain/config/components/own-cluster
+  - ../vexplain/config/components/triage
   ```
 
-- **A hub that doesn't watch its own cluster:** `config/hub` installs the hub's part alone, with no `Spoke`. Nothing
-  writes the status of its `OperatorConfig default` there, since that controller runs in the spoke's manager; both
-  managers read the cluster's OperatorConfig. The hub reads it for the cluster of its Hub-role heartbeats, its
-  collectors' context, the permission policy and the deny list for its collectors' grants, and the agent's state.
+  The component `triage` tells the hub's manager where the servers are, and lets it write their certificates there. To
+  run a hub without the agent, leave out the part and that component, both of them, and the ServiceMonitor
+  `vexplain-hub-triage` if you switched the metrics on. Investigations are then created, and no case is handed out.
+- **A hub that doesn't watch its own cluster:** `config/hub` installs the hub's part and the agent's servers, with no
+  `Spoke`. Nothing writes the status of its `OperatorConfig default` there, since that controller runs in the spoke's
+  manager; both managers read the cluster's OperatorConfig. The hub reads it for the cluster of its Hub-role heartbeats,
+  its collectors' context, the permission policy and the deny list for its collectors' grants, and the agent's state.
+  The overlay for one namespace fits it too. For namespaces of your own, leave out `spoke` and `own-cluster`.
 
-The hub's namespace holds its Secrets: the clusters' credentials, the hub's tokens, the scanner's registry logins and
-the triage plane's keys. The triage plane's roles reach every Secret there
+The hub's namespace holds its Secrets: the clusters' credentials, the hub's tokens, the key of vexplain's own authority
+and the scanner's registry logins. The models' keys and the MCP servers' headers are in `vexplain-triage`, and
+`vexplain-mcp` and `vexplain-agent` can read every Secret there, so put nothing else into it
 ([what each part can reach](triage.md#what-each-part-can-reach)).
 
 ## Adding a cluster
@@ -344,6 +353,8 @@ of vexplain's own kinds, such as AgentProfiles, and the ledger. **Back up before
 Assessment already deletes its entries in the ledger:
 
 - the ledger, as [what to back up](triage.md#what-to-back-up) says;
+- what you wrote into `vexplain-hub` and `vexplain-triage`, unless you have it elsewhere, since it goes with the
+  namespaces: Secrets, the ConfigMaps of instructions and of the sign-in, an Ingress and network policies;
 - the objects, unless Git or a backup of etcd has them. Applying this file later doesn't bring back what is under
   `status`, such as what the agent proposed in an Assessment:
 

@@ -118,8 +118,14 @@ const (
 	installE2E = "../test/e2e/config"
 	// installOneNamespace puts all parts of the default install in one namespace, as an adopter may.
 	installOneNamespace = "../internal/setup/testdata/one-namespace"
+	// sharedNamespace is the one namespace of that install.
+	sharedNamespace = "vexplain"
 	// installOneNamespaceActsForPeople adds the component that lets vexplain-mcp act for people to that install.
 	installOneNamespaceActsForPeople = "../internal/setup/testdata/one-namespace-acts-for-people"
+	// installOwnNamespaces gives each part a namespace of the admin's own, as the guide shows.
+	installOwnNamespaces = "../internal/setup/testdata/own-namespaces"
+	// installWithoutAgent is the hub's part and the spoke's without the triage plane's servers.
+	installWithoutAgent = "../internal/setup/testdata/without-agent"
 	// installNamedCluster names the hub's cluster cluster-a, with the two patches that the guide shows.
 	installNamedCluster = "../internal/setup/testdata/named-cluster"
 	// hubName is the hub's ServiceAccount on a spoke, with the install's prefix.
@@ -655,27 +661,27 @@ func TestOnlyTheDefaultInstallGrantsTheHubItsOwnSpokesToken(t *testing.T) {
 // Spoke and every binding name the accounts there, each manager's Deployment and metrics Service select its own pods
 // alone, and no network policy selects both managers, so that each part's admits its own manager alone.
 func TestOneSharedNamespaceRendersAConsistentInstall(t *testing.T) {
-	const shared = "vexplain"
 	objects := render(t, installOneNamespace)
 	scoped := clusterScoped(t, objects)
 	for key, object := range objects {
 		if kind, _, _ := strings.Cut(key, "/"); !scoped[kind] {
-			require.Equal(t, shared, namespaceOf(object), key)
+			require.Equal(t, sharedNamespace, namespaceOf(object), key)
 		}
 	}
-	require.Equal(t, []string{shared}, kinds(objects, kindNamespace))
+	require.Equal(t, []string{sharedNamespace}, kinds(objects, kindNamespace))
 
 	spoke := as[configv1beta1.Spoke](t, objects["Spoke/local"])
-	require.Equal(t, configv1beta1.ServiceAccountReference{Namespace: shared, Name: hubName},
+	require.Equal(t, configv1beta1.ServiceAccountReference{Namespace: sharedNamespace, Name: hubName},
 		spoke.Spec.InCluster.ServiceAccountRef)
-	require.Len(t, tokenGrants(t, objects, rbacv1.Subject{Kind: kindServiceAccount, Name: hubManager, Namespace: shared}), 1)
+	require.Len(t, tokenGrants(t, objects,
+		rbacv1.Subject{Kind: kindServiceAccount, Name: hubManager, Namespace: sharedNamespace}), 1)
 	for key, object := range objects {
 		if kind, _, _ := strings.Cut(key, "/"); kind != kindRoleBinding && kind != kindClusterRoleBinding {
 			continue
 		}
 		for _, subject := range as[rbacv1.RoleBinding](t, object).Subjects {
 			if subject.Kind == kindServiceAccount {
-				require.Equal(t, shared, subject.Namespace, key)
+				require.Equal(t, sharedNamespace, subject.Namespace, key)
 			}
 		}
 	}
@@ -723,6 +729,144 @@ func TestOneSharedNamespaceRendersAConsistentInstall(t *testing.T) {
 	} {
 		spec := as[networkingv1.NetworkPolicy](t, objects["NetworkPolicy/"+policy]).Spec
 		require.Equal(t, []string{manager}, selects(&spec.PodSelector), policy)
+	}
+}
+
+// valuesOf returns every string in a part of a rendered object. It leaves out the key name itself and resourceNames,
+// since an account is called vexplain-hub as the hub's namespace is, but no key that only ends in name, such as the
+// label kubernetes.io/metadata.name of a namespace.
+func valuesOf(part any) []string {
+	var values []string
+	switch part := part.(type) {
+	case string:
+		values = append(values, part)
+	case []any:
+		for _, item := range part {
+			values = append(values, valuesOf(item)...)
+		}
+	case map[string]any:
+		for key, value := range part {
+			if key != "name" && key != "resourceNames" {
+				values = append(values, valuesOf(value)...)
+			}
+		}
+	}
+	return values
+}
+
+// overlayForOneNamespace writes the overlay of installOneNamespace anew, over the install in config/<install> and over
+// an admin's own objects, with the components of config in it. It returns the overlay's directory as render takes it.
+func overlayForOneNamespace(t *testing.T, install, admins string, components ...string) string {
+	t.Helper()
+	config, err := filepath.Abs(filepath.Join("..", "..", "config"))
+	require.NoError(t, err)
+	// kustomize resolves links, and takes no absolute path of a directory.
+	overlay, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	relative := func(from, to string) string {
+		path, err := filepath.Rel(from, to)
+		require.NoError(t, err)
+		return path
+	}
+
+	tested, err := os.ReadFile(filepath.Join(config, installOneNamespace, "kustomization.yaml"))
+	require.NoError(t, err)
+	var kustomization map[string]any
+	require.NoError(t, yaml.Unmarshal(tested, &kustomization))
+	kustomization["resources"] = []string{relative(overlay, filepath.Join(config, install)), "admins.yaml"}
+	for i, component := range components {
+		components[i] = relative(overlay, filepath.Join(config, component))
+	}
+	kustomization["components"] = components
+	raw, err := yaml.Marshal(kustomization)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(overlay, "kustomization.yaml"), raw, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(overlay, "admins.yaml"), []byte(admins), 0o600))
+	return relative(config, overlay)
+}
+
+// An admin may name every namespace, or put all parts in one. No default name is left behind then, wherever it stands
+// in a value, such as in an address or a flag; a longer name that holds one, such as an account's, is another name. A
+// binding that kept one would give its rights to whoever gets a namespace of that name and creates the account there.
+// That holds too for an admin who adds the component that lets vexplain-mcp act for people in the overlay for one
+// namespace itself, where the component runs before the overlay moves vexplain-mcp.
+func TestAnInstallOfOtherNamespacesNamesNoDefaultOne(t *testing.T) {
+	for dir, own := range map[string][]string{
+		installOneNamespace:  {sharedNamespace},
+		installOwnNamespaces: {"security-hub", "security-spoke", "security-triage"},
+		overlayForOneNamespace(t, installDefault, "", "components/mcp-acts-for-people"): {sharedNamespace},
+	} {
+		objects := render(t, dir)
+		require.Equal(t, own, kinds(objects, kindNamespace), dir)
+		for key, object := range objects {
+			for _, value := range valuesOf(object) {
+				for _, namespace := range []string{hubNamespace, triageNamespace, spokeNamespace} {
+					require.NotRegexp(t, `(^|[^a-z0-9-])`+namespace+`($|[^a-z0-9-])`, value, "%s: %s", dir, key)
+				}
+			}
+		}
+	}
+}
+
+// The overlay for one namespace sets the accounts of vexplain's own bindings alone. An admin's bindings beside them,
+// one for a group and one for an account of another namespace, keep their subjects.
+func TestTheOverlayForOneNamespaceLeavesAnAdminsBindingsAlone(t *testing.T) {
+	const bindings = `apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: soc-readers}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: vexplain-hub-soc-reader}
+subjects:
+- {kind: Group, name: "idp:soc", apiGroup: rbac.authorization.k8s.io}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: grafana}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: vexplain-hub-dashboard-reader}
+subjects:
+- {kind: ServiceAccount, name: grafana, namespace: monitoring}
+`
+	admins := map[string]rbacv1.Subject{
+		"ClusterRoleBinding/soc-readers": {Kind: rbacv1.GroupKind, Name: "idp:soc", APIGroup: rbacv1.GroupName},
+		"RoleBinding/grafana":            {Kind: kindServiceAccount, Name: "grafana", Namespace: "monitoring"},
+	}
+	objects := render(t, overlayForOneNamespace(t, installHub, bindings))
+	for key, subject := range admins {
+		require.Contains(t, objects, key)
+		require.Equal(t, []rbacv1.Subject{subject}, as[rbacv1.RoleBinding](t, objects[key]).Subjects, key)
+	}
+	for key, object := range objects {
+		kind, _, _ := strings.Cut(key, "/")
+		if _, admin := admins[key]; admin || (kind != kindRoleBinding && kind != kindClusterRoleBinding) {
+			continue
+		}
+		for _, subject := range as[rbacv1.RoleBinding](t, object).Subjects {
+			if subject.Kind == kindServiceAccount {
+				require.Equal(t, sharedNamespace, subject.Namespace, key)
+			}
+		}
+	}
+}
+
+// A hub without the agent leaves out the triage plane's part and the component that connects it. It then runs none of
+// the servers, and its manager hands out no case and writes them no certificate. What people need to write
+// Investigations and Verdicts, and the policy that records who did, is the hub's and stays.
+func TestAHubWithoutTheAgentKeepsWhatPeopleNeed(t *testing.T) {
+	objects := render(t, installWithoutAgent)
+	for key := range objects {
+		_, name, _ := strings.Cut(key, "/")
+		for _, server := range []string{mcpName, agentName, advisoriesName} {
+			require.False(t, strings.HasPrefix(name, server), "%s is there", key)
+		}
+	}
+	require.Empty(t, kinds(objects, "MCPServer"))
+	for _, arg := range managerArgs(t, objects, hubManager) {
+		for _, flag := range []string{"--triage-namespace", "--mcp-url", "--agent-url"} {
+			require.NotContains(t, arg, flag)
+		}
+	}
+	for _, key := range []string{"ClusterRole/vexplain-soc-investigator", "ClusterRole/vexplain-soc-decider",
+		kindAdmissionPolicy + "/vexplain-author", kindAdmissionPolicyBinding + "/vexplain-author"} {
+		require.Contains(t, objects, key)
 	}
 }
 
@@ -1575,7 +1719,7 @@ func filledArgs(t *testing.T, objects map[string]map[string]any, name string) []
 // spoke's manager takes none of the three flags, since it hands out no case and no certificate to these servers.
 func TestTheManagerAndVexplainAgentNameTheSameMCPServer(t *testing.T) {
 	for dir, namespace := range map[string]string{installDefault: triageNamespace, installHub: triageNamespace,
-		installE2E: triageNamespace, installOneNamespace: "vexplain"} {
+		installE2E: triageNamespace, installOneNamespace: sharedNamespace} {
 		objects := render(t, dir)
 		manager := filledArgs(t, objects, hubManager)
 		mcpURL := "https://" + mcpName + "." + namespace + ".svc/mcp"
