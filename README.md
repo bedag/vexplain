@@ -194,8 +194,25 @@ new names:
 The collectors' heartbeats, records of the type `ch.bedag.vexplain.collector.v1alpha1` before, are
 `collectorheartbeats.fleet.vexplain.bedag.ch` on the hub.
 
+**Storage.** Each volume claim of an install takes the cluster's default storage class: 10 GiB for each API server,
+20 GiB for the vulnerability database and 1 GiB for the collector `workloads`. Where the cluster has no default class,
+name one for all of them in [an overlay](docs/remote-spokes.md#installing-on-one-cluster). Otherwise the claims stay
+`Pending`, and the API servers and these two collectors don't start:
+
+```yaml
+patches:
+- target: {kind: PersistentVolumeClaim}
+  patch: |-
+    - op: add
+      path: /spec/storageClassName
+      value: <class>
+```
+
 **Placement.** The installer places vexplain's pods, in three places. A patch of the install places vexplain's own
 Deployments. The `default` CollectorRuntimeConfig, or the one a Collector names, places each collector's Deployment.
+The collectors `workloads` and `vulnerabilities` each name one of their own, so what you set in `default`, such as a
+node pool or a proxy, you set there too. kustomize replaces a list in it, so a patch that lists `containers` has to
+repeat what the list holds: for `workloads` the mount of `/state`, without which it keeps nothing across a restart.
 The scanner's `scanPod` setting places its scan Jobs. In each, a node selector such as `example.com/pool: services`
 puts the pods on the nodes of that pool; vexplain ships none, since a node pool's label is the platform's own.
 
