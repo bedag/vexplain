@@ -1490,7 +1490,7 @@ func TestTheManagerAndVexplainAgentNameTheSameMCPServer(t *testing.T) {
 	}
 }
 
-// Each manager reads and patches its own API server's two APIServices to set their caBundle, and no other: manager-role
+// Each manager reads and patches its own API server's APIServices to set their caBundle, and no other: manager-role
 // holds the spoke's alone, and manager-hub the hub's.
 func TestTheSpokesRoleHoldsNoRightOnTheHubsAPIServices(t *testing.T) {
 	got := map[string][]string{}
