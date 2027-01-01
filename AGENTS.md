@@ -1,5 +1,7 @@
 # AGENTS.md
 
+If `AGENTS.local.md` exists at the root of the repository, read it before you start: it holds your own working rules, and Git ignores it.
+
 Instructions for AI coding agents, and for humans, working on vexplain. This file is tool-neutral on purpose: agent instructions live here, not in tool-specific files.
 
 ## Project
@@ -37,10 +39,11 @@ Older material describes vexplain before V1. It is history, not the contract: th
 
 ## How work happens
 
-- **Design first.** A change in behaviour or API goes into the design and a decision record before any code. Until V1, the records hold only V1's final decisions: when the owner changes one, rewrite it in place. From V1 on, a changed decision gets a note in its status line, or a new record that refines or supersedes it.
-- **Plans.** Each phase has a plan in `docs/plans/`. Implement it task by task, test first. A task is done when its tests pass, it is committed and it has been reviewed. Don't implement anything without an approved plan.
-- **Who plans and who builds.** Whoever designed a change also writes its plan, shortly before it is built, since plans age with the code. A reviewer who didn't write the plan checks it against the design and the code, and then the owner approves it. A new session builds it, not the designer's, so that the designer stays free for the next design. Before the merge, the designer compares the result with the design. A small fix needs neither a plan nor a session of its own.
-- **Tests run on a local kind cluster.** `make test` uses envtest, and anything that needs a real cluster uses kind. Never run tests, tools or experiments against any other cluster, such as one from a developer's kubeconfig, unless the owner asks for it. Give the kind cluster its own kubeconfig file (`KUBECONFIG=<file>`), so a developer's kubeconfig is neither used nor changed. The end-to-end suite runs on two kind clusters, the hub's and a remote one, each with its own kubeconfig. A second build's suite beside another's names its own: `make test-e2e KIND_CLUSTER=<name> E2E_KUBECONFIG=<file>`, which the remote cluster's `KIND_REMOTE_CLUSTER` (`<name>-b`) and `E2E_REMOTE_KUBECONFIG` (`<file>` with `-b` before its extension) follow unless set, and `make cleanup-test-e2e` with the same variables.
+- **Design first.** A change in behaviour or API goes into the design and a decision record before any code. Until V1, the records hold only V1's final decisions: when a maintainer changes one, rewrite it in place. From V1 on, a changed decision gets a note in its status line, or a new record that refines or supersedes it.
+- **Plans.** A larger change gets a plan in `docs/plans/`, which a maintainer approves before any code. Write the tests first.
+- **Agree on the problem first.** Before designing a larger change, agree with a maintainer that it's worth solving. Say who is affected, whether it was seen in practice, and what happens if nothing is done. A rare fault with a simple way out is documented, not fixed. A possible false pass, lost data or a security hole always goes to a maintainer.
+- **Keep designs small.** A design names its non-goals, the alternatives, and every new dependency between parts. A maintainer approves it before any code. A small fix needs neither a design nor a plan.
+- **Tests run on a local kind cluster.** `make test` uses envtest, and anything that needs a real cluster uses kind. Never run tests, tools or experiments against any other cluster, such as one from a developer's kubeconfig, unless you were explicitly asked to. Give the kind cluster its own kubeconfig file (`KUBECONFIG=<file>`), so a developer's kubeconfig is neither used nor changed. The end-to-end suite runs on two kind clusters, the hub's and a remote one, each with its own kubeconfig. A second build's suite beside another's names its own: `make test-e2e KIND_CLUSTER=<name> E2E_KUBECONFIG=<file>`, which the remote cluster's `KIND_REMOTE_CLUSTER` (`<name>-b`) and `E2E_REMOTE_KUBECONFIG` (`<file>` with `-b` before its extension) follow unless set, and `make cleanup-test-e2e` with the same variables.
 - **Branches.** Never commit to `main`. Work on a feature branch and open a pull request.
 - **Commits and pull requests.** Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`, `chore:`), small and focused. No AI co-author trailers or attribution lines, in commits or in pull requests.
 - **Diagrams** are Mermaid, inside the Markdown.
@@ -65,7 +68,7 @@ After changing a dependency in any `go.mod`, run `go work sync`, then `GOWORK=of
 
 On a pull request, CI leaves out the tests of the SDK, the collectors and the advisories server when only `api/`, `cmd/`, `hack/`, `internal/`, `test/` or documentation changes, and runs the unit tests alone when only documentation does. On `main` it runs everything. A test in one of those modules that starts to read a file of a directory named here needs that directory taken off the list in `.github/workflows/test.yml`.
 
-`make install`, `make deploy` and `make run` act on the cluster of the current kubeconfig: run them only when the owner asks.
+`make install`, `make deploy` and `make run` act on the cluster of the current kubeconfig: run them only when you were explicitly asked to.
 
 ## Code conventions
 
