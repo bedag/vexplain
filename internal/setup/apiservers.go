@@ -132,15 +132,15 @@ func APIServersOf(m Mode) []APIServer {
 }
 
 // ServingOf returns the servers whose certificates a manager of the mode issues: the triage plane's where it runs the
-// hub, and none on a spoke.
-func ServingOf(mode Mode) []Serving {
-	if mode == ModeHub {
+// hub and is told their namespace, and none on a spoke or beside a hub without the agent.
+func ServingOf(mode Mode, triageNamespace string) []Serving {
+	if mode == ModeHub && triageNamespace != "" {
 		return TriageServing
 	}
 	return nil
 }
 
-// EnsureServing issues each server's certificate, for the names of its Service in namespace, the authority's own, and
+// EnsureServing issues each server's certificate, for the names of its Service in namespace, the servers', and
 // publishes the authority's certificate there for the servers' callers (cabundle.Publish). reader reads the bundle's
 // ConfigMap, without a cache; c writes it. Without servings it writes nothing, and creates no authority. Its rights
 // on the ConfigMap are the hub's, so it is for a manager that runs the hub role alone.
@@ -151,7 +151,7 @@ func EnsureServing(ctx context.Context, c client.Client, reader client.Reader, a
 	}
 	var errs []error
 	for _, s := range servings {
-		if _, err := authority.EnsureAPIServer(ctx, s.Service); err != nil {
+		if _, err := authority.EnsureServerIn(ctx, namespace, s.Service); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", s.Service, err))
 		}
 	}

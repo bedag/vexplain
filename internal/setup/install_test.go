@@ -104,6 +104,8 @@ const (
 	// hubNamespace and spokeNamespace are the namespaces of the two parts.
 	hubNamespace   = "vexplain-hub"
 	spokeNamespace = "vexplain-system"
+	// triageNamespace is the namespace of the triage plane's servers.
+	triageNamespace = "vexplain-triage"
 	// installDefault is the directory of the install on the hub's cluster, which runs both parts.
 	installDefault = "default"
 	installHub     = "hub"

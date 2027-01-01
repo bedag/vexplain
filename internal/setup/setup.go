@@ -195,6 +195,9 @@ type Options struct {
 	// HubClient is the uncached client of the hub API server. Nil means one of the hub's own cluster's API server. A
 	// test passes the client of an API server that it runs in its process.
 	HubClient client.WithWatch
+	// TriageNamespace is the namespace of vexplain-mcp, vexplain-agent and the advisories server, into which the hub
+	// writes their certificates. Empty means that it writes none. It matters where the mode runs the hub role.
+	TriageNamespace string
 	// MCPURL is the address of vexplain-mcp, which the hub's triage controller tells a runner to read its case from.
 	// It matters where the mode runs the hub role.
 	MCPURL string
@@ -471,7 +474,8 @@ const apiServerResync = time.Minute
 // registerAPIServers adds the runnable that issues the API servers' certificates and sets their APIServices'
 // caBundle, at once and every minute, and with them the certificates of the triage plane's servers, whose callers
 // trust the bundle that it publishes. It runs on the leader. A spoke's manager sets its own API server's bundle, the
-// hub's manager the hub server's, and with it the triage plane's servers' certificates.
+// hub's manager the hub server's, and with it the triage plane's servers' certificates, where it is told their
+// namespace.
 func registerAPIServers(mgr ctrl.Manager, opts Options, authority *certs.Authority) error {
 	servers := APIServersOf(opts.Mode)
 	if err := mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
@@ -480,8 +484,8 @@ func registerAPIServers(mgr ctrl.Manager, opts Options, authority *certs.Authori
 				logf.FromContext(ctx).Error(err, "ensure the API servers' certificates and APIServices, trying again")
 			}
 			if opts.Mode == ModeHub {
-				if err := EnsureServing(ctx, mgr.GetClient(), mgr.GetAPIReader(), authority, opts.OperatorNamespace,
-					ServingOf(opts.Mode)); err != nil {
+				if err := EnsureServing(ctx, mgr.GetClient(), mgr.GetAPIReader(), authority, opts.TriageNamespace,
+					ServingOf(opts.Mode, opts.TriageNamespace)); err != nil {
 					logf.FromContext(ctx).Error(err, "ensure the certificates of the triage plane's servers, trying again")
 				}
 			}
