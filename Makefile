@@ -462,8 +462,13 @@ deploy: manifests kustomize ## Deploy the controller to the K8s cluster specifie
 	$(set-images)
 	"$(KUSTOMIZE)" build $(DEPLOY_CONFIG) | "$(KUBECTL)" apply -f -
 
-# undeploy deletes the Spokes first, while the hub's manager and both API servers run: a Spoke keeps the hub's
-# finalizer until the hub has cleaned up after it, which needs them.
+# undeploy deletes the Investigations and then the Assessments first, while the hub's manager and API server run: each
+# keeps the manager's finalizer until the manager has withdrawn its queued cases or deleted its entries in the ledger.
+# One left behind would hold the deletion of its CRD, and the next install would lose that CRD. An Investigation can
+# make Assessments, so it goes before them. A cluster without the hub has none of either.
+#
+# The Spokes go next, while the hub's manager and both API servers run: a Spoke keeps the hub's finalizer until the hub
+# has cleaned up after it, which needs them.
 #
 # The Collectors go next, while the managers and the API servers run: each keeps its manager's finalizer until the
 # manager has deleted its TLS Secret and its records, which it deletes through its API server, and deleting the rest
@@ -475,6 +480,8 @@ deploy: manifests kustomize ## Deploy the controller to the K8s cluster specifie
 # and the deletion of every namespace waits, the install's own included.
 .PHONY: undeploy
 undeploy: kustomize ## Undeploy the controller from the K8s cluster specified in ~/.kube/config. Call with ignore-not-found=true to ignore resource not found errors during deletion.
+	-"$(KUBECTL)" delete investigations.triage.vexplain.bedag.ch --all --all-namespaces --ignore-not-found --timeout=2m
+	-"$(KUBECTL)" delete assessments.triage.vexplain.bedag.ch --all --ignore-not-found --timeout=2m
 	-"$(KUBECTL)" delete spokes.config.vexplain.bedag.ch --all --ignore-not-found --timeout=2m
 	-"$(KUBECTL)" delete collectors.config.vexplain.bedag.ch --all --ignore-not-found --timeout=2m
 	-"$(KUBECTL)" delete apiservices.apiregistration.k8s.io v1alpha1.cluster.vexplain.bedag.ch v1beta1.cluster.vexplain.bedag.ch v1alpha1.fleet.vexplain.bedag.ch v1beta1.fleet.vexplain.bedag.ch --ignore-not-found

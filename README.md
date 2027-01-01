@@ -212,8 +212,9 @@ make deploy IMG=<image> APISERVER_IMG=<image>   # deploy vexplain to the current
 ```
 
 The default install runs both API servers, the hub install the hub's, and the spoke install the spoke's. Each has a
-volume claim of 10 GiB. `make undeploy` removes the Spokes first, then the Collectors, then the APIServices, and then
-the rest.
+volume claim of 10 GiB. `make undeploy` removes the Investigations and the Assessments first, then the Spokes, the
+Collectors and the APIServices, and then the rest. It deletes people's work for good:
+[uninstalling](docs/remote-spokes.md#uninstalling) says what, and what to back up.
 
 `make deploy` also deploys the six built-in Collectors, under their default image names such as `scanner:latest`
 unless the `*_IMG` variables name others, and the vulnerabilities collector's database: a volume claim of 20 GiB, which
