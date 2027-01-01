@@ -94,6 +94,7 @@ const (
 	presence           = "ch.bedag.vexplain.presence.v1"
 	sbom               = "ch.bedag.vexplain.sbom.v1"
 	vulnerablePackages = "ch.bedag.vexplain.vulnerable-packages.v1"
+	droppedType        = "com.example.dropped.v1" // that no collector gives any more
 	sbomSchema         = `{"type": "object", "required": ["packages"],
 		"properties": {"packages": {"type": "array", "items": {"type": "string"}}}}`
 )

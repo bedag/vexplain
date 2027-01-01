@@ -20,8 +20,8 @@ limitations under the License.
 // A collector describes itself with Info and Capabilities, and implements Feeder when it has feeds of
 // its own and SettingsValidator when it checks its settings beyond their schema. Serve then runs two
 // servers:
-//   - the services Identity and Evidence of the collector API, vexplain.collector.v1beta1, under their
-//     former names of v1alpha2 too, and the standard gRPC health service, over mutual TLS, on port 9443
+//   - the services Identity and Evidence of the collector API, vexplain.collector.v1beta1, and the
+//     standard gRPC health service, over mutual TLS, on port 9443
 //   - /healthz, /readyz and /metrics, in plain HTTP, on port 8081
 //
 // The server holds every collector to the API's contract: it refuses capabilities that contradict
@@ -331,7 +331,6 @@ func (s *server) startGRPC(stopping context.Context, cancel context.CancelCauseF
 	healthpb.RegisterHealthServer(grpcServer, checks)
 	collectorv1beta1.RegisterIdentityServer(grpcServer, s.identity)
 	collectorv1beta1.RegisterEvidenceServer(grpcServer, s.evidence)
-	s.registerFormer(grpcServer)
 	wg.Go(func() {
 		if err := grpcServer.Serve(listener); err != nil {
 			cancel(serveError{fmt.Errorf("the gRPC server: %w", err)})

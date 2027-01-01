@@ -22,9 +22,12 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/collector/records"
+	"github.com/bedag/vexplain/internal/controller/hub/copier"
 )
 
 // loses has the reply lost to the next write of a copy that has the digest of the record of, or to its delete: it lands,
@@ -34,6 +37,26 @@ func (e *env) loses(of *clusterv1alpha1.SpokeEvidence) chan struct{} {
 	defer e.hubSpy.mu.Unlock()
 	e.hubSpy.loses, e.hubSpy.lost = of.Annotations[records.AnnotationDigest], make(chan struct{})
 	return e.hubSpy.lost
+}
+
+// says waits until the copy of image A's presence copies the record of, with what it says, and requires that it is still
+// the one with uid.
+func (e *env) says(of *clusterv1alpha1.SpokeEvidence, uid types.UID) {
+	e.t.Helper()
+	var got fleetv1alpha1.HubEvidence
+	require.Eventually(e.t, func() bool {
+		return e.hub.Get(e.t.Context(), client.ObjectKey{Name: imageAName}, &got) == nil &&
+			got.Annotations[copier.AnnotationCopyOf] == of.Name &&
+			got.Annotations[records.AnnotationDigest] == of.Annotations[records.AnnotationDigest]
+	}, 10*time.Second, 10*time.Millisecond, "the copy isn't that of %s", of.Name)
+	require.Equal(e.t, uid, got.UID, "the copy went and came back")
+	require.JSONEq(e.t, string(of.Data.Raw), string(got.Data.Raw))
+}
+
+// settled waits until the copier has nothing left to do since it started.
+func (e *env) settled() {
+	e.t.Helper()
+	require.Eventually(e.t, func() bool { return !e.copier.UpToDate().IsZero() }, 10*time.Second, 10*time.Millisecond)
 }
 
 // Whatever a write whose reply is lost did, the hub's copy says what the record says once the copier has tried again,
@@ -85,76 +108,4 @@ func TestARecordChangesAfterAReplyWasLost(t *testing.T) {
 		close(lost)
 		e.says(one, e.copyOf(imageAName).UID)
 	})
-}
-
-// The new record goes, and the reply is lost to the update that gives its copy to the former one.
-func TestAHandOverWhoseReplyIsLost(t *testing.T) {
-	// handedOver returns once the update has landed.
-	handedOver := func(t *testing.T) (e *env, former *clusterv1alpha1.SpokeEvidence, uid types.UID, lost chan struct{}) {
-		e = newEnv(t)
-		e.heartbeat(workloads, fleetImage)
-		former = e.put(workloads, formerPresence())
-		current := e.put(workloads, presence(`{"v":2}`))
-		e.run()
-		e.settled()
-		uid = e.copyOf(imageAName).UID
-		e.says(current, uid)
-		lost = e.loses(current)
-		require.NoError(t, e.spoke.Delete(t.Context(), current))
-		e.handedTo(former)
-		return e, former, uid, lost
-	}
-	t.Run("the former one stays", func(t *testing.T) {
-		e, former, uid, lost := handedOver(t)
-		close(lost)
-		e.says(former, uid)
-	})
-	t.Run("the former one goes too", func(t *testing.T) {
-		e, former, _, lost := handedOver(t)
-		gets := e.spokeSpy.gets.Load()
-		require.NoError(t, e.spoke.Delete(t.Context(), former))
-		e.looked(gets) // the copier has seen that it is gone
-		close(lost)
-		e.gone(imageAName)
-	})
-	t.Run("the new one comes again", func(t *testing.T) {
-		e, _, uid, lost := handedOver(t)
-		current := e.put(workloads, presence(`{"v":2}`))
-		close(lost)
-		e.says(current, uid)
-	})
-	// Until the watch tells of the new record, the copier takes the former one for the only one, and lets it write.
-	t.Run("the new one comes again before the watch tells it", func(t *testing.T) {
-		e, former, uid, lost := handedOver(t)
-		hang, back := make(chan struct{}), make(chan struct{})
-		e.spokeSpy.hangWatch.Store(&hang)
-		e.spokeSpy.hangGet.Store(&hangingGet{of: former.Name, until: back})
-		current := e.put(workloads, presence(`{"v":2}`))
-		gets := e.spokeSpy.gets.Load()
-		close(lost)
-		e.looked(gets + 1) // at both records
-		close(back)
-		e.says(former, uid)
-		close(hang)
-		e.says(current, uid)
-	})
-}
-
-// The former record's write lands over the new one's copy, and its reply is lost.
-func TestAFormerRecordThatIsWrittenLateWithoutAReply(t *testing.T) {
-	e := newEnv(t)
-	hang := make(chan struct{})
-	e.heartbeat(workloads, fleetImage)
-	former := e.put(workloads, formerPresence())
-	e.hubSpy.hang, e.hubSpy.hangOf = hang, former.Name
-	e.run()
-	require.Eventually(t, func() bool { return e.hubSpy.wasCreated(imageAName) }, 10*time.Second, 10*time.Millisecond)
-	current := e.put(workloads, presence(`{"v":2}`))
-	uid := e.copyOf(imageAName).UID
-	e.says(current, uid)
-	lost := e.loses(former)
-	close(hang)
-	e.says(former, uid)
-	close(lost)
-	e.says(current, uid)
 }

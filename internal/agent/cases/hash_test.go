@@ -81,6 +81,9 @@ func TestTheHashFollowsDataCoverageAndSource(t *testing.T) {
 	require.NotEqual(t, base, hash(t, other, map[string][]evidence.Record{sbom: {r}}), "the finding's key")
 	require.NotEqual(t, base, hash(t, key, map[string][]evidence.Record{sbom: {r, sbomOf("cluster-b", `{}`)}}),
 		"another record")
+
+	r.Type = presence
+	require.NotEqual(t, base, hash(t, key, map[string][]evidence.Record{presence: {r}}), "the type")
 }
 
 // A case is given its records without their details, so a change inside a detail alone changes nothing of its input.
@@ -121,18 +124,6 @@ func TestAStaleOrMissingIncludedRecordIsIncomplete(t *testing.T) {
 
 	_, err = cases.InputHash(key, nil)
 	require.NoError(t, err, "a playbook that includes nothing")
-}
-
-// A decision counts while its hash stands, so the new name of a type must not change it. The value is that of the
-// release before the evidence types were renamed.
-func TestTheHashOutlivesATypesFormerName(t *testing.T) {
-	require.Equal(t, "sha256:4a668d812a4186757b1f23fa2b08f43d0fcc764770a4a912ac73b5f8006e1dd9",
-		hash(t, map[string]string{"packageID": "5f2b", vulnerabilityID: "CVE-2026-0001"}, map[string][]evidence.Record{
-			"ch.bedag.vexplain.presence.v1": {{Source: "workloads", Cluster: ptr.To("cluster-a"),
-				Data: []byte(`{"running":true}`)}},
-			"ch.bedag.vexplain.vulnerable-packages.v1": {{Source: "vulnerabilities",
-				CoveragePercent: ptr.To[int32](97), Data: []byte(`{"packages":[]}`)}},
-		}))
 }
 
 // A handle holds the Assessment's name, the first eight hex digits of its UID and the attempt, so that a recreated

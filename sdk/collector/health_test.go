@@ -42,7 +42,6 @@ func TestGRPCHealthCheckAnswersServing(t *testing.T) {
 	// The deployer checks the server as a whole, and a client may check each service of the API.
 	for _, service := range []string{
 		"", "vexplain.collector.v1beta1.Identity", "vexplain.collector.v1beta1.Evidence",
-		"vexplain.collector.v1alpha2.Identity", "vexplain.collector.v1alpha2.Evidence",
 	} {
 		resp, err := client.Check(callContext(t), &healthpb.HealthCheckRequest{Service: service})
 		require.NoError(t, err, service)

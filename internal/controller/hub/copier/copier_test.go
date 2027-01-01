@@ -72,8 +72,6 @@ type spokeSpy struct {
 	client.WithWatch
 	gets   atomic.Int64
 	getErr error // what a get answers instead of the record, when set before the copier runs
-	// hangWatch has the watches tell nothing more until it closes, when set.
-	hangWatch atomic.Pointer[chan struct{}]
 	// hangGet has the gets of one record wait until it closes, when set.
 	hangGet atomic.Pointer[hangingGet]
 }
@@ -81,22 +79,6 @@ type spokeSpy struct {
 type hangingGet struct {
 	of    string
 	until chan struct{}
-}
-
-func (s *spokeSpy) Watch(ctx context.Context, list client.ObjectList, opts ...client.ListOption) (watch.Interface, error) {
-	w, err := s.WithWatch.Watch(ctx, list, opts...)
-	if err != nil {
-		return w, err
-	}
-	return watch.Filter(w, func(e watch.Event) (watch.Event, bool) {
-		if hang := s.hangWatch.Load(); hang != nil {
-			select {
-			case <-*hang:
-			case <-ctx.Done():
-			}
-		}
-		return e, true
-	}), nil
 }
 
 func (s *spokeSpy) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
@@ -122,14 +104,8 @@ type hubSpy struct {
 	created []string
 	create  error         // what a create answers instead of the write; set under mu while the copier runs
 	hang    chan struct{} // while set, a create waits until it closes
-	hangOf  string        // the one record whose copy's create hangs; "": every one
 	// hangList is hang for a list, which has read what it answers by then.
 	hangList chan struct{}
-	// hangGet is hang for a get of the copies' metadata alone, or of whole copies, as hangMetadata says. gets counts those
-	// that hang.
-	hangGet      chan struct{}
-	hangMetadata bool
-	gets         atomic.Int64
 	// missesDeletes has the watches tell no delete, as one that broke before it and lists again after a new create.
 	missesDeletes bool
 	// loses is the digest that a copy has at the one write of it, or its delete, whose reply is lost: the write lands, and
@@ -165,10 +141,14 @@ func (h *hubSpy) Update(ctx context.Context, obj client.Object, opts ...client.U
 }
 
 func (h *hubSpy) Delete(ctx context.Context, obj client.Object, opts ...client.DeleteOption) error {
+	var held fleetv1alpha1.HubEvidence // obj has a name alone
+	if err := h.Get(ctx, client.ObjectKeyFromObject(obj), &held); err != nil {
+		return err
+	}
 	if err := h.WithWatch.Delete(ctx, obj, opts...); err != nil {
 		return err
 	}
-	return h.reply(ctx, obj)
+	return h.reply(ctx, &held)
 }
 
 func (h *hubSpy) Watch(ctx context.Context, list client.ObjectList, opts ...client.ListOption) (watch.Interface, error) {
@@ -195,32 +175,10 @@ func (h *hubSpy) List(ctx context.Context, list client.ObjectList, opts ...clien
 	return err
 }
 
-func (h *hubSpy) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
-	err := h.WithWatch.Get(ctx, key, obj, opts...)
-	h.mu.Lock()
-	hang := h.hangGet
-	if _, metadata := obj.(*metav1.PartialObjectMetadata); metadata != h.hangMetadata {
-		hang = nil
-	}
-	h.mu.Unlock()
-	if hang != nil {
-		h.gets.Add(1)
-		select {
-		case <-hang:
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-	return err
-}
-
 func (h *hubSpy) Create(ctx context.Context, obj client.Object, opts ...client.CreateOption) error {
 	h.mu.Lock()
 	h.created = append(h.created, obj.GetName())
 	fail, hang := h.create, h.hang
-	if h.hangOf != "" && obj.GetAnnotations()[copier.AnnotationCopyOf] != h.hangOf {
-		hang = nil
-	}
 	h.mu.Unlock()
 	if hang != nil {
 		select {

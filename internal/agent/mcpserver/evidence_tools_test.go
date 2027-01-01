@@ -229,6 +229,24 @@ func TestTheSameQueryTwiceReturnsTheFirstEntry(t *testing.T) {
 	require.Equal(t, []string{"ev-4", "ev-5"}, []string{both[0].ID, both[1].ID})
 }
 
+// A playbook's validation asks for an entry of a type, so a record that equals another type's but for its type is an
+// entry of its own.
+func TestARecordOfAnotherTypeIsAnotherEntry(t *testing.T) {
+	s := mcpservertest.Serve(t, func(c *mcpservertest.Setup) {
+		presence := record(t, mcpservertest.SBOMType)
+		presence.Name, presence.Type = "presence", mcpservertest.PresenceType
+		c.Records = append(c.Records[:2], presence) // in place of the presence record
+	})
+	session := s.Session(t, mcpservertest.BuiltinRunner)
+	readCase(t, s, session) // writes the SBOM as ev-2
+
+	got := records(t, session, arguments(s.Handle)[queryEvidence])
+	require.Len(t, got, 1)
+	require.Equal(t, "ev-4", got[0].ID)
+	require.Equal(t, mcpservertest.PresenceType, got[0].Record["type"])
+	require.Len(t, entries(t, s), 4)
+}
+
 // matches is search_evidence's result.
 type matches struct {
 	Matches []struct {

@@ -50,7 +50,6 @@ import (
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/controller/hub/copier"
 	"github.com/bedag/vexplain/internal/controller/hub/reports"
-	"github.com/bedag/vexplain/internal/evidenceschema"
 	"github.com/bedag/vexplain/internal/remote"
 	"github.com/bedag/vexplain/internal/remote/owntoken"
 	"github.com/bedag/vexplain/sdk/evidence"
@@ -532,7 +531,6 @@ var _ = Describe("Phase 6: remote spokes", Label("remote"), Ordered, func() {
 			Skip("E2E_SPOKE_CHECKOUT names no checkout of an earlier version")
 		}
 		ctx := context.Background()
-		former := func(evidenceType string) bool { return evidenceschema.CurrentType(evidenceType) != evidenceType }
 		// recorded returns the type of each record that cluster-b holds, by its name, but of those that the suite wrote.
 		recorded := func(g Gomega) map[string]string {
 			var list clusterv1alpha1.SpokeEvidenceList
@@ -582,15 +580,12 @@ var _ = Describe("Phase 6: remote spokes", Label("remote"), Ordered, func() {
 			return out
 		}
 
-		By("finding cluster-b's collectors at the earlier version, and the hub's copies under the types' names of now")
+		By("finding cluster-b's collectors at the earlier version, and a copy of each of its records on the hub")
 		var copies map[string]hubCopy
 		var results map[string]verdict
 		Eventually(func(g Gomega) {
 			g.Expect(versions(g)).To(HaveEach(HaveValue(Equal(earlierVersion))))
 			records := recorded(g)
-			for name, evidenceType := range records {
-				records[name] = evidenceschema.CurrentType(evidenceType)
-			}
 			g.Expect(records).To(ContainElement(evidence.TypePresence))
 			var ofRecords map[string]string
 			copies, ofRecords = copied(g)
@@ -607,18 +602,14 @@ var _ = Describe("Phase 6: remote spokes", Label("remote"), Ordered, func() {
 		Expect(err).NotTo(HaveOccurred(), out)
 		waitForSpokeAPIServices()
 
-		// Only the versions say that the new collectors run where the earlier ones have the names of now already.
-		By("waiting until cluster-b's collectors have another version, and its records the types' names of now alone")
+		By("waiting until cluster-b's collectors have another version")
 		Eventually(func(g Gomega) {
 			g.Expect(versions(g)).To(HaveEach(HaveValue(Not(Equal(earlierVersion)))))
-			held := slices.Collect(maps.Values(recorded(g)))
-			g.Expect(held).To(ContainElement(evidence.TypePresence))
-			g.Expect(held).NotTo(ContainElement(Satisfy(former)))
 		}).WithTimeout(collectTimeout).WithPolling(5 * time.Second).Should(Succeed())
 
 		// A copy or a result that went meanwhile has another UID now. The findings may have been held open for as long as
 		// cluster-b's collectors were away.
-		By("finding the same copies on the hub, now of the new records, and the same results")
+		By("finding the same copies on the hub, and the same results")
 		same := func(g Gomega) {
 			now, _ := copied(g)
 			g.Expect(now).To(Equal(copies))

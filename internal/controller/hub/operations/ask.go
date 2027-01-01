@@ -321,7 +321,7 @@ func (r *Runtime) fresh(rec playbook.Record, now time.Time) bool {
 
 // streamed says whether a stream record is about subject: one that is no answer, of a type that no operation of its
 // source produces. An answer stays one when nothing says so any more, as while its collector is away, or once the
-// collector gives the type under another name. r.mu is held.
+// collector gives the type no more. r.mu is held.
 func (r *Runtime) streamed(ops []catalog.Operation, subject playbook.Ref) bool {
 	for name := range r.bySubject[subject] {
 		rec := r.records[name]

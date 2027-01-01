@@ -118,10 +118,10 @@ func stale(e ledger.Entry) bool {
 // fields that its type withholds, one field to a line, and any other entry's output as it is. The ledger keeps a
 // record with the fields that its type withholds, so nothing of a record reaches a caller but through here.
 //
-// What is withheld is decided by the entry and by the catalog's word on the entry's type, by its name of now, and never
-// by the playbook, which can change during a run. Where that can't be decided, nothing of the entry is shown, and the
-// error says why: an entry without its record, a type that nothing serves now or whose word can't be read yet, a finding
-// that doesn't name the list it is of, and data that is no JSON.
+// What is withheld is decided by the entry and by the catalog's word on the entry's type, and never by the playbook,
+// which can change during a run. Where that can't be decided, nothing of the entry is shown, and the error says why: an
+// entry without its record, a type that nothing serves now or whose word can't be read yet, a finding that doesn't name
+// the list it is of, and data that is no JSON.
 func (s *Server) text(e ledger.Entry) ([]byte, error) {
 	if e.Kind != fleetv1alpha1.LedgerEntryEvidence {
 		return e.Output, nil
@@ -130,7 +130,7 @@ func (s *Server) text(e ledger.Entry) ([]byte, error) {
 	if e.Record == nil {
 		return unshown("it is a record without its type, so nobody knows what it withholds")
 	}
-	served, ok, err := s.o.Evidence.Type(evidenceschema.CurrentType(e.Record.Type))
+	served, ok, err := s.o.Evidence.Type(e.Record.Type)
 	switch {
 	case err != nil:
 		return unshown("vexplain-mcp can't read the catalog's word on its type yet: try again")

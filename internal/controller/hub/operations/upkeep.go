@@ -516,9 +516,9 @@ func (r *Runtime) deadlinesOf(op catalog.Operation, subject playbook.Ref) (renew
 	return renew, expires
 }
 
-// discontinued says whether the answer rec is of a type that its collector gives no more, as one under a type's former
-// name: the collector declares operations, and none of them produces the type. One that is away declares none, which
-// says nothing of its answers.
+// discontinued says whether the answer rec is of a type that its collector gives no more, as after a new version of it:
+// the collector declares operations, and none of them produces the type. One that is away declares none, which says
+// nothing of its answers.
 func discontinued(ops []catalog.Operation, rec playbook.Record) bool {
 	declares := false
 	for _, op := range ops {
@@ -547,10 +547,10 @@ func earliest(a, b time.Time) time.Time {
 	return a
 }
 
-// Built returns, for each collector with a feed that says when it was built, when the oldest was that an answer in
-// use rests on. An answer about a subject that no stream names any more isn't in use, and neither is one of a type that
-// its collector gives no more. One without the stamp counts from its own time, and a collector without answers from its
-// current feed.
+// Built returns, for each collector with a feed that says when it was built, when the oldest was that an answer in use
+// rests on. An answer about a subject that no stream names any more isn't in use, and neither is one of a type that its
+// collector gives no more, as after a new version of it. One without the stamp counts from its own time, and a
+// collector without answers from its current feed.
 //
 // A collector counts as having such a feed when the deployer's report or Feed says so, or when an answer of it carries
 // the stamp, so that a restarted manager says it before the deployer reports the collector. Until the hub has loaded

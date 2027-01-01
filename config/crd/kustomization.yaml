@@ -1,5 +1,5 @@
-# Every install includes the CRDs. An upgrade applies this folder alone first, as docs/upgrading.md says, so nothing here
-# may depend on the name or the namespace of an install.
+# Every install includes the CRDs, and the e2e suite applies this folder alone first, so nothing here may depend on the
+# name or the namespace of an install.
 resources:
 - bases/config.vexplain.bedag.ch_operatorconfigs.yaml
 - bases/config.vexplain.bedag.ch_collectors.yaml
