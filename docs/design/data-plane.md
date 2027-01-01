@@ -460,6 +460,9 @@ a cluster's Results by the cluster label.
 - When the last record about a subject goes, its results go, and the reports that held them are rebuilt.
 - When no record names a resource any more, its results go, and the report builder deletes its report from its
   cluster.
+- **A finding that goes while its subject is still judged leaves a line in the hub's log,** with what it was and what
+  is new for the same key, at most 20 for a subject in one run: the vulnerability data can change while the image
+  stays ([a finding that vanishes](vanished-findings.md)).
 - **An operation's answers go when nothing needs them** **[call]**. The answers about a subject go 24 hours after the
   last stream record about it went, so a rollback within a day rescans nothing. An answer asked for by key goes when
   it reaches its maximum age, and the engine asks again if a run still needs it. Reports don't wait for either: once

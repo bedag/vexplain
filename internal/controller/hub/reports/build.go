@@ -63,8 +63,8 @@ var urgencies = []configv1alpha1.RuleUrgency{
 	configv1alpha1.RuleUrgencyDefer, "",
 }
 
-// urgencyRank returns the place of step in urgencies. A step that isn't known counts as none, as the engine counts it.
-func urgencyRank(step string) int {
+// UrgencyRank returns the place of step in urgencies. A step that isn't known counts as none, as the engine counts it.
+func UrgencyRank(step string) int {
 	if i := slices.Index(urgencies, configv1alpha1.RuleUrgency(step)); i >= 0 {
 		return i
 	}
@@ -172,10 +172,10 @@ func build(resource fleetv1alpha1.ObjectRef, apiVersion string, rows []row) Cont
 // mostUrgent returns the most urgent step that a row which neither passes nor skips holds as its result's own
 // urgency; empty without one.
 func mostUrgent(rows []row) string {
-	urgency := urgencyRank("")
+	urgency := UrgencyRank("")
 	for _, r := range rows {
 		if r.Result != clusterv1alpha1.ResultPass && r.Result != clusterv1alpha1.ResultSkip {
-			urgency = min(urgency, urgencyRank(r.urgency))
+			urgency = min(urgency, UrgencyRank(r.urgency))
 		}
 	}
 	return string(urgencies[urgency])
