@@ -208,6 +208,9 @@ patches:
       value: <class>
 ```
 
+If you applied the install already, apply the overlay over it: a claim without a class takes one later. One that names
+a class which doesn't exist has to be deleted first, since a class can't be changed.
+
 **Placement.** The installer places vexplain's pods, in three places. A patch of the install places vexplain's own
 Deployments. The `default` CollectorRuntimeConfig, or the one a Collector names, places each collector's Deployment.
 The collectors `workloads` and `vulnerabilities` each name one of their own, so what you set in `default`, such as a

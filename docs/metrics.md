@@ -204,7 +204,7 @@ kubectl describe <kind> <name>
 ```
 
 For a Collector, run it on its cluster: `kubectl --context <cluster> describe collector <name>`. A Collector whose
-volume claim is `Pending` is first `Progressing`, and after 10 minutes `CollectorFailing`:
+volume claim is `Pending` is first `Progressing`, and after 10 minutes `CollectorFailing`. For `workloads`,
 `kubectl --context <cluster> describe pvc -n vexplain-system vexplain-collector-workloads-state` says why, often a
 missing storage class.
 
