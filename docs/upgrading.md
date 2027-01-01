@@ -129,7 +129,9 @@ grep -rnE 'ch\.bedag\.vexplain\.(config-secrets|exposure|presence|sbom|scanner\.
 ### The volume of the collector `workloads`
 
 What follows goes into the overlay together with the new release: in point 2 for the hub's cluster, where it runs the
-collector, and in point 3 for each other cluster. The earlier release refuses it.
+collector, and in point 3 for each other cluster. With the earlier release in `resources`, the patches for the class and
+the proxy are skipped without an error, and the others fail. A site that applies the release's `install.yaml` has no
+overlay: make one that has that file under `resources`.
 
 Where the cluster has no default storage class, name one:
 

@@ -895,10 +895,11 @@ maximum age.
 
     It then uses the runtime config `default`, and CronJobs without a pod have no findings until their next run. A tool
     that keeps the install as Git says puts the reference back, so there take it out in Git.
-  - Once the node is back, apply the install again.
+  - Once the node is back, apply the install again. For a node that won't come back, with a volume that isn't local to
+    it, apply it once the Node object is deleted.
   - Where volumes are local to a node and the node won't come back, deleting the Node object frees nothing, and the
-    install alone brings back the same claim. After the two steps above, delete the claim, then apply the install again.
-    The file fills again by itself.
+    install alone brings back the same claim. With the Node object deleted and the reference taken out, delete the claim,
+    then apply the install again. The file fills again by itself.
 
     ```sh
     kubectl delete pvc -n vexplain-system vexplain-collector-workloads-state
