@@ -332,7 +332,7 @@ A collector that can't read its cluster any more:
 - **Three collectors at once, with the API server restarted:** `config-secrets` had lost its binding, `workloads` its
   token and `network-reach` its network. Seven seconds later none of the three was ready, and each said why. The pass
   was gone 112 seconds after the failure, with a grace of 120. After the repair it came back for 32 seconds, and then
-  the result was right. The refused token needed a new pod.
+  the result was right. `workloads`, whose token was refused, was ready again only with a new pod.
 - **Against an API server alone:** a token that is refused, and a collector that never had its permission, fail the
   check too. Connections that break every few seconds don't.
 - **A collector that sends everything again:** 10,000 unchanged records of 1 KB took the manager half a second, and it
