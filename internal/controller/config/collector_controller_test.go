@@ -808,27 +808,37 @@ func TestTheCapabilitiesAreRecordedInOrder(t *testing.T) {
 // An override of the maxAge of a type that the collector doesn't produce is a typo, and the Collector says so. A
 // maxAge applies to the evidence that operations return. A stream writes a record only when it changes, so a maxAge
 // would expire records of a type that only a stream delivers while they are current: an override of one is refused.
-// The type that an operation returns takes an override of its maxAge.
+// The type that an operation returns takes an override of its maxAge. Where the collector declares a maxAge, the
+// override may only shorten it.
 func TestAnOverrideOfAMaxAge(t *testing.T) {
-	const streamed, other = "com.example.streamed.v1alpha1", "com.example.other.v1alpha1"
+	const (
+		streamed, other = "com.example.streamed.v1alpha1", "com.example.other.v1alpha1"
+		aged            = "com.example.aged.v1alpha1" // declared for 3600 seconds
+	)
 	for name, tc := range map[string]struct {
 		overridden []string
+		seconds    int64
 		refused    string
 	}{
-		"of a type that the collector doesn't produce": {[]string{helloType, other}, other},
-		"of a type that no operation returns":          {[]string{helloType, streamed}, streamed},
-		"of a type that an operation returns":          {[]string{helloType}, ""},
+		"of a type that the collector doesn't produce": {[]string{helloType, other}, 600, other},
+		"of a type that no operation returns":          {[]string{helloType, streamed}, 600, streamed},
+		"of a type that an operation returns":          {[]string{helloType}, 600, ""},
+		"longer than the collector declares":           {[]string{helloType, aged}, 3601, aged},
+		"as long as the collector declares":            {[]string{aged}, 3600, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newGraceEnv(t)
 			e.collector.answer(func(_ *collectorv1beta1.GetInfoResponse, caps *collectorv1beta1.GetCapabilitiesResponse) {
 				caps.Produces = append(caps.Produces, &collectorv1beta1.EvidenceType{
 					Type: streamed, Subjects: []*collectorv1beta1.GroupKind{{Kind: helloKind}}, Schema: []byte(`{"type": "object"}`),
+				}, &collectorv1beta1.EvidenceType{
+					Type: aged, Subjects: []*collectorv1beta1.GroupKind{{Kind: helloKind}}, MaxAgeSeconds: 3600,
 				})
+				caps.Operations[0].Produces = append(caps.Operations[0].Produces, aged)
 			})
 			obj := e.collectorObject()
 			for _, typ := range tc.overridden {
-				obj.Spec.Produces = append(obj.Spec.Produces, configv1alpha1.ProducedTypeOverride{Type: typ, MaxAgeSeconds: 600})
+				obj.Spec.Produces = append(obj.Spec.Produces, configv1alpha1.ProducedTypeOverride{Type: typ, MaxAgeSeconds: tc.seconds})
 			}
 			require.NoError(t, e.client.Update(t.Context(), obj))
 			r := e.start()

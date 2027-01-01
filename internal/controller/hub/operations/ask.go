@@ -46,8 +46,6 @@ const (
 	// follows, and lastRetry at most.
 	firstRetry = time.Minute
 	lastRetry  = time.Hour
-	// defaultTimeout is how long an operation that declares no timeout may take.
-	defaultTimeout = 600 * time.Second
 )
 
 // askKey names an ask: a collector's operation about a subject, of which one runs at a time.
@@ -310,11 +308,14 @@ func (r *Runtime) inputsOf(op catalog.Operation, subject playbook.Ref, now time.
 	return names, ""
 }
 
-// fresh says whether rec is current at now, as the engine's runs read it: while its collector has a fresh heartbeat
-// from its cluster, for its maximum age, when that isn't 0.
+// fresh says whether rec is current at now, by the hub's clock, as the engine's runs read it. One that is dated ahead
+// comes to count by time alone, which the next heartbeat, a minute later at most while a collector lives, considers:
+// an operation that waits for it is asked then. One that was answered meanwhile without it, on another record of its
+// type, takes it in at its renewal or the next compare, the gap that compare documents for stale inputs.
 func (r *Runtime) fresh(rec playbook.Record, now time.Time) bool {
-	maxAge := r.opts.Catalog.MaxAge(rec.Type, rec.Source)
-	return r.opts.Catalog.Fresh(rec.Source, rec.Cluster, now) && (maxAge == 0 || rec.Time.Add(maxAge).After(now))
+	current, _ := playbook.Current(rec.Type, rec, now, r.opts.Catalog.MaxAge,
+		func(source, cluster string) bool { return r.opts.Catalog.Fresh(source, cluster, now) })
+	return current
 }
 
 // streamed says whether a stream record is about subject: one of a type that no operation of its source produces.

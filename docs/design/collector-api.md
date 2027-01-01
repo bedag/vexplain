@@ -117,7 +117,8 @@ Kept from today:
   of workloads stay get, list and watch.
 - **Settings** are the collector's own, checked against the schema it declares and by `ValidateSettings`.
 - **Schedules** run by `Fire`, with the admin's cron overrides in `spec.triggers` (section 8).
-- **`spec.produces`** lets an admin shorten a type's maximum age.
+- **`spec.produces`** lets an admin shorten a type's maximum age, never lengthen it: the collector declares the age,
+  since it knows how long its evidence stands. Where it declares none, any age is allowed.
 
 New:
 
@@ -154,6 +155,10 @@ them:
 
 - **The name** of the stored record derives from type, subject and source, and on the hub the cluster it came from,
   as the data plane says. Nobody chooses it.
+- **A time in the future is refused** as `Malformed` where the collector declares a maximum age of the type: one more
+  than 5 minutes ahead, by the clock of the manager that takes the record from the collector. Such a record is judged by
+  its time and that age, so one that is dated ahead would count for longer than it should, and a pass could stand on it.
+  Without a maximum age, a record is taken whatever its time, which plays no part in a judgement.
 - **Coverage** is the share of its subject that the collector could look at, as the type defines it: for the scanner,
   the share of an image's executable files that packages account for; for the secrets collector, the share of a
   ConfigMap's keys it could read. It matters wherever "nothing found" depends on how much was looked at. A type that
@@ -359,6 +364,8 @@ sequenceDiagram
   that run, not every image that ever ran.
 - **Concurrency:** vexplain asks a collector at most a set number of times at once, 4 unless its Collector sets
   another **[call]**.
+- **An operation's timeout**, 600 seconds when it declares none, is at most two thirds of the maximum age of what it
+  returns, or its answer could be out of date when it arrives.
 - **Operations run on the hub in V1** **[call]**. A cluster's own facts come from streams.
 
 ## 9. Schedules and feeds
@@ -387,7 +394,7 @@ sequenceDiagram
 | **Who said it** | `source` is the Collector that vexplain dialed over mutual TLS. No collector can set it, or speak for another. |
 | **Only what was declared** | A record of a type that its collector didn't declare, or about a kind that the type doesn't name, is refused. |
 | **The declared shape** | `data` must validate against the type's schema, or the record is refused **[call]**. Rules are type-checked against the same schema, so a misspelt field keeps a rule from compiling. |
-| **Current** | A record past its maximum age, or from a stream out of reach longer than its grace, counts as missing. An answer being asked again stays current until replaced, never past its maximum age. |
+| **Current** | A record past its maximum age, or from a stream out of reach longer than its grace, counts as missing. So does one of a type with a maximum age that is dated more than 5 minutes ahead of the hub's clock, until that clock is within 5 minutes of its time. A renewal of a stream that is dated ahead counts from when the hub hears of it. An answer being asked again stays current until replaced, never past its maximum age. |
 | **How much was looked at** | `coveragePercent`. A findings source that doesn't state it counts as 0. |
 | **"No" was looked for** | A negative answer is a record. A missing record is never "no". |
 | **Whole or nothing** | A record over a limit is refused, never cut. An operation's answer counts only when it is complete. |
@@ -425,9 +432,12 @@ open finding or an error, never as a false pass.
   cluster's records apart (`source` and `cluster`; the data plane says how rules see several records, section 4.2). A
   type that Collectors of two names declare is in conflict, alike or not: each reports `TypeConflict`, and no rule
   that reads it compiles until the conflict ends **[call]**. One name's Collectors may declare it differently while a
-  new version rolls out across clusters: the type then reads untyped, with the union of their subjects and resources
-  and the smallest maximum age, until they agree again, and a record that lacks a field a rule reads makes that rule
-  error for it, never pass. A change that breaks a type's readers takes a new type version, as Kubernetes serves a
+  new version rolls out across clusters: the type then has the union of their subjects and resources and the smallest
+  maximum age, and the schema that holds all that the others do, as the rules read them: with their refs inlined, and
+  whatever their `$id` and texts. That is the newest one, since a version only adds to a type ([the versions of the
+  APIs](api-versions.md), section 6). Without such a schema it reads untyped. A record that lacks a field a rule reads
+  makes that rule error for it, never pass, unless the rule asks with `has()` or an optional field, and so says itself
+  what a missing field means. A change that breaks a type's readers takes a new type version, as Kubernetes serves a
   new API version beside the old. An introduced kind declared differently is in conflict as before.
 - **Who reads it:**
   - the Playbook controller type-checks rules against the schemas, and a playbook is Ready once its findings type has

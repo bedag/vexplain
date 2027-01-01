@@ -51,7 +51,7 @@ import (
 
 // The workloads collector takes the spoke role, where the pods are, and streams presence, which goes to the hub too.
 // It reads pods, namespaces and nodes, the metadata of the ReplicaSets and Jobs that ResolveOwner looks through, and
-// the metadata of the Deployments, StatefulSets, DaemonSets and CronJobs whose own labels it copies, in the whole
+// the metadata of the Deployments, StatefulSets, DaemonSets, CronJobs and Jobs whose own labels it copies, in the whole
 // cluster, and needs to read nothing else.
 func TestTheCapabilities(t *testing.T) {
 	caps := newWatcher(t, nil).Capabilities()

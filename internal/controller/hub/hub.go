@@ -472,19 +472,23 @@ func (h *Hub) index(ctx context.Context, name string) (time.Duration, error) {
 	return 0, nil
 }
 
-// renews says whether r, the record of held's name as the hub holds it now, only renews held, which is fresh at now: it
-// differs in its version, an answer's stamps and a time no earlier alone, and carries held's digest, which stands for
-// its data. A run reads the same data, source, subject, resources and coverage of it as of held, and finds it as fresh
-// until held's expiry; only its time differs, which a rule can read. So it queues none: the run that held's expiry
-// queued runs once, and writes nothing unless a rule reads the time. A record without a digest, as one written by
-// hand, renews nothing.
+// renews says whether r, the record of held's name as the hub holds it now, only renews held, and both are current at
+// now, where r isn't when it is dated ahead: it differs in its version, an answer's stamps and a time no earlier
+// alone, and carries held's digest, which stands for its data. A run reads the same data, source, subject, resources
+// and coverage of it as of held, and finds it as fresh until held's expiry; only its time differs, which a rule can
+// read. So it queues none: the run that held's expiry queued runs once, and writes nothing unless a rule reads the
+// time. A record without a digest, as one written by hand, renews nothing.
 func (h *Hub) renews(held, r playbook.Record, now time.Time) bool {
 	digest := r.Annotations[records.AnnotationDigest]
-	maxAge := h.catalog.MaxAge(held.Type, held.Source)
+	current := func(r playbook.Record) bool {
+		is, _ := playbook.Current(r.Type, r, now, h.catalog.MaxAge,
+			func(source, cluster string) bool { return h.catalog.Fresh(source, cluster, now) })
+		return is
+	}
 	return digest != "" && digest == held.Annotations[records.AnnotationDigest] && !r.Time.Before(held.Time) &&
 		r.Source == held.Source && r.Type == held.Type && r.Cluster == held.Cluster && r.Subject == held.Subject &&
 		slices.Equal(r.Resources, held.Resources) && ptr.Equal(r.CoveragePercent, held.CoveragePercent) &&
-		h.catalog.Fresh(held.Source, held.Cluster, now) && (maxAge == 0 || held.Time.Add(maxAge).After(now))
+		current(held) && current(r)
 }
 
 // observe tells Options.Observe of a change of the index, if it hears.
@@ -497,6 +501,11 @@ func (h *Hub) observe(name string, r *playbook.Record) {
 // beat takes the heartbeat b into the catalog, an entry per stream, in place of the entries that it gave before: one of
 // a role that b no longer has goes. Beat hears of each entry's renewal once the catalog holds it. The version is held
 // last, so that the load, which waits for it, ends with the catalog and Beat's hearer holding b.
+//
+// Options.Beat gets each renewal's date as the heartbeat gives it, not the one from which the catalog counts it, which
+// is earlier for one dated ahead. Runtime.beat, which takes the dates of the hub's own collectors alone, so measures
+// the gap between two renewals as the clock that dated both had it, and passes over one that isn't dated after the
+// last, as after that clock was set back.
 func (h *Hub) beat(ctx context.Context, b *fleetv1alpha1.CollectorHeartbeat) {
 	now := time.Now()
 	entries := catalog.HeartbeatsOf(b)

@@ -125,11 +125,14 @@ type EvidenceType struct {
 	MaxAge    time.Duration
 }
 
-// The bounds of EvidenceType.MaxAge, and of Operation.Timeout.
+// The bounds of EvidenceType.MaxAge, and of Operation.Timeout, with the timeout of an operation that
+// declares none.
 const (
 	MinMaxAge  = time.Minute
 	MaxMaxAge  = 30 * 24 * time.Hour
 	MaxTimeout = time.Hour
+
+	DefaultTimeout = 600 * time.Second
 )
 
 // Consumed is a type that an operation reads as an input, and what vexplain does with the operation's
@@ -141,8 +144,9 @@ type Consumed struct {
 
 // Operation is work that vexplain can ask a collector to do for one subject of a kind. It returns
 // records of the types it Produces, which the collector produces, and gets the records of the types
-// it Consumes as its inputs. Timeout is how long a call may take: 0 means 600 seconds, and otherwise
-// it is from one second to MaxTimeout in whole seconds.
+// it Consumes as its inputs. Timeout is how long a call may take: 0 means DefaultTimeout,
+// and otherwise it is from one second to MaxTimeout in whole seconds. It is at most two thirds of the
+// MaxAge of each type that the operation produces.
 type Operation struct {
 	Name, Description string
 	Subject           schema.GroupKind

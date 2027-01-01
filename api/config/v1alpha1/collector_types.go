@@ -93,7 +93,8 @@ type CollectorSpec struct {
 	// type. Evidence of the type that is older than its maxAge is missing for the rules, and vexplain asks the
 	// collector for it again. A maxAge applies to the evidence that operations return: a stream can't be asked again,
 	// and its records are written only when they change. An override of a type that the collector doesn't declare as
-	// produced, or that no operation of the collector returns, makes the Collector ProducesInvalid.
+	// produced, or that no operation of the collector returns, or that sets a longer maxAge than the collector
+	// declares, makes the Collector ProducesInvalid.
 	// +optional
 	// +listType=map
 	// +listMapKey=type
@@ -119,7 +120,8 @@ type ProducedTypeOverride struct {
 	// +kubebuilder:validation:Pattern=`^[a-z0-9-]+(\.[a-z0-9-]+)+\.v[0-9]+((alpha|beta)[0-9]+)?$`
 	Type string `json:"type,omitempty"`
 	// maxAgeSeconds is how long evidence of the type stays current, in seconds, in place of the maxAge that the
-	// collector declares. From 60 seconds to 30 days.
+	// collector declares. From 60 seconds to 30 days, and no longer than the collector declares, where it
+	// declares one.
 	// +required
 	// +kubebuilder:validation:Minimum=60
 	// +kubebuilder:validation:Maximum=2592000
@@ -260,7 +262,7 @@ type ProducedType struct {
 	Resources []GroupKind `json:"resources,omitempty"`
 	// maxAgeSeconds is how long evidence of the type stays current, in seconds, as the collector declares it:
 	// past it, the evidence is missing for the rules, and vexplain asks the collector again. It is absent when the
-	// collector declares none. spec.produces overrides it.
+	// collector declares none. spec.produces may shorten it, or give one where none is declared.
 	// +optional
 	// +kubebuilder:validation:Minimum=60
 	// +kubebuilder:validation:Maximum=2592000
@@ -486,7 +488,8 @@ type CollectorStatus struct {
 	// to GetInfo or GetCapabilities is malformed, UnsupportedAPIVersion when it speaks no version of the
 	// collector API that the operator knows, TriggersInvalid when spec.triggers names a trigger that it
 	// doesn't declare or a schedule has a cron expression that the operator can't run, ProducesInvalid when
-	// spec.produces names a type that it doesn't produce or that no operation of it returns,
+	// spec.produces names a type that it doesn't produce or that no operation of it returns, or sets a longer
+	// maxAge than it declares,
 	// SettingsInvalid when spec.settings fail the collector's check, PermissionsNotAllowed when, in the Grant mode,
 	// the operator may not grant a permission that it declares, MissingPermissions when its service
 	// account lacks permissions that it declares, and RuntimeConfigInvalid when what its runtime config

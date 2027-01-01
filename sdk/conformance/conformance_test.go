@@ -775,6 +775,16 @@ func TestEachBreakOfTheContractFailsOneNamedCheck(t *testing.T) {
 			why:   "no time",
 		},
 		{
+			name: "a record from the future",
+			change: func(f *fake, _ *conformance.Target) {
+				bad := newRecord(typeHello, web)
+				bad.Time = time.Now().Add(time.Hour)
+				f.watch = plan(added(bad), initialEnd(), bookmarks())
+			},
+			check: checkValid,
+			why:   "future",
+		},
+		{
 			name: "a record about a kind that the type isn't about",
 			change: func(f *fake, _ *conformance.Target) {
 				f.watch = plan(added(newRecord(typeHello, collector.Ref{Kind: "Namespace", Name: namespaceA})),

@@ -26,7 +26,7 @@ Each subject, such as an image, counts once, by its worst record:
 |---|---|
 | `CURRENT` | whose records the engine relies on: the collector's heartbeat is fresh, and each record is within its maximum age |
 | `PARTIAL` | whose worst record is current but covers less than all of its subject, or whose data can't be read as the schema says |
-| `STALE` | with a record that settles nothing: its collector or its cluster is out of reach, or it is past its maximum age |
+| `STALE` | with a record that settles nothing: its collector or its cluster is out of reach, it is past its maximum age, or its type has a maximum age and it is dated more than 5 minutes ahead of the hub's clock |
 | `MISSING` | without a record of the type, though a streamed record, such as an image's presence, names them |
 
 One cluster's record is enough for a subject. A type that is only asked for on request shows `-` under `MISSING`: its

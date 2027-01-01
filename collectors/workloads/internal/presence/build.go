@@ -86,6 +86,7 @@ var labelledKinds = map[schema.GroupKind]schema.GroupVersionKind{
 	statefulSetKind.GroupKind(): statefulSetKind,
 	daemonSetKind.GroupKind():   daemonSetKind,
 	cronJobKind.GroupKind():     cronJobKind,
+	jobKind.GroupKind():         jobKind,
 }
 
 // rules are what the context of a Watch says about the pods: which count, which are vexplain's own, and what a record
@@ -143,9 +144,9 @@ type state struct {
 //     node's labels kubernetes.io/os and kubernetes.io/arch say: at most 16 of them, one of each platform first
 //     (maxPodsPerWorkload).
 //   - A record copies the labels and the annotations that the allowlists name, and no others. A workload's labels are
-//     its own object's for a Deployment, a StatefulSet, a DaemonSet or a CronJob (labelledKinds), read as metadata,
-//     and none while r doesn't hold the object yet. Any other workload's labels are its pods': when they differ in
-//     an allowlisted label, the first pod by name decides.
+//     its own object's for a Deployment, a StatefulSet, a DaemonSet, a CronJob or a Job (labelledKinds), read as
+//     metadata, and none while r doesn't hold the object yet. Any other workload's labels are its pods': when they
+//     differ in an allowlisted label, the first pod by name decides.
 //
 // Every pod counts, whatever its phase, so that the image of a finished Job doesn't come and go. The order of what
 // build returns depends on the cluster alone, so that the same cluster gives the same records.

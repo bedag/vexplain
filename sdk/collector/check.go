@@ -18,6 +18,7 @@ package collector
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -40,7 +41,9 @@ import (
 //   - an operation without a name, of a name declared twice, producing a type that the collector
 //     doesn't produce, of a subject kind that isn't a subject kind of each type it produces,
 //     OnRequest and producing a type without a maximum age (its answers would never go), with a
-//     timeout beyond MaxTimeout or not in whole seconds, or with an unset When;
+//     timeout beyond MaxTimeout or not in whole seconds, with a timeout (DefaultTimeout when it sets
+//     none) of more than two thirds of the maximum age of a type that it produces (its answer could be
+//     out of date when it arrives), or with an unset When;
 //   - a schedule without a name or a cron expression, or two of one name.
 //
 // The errors name the part, and repeat the capabilities' own names: they go to the collector's
@@ -143,6 +146,9 @@ func checkOperations(operations []Operation, produced map[string]EvidenceType) e
 			case op.When == WhenOnRequest && t.MaxAge == 0:
 				return fmt.Errorf("operation %q is asked on request and produces %q, which has no maxAge: "+
 					"its answers would never go", op.Name, name)
+			case t.MaxAge != 0 && cmp.Or(op.Timeout, DefaultTimeout)*3 > t.MaxAge*2:
+				return fmt.Errorf("operation %q has the timeout %s, more than two thirds of the maxAge %s of %q: "+
+					"its answer could be out of date when it arrives", op.Name, cmp.Or(op.Timeout, DefaultTimeout), t.MaxAge, name)
 			}
 		}
 	}
@@ -178,6 +184,7 @@ const (
 type checked struct {
 	subjects, resources []schema.GroupKind
 	schema              *jsonschema.Schema // nil: untyped
+	maxAge              time.Duration      // 0: none
 }
 
 // Checker checks records against the types that a collector produces.
@@ -191,7 +198,7 @@ func NewChecker(produces []EvidenceType) (*Checker, error) {
 		if err != nil {
 			return nil, err
 		}
-		c.types[t.Type] = checked{subjects: t.Subjects, resources: t.Resources, schema: compiled}
+		c.types[t.Type] = checked{subjects: t.Subjects, resources: t.Resources, schema: compiled, maxAge: t.MaxAge}
 	}
 	return c, nil
 }
@@ -237,6 +244,18 @@ func (c *Checker) Check(r Record) error {
 		return &Refusal{Reason: ReasonSchemaViolation, Message: "the data breaks the schema at " + pointers(err)}
 	}
 	return nil
+}
+
+// CheckTime returns a *Refusal of a record of a type with a maximum age that is dated more than evidence.MaxAhead after
+// now, the time by the clock of whoever takes the record from its collector, and else nil. Without a maximum age, the
+// date plays no part in a judgement, and refusing the record would only take good evidence away. It stands apart from
+// Check, by which the SDK's server ends the collector's stream: a clock that is wrong costs the record alone.
+func (c *Checker) CheckTime(r Record, now time.Time) error {
+	if c.types[r.Type].maxAge == 0 || !r.Time.After(now.Add(evidence.MaxAhead)) {
+		return nil
+	}
+	return &Refusal{Reason: ReasonMalformed,
+		Message: fmt.Sprintf("the record's time is more than %d minutes in the future", int(evidence.MaxAhead.Minutes()))}
 }
 
 // pointers names the first violations of a validation by the JSON pointer of the data that broke

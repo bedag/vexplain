@@ -95,7 +95,11 @@ func (e *env) collector(name string, renew time.Time) *configv1alpha1.Collector 
 	c := &configv1alpha1.Collector{
 		ObjectMeta: metav1.ObjectMeta{Name: name},
 		Spec: configv1alpha1.CollectorSpec{
-			Produces: []configv1alpha1.ProducedTypeOverride{{Type: presenceType, MaxAgeSeconds: 600}},
+			Produces: []configv1alpha1.ProducedTypeOverride{
+				{Type: presenceType, MaxAgeSeconds: 600},                      // longer than declared
+				{Type: "ch.bedag.vexplain.other.v1alpha1", MaxAgeSeconds: 70}, // shorter
+				{Type: "ch.bedag.vexplain.unaged.v1alpha1", MaxAgeSeconds: 600},
+			},
 		},
 	}
 	require.NoError(e.t, e.collectors.Create(e.t.Context(), c))
@@ -113,6 +117,7 @@ func (e *env) setStatus(c *configv1alpha1.Collector, renew time.Time) {
 		Produces: []configv1alpha1.ProducedType{
 			{Type: presenceType, Subjects: subjects, Schema: ptr.To("{}"), MaxAgeSeconds: ptr.To[int64](60)},
 			{Type: "ch.bedag.vexplain.other.v1alpha1", Subjects: subjects, MaxAgeSeconds: ptr.To[int64](90)},
+			{Type: "ch.bedag.vexplain.unaged.v1alpha1", Subjects: subjects},
 		},
 	}
 	c.Status.Feeds = []configv1alpha1.CollectorFeed{{Name: "db", Version: "7"}}
@@ -153,9 +158,10 @@ func TestWriterMirrorsEachCollector(t *testing.T) {
 	require.EqualValues(t, records.DefaultGraceSeconds, h.GraceSeconds)
 	require.True(t, equality.Semantic.DeepEqual(workloads.Status.Feeds, h.Feeds))
 	require.True(t, equality.Semantic.DeepEqual(workloads.Status.Streams, h.Streams), "%v", h.Streams) // times differ in zone alone
-	// The Collector's own maximum age replaces the declared one of its type, and no other.
-	require.EqualValues(t, 600, *h.Declaration.Produces[0].MaxAgeSeconds)
-	require.EqualValues(t, 90, *h.Declaration.Produces[1].MaxAgeSeconds)
+	// The Collector's own maximum age counts where it is shorter than the declared one, or none is declared.
+	require.EqualValues(t, 60, *h.Declaration.Produces[0].MaxAgeSeconds, "a longer one leaves the declared age")
+	require.EqualValues(t, 70, *h.Declaration.Produces[1].MaxAgeSeconds, "a shorter one counts")
+	require.EqualValues(t, 600, *h.Declaration.Produces[2].MaxAgeSeconds, "a type without a declared age takes it")
 	require.EqualValues(t, 60, *workloads.Status.Capabilities.Produces[0].MaxAgeSeconds, "the status stays as it was")
 	_, err = e.heartbeat("cluster-a.scanner")
 	require.NoError(t, err)
@@ -190,7 +196,7 @@ func TestWriterPairsADeclarationWithItsRenewal(t *testing.T) {
 	h, err := e.heartbeat(workloadsHeartbeat)
 	require.NoError(t, err)
 	require.Equal(t, "0.3.1", *h.Version, "the renewal is still the old version's")
-	require.Len(t, h.Declaration.Produces, 2)
+	require.Len(t, h.Declaration.Produces, 3)
 	require.Equal(t, "7", h.Feeds[0].Version)
 	require.Equal(t, configv1alpha1.CollectorStreamDown, h.Streams[0].State, "the streams are copied as they are")
 

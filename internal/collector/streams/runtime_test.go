@@ -589,6 +589,56 @@ func TestARefusedRecordIsCountedAndItsOldRecordGoes(t *testing.T) {
 	require.True(t, refused[0].LastTime.Time.Equal(t0))
 }
 
+// A record of a type with a maximum age that is dated more than 5 minutes ahead of the clock of the manager that takes
+// it is refused, and the store's earlier record of its type and subject goes. One that is dated less far ahead is
+// written, and so is one of a type without a maximum age, whatever its date.
+func TestARecordFromTheFutureIsRefusedAndItsOldRecordGoes(t *testing.T) {
+	const ageless = "com.example.ageless.v1alpha1"
+	e := newEnv(t)
+	d := declared(true)
+	d.Capabilities.Produces[0].MaxAge = 24 * time.Hour
+	d.Capabilities.Produces = append(d.Capabilities.Produces,
+		collector.EvidenceType{Type: ageless, Subjects: []schema.GroupKind{{Kind: configMap}}})
+	e.runtime.Sync(collectorNamed(scan), d)
+	s := e.watcher.stream(t, 0)
+	s.send(t, added(t, keys("a", 1)), added(t, keys("b", 2)), synced())
+	anHour, fourMinutes := keys("a", 3), keys("b", 4)
+	anHour.Time, fourMinutes.Time = t0.Add(time.Hour), t0.Add(4*time.Minute)
+	taken := anHour
+	taken.Type = ageless
+
+	s.send(t, modified(t, anHour), modified(t, fourMinutes), added(t, taken))
+
+	require.Equal(t, map[string]string{e.nameOf(keys("b", 0)): string(fourMinutes.Data)}, e.data())
+	require.Contains(t, e.evidenceOf(scan), e.nameOf(taken))
+	refused := e.runtime.Refused(scan)
+	require.Len(t, refused, 1)
+	require.Equal(t, keysType, refused[0].Type)
+	require.Equal(t, int64(1), refused[0].Count)
+	require.Equal(t, collector.ReasonMalformed, refused[0].LastReason)
+	require.Contains(t, refused[0].LastMessage, "future")
+}
+
+// The manager's clock is 6 minutes behind the collector's, whose type has no maximum age, as the built-in ones: each
+// record is stored, and one that is held already stays. Refusing them would empty the cluster for one wrong clock.
+func TestAClockBehindTheCollectorsTakesNoRecordWithoutAMaximumAgeAway(t *testing.T) {
+	e := newEnv(t)
+	_, _, err := e.store.Put(t.Context(), scan, keys("a", 1), "", nil)
+	require.NoError(t, err)
+	held := e.versions()
+	e.runtime.Sync(collectorNamed(scan), declared(true))
+	a, b, c := keys("a", 1), keys("b", 2), keys("c", 3)
+	a.Time, b.Time, c.Time = t0.Add(6*time.Minute), t0.Add(6*time.Minute), t0.Add(6*time.Minute)
+
+	e.watcher.stream(t, 0).send(t, added(t, a), added(t, b), synced(), added(t, c))
+
+	require.Equal(t, map[string]string{
+		e.nameOf(a): string(a.Data), e.nameOf(b): string(b.Data), e.nameOf(c): string(c.Data),
+	}, e.data())
+	require.Equal(t, held[e.nameOf(a)], e.versions()[e.nameOf(a)], "the record held already is written again")
+	require.Empty(t, e.runtime.Refused(scan))
+}
+
 // A record that is larger than the spoke API server takes, once stored, is refused whole, never cut, and the subject's
 // earlier record goes.
 func TestARecordTooLargeForTheSpokeIsRefusedAndItsOldRecordGoes(t *testing.T) {

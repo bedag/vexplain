@@ -176,8 +176,8 @@ const (
 	// False, and the message names the trigger or the schedule.
 	ReasonTriggersInvalid = "TriggersInvalid"
 	// ReasonProducesInvalid means spec.produces overrides the maxAge of a type that the collector doesn't
-	// declare as produced, or that no operation of the collector returns. Ready is False, and the message
-	// names the types.
+	// declare as produced, or that no operation of the collector returns, or makes it longer than the
+	// collector declares it. Ready is False, and the message names the types.
 	ReasonProducesInvalid = "ProducesInvalid"
 	// ReasonMissingPermissions means the service account of the collector lacks permissions that the
 	// collector declares that it needs. Ready is False, and the message lists them. In the Check

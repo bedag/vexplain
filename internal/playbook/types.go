@@ -159,5 +159,5 @@ type Verdict struct {
 // Judgement is what a plan concludes about one subject.
 type Judgement struct {
 	Verdicts   []Verdict // sorted by the finding's JSON, then the resource
-	NextExpiry time.Time // the earliest time a record it read stops being current; zero: none
+	NextExpiry time.Time // the earliest time a record it read stops being current, or one dated ahead counts; zero: none
 }

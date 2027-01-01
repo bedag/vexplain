@@ -18,7 +18,10 @@ limitations under the License.
 // of the built-in types.
 package evidence
 
-import "regexp"
+import (
+	"regexp"
+	"time"
+)
 
 // TypePattern is what the name of a type of evidence looks like, as a regular expression: reverse-DNS, and versioned,
 // such as ch.bedag.vexplain.presence.v1alpha1 or com.example.hello.v2beta1. The version is a v and a number, and
@@ -27,6 +30,12 @@ import "regexp"
 // of a type, such as a CRD's validation, use one text. A change to it changes what every collector may name its
 // types.
 const TypePattern = `^[a-z0-9-]+(\.[a-z0-9-]+)+\.v[0-9]+((alpha|beta)[0-9]+)?$`
+
+// MaxAhead is how far ahead of a reader's clock a record of a type with a maximum age may be dated, since no two clocks
+// agree. A record that is dated further ahead would stay current past that age: vexplain refuses it from the collector,
+// and the hub reads one that it holds as out of date until its own clock is this close. Without a maximum age, a record
+// may have any date. It is what Kerberos allows two clocks to differ by default.
+const MaxAhead = 5 * time.Minute
 
 var typePattern = regexp.MustCompile(TypePattern)
 

@@ -1249,7 +1249,7 @@ func schema_vexplain_api_config_v1alpha1_ProducedType(ref common.ReferenceCallba
 					},
 					"maxAgeSeconds": {
 						SchemaProps: spec.SchemaProps{
-							Description: "maxAgeSeconds is how long evidence of the type stays current, in seconds, as the collector declares it: past it, the evidence is missing for the rules, and vexplain asks the collector again. It is absent when the collector declares none. spec.produces overrides it.",
+							Description: "maxAgeSeconds is how long evidence of the type stays current, in seconds, as the collector declares it: past it, the evidence is missing for the rules, and vexplain asks the collector again. It is absent when the collector declares none. spec.produces may shorten it, or give one where none is declared.",
 							Type:        []string{"integer"},
 							Format:      "int64",
 						},

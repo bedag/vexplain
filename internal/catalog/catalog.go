@@ -22,7 +22,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -50,8 +49,9 @@ type Collector struct{ Source, Cluster string }
 type Heartbeat struct {
 	Name string
 	Collector
-	Time        time.Time
+	Time        time.Time // of the renewal; Put moves one that is dated ahead to when it hears of it
 	Declaration records.Declaration
+	told        time.Time // the renewal's date as the collector's cluster gave it, which Put keeps
 }
 
 // expiry is when h goes stale: its declaration's grace after its renewal.
@@ -157,11 +157,12 @@ type view struct {
 // entry is what the catalog answers for a type.
 type entry struct {
 	playbook.Type
-	schema  string                   // the JSON of the schema that its declarations agree on, Type.Schema's; "": none
+	schema  string                   // the JSON of its declarations' widest schema, Type.Schema's; "": none
 	maxAges map[string]time.Duration // by source, the shortest that its declarations give; absent: none
+	schemas [][]byte                 // its declarations' schemas, which schema is the widest of
 }
 
-// same says whether e and other answer alike.
+// same says whether e and other answer alike, whatever schemas the answer was chosen from.
 func (e entry) same(other entry) bool {
 	return slices.Equal(e.Subjects, other.Subjects) && e.schema == other.schema && e.Conflict == other.Conflict &&
 		slices.Equal(e.Withheld, other.Withheld) && maps.Equal(e.maxAges, other.maxAges)
@@ -181,9 +182,21 @@ func New() *Catalog {
 
 // Put holds h in place of the heartbeat of its name, and returns what changed in the catalog as of now. It notes a
 // collector that h makes fresh again, which the next Tick names.
+//
+// A renewal is dated by its cluster's clock, and now is the hub's. One that is dated ahead counts from now, or a
+// collector that is gone would seem alive for as long as that clock runs ahead. The same renewal told again, as an
+// informer tells every heartbeat once it lists anew, counts from when it was first heard of, also once now has passed
+// the date that it gives. It still counts no later than now, as the hub's clock can be set back after it was taken.
 func (c *Catalog) Put(h Heartbeat, now time.Time) Changes {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	h.told = h.Time
+	if held, ok := c.heartbeats[h.Name]; ok && held.told.Equal(h.told) {
+		h.Time = held.Time
+	}
+	if h.Time.After(now) {
+		h.Time = now
+	}
 	was := c.expiries[h.Collector].After(now)
 	c.heartbeats[h.Name] = h
 	changes := c.rebuild(now)
@@ -258,10 +271,11 @@ func (c *Catalog) Generation() uint64 {
 	return c.generation
 }
 
-// Type returns what the declarations of evidenceType say: those of its one producer, the Collectors of one name, typed
-// while each of their clusters declares it alike, and else untyped with the union of their subjects, until they agree
-// again, as while a new version rolls out. A type that Collectors of two names declare is in conflict, alike or not.
-// The fresh declarations alone count while one has it. False: no heartbeat declares it.
+// Type returns what the declarations of evidenceType say: those of its one producer, the Collectors of one name, with
+// the union of their subjects. Where their clusters declare different schemas, as while a new version rolls out, the
+// one that holds all that the others do types it, and without such a one it is untyped. A type that Collectors of two
+// names declare is in conflict, alike or not. The fresh declarations alone count while one has it. False: no heartbeat
+// declares it.
 func (c *Catalog) Type(evidenceType string) (playbook.Type, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -373,6 +387,19 @@ func (c *Catalog) Expiry(source, cluster string) (time.Time, bool) {
 	defer c.mu.Unlock()
 	expiry, ok := c.expiries[Collector{Source: source, Cluster: cluster}]
 	return expiry, ok
+}
+
+// NextExpiry returns when the first of the heartbeats that are fresh at now goes stale; zero when none is fresh.
+func (c *Catalog) NextExpiry(now time.Time) time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var next time.Time
+	for _, h := range c.heartbeats {
+		if expiry := h.expiry(); expiry.After(now) && (next.IsZero() || expiry.Before(next)) {
+			next = expiry
+		}
+	}
+	return next
 }
 
 // Conflict says what of source's declarations, of those that Type and Introduced answer from, conflicts with another's,
@@ -490,7 +517,7 @@ func (c *Catalog) viewOf(fresh, stale []Heartbeat) view {
 		slices.SortFunc(feeds, func(a, b collector.Feed) int { return cmp.Compare(a.Name, b.Name) })
 	}
 	for evidenceType, decls := range types {
-		e := c.entryOf(decls)
+		e := c.entryOf(evidenceType, decls)
 		e.Withheld = c.withheldOf(evidenceType, slices.Concat(decls, staleTypes[evidenceType]), v.withheld)
 		v.types[evidenceType] = e
 		if e.Conflict != "" {
@@ -536,29 +563,97 @@ func declarationsOf(heartbeats []Heartbeat) (map[string][]declared[records.Decla
 }
 
 // entryOf returns what the catalog answers for a type from its declarations, in their order: in conflict when
-// Collectors of two names declare it; typed when one name's declarations agree, as each of its clusters declares it
-// alike; and else untyped. Its subjects are the union of theirs. c.mu is held.
-func (c *Catalog) entryOf(decls []declared[records.DeclaredType]) entry {
+// Collectors of two names declare it; typed by the widest of one name's schemas; and untyped without one. Its subjects
+// are the union of theirs. The widest is the view's, while evidenceType there has the same schemas, since to compare
+// them takes a while, and heartbeats are renewed every minute. c.mu is held.
+func (c *Catalog) entryOf(evidenceType string, decls []declared[records.DeclaredType]) entry {
 	e := entry{maxAges: map[string]time.Duration{}}
 	var subjects []configv1alpha1.GroupKind
-	alike := true
 	for _, d := range decls {
 		subjects = append(subjects, d.of.Subjects...)
 		if maxAge := time.Duration(ptr.Deref(d.of.MaxAgeSeconds, 0)) * time.Second; maxAge > 0 &&
 			(e.maxAges[d.source] == 0 || maxAge < e.maxAges[d.source]) {
 			e.maxAges[d.source] = maxAge
 		}
-		alike = alike && same(decls[0].of, d.of)
 	}
 	e.Subjects = kindSet(subjects)
-	switch sources := sourcesOf(decls); {
-	case len(sources) > 1:
+	if sources := sourcesOf(decls); len(sources) > 1 {
 		e.Conflict = "produced by " + and(sources) + ", and a type has one producer"
-	case alike && len(decls[0].of.Schema) > 0:
-		e.schema = string(decls[0].of.Schema)
+		return e
+	}
+	e.schemas = schemasOf(decls)
+	if was := c.view.types[evidenceType]; slices.EqualFunc(e.schemas, was.schemas, bytes.Equal) {
+		e.schema, e.Schema = was.schema, was.Schema
+	} else if e.schema = widest(e.schemas); e.schema != "" {
 		e.Schema = c.schemaOf(e.schema)
 	}
 	return e
+}
+
+// schemasOf returns the schemas of decls, sorted by their bytes, each once; an absent one is empty.
+func schemasOf(decls []declared[records.DeclaredType]) [][]byte {
+	var schemas [][]byte
+	for _, d := range decls {
+		if !slices.ContainsFunc(schemas, func(s []byte) bool { return bytes.Equal(s, d.of.Schema) }) {
+			schemas = append(schemas, d.of.Schema)
+		}
+	}
+	slices.SortFunc(schemas, bytes.Compare)
+	return schemas
+}
+
+// widest returns the one of schemas, as schemasOf gives them, that holds all that each other one does as the rules read
+// them: the newest one, since a version only adds to a type. Of those that hold each other, it is the first, so that
+// the answer doesn't go by which cluster declares which. "": none does, or one is absent or can't be read.
+func widest(schemas [][]byte) string {
+	if len(schemas) == 1 {
+		return string(schemas[0])
+	}
+	docs := make([]any, len(schemas))
+	for i, raw := range schemas {
+		var ok bool
+		if docs[i], ok = standalone(raw); !ok {
+			return ""
+		}
+	}
+	for i, wide := range docs {
+		others := slices.Concat(docs[:i], docs[i+1:])
+		if !slices.ContainsFunc(others, func(narrow any) bool { return !holds(wide, narrow) }) {
+			return string(schemas[i])
+		}
+	}
+	return ""
+}
+
+// holds says whether the JSON value wide has all that narrow has: an object each member, a list each value in any
+// order, and anything else the same value. A schema's texts don't count. They are strings, while a type's own field of
+// such a name is an object, which counts.
+func holds(wide, narrow any) bool {
+	switch narrow := narrow.(type) {
+	case map[string]any:
+		object, ok := wide.(map[string]any)
+		if !ok {
+			return false
+		}
+		for key, value := range narrow {
+			switch key {
+			case "$comment", "title", "description":
+				if _, text := value.(string); text {
+					continue
+				}
+			}
+			if held, has := object[key]; !has || !holds(held, value) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		list, ok := wide.([]any)
+		return ok && !slices.ContainsFunc(narrow, func(value any) bool {
+			return !slices.ContainsFunc(list, func(held any) bool { return holds(held, value) })
+		})
+	}
+	return wide == narrow
 }
 
 // withheldOf returns the pointers of the fields that any of the declarations of evidenceType withholds from models, or
@@ -598,22 +693,6 @@ func (c *Catalog) schemaOf(raw string) common.Schema {
 		}
 	}
 	return Schema([]byte(raw))
-}
-
-// same says whether a and b declare a type alike: the same subjects and resources, whatever their order, and the same
-// schema, whatever the order of its keys and its white space.
-func same(a, b records.DeclaredType) bool {
-	return slices.Equal(kindSet(a.Subjects), kindSet(b.Subjects)) &&
-		slices.Equal(kindSet(a.Resources), kindSet(b.Resources)) && sameJSON(a.Schema, b.Schema)
-}
-
-// sameJSON says whether a and b hold the same JSON; two absent ones do.
-func sameJSON(a, b json.RawMessage) bool {
-	if bytes.Equal(a, b) {
-		return true
-	}
-	var x, y any
-	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && reflect.DeepEqual(x, y)
 }
 
 // kindSet returns kinds sorted, each once.

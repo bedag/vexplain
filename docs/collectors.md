@@ -111,7 +111,7 @@ spec:
 | `spec.settings` | The collector's own settings, an object of any shape, which vexplain checks against the schema that the collector declares and with its `ValidateSettings`. |
 | `spec.runtimeConfigRef` | The `CollectorRuntimeConfig` that shapes the collector's Deployment, `default` when it names none. |
 | `spec.triggers` | For a schedule that the collector declares, by its name, a cron expression in UTC that runs in place of the declared one. |
-| `spec.produces` | For a type that an operation of the collector returns, by its name, a `maxAgeSeconds` in place of the declared maximum age, from 60 to 2592000. |
+| `spec.produces` | For a type that an operation of the collector returns, by its name, a `maxAgeSeconds` in place of the declared maximum age, from 60 to 2592000. It may only shorten a declared one, else the Collector is `ProducesInvalid`; where the collector declares none, any is allowed. |
 | `spec.graceSeconds` | How long the collector's records stay current once its heartbeat is no longer renewed: from 120 to 3600 seconds, 300 when it sets none. |
 | `spec.maxConcurrentOperations` | How many operations vexplain asks the collector at once: from 1 to 64, 4 when it sets none. |
 
@@ -186,7 +186,7 @@ type, subject and source replaces it. Its fields keep the names of the standards
 | `type` | The type, reverse-DNS and versioned, one that the collector declares, such as `ch.bedag.vexplain.presence.v1alpha1`. |
 | `subject` | What the record is about, of one of the type's subject kinds: `group`, `kind`, `namespace` and `name`. |
 | `resources` | The Kubernetes objects that the fact concerns, of the type's resource kinds, in the same shape: at most 4096. They are how a subject's results reach reports: an image's reach the workloads that run it. |
-| `time` | When the collector observed the fact. Required. |
+| `time` | When the collector observed the fact. Required, and where the type declares a maximum age, at most 5 minutes ahead of the clock of the vexplain that takes the record. |
 | `coveragePercent` | How much of the subject the collector looked at, from 0 to 100, as the type defines it. |
 | `data` | JSON, as the type's schema describes. |
 | `dataContentEncoding` | `gzip` for compressed data, else absent. |
@@ -215,7 +215,7 @@ Kubernetes object in `subject` and `resources`, and a cluster's collector names 
   | `UndeclaredSubjectKind` | is about a kind that isn't one of its type's subject kinds |
   | `UndeclaredResourceKind` | names a resource of a kind that isn't one of its type's resource kinds |
   | `SchemaViolation` | holds data that breaks its type's schema |
-  | `Malformed` | has a subject without a kind or a name, no time, a coverage outside 0 to 100, more than 4096 resources, data that isn't a JSON object or doesn't decode, or, from a cluster's collector, a cluster |
+  | `Malformed` | has a subject without a kind or a name, no time, a time more than 5 minutes in the future where its type declares a maximum age, a coverage outside 0 to 100, more than 4096 resources, data that isn't a JSON object or doesn't decode, or, from a cluster's collector, a cluster |
   | `TooLarge` | is past one of the [limits](#limits) |
   | `SourceSet` | sets its source |
 
@@ -348,7 +348,9 @@ collector.Operation{
 
 - **An operation declares** its name, the subject kind that it answers for, which is a subject kind of each type that
   it produces, the types that it produces, the types that it consumes as inputs, when vexplain asks it, and how long a
-  call may take: 600 seconds when it declares no timeout, else from 1 second to an hour.
+  call may take: 600 seconds when it declares no timeout, else from 1 second to an hour. That time is at most two
+  thirds of the maximum age of each type that the operation produces, or its answer could be out of date when it
+  arrives.
 - **When it runs:**
   - `EverySubject`: for every subject of its kind that a stream record is about, such as every image that a cluster
     runs, as long as its answer isn't held whole: a record of it that went has it asked again;
@@ -607,9 +609,14 @@ more than nine columns.
   apart. A type that Collectors of two names declare is in conflict, alike or not: each reports `Conflicted` with
   `TypeConflict`, and no rule that reads the type compiles, nor any playbook whose findings type it is, until one of
   them goes.
-- **One name's Collectors may declare a type differently** while a new version rolls out across clusters: the type
-  then reads untyped, with the union of their subject kinds and the shortest maximum age, until they agree again. A
-  record that lacks a field that a rule reads makes that rule error for it, never pass.
+- **One name's Collectors may declare a type differently** while a new version rolls out across clusters. The type has
+  the union of their subject kinds and the shortest maximum age, and the schema that holds all that the others do types
+  the rules: the newest one, as long as a version only adds to a type. The schemas are compared as the rules read them,
+  with each `$ref` replaced by its definition, whatever the definition's name. `$schema`, `$id`, `$comment`, `title` and
+  `description` don't count. While no schema holds the others, or one Collector declares none, the type reads untyped,
+  and a rule that writes one of its values into a property may not compile. A record that lacks a field that a rule
+  reads makes that rule error for it, never pass, unless the rule asks with `has()` or an optional field, and so says
+  itself what a missing field means.
 
 ### Writing rules over a type
 
@@ -681,7 +688,7 @@ Apply the new sample rules and playbook together with the release.
 | A live stream's bookmarks | At least every 30 seconds (`collector.BookmarkInterval`). vexplain renews a heartbeat every 60 seconds. |
 | A Collector's grace | 300 seconds, or `spec.graceSeconds` from 120 to 3600. |
 | Operations at once | 4, or `spec.maxConcurrentOperations` from 1 to 64. |
-| An operation's timeout | 600 seconds when it declares none, else from 1 second to an hour (`collector.MaxTimeout`). |
+| An operation's timeout | 600 seconds when it declares none, else from 1 second to an hour (`collector.MaxTimeout`). At most two thirds of the maximum age of what it produces. |
 | A type's maximum age | 0, current until replaced, or from a minute to 30 days. |
 | A failed ask | Asked again after a minute, doubling to an hour. |
 | A broken stream | Opened again after a second, doubling to a minute. |
@@ -785,13 +792,13 @@ uses. The template's test serves its collector in the test's process, and dials 
 | `BookmarkWithin` | How long the kit waits for a bookmark after the initial events: 45 seconds when it is 0. |
 
 **It checks** that `GetInfo` has a name, a version and `v1beta1`, and every feed a name and a version; that
-`collector.CapabilitiesOf` accepts the capabilities and the settings schema compiles; that the settings are accepted
-and the invalid ones refused; that each `Watch`, for each role, starts with `ADDED` events, and changes of the records
-that they carried, until `initial_events_end`, which comes within a minute, that every record passes the checker,
-that a bookmark follows in time, with no item before it that vexplain doesn't know, and that a second `Watch` starts
-over; that each invocation answers with records
-that pass the checker, about its subject and of the operation's types, or with a status other than OK; and that
-`Fire` answers for each schedule within 10 seconds and refuses an undeclared one.
+`collector.CapabilitiesOf` accepts the capabilities and the settings schema compiles; that the settings are accepted and
+the invalid ones refused; that each `Watch`, for each role, starts with `ADDED` events, and changes of the records that
+they carried, until `initial_events_end`, which comes within a minute, that every record passes the checker and, where
+its type declares a maximum age, is dated at most 5 minutes ahead of the kit's clock, that a bookmark follows in time,
+with no item before it that vexplain doesn't know, and that a second `Watch` starts over; that each invocation answers
+with records that pass the same checks, about its subject and of the operation's types, or with a status other than OK;
+and that `Fire` answers for each schedule within 10 seconds and refuses an undeclared one.
 
 **The presence check.** A collector that produces presence must apply the scope and leave out vexplain's own pods,
 and give the node and the platform of each pod that it lists, with the pod's workload among the record's resources.

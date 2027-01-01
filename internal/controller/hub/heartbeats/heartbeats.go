@@ -341,9 +341,10 @@ func heartbeatOf(c *configv1alpha1.Collector, cluster string, held *fleetv1alpha
 	}
 	if declaration != nil {
 		h.Declaration = declaration.DeepCopy()
+		// Only a shorter age, or one where none is declared: an operator that stays behind lets a longer one through.
 		for i, p := range h.Declaration.Produces {
 			for _, o := range c.Spec.Produces {
-				if o.Type == p.Type {
+				if o.Type == p.Type && (p.MaxAgeSeconds == nil || o.MaxAgeSeconds < *p.MaxAgeSeconds) {
 					seconds := o.MaxAgeSeconds
 					h.Declaration.Produces[i].MaxAgeSeconds = &seconds
 				}

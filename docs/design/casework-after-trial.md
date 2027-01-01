@@ -600,8 +600,7 @@ before a write. They are hints, which a client believes of a server that it trus
   deciding: they can stand in different groups, and `get_evidence` for the image, with the CVE as its search, shows
   every package that has it.
 - **What `updateTarget` means:** the highest fix of the package's vulnerabilities in the image, so it can stand beside a
-  `fixState` that isn't `fixed`. The type's schema says it too once its next change ships **[call]**: a change of a
-  schema alone leaves the type untyped while a rollout is under way, which isn't worth one sentence.
+  `fixState` that isn't `fixed`. The type's schema says it too once its next change ships **[call]**.
 - **Who owns a workload:** `vexplain-mcp` names no owner (section 2). With `--owner-link`, a URL with `{value}` in it,
   each value's answer carries `ownerLink`, one click to the dashboards' table of that value's workloads with their
   owners **[call]**. Without it, the note says that the fleet view shows owners. The values `.` and `..` get no link,

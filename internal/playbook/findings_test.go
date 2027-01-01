@@ -202,6 +202,23 @@ func TestTheFindingsSourceExpiresTheJudgement(t *testing.T) {
 	require.Equal(t, now.Add(40*time.Minute), f.judge(t, ev, image, deploymentRef(clusterA, "shop")).NextExpiry)
 }
 
+// A findings source that is dated ahead passes nothing, and says so. The judgement comes again when its record counts.
+func TestAFindingsSourceDatedAhead(t *testing.T) {
+	shop := deploymentRef(clusterA, "shop")
+	f := cves()
+	f.catalog.SetMaxAge(playbooktest.VulnerablePackages, time.Hour)
+	findings := findingsOf(t, scanner, ptr.To[int32](100), vulnerabilities())
+	findings.Time = now.Add(time.Hour)
+	ev := &playbooktest.Evidence{}
+	ev.Set(playbooktest.VulnerablePackages, findings)
+	require.Equal(t, playbook.Judgement{
+		Verdicts: []playbook.Verdict{ownResult(shop, failure, "the findings source "+
+			"example.vulnerable-packages.v1alpha1 is stale: its newest record is dated ahead, at 2026-11-28T11:00:00Z",
+			because(fleetv1alpha1.ReasonFindingsStale, nil))},
+		NextExpiry: now.Add(55 * time.Minute),
+	}, f.judge(t, ev, image, shop))
+}
+
 // A stale record still lists its findings, so that none vanishes, and one that only stale records list ends no better
 // than warn, since their source could no longer say it is still there.
 func TestStaleRecordsListTheirFindingsHeldOpen(t *testing.T) {

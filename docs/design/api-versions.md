@@ -134,7 +134,7 @@ has version numbers of its own.
 | What | Who notices |
 |---|---|
 | **An admin may only shorten a maximum age.** A `spec.produces` of a Collector that is longer than the age that the collector declares makes the Collector `ProducesInvalid`. Where the collector declares none, any age is allowed | Whoever set a longer one: the Collector isn't Ready until it is corrected |
-| **A record dated more than 5 minutes ahead is refused** as `Malformed`, by the clock of whoever takes it from the collector. Today it stays current past its age, and a pass can stand on it | A collector whose clock is wrong: its subjects read as missing evidence, and its Collector's status says why |
+| **A record dated more than 5 minutes ahead is refused** as `Malformed`, by the clock of whoever takes it from the collector, where its type has a maximum age. Today it stays current past that age, and a pass can stand on it | Whoever runs a collector of such a type on a clock that is wrong: its subjects read as missing evidence, and its Collector's status says why. None of the built-in collectors |
 | **An operation takes at most two thirds of the maximum age of what it returns,** or its answer can be out of date when it arrives. A collector that declares more is `PackageInvalid` | None of the built-in collectors |
 | **A Job's labels are its own,** as a CronJob's are, and no longer those of its pods | Whoever has an allowed owner label on the pod template alone, while the Job has labels of its own |
 
@@ -142,6 +142,9 @@ has version numbers of its own.
   minutes ahead of the hub's clock is out of date. This covers a cluster whose clock runs ahead, which passes its own
   check, and one that isn't upgraded yet. The hub still copies such a record, since refusing it there would take away
   all evidence of a cluster whose clock is wrong.
+- **Without a maximum age, a record is taken whatever its date.** The built-in types have none, so their date plays no
+  part in a judgement. Refusing them would take away every image of a cluster, with its open findings, because one clock
+  is wrong.
 - **The clocks still have to agree.** Once the hub's clock has reached such a date, the record counts by it, so it stays
   current too long by as much as the cluster's clock is wrong. The guide for remote clusters says so.
 - **A collector's sign of life that is dated ahead counts from when the hub hears of it.** The built-in types have no

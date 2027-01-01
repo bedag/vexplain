@@ -99,7 +99,7 @@ func (d *declarations) put(h *fleetv1alpha1.CollectorHeartbeat, now time.Time) {
 		}
 	}
 	d.held[h.Name] = names
-	d.plan(now)
+	d.due = d.catalog.NextExpiry(now)
 	d.reshape()
 }
 
@@ -112,7 +112,7 @@ func (d *declarations) forget(heartbeat string, now time.Time) {
 		d.catalog.Delete(name, now)
 	}
 	delete(d.held, heartbeat)
-	d.plan(now)
+	d.due = d.catalog.NextExpiry(now)
 	d.reshape()
 }
 
@@ -280,7 +280,7 @@ func (d *declarations) state(r record, now time.Time) fleetv1alpha1.EvidenceStat
 	if !d.due.IsZero() && !now.Before(d.due) {
 		// An entry went stale since the catalog last looked, and with it, maybe, the maximum age that it gave.
 		d.catalog.Tick(now)
-		d.plan(now)
+		d.due = d.catalog.NextExpiry(now)
 	}
 	current, _ := playbook.Current(r.evidenceType, playbook.Record{Source: r.source, Cluster: r.cluster, Time: r.made},
 		now, d.catalog.MaxAge, func(source, cluster string) bool { return d.catalog.Fresh(source, cluster, now) })
@@ -291,15 +291,4 @@ func (d *declarations) state(r record, now time.Time) fleetv1alpha1.EvidenceStat
 		return fleetv1alpha1.EvidencePartial
 	}
 	return fleetv1alpha1.EvidenceCurrent
-}
-
-// plan sets when the next held entry goes stale after now, the catalog having looked at now. d.mu is held.
-func (d *declarations) plan(now time.Time) {
-	d.due = time.Time{}
-	for _, e := range d.entries {
-		expiry := e.Time.Add(time.Duration(e.Declaration.GraceSeconds) * time.Second)
-		if expiry.After(now) && (d.due.IsZero() || expiry.Before(d.due)) {
-			d.due = expiry
-		}
-	}
 }
