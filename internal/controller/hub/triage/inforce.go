@@ -33,7 +33,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/text"
@@ -244,7 +244,7 @@ func (r *assessments) currentOf(ctx context.Context, a *triagev1alpha1.Assessmen
 	if judgedOn == "" {
 		return false, "it holds no hash of the evidence it was judged on", nil
 	}
-	var pb configv1alpha1.Playbook
+	var pb configv1beta1.Playbook
 	switch err := r.Get(ctx, client.ObjectKey{Name: a.Spec.PlaybookRef.Name}, &pb); {
 	case apierrors.IsNotFound(err):
 		return false, fmt.Sprintf("its playbook %s doesn't exist", a.Spec.PlaybookRef.Name), nil

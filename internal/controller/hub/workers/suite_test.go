@@ -47,9 +47,9 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
-	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	clusterv1beta1 "github.com/bedag/vexplain/api/cluster/v1beta1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/apiserver/server"
 	"github.com/bedag/vexplain/internal/apiserver/server/servertest"
 	"github.com/bedag/vexplain/internal/apiserver/store"
@@ -159,9 +159,9 @@ var _ = BeforeSuite(func() {
 
 // hubMapper knows the kinds of the hub API server that the workers read and write.
 func hubMapper() meta.RESTMapper {
-	m := meta.NewDefaultRESTMapper([]schema.GroupVersion{fleetv1alpha1.SchemeGroupVersion})
+	m := meta.NewDefaultRESTMapper([]schema.GroupVersion{fleetv1beta1.SchemeGroupVersion})
 	for _, kind := range []string{"HubEvidence", "Result", "CollectorHeartbeat"} {
-		m.Add(fleetv1alpha1.SchemeGroupVersion.WithKind(kind), meta.RESTScopeRoot)
+		m.Add(fleetv1beta1.SchemeGroupVersion.WithKind(kind), meta.RESTScopeRoot)
 	}
 	return m
 }
@@ -169,10 +169,10 @@ func hubMapper() meta.RESTMapper {
 // spokeMapper knows the kinds of a spoke API server, and apps/v1 Deployments, as a cluster's discovery does.
 func spokeMapper() meta.RESTMapper {
 	apps := schema.GroupVersion{Group: appsGroup, Version: "v1"}
-	m := meta.NewDefaultRESTMapper([]schema.GroupVersion{clusterv1alpha1.SchemeGroupVersion, apps})
-	m.Add(clusterv1alpha1.SchemeGroupVersion.WithKind("SpokeEvidence"), meta.RESTScopeRoot)
-	m.Add(clusterv1alpha1.SchemeGroupVersion.WithKind("ResourceReport"), meta.RESTScopeNamespace)
-	m.Add(clusterv1alpha1.SchemeGroupVersion.WithKind("ClusterResourceReport"), meta.RESTScopeRoot)
+	m := meta.NewDefaultRESTMapper([]schema.GroupVersion{clusterv1beta1.SchemeGroupVersion, apps})
+	m.Add(clusterv1beta1.SchemeGroupVersion.WithKind("SpokeEvidence"), meta.RESTScopeRoot)
+	m.Add(clusterv1beta1.SchemeGroupVersion.WithKind("ResourceReport"), meta.RESTScopeNamespace)
+	m.Add(clusterv1beta1.SchemeGroupVersion.WithKind("ClusterResourceReport"), meta.RESTScopeRoot)
 	m.Add(apps.WithKind("Deployment"), meta.RESTScopeNamespace)
 	return m
 }
@@ -192,7 +192,7 @@ type connections struct {
 	calls map[string]int
 }
 
-func (c *connections) connect(_ context.Context, spoke *configv1alpha1.Spoke) (remote.Clients, error) {
+func (c *connections) connect(_ context.Context, spoke *configv1beta1.Spoke) (remote.Clients, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.calls == nil {
@@ -245,7 +245,7 @@ func newCluster(prefix string) *testCluster {
 }
 
 // put writes a record of the workloads collector about the image named into the cluster, as its stream writes it.
-func (c *testCluster) put(image string) *clusterv1alpha1.SpokeEvidence {
+func (c *testCluster) put(image string) *clusterv1beta1.SpokeEvidence {
 	GinkgoHelper()
 	e, err := records.ClusterEvidence(presence(image), workloads)
 	Expect(err).NotTo(HaveOccurred())
@@ -256,7 +256,7 @@ func (c *testCluster) put(image string) *clusterv1alpha1.SpokeEvidence {
 // managedReports returns the names of the reports that the cluster holds labelled as the builder's.
 func (c *testCluster) managedReports() []string {
 	GinkgoHelper()
-	var list clusterv1alpha1.ResourceReportList
+	var list clusterv1beta1.ResourceReportList
 	Expect(c.spoke.List(ctx, &list, client.MatchingLabels{reports.ManagedByLabel: reports.ManagedBy})).To(Succeed())
 	names := make([]string, 0, len(list.Items))
 	for _, r := range list.Items {
@@ -352,7 +352,7 @@ type recordingHub struct {
 }
 
 func (h *recordingHub) note(obj client.Object) {
-	if cluster := obj.GetLabels()[fleetv1alpha1.LabelCluster]; cluster != "" {
+	if cluster := obj.GetLabels()[fleetv1beta1.LabelCluster]; cluster != "" {
 		h.mu.Lock()
 		h.clusters[obj.GetName()] = cluster
 		h.mu.Unlock()
@@ -371,7 +371,7 @@ func (h *recordingHub) Update(ctx context.Context, obj client.Object, opts ...cl
 
 func (h *recordingHub) Delete(ctx context.Context, obj client.Object, opts ...client.DeleteOption) error {
 	err := h.WithWatch.Delete(ctx, obj, opts...)
-	if _, ok := obj.(*fleetv1alpha1.HubEvidence); ok && err == nil {
+	if _, ok := obj.(*fleetv1beta1.HubEvidence); ok && err == nil {
 		h.mu.Lock()
 		cluster := h.clusters[obj.GetName()]
 		h.mu.Unlock()
@@ -400,7 +400,7 @@ type finalizing struct {
 
 func (f *finalizing) Patch(ctx context.Context, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
 	err := f.Client.Patch(ctx, obj, patch, opts...)
-	if spoke, ok := obj.(*configv1alpha1.Spoke); ok && err == nil && !spoke.DeletionTimestamp.IsZero() &&
+	if spoke, ok := obj.(*configv1beta1.Spoke); ok && err == nil && !spoke.DeletionTimestamp.IsZero() &&
 		!slices.Contains(spoke.Finalizers, workers.Finalizer) {
 		deleted.add(spoke.Name, "finalizer")
 	}
@@ -455,8 +455,8 @@ func presence(image string) collector.Record {
 // newSpoke creates the Spoke of the cluster named, which a spec's end deletes.
 func newSpoke(name string) {
 	GinkgoHelper()
-	spoke := &configv1alpha1.Spoke{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: configv1alpha1.SpokeSpec{
-		CredentialsSecretRef: configv1alpha1.SecretReference{Name: name + "-credentials"}}}
+	spoke := &configv1beta1.Spoke{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: configv1beta1.SpokeSpec{
+		CredentialsSecretRef: configv1beta1.SecretReference{Name: name + "-credentials"}}}
 	Expect(k8sClient.Create(ctx, spoke)).To(Succeed())
 	DeferCleanup(func() {
 		Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, spoke))).To(Succeed())
@@ -470,25 +470,25 @@ var expires = time.Now().Add(12 * time.Hour).Truncate(time.Second)
 // and Ready, the suite's identity, and the token's expiry.
 func ready(name string) {
 	GinkgoHelper()
-	writeStatus(name, func(s *configv1alpha1.SpokeStatus) {
-		setConditions(s, metav1.ConditionTrue, configv1alpha1.ReasonConnected)
+	writeStatus(name, func(s *configv1beta1.SpokeStatus) {
+		setConditions(s, metav1.ConditionTrue, configv1beta1.ReasonConnected)
 		s.ClusterID, s.TokenExpirationTime = ptr.To(clusterID), &metav1.Time{Time: expires}
 	})
 }
 
 // setConditions sets Connected and Ready of s.
-func setConditions(s *configv1alpha1.SpokeStatus, status metav1.ConditionStatus, reason string) {
-	for _, kind := range []string{configv1alpha1.ConditionConnected, configv1alpha1.ConditionReady} {
+func setConditions(s *configv1beta1.SpokeStatus, status metav1.ConditionStatus, reason string) {
+	for _, kind := range []string{configv1beta1.ConditionConnected, configv1beta1.ConditionReady} {
 		meta.SetStatusCondition(&s.Conditions, metav1.Condition{Type: kind, Status: status, Reason: reason,
 			Message: "Written by the test."})
 	}
 }
 
 // writeStatus changes the status of the Spoke named with change, and writes it.
-func writeStatus(name string, change func(*configv1alpha1.SpokeStatus)) {
+func writeStatus(name string, change func(*configv1beta1.SpokeStatus)) {
 	GinkgoHelper()
 	Eventually(func() error {
-		var spoke configv1alpha1.Spoke
+		var spoke configv1beta1.Spoke
 		if err := k8sClient.Get(ctx, client.ObjectKey{Name: name}, &spoke); err != nil {
 			return err
 		}
@@ -498,10 +498,10 @@ func writeStatus(name string, change func(*configv1alpha1.SpokeStatus)) {
 }
 
 // copiesOf returns the hub's copies of the cluster's records, by the name of the record that each copies.
-func copiesOf(g Gomega, cluster string) map[string]fleetv1alpha1.HubEvidence {
-	var list fleetv1alpha1.HubEvidenceList
-	g.Expect(hub.List(ctx, &list, client.MatchingLabels{fleetv1alpha1.LabelCluster: cluster})).To(Succeed())
-	copies := map[string]fleetv1alpha1.HubEvidence{}
+func copiesOf(g Gomega, cluster string) map[string]fleetv1beta1.HubEvidence {
+	var list fleetv1beta1.HubEvidenceList
+	g.Expect(hub.List(ctx, &list, client.MatchingLabels{fleetv1beta1.LabelCluster: cluster})).To(Succeed())
+	copies := map[string]fleetv1beta1.HubEvidence{}
 	for _, e := range list.Items {
 		copies[e.Annotations[copier.AnnotationCopyOf]] = e
 	}
@@ -509,9 +509,9 @@ func copiesOf(g Gomega, cluster string) map[string]fleetv1alpha1.HubEvidence {
 }
 
 // expectCopy waits for the hub's copy of the cluster's record, and returns it.
-func expectCopy(cluster string, record *clusterv1alpha1.SpokeEvidence) fleetv1alpha1.HubEvidence {
+func expectCopy(cluster string, record *clusterv1beta1.SpokeEvidence) fleetv1beta1.HubEvidence {
 	GinkgoHelper()
-	var got fleetv1alpha1.HubEvidence
+	var got fleetv1beta1.HubEvidence
 	Eventually(func(g Gomega) {
 		copies := copiesOf(g, cluster)
 		g.Expect(copies).To(HaveKey(record.Name))
@@ -524,25 +524,25 @@ func expectCopy(cluster string, record *clusterv1alpha1.SpokeEvidence) fleetv1al
 func expectGone(name string) {
 	GinkgoHelper()
 	Eventually(func() bool {
-		return apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKey{Name: name}, &configv1alpha1.Spoke{}))
+		return apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKey{Name: name}, &configv1beta1.Spoke{}))
 	}, waitTimeout, waitPoll).Should(BeTrue(), "the Spoke %s stays", name)
 }
 
 // deleteSpoke deletes the Spoke named.
 func deleteSpoke(name string) {
 	GinkgoHelper()
-	Expect(k8sClient.Delete(ctx, &configv1alpha1.Spoke{ObjectMeta: metav1.ObjectMeta{Name: name}})).To(Succeed())
+	Expect(k8sClient.Delete(ctx, &configv1beta1.Spoke{ObjectMeta: metav1.ObjectMeta{Name: name}})).To(Succeed())
 }
 
 // putResult stores a passed result about the Deployment shop of team-a in the cluster into the hub, as the engine
 // writes it, and returns the name of the report that it makes.
 func putResult(cluster string) string {
 	GinkgoHelper()
-	r := &fleetv1alpha1.Result{Playbook: "cves", Outcome: fleetv1alpha1.OutcomePass, Time: metav1.NewTime(made),
-		Subject: fleetv1alpha1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: imageKind, Name: "sha256:aa11"},
-		Resource: fleetv1alpha1.ObjectRef{Cluster: ptr.To(cluster), Group: ptr.To(appsGroup), Kind: deployment,
+	r := &fleetv1beta1.Result{Playbook: "cves", Outcome: fleetv1beta1.OutcomePass, Time: metav1.NewTime(made),
+		Subject: fleetv1beta1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: imageKind, Name: "sha256:aa11"},
+		Resource: fleetv1beta1.ObjectRef{Cluster: ptr.To(cluster), Group: ptr.To(appsGroup), Kind: deployment,
 			Namespace: ptr.To(teamA), Name: "shop"}}
-	r.Name, r.Labels = fleetv1alpha1.ResultName(r.Playbook, r.Subject, r.Finding, r.Resource), r.DerivedLabels()
+	r.Name, r.Labels = fleetv1beta1.ResultName(r.Playbook, r.Subject, r.Finding, r.Resource), r.DerivedLabels()
 	Expect(hub.Create(ctx, r)).To(Succeed())
 	return reports.Name(appsGroup, deployment, "shop")
 }
@@ -553,7 +553,7 @@ var errDial = errors.New("dial tcp 192.0.2.1:443: connect: connection refused")
 // spokeClient returns an uncached client of the spoke API server at config, whose scheme holds the cluster group alone.
 func spokeClient(config *rest.Config, mapper meta.RESTMapper) (client.WithWatch, error) {
 	scheme := runtime.NewScheme()
-	if err := clusterv1alpha1.AddToScheme(scheme); err != nil {
+	if err := clusterv1beta1.AddToScheme(scheme); err != nil {
 		return nil, err
 	}
 	return client.NewWithWatch(config, client.Options{Scheme: scheme, Mapper: mapper})

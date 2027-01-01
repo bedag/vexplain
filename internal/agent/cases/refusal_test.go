@@ -23,7 +23,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/evidence"
 	"github.com/bedag/vexplain/internal/agent/ledger"
@@ -40,7 +40,7 @@ func TestARecordTooLargeForTheLedgerIsRefused(t *testing.T) {
 		f.Put(r)
 		return f
 	}
-	include := []configv1alpha1.TriageEvidenceType{{Type: sbom}}
+	include := []configv1beta1.TriageEvidenceType{{Type: sbom}}
 
 	_, err := cases.Included(t.Context(), large(ledger.MaxOutputBytes+1), include, caseOfImage())
 	var refusal *cases.Refusal
@@ -66,7 +66,7 @@ func TestARecordThatFitsWithoutItsDetailsIsHandedOver(t *testing.T) {
 	f := detailed(`{"packages": [], "platforms": [{"platform": "linux/amd64", "document": "` +
 		strings.Repeat("x", ledger.MaxOutputBytes) + `"}]}`)
 
-	got, err := cases.Included(t.Context(), f, []configv1alpha1.TriageEvidenceType{{Type: sbom}}, caseOfImage())
+	got, err := cases.Included(t.Context(), f, []configv1beta1.TriageEvidenceType{{Type: sbom}}, caseOfImage())
 	require.NoError(t, err)
 	require.Len(t, got[sbom], 1)
 	require.JSONEq(t, `{"packages": [], "platforms": [{"platform": "linux/amd64"}]}`, string(got[sbom][0].Data))

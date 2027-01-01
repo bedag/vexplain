@@ -49,9 +49,11 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
+	clusterv1beta1 "github.com/bedag/vexplain/api/cluster/v1beta1"
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/identity"
 	"github.com/bedag/vexplain/internal/controller/hub/cabundle"
@@ -205,7 +207,7 @@ var _ = Describe("Phase 7: the triage plane end to end", Label("triage"), Ordere
 				Labels: map[string]string{configv1alpha1.LLMAPIKeyLabel: labelOn}},
 				StringData: map[string]string{"apiKey": rand.Text()}},
 			{ObjectMeta: metav1.ObjectMeta{Name: "e2e-advisories-header",
-				Labels: map[string]string{configv1alpha1.LabelMCPHeaders: labelOn}},
+				Labels: map[string]string{configv1beta1.LabelMCPHeaders: labelOn}},
 				StringData: map[string]string{secretKey: "Bearer " + rand.Text()}},
 		} {
 			s.Namespace = hubNamespace
@@ -507,7 +509,7 @@ var _ = Describe("Phase 7: the triage plane end to end", Label("triage"), Ordere
 			Data: map[string]string{"db_password": "not-set"}})).To(Succeed())
 		Eventually(func(g Gomega) {
 			g.Expect(verdicts(resultsOf(g, configSecrets))).To(ContainElement(And(
-				HaveField("Subject.Name", triageSuspicious), HaveField("Outcome", fleetv1alpha1.OutcomeWarn))))
+				HaveField("Subject.Name", triageSuspicious), HaveField("Outcome", fleetv1beta1.OutcomeWarn))))
 		}).WithTimeout(collectTimeout).Should(Succeed())
 
 		investigate("e2e-secrets", configSecrets, 1, "", "")
@@ -570,7 +572,7 @@ spec:
 			out, err := kubectl("", "apply", "-f", f)
 			Expect(err).NotTo(HaveOccurred(), out)
 		}
-		playbook := &configv1alpha1.Playbook{}
+		playbook := &configv1beta1.Playbook{}
 		Expect(k8s.Get(ctx, client.ObjectKey{Name: sampleCVEs}, playbook)).To(Succeed())
 		before := playbook.DeepCopy()
 		playbook.Spec.Triage.AgentProfileRef.Name = scripted
@@ -580,13 +582,13 @@ spec:
 			v.Expression = strings.ReplaceAll(v.Expression, strconv.Quote("advisories__fetch"), strconv.Quote(fetchTool))
 		}
 		// A rule of the suite's own in front of the sample's two, as a site puts one there, so that every finding is urgent.
-		urgent := &configv1alpha1.Rule{ObjectMeta: metav1.ObjectMeta{Name: "e2e-triage-urgent"},
-			Spec: configv1alpha1.RuleSpec{Condition: "true", UrgencyExpression: ptr.To("'Immediate'")}}
+		urgent := &configv1beta1.Rule{ObjectMeta: metav1.ObjectMeta{Name: "e2e-triage-urgent"},
+			Spec: configv1beta1.RuleSpec{Condition: "true", UrgencyExpression: ptr.To("'Immediate'")}}
 		DeferCleanup(func(ctx SpecContext) { Expect(client.IgnoreNotFound(k8s.Delete(ctx, urgent))).To(Succeed()) })
 		Expect(k8s.Create(ctx, urgent)).To(Succeed())
 		front := slices.IndexFunc(playbook.Spec.Rules,
-			func(r configv1alpha1.PlaybookRule) bool { return r.Rule == urgencyNotExposed })
-		playbook.Spec.Rules = slices.Insert(playbook.Spec.Rules, front, configv1alpha1.PlaybookRule{Rule: urgent.Name})
+			func(r configv1beta1.PlaybookRule) bool { return r.Rule == urgencyNotExposed })
+		playbook.Spec.Rules = slices.Insert(playbook.Spec.Rules, front, configv1beta1.PlaybookRule{Rule: urgent.Name})
 		Expect(k8s.Patch(ctx, playbook, client.MergeFrom(before))).To(Succeed())
 		samples := []string{"-f", sampleRules, "-f", samplePlaybook}
 		_, err = kubectl("", append([]string{"wait", "--for=condition=Ready", "--timeout=120s"}, samples...)...)
@@ -598,7 +600,7 @@ spec:
 			// A warn of no rule is a finding that no rule settles; one held open for missing evidence names its rule.
 			open := map[string]bool{}
 			for _, v := range verdicts(resultsOf(g, sampleCVEs)) {
-				if v.Subject.Name == images[0] && v.Outcome == fleetv1alpha1.OutcomeWarn && v.Rule == "" {
+				if v.Subject.Name == images[0] && v.Outcome == fleetv1beta1.OutcomeWarn && v.Rule == "" {
 					open[v.Finding["vulnerabilityID"]] = true
 				}
 			}
@@ -628,23 +630,23 @@ spec:
 
 		By("finding the proposal to pass on hold, and the proposed fail counted, in linked's report on each cluster")
 		onHold := reportsRow{Source: reports.Source, Policy: sampleCVEs,
-			Result: clusterv1alpha1.ResultWarn, Message: "no rule settled the finding",
+			Result: clusterv1beta1.ResultWarn, Message: "no rule settled the finding",
 			Properties: map[string]string{caseState: "AwaitingVerdict", caseProposal: proposedPass,
 				caseAssessment: passed.Name}}
 		Eventually(func(g Gomega) {
 			for cluster, c := range clusters {
 				g.Expect(sampleRow(g, c, pass)).To(Equal(onHold), "on %s", cluster)
 				g.Expect(sampleRow(g, c, fail)).To(Equal(reportsRow{Source: reports.Source, Policy: sampleCVEs,
-					Rule: sampleTriage, Result: clusterv1alpha1.ResultFail, Message: "The finding stands.",
+					Rule: sampleTriage, Result: clusterv1beta1.ResultFail, Message: "The finding stands.",
 					Properties: map[string]string{caseState: stateDecided, caseDecidedBy: "Agent",
 						caseAssessment: failed.Name}}), "on %s", cluster)
 			}
 		}).WithTimeout(collectTimeout).Should(Succeed())
 
 		needAction := func(g Gomega) []string {
-			var list fleetv1alpha1.ResultList
-			g.Expect(k8s.List(ctx, &list, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: sampleCVEs,
-				fleetv1alpha1.LabelNeedsAction: "Immediate"})).To(Succeed())
+			var list fleetv1beta1.ResultList
+			g.Expect(k8s.List(ctx, &list, client.MatchingLabels{fleetv1beta1.LabelPlaybook: sampleCVEs,
+				fleetv1beta1.LabelNeedsAction: "Immediate"})).To(Succeed())
 			var ids []string
 			for _, r := range list.Items {
 				if id := r.Finding["vulnerabilityID"]; r.Subject.Name == images[0] && (id == pass || id == fail) {
@@ -676,7 +678,7 @@ spec:
 		Expect(k8s.Get(ctx, client.ObjectKey{Name: recorded.Name}, recordedVerdict)).To(Succeed())
 		Expect(recordedVerdict.Annotations).To(HaveKeyWithValue(triagev1alpha1.AnnotationAuthor, "idp:alice"))
 		passedRow := reportsRow{Source: reports.Source, Policy: sampleCVEs, Rule: sampleTriage,
-			Result: clusterv1alpha1.ResultPass, Message: fixed, Properties: map[string]string{caseState: stateDecided,
+			Result: clusterv1beta1.ResultPass, Message: fixed, Properties: map[string]string{caseState: stateDecided,
 				caseDecidedBy: "Verdict", "triage.verdict": recorded.Name, caseProposal: proposedPass,
 				caseAssessment: passed.Name}}
 		Eventually(func(g Gomega) {
@@ -709,10 +711,10 @@ spec:
 			g.Expect(assessmentStates(g, sampleCVEs)).To(Equal(judgedOnce))
 			for cluster, c := range clusters {
 				g.Expect(sampleRow(g, c, pass)).To(And(HaveField("Rule", sampleTriage),
-					HaveField("Result", clusterv1alpha1.ResultWarn),
+					HaveField("Result", clusterv1beta1.ResultWarn),
 					HaveField("Message", HavePrefix("held open: "+sampleTriage+" couldn't run: no fresh record of "+
 						triageType)),
-					HaveField("Properties", Equal(map[string]string{fleetv1alpha1.PropertyMissingEvidence: triageType}))),
+					HaveField("Properties", Equal(map[string]string{fleetv1beta1.PropertyMissingEvidence: triageType}))),
 					"on %s", cluster)
 			}
 		}).WithTimeout(5 * time.Minute).Should(Succeed())
@@ -819,7 +821,7 @@ spec:
 		inv := investigate("e2e-disabled", triageCVEs, 1, vuln, images[0])
 		Eventually(func(g Gomega) {
 			g.Expect(k8s.Get(ctx, client.ObjectKeyFromObject(inv), inv)).To(Succeed())
-			ready := meta.FindStatusCondition(inv.Status.Conditions, configv1alpha1.ConditionReady)
+			ready := meta.FindStatusCondition(inv.Status.Conditions, configv1beta1.ConditionReady)
 			g.Expect(ready).To(And(Not(BeNil()), HaveField("Reason", triagev1alpha1.ReasonAgentDisabled)))
 			g.Expect(inv.Status.Cases).NotTo(BeNil())
 			g.Expect(inv.Status.Cases.Matched).To(HaveValue(BeEquivalentTo(1)))
@@ -974,7 +976,7 @@ spec:
 					ObjectMeta: metav1.ObjectMeta{Namespace: inv.Namespace, Name: inv.Name}}))).To(Succeed())
 			})
 			waits := func(g Gomega, a *triagev1alpha1.Assessment) {
-				ready := meta.FindStatusCondition(a.Status.Conditions, configv1alpha1.ConditionReady)
+				ready := meta.FindStatusCondition(a.Status.Conditions, configv1beta1.ConditionReady)
 				g.Expect(ready).NotTo(BeNil(), "the Assessment %s has no Ready condition", a.Name)
 				g.Expect(ready.Reason).To(Equal(triagev1alpha1.ReasonQueued), ready.Message)
 				g.Expect(ready.Message).To(ContainSubstring("Waits for a person's agent."))
@@ -1050,7 +1052,7 @@ spec:
 			deployment := fmt.Sprintf("e2e-triage-%c", 'a'+slices.Index(images[:], taken.Spec.Subject.Name))
 			Eventually(func(g Gomega) {
 				g.Expect(reportRow(g, k8s, deployment, triagePeople, vuln)).To(Equal(reportsRow{
-					Source: reports.Source, Policy: triagePeople, Rule: peopleDecided, Result: clusterv1alpha1.ResultPass,
+					Source: reports.Source, Policy: triagePeople, Rule: peopleDecided, Result: clusterv1beta1.ResultPass,
 					Message: fixed, Properties: map[string]string{caseState: stateDecided, caseDecidedBy: "Verdict",
 						"triage.verdict": recorded.Name, caseProposal: proposedPass, caseAssessment: name}}))
 			}).WithTimeout(collectTimeout).Should(Succeed())
@@ -1124,8 +1126,8 @@ func triageDeployment(name, digest string) *appsv1.Deployment {
 }
 
 // imageOf returns the image of the digest, as the hub's records name it.
-func imageOf(digest string) fleetv1alpha1.ObjectRef {
-	return fleetv1alpha1.ObjectRef{Group: ptr.To(evidence.KindImage.Group), Kind: evidence.KindImage.Kind, Name: digest}
+func imageOf(digest string) fleetv1beta1.ObjectRef {
+	return fleetv1beta1.ObjectRef{Group: ptr.To(evidence.KindImage.Group), Kind: evidence.KindImage.Kind, Name: digest}
 }
 
 // lastPEMBlock returns the last certificate of a PEM chain: the authority of the chain that
@@ -1154,7 +1156,7 @@ func readyOf(obj client.Object) *metav1.Condition {
 	case *configv1alpha1.AgentProfile:
 		conditions = o.Status.Conditions
 	}
-	return meta.FindStatusCondition(conditions, configv1alpha1.ConditionReady)
+	return meta.FindStatusCondition(conditions, configv1beta1.ConditionReady)
 }
 
 // setScript writes the stand-ins' script name: the steps of the case whose first message holds every marker.
@@ -1201,14 +1203,14 @@ spec:
       %svulnerabilityID: %s
   outcome: Pass
   message: Checked against the distribution's advisory, which names the installed version as fixed.
-`, triagev1alpha1.LabelPlaybook, triageCVEs, triagev1alpha1.LabelOutcome, fleetv1alpha1.FindingLabelPrefix, vuln)
+`, triagev1alpha1.LabelPlaybook, triageCVEs, triagev1alpha1.LabelOutcome, fleetv1beta1.FindingLabelPrefix, vuln)
 }
 
 // waitForOpen waits until the playbook holds the vulnerability open on the image of the digest: a result that warns.
 func waitForOpen(playbook, digest, vuln string) {
 	Eventually(func(g Gomega) {
 		g.Expect(verdicts(resultsOf(g, playbook))).To(ContainElement(And(HaveField("Subject.Name", digest),
-			HaveField("Outcome", fleetv1alpha1.OutcomeWarn),
+			HaveField("Outcome", fleetv1beta1.OutcomeWarn),
 			HaveField("Finding", HaveKeyWithValue("vulnerabilityID", vuln)))))
 	}).WithTimeout(collectTimeout).Should(Succeed())
 }
@@ -1220,15 +1222,15 @@ func investigate(name, playbook string, maxCases int32, vuln, digest string) *tr
 		Spec: triagev1alpha1.InvestigationSpec{PlaybookRef: triagev1alpha1.PlaybookReference{Name: playbook},
 			MaxCases: maxCases}}
 	if vuln != "" {
-		inv.Spec.MatchConditions = append(inv.Spec.MatchConditions, configv1alpha1.MatchCondition{Name: "this-vulnerability",
+		inv.Spec.MatchConditions = append(inv.Spec.MatchConditions, configv1beta1.MatchCondition{Name: "this-vulnerability",
 			Expression: strconv.Quote(vuln) + " == case.finding.vulnerabilityID"})
 	}
 	if digest != "" {
-		inv.Spec.MatchConditions = append(inv.Spec.MatchConditions, configv1alpha1.MatchCondition{Name: "this-image",
+		inv.Spec.MatchConditions = append(inv.Spec.MatchConditions, configv1beta1.MatchCondition{Name: "this-image",
 			Expression: strconv.Quote(digest) + " == case.subject.name"})
 	}
 	if playbook == configSecrets {
-		inv.Spec.MatchConditions = []configv1alpha1.MatchCondition{{Name: "this-configmap",
+		inv.Spec.MatchConditions = []configv1beta1.MatchCondition{{Name: "this-configmap",
 			Expression: strconv.Quote(triageSuspicious) + " == case.subject.name"}}
 	}
 	Expect(k8s.Create(context.Background(), inv)).To(Succeed())
@@ -1239,7 +1241,7 @@ func investigate(name, playbook string, maxCases int32, vuln, digest string) *tr
 func assessmentsOf(g Gomega, playbook, digest, vuln string) []triagev1alpha1.Assessment {
 	var list triagev1alpha1.AssessmentList
 	g.Expect(k8s.List(context.Background(), &list, client.MatchingLabels{triagev1alpha1.LabelPlaybook: playbook,
-		fleetv1alpha1.FindingLabelPrefix + "vulnerabilityID": vuln})).To(Succeed())
+		fleetv1beta1.FindingLabelPrefix + "vulnerabilityID": vuln})).To(Succeed())
 	return slices.DeleteFunc(list.Items, func(a triagev1alpha1.Assessment) bool { return a.Spec.Subject.Name != digest })
 }
 
@@ -1265,7 +1267,7 @@ func judgedConfigMap(g Gomega) *triagev1alpha1.Assessment {
 }
 
 func judgedOne(g Gomega, a *triagev1alpha1.Assessment) *triagev1alpha1.Assessment {
-	ready := meta.FindStatusCondition(a.Status.Conditions, configv1alpha1.ConditionReady)
+	ready := meta.FindStatusCondition(a.Status.Conditions, configv1beta1.ConditionReady)
 	g.Expect(ready).NotTo(BeNil(), "the Assessment %s has no Ready condition", a.Name)
 	g.Expect(ready.Reason).To(Equal(triagev1alpha1.ReasonJudged), "the Assessment %s: %s", a.Name, ready.Message)
 	return a
@@ -1279,7 +1281,7 @@ func assessmentStates(g Gomega, playbook string) map[string]string {
 	states := make(map[string]string, len(list.Items))
 	for _, a := range list.Items {
 		reason := ""
-		if ready := meta.FindStatusCondition(a.Status.Conditions, configv1alpha1.ConditionReady); ready != nil {
+		if ready := meta.FindStatusCondition(a.Status.Conditions, configv1beta1.ConditionReady); ready != nil {
 			reason = ready.Reason
 		}
 		states[a.Name] = fmt.Sprintf("%s, attempt %d", reason, ptr.Deref(a.Status.Attempt, 0))
@@ -1297,7 +1299,7 @@ func sampleRow(g Gomega, c client.Client, vuln string) reportsRow {
 // team-t that c reads, with the properties of the triage plane, of VEX and the engine's missingEvidence alone: the
 // others are the finding's and the playbook's notes.
 func reportRow(g Gomega, c client.Client, deployment, playbook, vuln string) reportsRow {
-	var r clusterv1alpha1.ResourceReport
+	var r clusterv1beta1.ResourceReport
 	g.ExpectWithOffset(2, c.Get(context.Background(), client.ObjectKey{Namespace: teamT,
 		Name: reports.Name("apps", "Deployment", deployment)}, &r)).To(Succeed())
 	_, view := reportsViewOf(r.ObjectMeta, r.Scope, r.Summary, r.Results)
@@ -1307,7 +1309,7 @@ func reportRow(g Gomega, c client.Client, deployment, playbook, vuln string) rep
 	g.ExpectWithOffset(2, rows).To(HaveLen(1), "the rows of %s about %s", playbook, vuln)
 	maps.DeleteFunc(rows[0].Properties, func(key, _ string) bool {
 		return !strings.HasPrefix(key, "triage.") && !strings.HasPrefix(key, "vex.") &&
-			key != fleetv1alpha1.PropertyMissingEvidence
+			key != fleetv1beta1.PropertyMissingEvidence
 	})
 	return rows[0]
 }

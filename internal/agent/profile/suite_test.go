@@ -32,6 +32,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/agent/profile"
 	"github.com/bedag/vexplain/internal/setup"
 	"github.com/bedag/vexplain/internal/testenv"
@@ -117,7 +118,7 @@ func newModelConfig(name string) *configv1alpha1.ModelConfig {
 		Spec: configv1alpha1.ModelConfigSpec{
 			Endpoint:        "https://llm.example.com/v1",
 			Model:           "model-a",
-			APIKeySecretRef: configv1alpha1.SecretKeyRef{Name: "api-key", Key: "api-key"},
+			APIKeySecretRef: configv1beta1.SecretKeyRef{Name: "api-key", Key: "api-key"},
 		},
 	}
 }

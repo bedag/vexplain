@@ -19,7 +19,7 @@ package setup
 import (
 	"errors"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/collector/certs"
 )
 
@@ -46,11 +46,11 @@ func ParseMode(s string) (Mode, error) {
 }
 
 // Role returns the role of the Collectors that a manager of the mode deploys.
-func (m Mode) Role() configv1alpha1.CollectorRole {
+func (m Mode) Role() configv1beta1.CollectorRole {
 	if m == ModeHub {
-		return configv1alpha1.CollectorRoleHub
+		return configv1beta1.CollectorRoleHub
 	}
-	return configv1alpha1.CollectorRoleSpoke
+	return configv1beta1.CollectorRoleSpoke
 }
 
 // AuthoritySecretName returns the name of the Secret of the collectors' authority that a manager of the mode keeps: a

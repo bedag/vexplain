@@ -28,16 +28,16 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
+	clusterv1beta1 "github.com/bedag/vexplain/api/cluster/v1beta1"
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/collector/streams"
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
 // stored returns the record of the name that the spoke API server holds.
-func stored(t *testing.T, c client.Reader, name string) clusterv1alpha1.SpokeEvidence {
+func stored(t *testing.T, c client.Reader, name string) clusterv1beta1.SpokeEvidence {
 	t.Helper()
-	var e clusterv1alpha1.SpokeEvidence
+	var e clusterv1beta1.SpokeEvidence
 	require.NoError(t, c.Get(t.Context(), client.ObjectKey{Name: name}, &e))
 	return e
 }
@@ -55,7 +55,7 @@ func TestPutWritesOnlyANewDigest(t *testing.T) {
 	require.Equal(t, records.Digest(keys("a", 1)), digest)
 	created := stored(t, api, name)
 	require.Equal(t, digest, created.Annotations[records.AnnotationDigest])
-	require.Equal(t, scan, created.Labels[clusterv1alpha1.LabelSource])
+	require.Equal(t, scan, created.Labels[clusterv1beta1.LabelSource])
 
 	again := keys("a", 1)
 	again.Time = t0.Add(time.Hour)
@@ -92,7 +92,7 @@ func TestPutTurnsAlreadyExistsAndNotFoundAround(t *testing.T) {
 	require.JSONEq(t, `{"keys": 3}`, string(stored(t, api, name).Data.Raw))
 
 	require.NoError(t, s.Delete(t.Context(), name))
-	var gone clusterv1alpha1.SpokeEvidence
+	var gone clusterv1beta1.SpokeEvidence
 	require.True(t, apierrors.IsNotFound(api.Get(t.Context(), client.ObjectKey{Name: name}, &gone)))
 }
 

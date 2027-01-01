@@ -49,8 +49,8 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 )
 
 // salt, from -salt, is mixed into every invented digest and package ID. It must stay secret and out of the repository:
@@ -108,7 +108,7 @@ func run(resultsPath, messagesPath, kubeconfig string, workers, limit int, dryRu
 	if limit > 0 && limit < len(rows) {
 		rows = rows[:limit]
 	}
-	owner := metav1.OwnerReference{APIVersion: configv1alpha1.GroupVersion.String(), Kind: "Playbook", Name: playbookName,
+	owner := metav1.OwnerReference{APIVersion: configv1beta1.GroupVersion.String(), Kind: "Playbook", Name: playbookName,
 		UID: "00000000-0000-4000-8000-000000000000"}
 	if dryRun {
 		for _, r := range rows[:min(3, len(rows))] {
@@ -136,7 +136,7 @@ func run(resultsPath, messagesPath, kubeconfig string, workers, limit int, dryRu
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	var pb configv1alpha1.Playbook
+	var pb configv1beta1.Playbook
 	if err := c.Get(ctx, client.ObjectKey{Name: playbookName}, &pb); err != nil {
 		return fmt.Errorf("the Playbook %s must exist, since it owns every Result: %w", playbookName, err)
 	}
@@ -315,21 +315,21 @@ func inventMessage(m string) string {
 }
 
 // result builds the Result of r as the hub's engine writes it, with every name invented.
-func (n names) result(r row, owner metav1.OwnerReference) fleetv1alpha1.Result {
-	subject := fleetv1alpha1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:" + hash(r.digest)}
-	resource := fleetv1alpha1.ObjectRef{Cluster: ptr.To(n.clusters[r.cluster]), Group: ptr.To("apps"), Kind: r.kind,
+func (n names) result(r row, owner metav1.OwnerReference) fleetv1beta1.Result {
+	subject := fleetv1beta1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:" + hash(r.digest)}
+	resource := fleetv1beta1.ObjectRef{Cluster: ptr.To(n.clusters[r.cluster]), Group: ptr.To("apps"), Kind: r.kind,
 		Namespace: ptr.To(n.namespaces[r.namespace]), Name: n.workloads[workloadKey(r.namespace, r.kind, r.workload)]}
 	var finding map[string]string
 	if r.hasFinding {
 		finding = map[string]string{"packageID": hash(r.packageID)[:16], "vulnerabilityID": r.vulnerabilityID}
 	}
-	res := fleetv1alpha1.Result{
+	res := fleetv1beta1.Result{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:            fleetv1alpha1.ResultName(playbookName, subject, finding, resource),
+			Name:            fleetv1beta1.ResultName(playbookName, subject, finding, resource),
 			OwnerReferences: []metav1.OwnerReference{owner},
 		},
 		Playbook: playbookName, Subject: subject, Finding: finding, Resource: resource,
-		Outcome: fleetv1alpha1.Outcome(r.outcome), Time: metav1.NewTime(r.time),
+		Outcome: fleetv1beta1.Outcome(r.outcome), Time: metav1.NewTime(r.time),
 	}
 	if r.rule != "" {
 		res.Rule = ptr.To(r.rule)
@@ -380,16 +380,16 @@ func properties(r row, message string) map[string]string {
 	if r.outcome == "pass" || r.outcome == "skip" {
 		return props
 	}
-	step := configv1alpha1.RuleUrgencyScheduled
+	step := configv1beta1.RuleUrgencyScheduled
 	switch {
 	case r.rule == "known-exploited":
-		step = configv1alpha1.RuleUrgencyImmediate
+		step = configv1beta1.RuleUrgencyImmediate
 	case props["severity"] == "Critical" && r.outcome == "fail":
-		step = configv1alpha1.RuleUrgencyOutOfCycle
+		step = configv1beta1.RuleUrgencyOutOfCycle
 	}
-	props[fleetv1alpha1.PropertyUrgency] = string(step)
-	if fleetv1alpha1.NeedsAction(fleetv1alpha1.Outcome(r.outcome), string(step)) {
-		props[fleetv1alpha1.PropertyUrgencyRule] = "urgency" // only a result that needs action names its rule
+	props[fleetv1beta1.PropertyUrgency] = string(step)
+	if fleetv1beta1.NeedsAction(fleetv1beta1.Outcome(r.outcome), string(step)) {
+		props[fleetv1beta1.PropertyUrgencyRule] = "urgency" // only a result that needs action names its rule
 	}
 	return props
 }

@@ -26,7 +26,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/labels"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 )
 
 // Registry holds what the hub last read of each cluster: its namespaces' labels, a snapshot of its discovery, its
@@ -40,7 +40,7 @@ type Registry struct {
 	namespaces map[string]map[string]labels.Set // by cluster, then namespace
 	// changed holds a signal once a cluster's first snapshot came, or it went.
 	changed    chan struct{}
-	collectors map[string]map[heldCollector]*configv1alpha1.Collector // by cluster
+	collectors map[string]map[heldCollector]*configv1beta1.Collector // by cluster
 	refused    map[collectorKey]*refusals
 	times      map[string]*times // by cluster
 }
@@ -68,7 +68,7 @@ type times struct {
 
 // heldCollector names a Collector by the role of the writer that noted it, which a change of role leaves behind.
 type heldCollector struct {
-	role configv1alpha1.CollectorRole
+	role configv1beta1.CollectorRole
 	name string
 }
 
@@ -81,7 +81,7 @@ type refusals struct{ total, seen int64 }
 // NewRegistry returns a registry that knows no cluster.
 func NewRegistry() *Registry {
 	return &Registry{mappers: map[string]meta.RESTMapper{}, namespaces: map[string]map[string]labels.Set{},
-		changed: make(chan struct{}, 1), collectors: map[string]map[heldCollector]*configv1alpha1.Collector{},
+		changed: make(chan struct{}, 1), collectors: map[string]map[heldCollector]*configv1beta1.Collector{},
 		refused: map[collectorKey]*refusals{}, times: map[string]*times{}}
 }
 
@@ -177,8 +177,8 @@ type Collector struct {
 }
 
 // SetCollector holds c as the Collector name of role in cluster; nil: it went, or has another role now.
-func (r *Registry) SetCollector(cluster string, role configv1alpha1.CollectorRole, name string,
-	c *configv1alpha1.Collector) {
+func (r *Registry) SetCollector(cluster string, role configv1beta1.CollectorRole, name string,
+	c *configv1beta1.Collector) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	key := heldCollector{role, name}
@@ -187,7 +187,7 @@ func (r *Registry) SetCollector(cluster string, role configv1alpha1.CollectorRol
 		return
 	}
 	if r.collectors[cluster] == nil {
-		r.collectors[cluster] = map[heldCollector]*configv1alpha1.Collector{}
+		r.collectors[cluster] = map[heldCollector]*configv1beta1.Collector{}
 	}
 	r.collectors[cluster][key] = c.DeepCopy()
 	var sum int64
@@ -246,7 +246,7 @@ func (r *Registry) Stopped(cluster string) {
 		t.live = nil
 	}
 	for k := range r.collectors[cluster] {
-		if k.role == configv1alpha1.CollectorRoleSpoke {
+		if k.role == configv1beta1.CollectorRoleSpoke {
 			delete(r.collectors[cluster], k)
 		}
 	}
@@ -261,7 +261,7 @@ func (r *Registry) Collectors() []Collector {
 	merged := map[collectorKey]Collector{}
 	for cluster, held := range r.collectors {
 		for k, c := range held {
-			ready := meta.IsStatusConditionTrue(c.Status.Conditions, configv1alpha1.ConditionReady) &&
+			ready := meta.IsStatusConditionTrue(c.Status.Conditions, configv1beta1.ConditionReady) &&
 				c.Status.ObservedGeneration != nil && *c.Status.ObservedGeneration == c.Generation
 			var refused int64
 			if n := r.refused[collectorKey{cluster, k.name}]; n != nil {

@@ -27,7 +27,7 @@ import (
 	"k8s.io/component-helpers/auth/rbac/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/settings"
 	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 )
@@ -70,15 +70,15 @@ func (c ceilings) of(rule *collectorv1beta1.PolicyRule) []rbacv1.PolicyRule {
 // permissionPolicy decides what the operator grants a collector: the mode and the deny list of the OperatorConfig,
 // and, in the Grant mode, the ceilings.
 type permissionPolicy struct {
-	mode     configv1alpha1.PermissionsMode
-	denied   []configv1alpha1.PermissionRule
+	mode     configv1beta1.PermissionsMode
+	denied   []configv1beta1.PermissionRule
 	ceilings ceilings
 }
 
 // grants says whether the operator grants the collectors what they declare, as it does in the Grant mode. In any
 // other mode it grants nothing, and the SubjectAccessReviews check what an admin bound.
 func (p permissionPolicy) grants() bool {
-	return p.mode == configv1alpha1.PermissionsModeGrant
+	return p.mode == configv1beta1.PermissionsModeGrant
 }
 
 // notAllowed returns each of the rules that a collector declares that the policy doesn't let the operator grant, as
@@ -133,7 +133,7 @@ func (r *CollectorReconciler) ceilingRules(ctx context.Context, name string) ([]
 // resource names included. When the operator may not grant the rule, guard names what refuses it: the deny list,
 // which wins over the ceilings, or else the ceiling, which for a rule of the collector's own namespace is the
 // namespaced ceiling, the one meant for it.
-func covered(ceiling []rbacv1.PolicyRule, denied []configv1alpha1.PermissionRule, rule *collectorv1beta1.PolicyRule) (
+func covered(ceiling []rbacv1.PolicyRule, denied []configv1beta1.PermissionRule, rule *collectorv1beta1.PolicyRule) (
 	ok bool, guard string) {
 	for i := range denied {
 		if overlaps(&denied[i], rule) {
@@ -151,7 +151,7 @@ func covered(ceiling []rbacv1.PolicyRule, denied []configv1alpha1.PermissionRule
 
 // overlaps says whether a rule of the deny list and a declared rule share an API group, a resource and a verb, a star
 // in either standing for any.
-func overlaps(denied *configv1alpha1.PermissionRule, rule *collectorv1beta1.PolicyRule) bool {
+func overlaps(denied *configv1beta1.PermissionRule, rule *collectorv1beta1.PolicyRule) bool {
 	return shareOne(denied.APIGroups, rule.GetApiGroups(), namesMatch) &&
 		shareOne(denied.Resources, rule.GetResources(), resourcesMatch) &&
 		shareOne(denied.Verbs, rule.GetVerbs(), namesMatch)

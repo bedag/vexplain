@@ -47,7 +47,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/collector/certs"
 	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
@@ -445,16 +445,16 @@ func serveSDK(name string, c collector.Collector) {
 
 // newCollector creates a Collector with a name of its own and spec, and deletes it when the spec ends. It returns
 // the name.
-func newCollector(spec configv1alpha1.CollectorSpec) string {
+func newCollector(spec configv1beta1.CollectorSpec) string {
 	GinkgoHelper()
 	name := apiName("hello")
-	createObject(&configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: spec})
+	createObject(&configv1beta1.Collector{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: spec})
 	return name
 }
 
 // helloSpec is the spec of a Collector of the specs, with settings unless they are empty.
-func helloSpec(settings string) configv1alpha1.CollectorSpec {
-	spec := configv1alpha1.CollectorSpec{Package: examplePackage}
+func helloSpec(settings string) configv1beta1.CollectorSpec {
+	spec := configv1beta1.CollectorSpec{Package: examplePackage}
 	if settings != "" {
 		spec.Settings = &runtime.RawExtension{Raw: []byte(settings)}
 	}
@@ -511,11 +511,11 @@ func makeAvailable(name, digest string) {
 
 // readyOf returns a function that reads the Collector of the name, and returns it with its Ready condition. It
 // fails, so that an Eventually tries again, until the deployer has set the condition for the current generation.
-func readyOf(name string) func(g Gomega) (*configv1alpha1.Collector, *metav1.Condition) {
-	return func(g Gomega) (*configv1alpha1.Collector, *metav1.Condition) {
-		var got configv1alpha1.Collector
+func readyOf(name string) func(g Gomega) (*configv1beta1.Collector, *metav1.Condition) {
+	return func(g Gomega) (*configv1beta1.Collector, *metav1.Condition) {
+		var got configv1beta1.Collector
 		g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, &got)).To(Succeed())
-		ready := meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionReady)
+		ready := meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionReady)
 		g.Expect(ready).NotTo(BeNil())
 		g.Expect(ready.ObservedGeneration).To(Equal(got.Generation))
 		return &got, ready
@@ -524,9 +524,9 @@ func readyOf(name string) func(g Gomega) (*configv1alpha1.Collector, *metav1.Con
 
 // expectReady waits until the Ready condition of the Collector of the name has the status and the reason, and
 // returns the Collector and the condition.
-func expectReady(name string, status metav1.ConditionStatus, reason string) (*configv1alpha1.Collector, *metav1.Condition) {
+func expectReady(name string, status metav1.ConditionStatus, reason string) (*configv1beta1.Collector, *metav1.Condition) {
 	GinkgoHelper()
-	var got *configv1alpha1.Collector
+	var got *configv1beta1.Collector
 	var ready *metav1.Condition
 	Eventually(func(g Gomega) {
 		got, ready = readyOf(name)(g)

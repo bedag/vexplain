@@ -30,6 +30,7 @@ import (
 	"k8s.io/client-go/rest"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 )
 
 const (
@@ -120,7 +121,7 @@ func TestTheCacheHoldsOnlyTheLabelledSecretsOfTheOperatorsNamespace(t *testing.T
 		switch object.(type) {
 		case *corev1.Secret:
 			require.NotNil(t, by.Label)
-			require.True(t, by.Label.Matches(labels.Set{configv1alpha1.LabelMCPHeaders: labelled}))
+			require.True(t, by.Label.Matches(labels.Set{configv1beta1.LabelMCPHeaders: labelled}))
 			require.False(t, by.Label.Matches(labels.Set{configv1alpha1.LLMAPIKeyLabel: labelled}))
 			require.False(t, by.Label.Matches(labels.Set{}))
 		case *corev1.ConfigMap:

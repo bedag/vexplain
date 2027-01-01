@@ -36,9 +36,9 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	clusterv1beta1 "github.com/bedag/vexplain/api/cluster/v1beta1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/collector/streams"
 	"github.com/bedag/vexplain/internal/controller/hub/reports"
 	"github.com/bedag/vexplain/sdk/evidence"
@@ -90,7 +90,7 @@ metadata:
 var _ = Describe("Phase 5: reports", Label("storage"), Ordered, func() {
 	var (
 		// The records that a spec changes or deletes.
-		packagesOfDD44, presenceOfCC33 *clusterv1alpha1.SpokeEvidence
+		packagesOfDD44, presenceOfCC33 *clusterv1beta1.SpokeEvidence
 
 		// The reports that the fixtures give: those of the images' StatefulSets, and that of the ClusterRole.
 		scannedA = reportsKey("team-a", "scanned")
@@ -108,18 +108,18 @@ var _ = Describe("Phase 5: reports", Label("storage"), Ordered, func() {
 	// scannedIn is the report of scanned in ns: the image's own result passes, and its finding fails.
 	scannedIn := func(ns string) reportsView {
 		return reportsOnStatefulSet(ns, "scanned", reportsSummary{Pass: 1, Fail: 1},
-			reportsOwnRow("sha256:ee55", clusterv1alpha1.ResultPass,
+			reportsOwnRow("sha256:ee55", clusterv1beta1.ResultPass,
 				"Checked: 100%, required: 100%. 1 finding.", reportsListed(1, 100)),
 			reportsRow{Source: reports.Source, Policy: reportsImages, Rule: reportsAffected,
-				Result: clusterv1alpha1.ResultFail, Message: "the image holds " + finding[reportsPackageID],
+				Result: clusterv1beta1.ResultFail, Message: "the image holds " + finding[reportsPackageID],
 				Properties: reportsProperties("Image.vexplain.bedag.ch/sha256:ee55", finding)})
 	}
 	// partialAt is the report of partial while its image's findings cover coverage percent of it, and list none.
 	partialAt := func(coverage int) reportsView {
 		listed := reportsListed(0, coverage)
-		listed[fleetv1alpha1.PropertyReason] = fleetv1alpha1.ReasonCoverageBelowMinimum
+		listed[fleetv1beta1.PropertyReason] = fleetv1beta1.ReasonCoverageBelowMinimum
 		return reportsOnStatefulSet("team-a", "partial", reportsSummary{Warn: 1},
-			reportsOwnRow("sha256:dd44", clusterv1alpha1.ResultWarn, fmt.Sprintf(
+			reportsOwnRow("sha256:dd44", clusterv1beta1.ResultWarn, fmt.Sprintf(
 				"Checked: %d%%, required: 100%%. No findings.", coverage),
 				listed))
 	}
@@ -147,9 +147,9 @@ var _ = Describe("Phase 5: reports", Label("storage"), Ordered, func() {
 		// specs use.
 		DeferCleanup(standInGone, e2eSource, hubCluster)
 		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", hubServer.evidences, "-l",
-			fleetv1alpha1.LabelSource+"="+e2eSource)
+			fleetv1beta1.LabelSource+"="+e2eSource)
 		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", spokeServer.evidences, "-l",
-			clusterv1alpha1.LabelSource+"="+e2eSource)
+			clusterv1beta1.LabelSource+"="+e2eSource)
 		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", "rules.config.vexplain.bedag.ch", reportsReadOnly,
 			reportsAffected)
 		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", "playbooks.config.vexplain.bedag.ch", reportsImages,
@@ -158,20 +158,20 @@ var _ = Describe("Phase 5: reports", Label("storage"), Ordered, func() {
 		By("playing the collector e2e, which introduces the images as fleet-wide and declares the records' types, and " +
 			"writing its records into the spoke")
 		images := groupKind("vexplain.bedag.ch", reportsImageKindName)
-		standIn(e2eSource, hubCluster, configv1alpha1.CollectorCapabilities{
-			Kinds: []configv1alpha1.IntroducedKind{reportsImageKind},
-			Produces: []configv1alpha1.ProducedType{
+		standIn(e2eSource, hubCluster, configv1beta1.CollectorCapabilities{
+			Kinds: []configv1beta1.IntroducedKind{reportsImageKind},
+			Produces: []configv1beta1.ProducedType{
 				declaring(reportsPresenceType, images), declaring(reportsPackagesType, images),
 				declaring(reportsGrantsType, groupKind("rbac.authorization.k8s.io", "ClusterRole")),
 			},
 		})
 		ee55, cc33, dd44 := reportsImage("sha256:ee55"), reportsImage("sha256:cc33"), reportsImage("sha256:dd44")
-		clusterRole := fleetv1alpha1.ObjectRef{Cluster: ptr.To(reportsCluster), Group: ptr.To("rbac.authorization.k8s.io"),
+		clusterRole := fleetv1beta1.ObjectRef{Cluster: ptr.To(reportsCluster), Group: ptr.To("rbac.authorization.k8s.io"),
 			Kind: "ClusterRole", Name: "e2e-reader"}
 		presenceOfCC33 = inSpoke(record(reportsPresenceType, cc33, map[string]any{},
 			reportsStatefulSet("team-a", "legacy")))
 		packagesOfDD44 = inSpoke(reportsFindings(dd44, 50, []any{}))
-		for _, e := range []*clusterv1alpha1.SpokeEvidence{
+		for _, e := range []*clusterv1beta1.SpokeEvidence{
 			inSpoke(record(reportsPresenceType, ee55, map[string]any{},
 				reportsStatefulSet("team-a", "scanned"), reportsStatefulSet("team-b", "scanned"))),
 			inSpoke(reportsFindings(ee55, 100, []any{finding})),
@@ -186,32 +186,32 @@ var _ = Describe("Phase 5: reports", Label("storage"), Ordered, func() {
 		}
 
 		By("creating the Rules and the playbooks")
-		for name, spec := range map[string]configv1alpha1.RuleSpec{
-			reportsReadOnly: ruleSpec([]configv1alpha1.RuleInput{{Name: "role", Type: reportsGrantsType}},
-				"role.rules.all(r, r.verbs.all(v, v in ['get', 'list', 'watch']))", configv1alpha1.RuleOutcomePass,
+		for name, spec := range map[string]configv1beta1.RuleSpec{
+			reportsReadOnly: ruleSpec([]configv1beta1.RuleInput{{Name: "role", Type: reportsGrantsType}},
+				"role.rules.all(r, r.verbs.all(v, v in ['get', 'list', 'watch']))", configv1beta1.RuleOutcomePass,
 				"'only get, list and watch'"),
-			reportsAffected: ruleSpec(nil, "true", configv1alpha1.RuleOutcomeFail, "'the image holds ' + finding.packageID"),
+			reportsAffected: ruleSpec(nil, "true", configv1beta1.RuleOutcomeFail, "'the image holds ' + finding.packageID"),
 		} {
-			Expect(k8s.Create(ctx, &configv1alpha1.Rule{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: spec})).To(Succeed())
+			Expect(k8s.Create(ctx, &configv1beta1.Rule{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: spec})).To(Succeed())
 		}
-		for _, pb := range []*configv1alpha1.Playbook{{
+		for _, pb := range []*configv1beta1.Playbook{{
 			ObjectMeta: metav1.ObjectMeta{Name: reportsImages},
-			Spec: configv1alpha1.PlaybookSpec{
+			Spec: configv1beta1.PlaybookSpec{
 				Subject: groupKind("vexplain.bedag.ch", "Image"),
-				Report:  []configv1alpha1.GroupKind{groupKind("apps", "StatefulSet")},
-				Findings: &configv1alpha1.PlaybookFindings{
+				Report:  []configv1beta1.GroupKind{groupKind("apps", "StatefulSet")},
+				Findings: &configv1beta1.PlaybookFindings{
 					Type: reportsPackagesType, Each: reportsEach, Key: []string{reportsVulnerabilityID, reportsPackageID},
 				},
 				Rules: entries(reportsAffected),
 			},
 		}, {
 			ObjectMeta: metav1.ObjectMeta{Name: reportsClusterRoles},
-			Spec: configv1alpha1.PlaybookSpec{
+			Spec: configv1beta1.PlaybookSpec{
 				Subject: groupKind("rbac.authorization.k8s.io", "ClusterRole"),
-				Report:  []configv1alpha1.GroupKind{groupKind("rbac.authorization.k8s.io", "ClusterRole")},
+				Report:  []configv1beta1.GroupKind{groupKind("rbac.authorization.k8s.io", "ClusterRole")},
 				Rules:   entries(reportsReadOnly),
 				// An empty selector selects every cluster, the hub's own too, which has no labels.
-				Match: &configv1alpha1.PlaybookMatch{Clusters: &metav1.LabelSelector{}},
+				Match: &configv1beta1.PlaybookMatch{Clusters: &metav1.LabelSelector{}},
 			},
 		}} {
 			Expect(k8s.Create(ctx, pb)).To(Succeed())
@@ -243,7 +243,7 @@ var _ = Describe("Phase 5: reports", Label("storage"), Ordered, func() {
 				ManagedBy: reports.ManagedBy, APIVersion: "rbac.authorization.k8s.io/v1", Kind: "ClusterRole",
 				Name: "e2e-reader", Summary: reportsSummary{Pass: 1},
 				Rows: []reportsRow{{Source: reports.Source, Policy: reportsClusterRoles, Rule: reportsReadOnly,
-					Result: clusterv1alpha1.ResultPass, Message: "only get, list and watch",
+					Result: clusterv1beta1.ResultPass, Message: "only get, list and watch",
 					Properties: reportsProperties("ClusterRole.rbac.authorization.k8s.io/e2e-reader", nil)}},
 			}))
 		}).Should(Succeed())
@@ -253,9 +253,9 @@ var _ = Describe("Phase 5: reports", Label("storage"), Ordered, func() {
 		Eventually(func(g Gomega) {
 			_, view := reportsRead(g, legacy)
 			g.Expect(view).To(Equal(reportsOnStatefulSet("team-a", "legacy", reportsSummary{Error: 1},
-				reportsOwnRow("sha256:cc33", clusterv1alpha1.ResultError,
+				reportsOwnRow("sha256:cc33", clusterv1beta1.ResultError,
 					"no record of "+reportsPackagesType+" is about the subject: the findings source is missing",
-					map[string]string{fleetv1alpha1.PropertyReason: fleetv1alpha1.ReasonFindingsMissing}))))
+					map[string]string{fleetv1beta1.PropertyReason: fleetv1beta1.ReasonFindingsMissing}))))
 		}).Should(Succeed())
 	})
 
@@ -349,7 +349,7 @@ var _ = Describe("Phase 5: reports", Label("storage"), Ordered, func() {
 			Expect(err).NotTo(HaveOccurred(), out)
 		}
 		waitForTheAPIServices(hubServer.apiServices, hubServer.evidences)
-		var findings clusterv1alpha1.SpokeEvidence
+		var findings clusterv1beta1.SpokeEvidence
 		Expect(k8s.Get(ctx, client.ObjectKey{Name: packagesOfDD44.Name}, &findings)).To(Succeed())
 		findings.CoveragePercent = ptr.To[int32](60)
 		Expect(k8s.Update(ctx, &findings)).To(Succeed())
@@ -376,9 +376,9 @@ var _ = Describe("Phase 5: reports", Label("storage"), Ordered, func() {
 			_, had[key] = reportsRead(Default, key)
 		}
 
-		var written clusterv1alpha1.SpokeEvidenceList
+		var written clusterv1beta1.SpokeEvidenceList
 		Expect(k8s.List(context.Background(), &written, client.MatchingLabels{
-			clusterv1alpha1.LabelSource: e2eSource})).To(Succeed())
+			clusterv1beta1.LabelSource: e2eSource})).To(Succeed())
 
 		By("stopping the spoke API server, and deleting the claim that holds its store")
 		spoke := "deployment/" + spokeServer.deployment
@@ -416,7 +416,7 @@ var _ = Describe("Phase 5: reports", Label("storage"), Ordered, func() {
 
 	It("deletes the report of a resource that no record names any more", func() {
 		Expect(k8s.Delete(context.Background(),
-			&clusterv1alpha1.SpokeEvidence{ObjectMeta: metav1.ObjectMeta{Name: presenceOfCC33.Name}})).To(Succeed())
+			&clusterv1beta1.SpokeEvidence{ObjectMeta: metav1.ObjectMeta{Name: presenceOfCC33.Name}})).To(Succeed())
 		// The copier deletes the record's copy, the engine removes the results of the image, whose last record went, and
 		// then the builder the report.
 		Eventually(func(g Gomega) {
@@ -424,7 +424,7 @@ var _ = Describe("Phase 5: reports", Label("storage"), Ordered, func() {
 				HaveField("Resource", reportsStatefulSet("team-a", "legacy"))))
 		}).Should(Succeed())
 		Eventually(func() error {
-			return k8s.Get(context.Background(), legacy, &clusterv1alpha1.ResourceReport{})
+			return k8s.Get(context.Background(), legacy, &clusterv1beta1.ResourceReport{})
 		}).Should(Satisfy(apierrors.IsNotFound))
 	})
 
@@ -433,27 +433,27 @@ var _ = Describe("Phase 5: reports", Label("storage"), Ordered, func() {
 		key := client.ObjectKey{Namespace: "team-a", Name: "e2e-largest"}
 		// row returns the row i of result, whose message the padding lengthens: the number in it keeps every row apart
 		// and as long as the others.
-		row := func(i int, result clusterv1alpha1.Result, padding int) clusterv1alpha1.ReportResult {
-			return clusterv1alpha1.ReportResult{Source: e2eSource, Policy: key.Name, Result: result,
+		row := func(i int, result clusterv1beta1.Result, padding int) clusterv1beta1.ReportResult {
+			return clusterv1beta1.ReportResult{Source: e2eSource, Policy: key.Name, Result: result,
 				Message: ptr.To(fmt.Sprintf("%05d %s", i, strings.Repeat("x", padding)))}
 		}
-		bare, err := json.Marshal(row(0, clusterv1alpha1.ResultPass, 0))
+		bare, err := json.Marshal(row(0, clusterv1beta1.ResultPass, 0))
 		Expect(err).NotTo(HaveOccurred())
 		// Each row, with the comma after it, takes an equal share of the most bytes that a report's rows take.
 		padding := (reports.MaxResultBytes-1)/reports.MaxResults - 1 - len(bare)
-		rows := func(result clusterv1alpha1.Result) []clusterv1alpha1.ReportResult {
-			out := make([]clusterv1alpha1.ReportResult, reports.MaxResults)
+		rows := func(result clusterv1beta1.Result) []clusterv1beta1.ReportResult {
+			out := make([]clusterv1beta1.ReportResult, reports.MaxResults)
 			for i := range out {
 				out[i] = row(i, result, padding)
 			}
 			return out
 		}
-		encoded, err := json.Marshal(rows(clusterv1alpha1.ResultPass))
+		encoded, err := json.Marshal(rows(clusterv1beta1.ResultPass))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(len(encoded)).To(And(BeNumerically(">=", reports.MaxResultBytes-10000),
 			BeNumerically("<=", reports.MaxResultBytes)))
-		counted := func(pass, fail int32) clusterv1alpha1.ReportSummary {
-			return clusterv1alpha1.ReportSummary{Pass: ptr.To(pass), Fail: ptr.To(fail), Warn: ptr.To[int32](0),
+		counted := func(pass, fail int32) clusterv1beta1.ReportSummary {
+			return clusterv1beta1.ReportSummary{Pass: ptr.To(pass), Fail: ptr.To(fail), Warn: ptr.To[int32](0),
 				Error: ptr.To[int32](0), Skip: ptr.To[int32](0)}
 		}
 
@@ -461,16 +461,16 @@ var _ = Describe("Phase 5: reports", Label("storage"), Ordered, func() {
 		// largest write that it takes: the suite's end checks that its server never restarted, out of memory or otherwise.
 		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", "resourcereports.cluster.vexplain.bedag.ch", key.Name,
 			"-n", key.Namespace)
-		largest := &clusterv1alpha1.ResourceReport{
+		largest := &clusterv1beta1.ResourceReport{
 			ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name},
-			Scope: clusterv1alpha1.ReportScope{APIVersion: "apps/v1", Kind: "Deployment", Namespace: ptr.To(key.Namespace),
+			Scope: clusterv1beta1.ReportScope{APIVersion: "apps/v1", Kind: "Deployment", Namespace: ptr.To(key.Namespace),
 				Name: "largest"},
 			Summary: counted(reports.MaxResults, 0),
-			Results: rows(clusterv1alpha1.ResultPass),
+			Results: rows(clusterv1beta1.ResultPass),
 		}
-		readsBack := func(want []clusterv1alpha1.ReportResult) {
+		readsBack := func(want []clusterv1beta1.ReportResult) {
 			Eventually(func(g Gomega) {
-				var got clusterv1alpha1.ResourceReport
+				var got clusterv1beta1.ResourceReport
 				g.Expect(k8s.Get(ctx, key, &got)).To(Succeed())
 				g.Expect(got.Results).To(HaveLen(reports.MaxResults))
 				g.Expect(got.Results).To(Equal(want))
@@ -478,12 +478,12 @@ var _ = Describe("Phase 5: reports", Label("storage"), Ordered, func() {
 		}
 		By(fmt.Sprintf("creating a report of %d rows, whose JSON takes %d bytes", reports.MaxResults, len(encoded)))
 		Expect(k8s.Create(ctx, largest)).To(Succeed())
-		readsBack(rows(clusterv1alpha1.ResultPass))
+		readsBack(rows(clusterv1beta1.ResultPass))
 
 		By("updating every row")
-		largest.Summary, largest.Results = counted(0, reports.MaxResults), rows(clusterv1alpha1.ResultFail)
+		largest.Summary, largest.Results = counted(0, reports.MaxResults), rows(clusterv1beta1.ResultFail)
 		Expect(k8s.Update(ctx, largest)).To(Succeed())
-		readsBack(rows(clusterv1alpha1.ResultFail))
+		readsBack(rows(clusterv1beta1.ResultFail))
 	})
 
 	It("a report whose namespace is missing or ending waits for it, and the cluster's other reports are "+
@@ -508,8 +508,8 @@ var _ = Describe("Phase 5: reports", Label("storage"), Ordered, func() {
 		By("writing the records of an image that a StatefulSet in each and one in team-a run")
 		ff66 := reportsImage("sha256:ff66")
 		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", spokeServer.evidences, "-l",
-			clusterv1alpha1.LabelSource+"="+e2eSource)
-		for _, e := range []*clusterv1alpha1.SpokeEvidence{
+			clusterv1beta1.LabelSource+"="+e2eSource)
+		for _, e := range []*clusterv1beta1.SpokeEvidence{
 			inSpoke(record(reportsPresenceType, ff66, map[string]any{},
 				reportsStatefulSet(absent, "scanned"), reportsStatefulSet(ending, "scanned"),
 				reportsStatefulSet("team-a", "fresh"))),
@@ -519,7 +519,7 @@ var _ = Describe("Phase 5: reports", Label("storage"), Ordered, func() {
 		}
 		cleanIn := func(ns, name string) reportsView {
 			return reportsOnStatefulSet(ns, name, reportsSummary{Pass: 1}, reportsOwnRow("sha256:ff66",
-				clusterv1alpha1.ResultPass, "Checked: 100%, required: 100%. No findings.",
+				clusterv1beta1.ResultPass, "Checked: 100%, required: 100%. No findings.",
 				reportsListed(0, 100)))
 		}
 
@@ -531,7 +531,7 @@ var _ = Describe("Phase 5: reports", Label("storage"), Ordered, func() {
 		}).Should(Succeed())
 		for _, ns := range []string{absent, ending} {
 			Eventually(func(g Gomega) {
-				var list clusterv1alpha1.ResourceReportList
+				var list clusterv1beta1.ResourceReportList
 				g.Expect(k8s.List(ctx, &list, client.InNamespace(ns))).To(Succeed())
 				g.Expect(list.Items).To(BeEmpty(), "the reports in %s", ns)
 			}).Should(Succeed())
@@ -553,7 +553,7 @@ type reportsSummary struct{ Pass, Fail, Warn, Error, Skip int32 }
 // reportsRow is a report's row without its time, which the run sets.
 type reportsRow struct {
 	Source, Policy, Rule string
-	Result               clusterv1alpha1.Result
+	Result               clusterv1beta1.Result
 	Message              string
 	Properties           map[string]string
 }
@@ -572,16 +572,16 @@ type reportsView struct {
 func reportsRead(g Gomega, key client.ObjectKey) (string, reportsView) {
 	var (
 		metadata metav1.ObjectMeta
-		scope    clusterv1alpha1.ReportScope
-		summary  clusterv1alpha1.ReportSummary
-		results  []clusterv1alpha1.ReportResult
+		scope    clusterv1beta1.ReportScope
+		summary  clusterv1beta1.ReportSummary
+		results  []clusterv1beta1.ReportResult
 	)
 	if key.Namespace == "" {
-		var r clusterv1alpha1.ClusterResourceReport
+		var r clusterv1beta1.ClusterResourceReport
 		g.Expect(k8s.Get(context.Background(), key, &r)).To(Succeed())
 		metadata, scope, summary, results = r.ObjectMeta, r.Scope, r.Summary, r.Results
 	} else {
-		var r clusterv1alpha1.ResourceReport
+		var r clusterv1beta1.ResourceReport
 		g.Expect(k8s.Get(context.Background(), key, &r)).To(Succeed())
 		metadata, scope, summary, results = r.ObjectMeta, r.Scope, r.Summary, r.Results
 	}
@@ -589,8 +589,8 @@ func reportsRead(g Gomega, key client.ObjectKey) (string, reportsView) {
 }
 
 // reportsViewOf returns the resource version of a report with metadata, and what its scope, summary and results say.
-func reportsViewOf(metadata metav1.ObjectMeta, scope clusterv1alpha1.ReportScope, summary clusterv1alpha1.ReportSummary,
-	results []clusterv1alpha1.ReportResult) (string, reportsView) {
+func reportsViewOf(metadata metav1.ObjectMeta, scope clusterv1beta1.ReportScope, summary clusterv1beta1.ReportSummary,
+	results []clusterv1beta1.ReportResult) (string, reportsView) {
 	view := reportsView{
 		ManagedBy:  metadata.Labels[reports.ManagedByLabel],
 		APIVersion: scope.APIVersion, Kind: scope.Kind, Namespace: ptr.Deref(scope.Namespace, ""), Name: scope.Name,
@@ -613,7 +613,7 @@ func reportsOnStatefulSet(ns, name string, summary reportsSummary, rows ...repor
 
 // reportsOwnRow returns the row of the own result of the image named digest in e2e-reports-images: no rule, and the
 // properties given beside the subject.
-func reportsOwnRow(digest string, result clusterv1alpha1.Result, message string,
+func reportsOwnRow(digest string, result clusterv1beta1.Result, message string,
 	properties map[string]string) reportsRow {
 	return reportsRow{Source: reports.Source, Policy: reportsImages, Result: result, Message: message,
 		Properties: reportsProperties("Image.vexplain.bedag.ch/"+digest, properties)}
@@ -649,13 +649,13 @@ func reportsNoPods(sets ...client.MatchingLabels) func(Gomega) {
 }
 
 // reportsImage returns the image named digest: a kind that a collector introduces, which belongs to no cluster.
-func reportsImage(digest string) fleetv1alpha1.ObjectRef {
-	return fleetv1alpha1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: reportsImageKindName, Name: digest}
+func reportsImage(digest string) fleetv1beta1.ObjectRef {
+	return fleetv1beta1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: reportsImageKindName, Name: digest}
 }
 
 // reportsStatefulSet returns the StatefulSet name in ns of the hub's own cluster.
-func reportsStatefulSet(ns, name string) fleetv1alpha1.ObjectRef {
-	return fleetv1alpha1.ObjectRef{
+func reportsStatefulSet(ns, name string) fleetv1beta1.ObjectRef {
+	return fleetv1beta1.ObjectRef{
 		Cluster: ptr.To(reportsCluster), Group: ptr.To("apps"), Kind: "StatefulSet", Namespace: ptr.To(ns), Name: name,
 	}
 }
@@ -663,15 +663,15 @@ func reportsStatefulSet(ns, name string) fleetv1alpha1.ObjectRef {
 // reportsImageKind is the kind that the collector e2e introduces, as fleet-wide. The workloads collector of the install
 // introduces it too, and the catalog takes a kind that two collectors introduce with different keys for a conflict, and
 // for introduced by neither: e2e declares it as the workloads collector does.
-var reportsImageKind = configv1alpha1.IntroducedKind{Group: evidence.KindImage.Group, Kind: evidence.KindImage.Kind,
-	Key: "digest of the image that runs", Scope: configv1alpha1.KindScopeFleet}
+var reportsImageKind = configv1beta1.IntroducedKind{Group: evidence.KindImage.Group, Kind: evidence.KindImage.Kind,
+	Key: "digest of the image that runs", Scope: configv1beta1.KindScopeFleet}
 
 // inSpoke returns e as the spoke API server of its cluster holds it, with no cluster: the copier adds it.
-func inSpoke(e *fleetv1alpha1.HubEvidence) *clusterv1alpha1.SpokeEvidence {
-	ref := func(r fleetv1alpha1.ObjectRef) clusterv1alpha1.ObjectRef {
-		return clusterv1alpha1.ObjectRef{Group: r.Group, Kind: r.Kind, Namespace: r.Namespace, Name: r.Name}
+func inSpoke(e *fleetv1beta1.HubEvidence) *clusterv1beta1.SpokeEvidence {
+	ref := func(r fleetv1beta1.ObjectRef) clusterv1beta1.ObjectRef {
+		return clusterv1beta1.ObjectRef{Group: r.Group, Kind: r.Kind, Namespace: r.Namespace, Name: r.Name}
 	}
-	s := &clusterv1alpha1.SpokeEvidence{Type: e.Type, Source: e.Source, Time: e.Time, CoveragePercent: e.CoveragePercent,
+	s := &clusterv1beta1.SpokeEvidence{Type: e.Type, Source: e.Source, Time: e.Time, CoveragePercent: e.CoveragePercent,
 		Subject: ref(e.Subject), Data: e.Data}
 	for _, r := range e.Resources {
 		s.Resources = append(s.Resources, ref(r))
@@ -682,8 +682,8 @@ func inSpoke(e *fleetv1alpha1.HubEvidence) *clusterv1alpha1.SpokeEvidence {
 
 // reportsFindings returns the findings of subject, an image, as e2e-reports-images reads them: a record that covers
 // coverage percent of the image, and lists vulnerabilities.
-func reportsFindings(subject fleetv1alpha1.ObjectRef, coverage int32,
-	vulnerabilities []any) *fleetv1alpha1.HubEvidence {
+func reportsFindings(subject fleetv1beta1.ObjectRef, coverage int32,
+	vulnerabilities []any) *fleetv1beta1.HubEvidence {
 	r := record(reportsPackagesType, subject, map[string]any{reportsEach: vulnerabilities})
 	r.CoveragePercent = ptr.To(coverage)
 	return r

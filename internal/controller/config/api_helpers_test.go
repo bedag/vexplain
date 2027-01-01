@@ -27,7 +27,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 )
 
 // The specs of the config kinds' schemas share these helpers. The kinds are cluster-scoped, so every
@@ -107,7 +107,7 @@ func refusedWith(parts ...string) types.GomegaMatcher {
 // exactly that on the wire.
 func rawObject(kind, name string, spec map[string]any) *unstructured.Unstructured {
 	obj := &unstructured.Unstructured{Object: map[string]any{specField: spec}}
-	obj.SetGroupVersionKind(configv1alpha1.GroupVersion.WithKind(kind))
+	obj.SetGroupVersionKind(configv1beta1.GroupVersion.WithKind(kind))
 	obj.SetName(name)
 	return obj
 }

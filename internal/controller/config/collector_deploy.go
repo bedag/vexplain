@@ -35,7 +35,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/collector/certs"
 	"github.com/bedag/vexplain/sdk/workloads"
 )
@@ -126,7 +126,7 @@ func tlsMount() corev1.VolumeMount {
 // defaultDeployment returns the Deployment that the deployer runs the collector of obj in before a runtime config
 // shapes it: one replica of the default container, running as the collector's service account, as non-root and with
 // the RuntimeDefault seccomp profile.
-func defaultDeployment(obj *configv1alpha1.Collector, namespace string) *appsv1.Deployment {
+func defaultDeployment(obj *configv1beta1.Collector, namespace string) *appsv1.Deployment {
 	name := certs.ServiceName(obj.Name)
 	return &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name, Labels: collectorLabels(obj.Name)},
@@ -151,7 +151,7 @@ func defaultDeployment(obj *configv1alpha1.Collector, namespace string) *appsv1.
 
 // defaultContainer returns the container named collector before a runtime config shapes it: hardened, with the
 // collector's contract, its probes, the default requests. It sets no proxy: a collector's runtime config does.
-func defaultContainer(obj *configv1alpha1.Collector) corev1.Container {
+func defaultContainer(obj *configv1beta1.Collector) corev1.Container {
 	return corev1.Container{
 		Name:            collectorContainer,
 		Image:           obj.Spec.Package,
@@ -194,7 +194,7 @@ func tlsSecretVolume(collector string) corev1.Volume {
 // named collector, the image of the package, the TLS volume and its mount, the ports and the contract's environment.
 // A template that took the container away gets the default container back, hardened. The rest of the container and of
 // the pod stays as the template shaped it.
-func setContract(d *appsv1.Deployment, obj *configv1alpha1.Collector, namespace string) {
+func setContract(d *appsv1.Deployment, obj *configv1beta1.Collector, namespace string) {
 	d.Namespace, d.Name = namespace, certs.ServiceName(obj.Name)
 	// These say what the deployer wrote, so no template sets them.
 	delete(d.Annotations, specHashAnnotation)
@@ -283,7 +283,7 @@ type templateKeys struct {
 
 // applyServiceAccount creates or updates the collector's service account: the labels of the collector and the
 // metadata of the runtime config's template.
-func (r *CollectorReconciler) applyServiceAccount(ctx context.Context, obj *configv1alpha1.Collector, shaped *shape) error {
+func (r *CollectorReconciler) applyServiceAccount(ctx context.Context, obj *configv1beta1.Collector, shaped *shape) error {
 	account := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Namespace: r.OperatorNamespace, Name: certs.ServiceName(obj.Name)}}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, account, func() error {
 		applyTemplateMetadata(&account.ObjectMeta, shaped.accountLabels, shaped.accountAnnotations)
@@ -298,7 +298,7 @@ func (r *CollectorReconciler) applyServiceAccount(ctx context.Context, obj *conf
 
 // applyService creates or updates the collector's Service, through which the operator reaches the collector API, on
 // port 9443, and the collector's HTTP port, 8081.
-func (r *CollectorReconciler) applyService(ctx context.Context, obj *configv1alpha1.Collector) error {
+func (r *CollectorReconciler) applyService(ctx context.Context, obj *configv1beta1.Collector) error {
 	service := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: r.OperatorNamespace, Name: certs.ServiceName(obj.Name)}}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, service, func() error {
 		service.Labels = withEntries(service.Labels, collectorLabels(obj.Name))
@@ -320,7 +320,7 @@ func (r *CollectorReconciler) applyService(ctx context.Context, obj *configv1alp
 // defaults that desired leaves out, and the live spec never equals desired. The labels and the annotations of desired
 // are those of the template, and the collector's label, which applyTemplateMetadata applies, so that those of the
 // Deployment controller stay.
-func (r *CollectorReconciler) applyDeployment(ctx context.Context, obj *configv1alpha1.Collector,
+func (r *CollectorReconciler) applyDeployment(ctx context.Context, obj *configv1beta1.Collector,
 	desired *appsv1.Deployment) (*appsv1.Deployment, error) {
 	hash, err := specHash(&desired.Spec)
 	if err != nil {
@@ -386,7 +386,7 @@ func specHash(spec *appsv1.DeploymentSpec) (string, error) {
 // ownSecret gives the collector's TLS Secret, which the Authority creates and renews, the collector's labels and the
 // Collector as its controller, so that the garbage collector deletes it with the Collector. The Authority changes the
 // data of a Secret only, so what this sets stays.
-func (r *CollectorReconciler) ownSecret(ctx context.Context, obj *configv1alpha1.Collector) error {
+func (r *CollectorReconciler) ownSecret(ctx context.Context, obj *configv1beta1.Collector) error {
 	var secret corev1.Secret
 	key := client.ObjectKey{Namespace: r.OperatorNamespace, Name: certs.SecretName(obj.Name)}
 	if err := r.APIReader.Get(ctx, key, &secret); err != nil {
@@ -442,7 +442,7 @@ func rolloutOf(d *appsv1.Deployment) (inProgress bool, failure error) {
 // runningDigest returns the digest that the collector's newest pod reports for the image of its container named
 // collector, or nil when no pod reports one, such as before its container has started. A bare image ID, without a
 // repository, is the digest of the image's configuration, which names no package, so it counts as none.
-func (r *CollectorReconciler) runningDigest(ctx context.Context, obj *configv1alpha1.Collector) (*string, error) {
+func (r *CollectorReconciler) runningDigest(ctx context.Context, obj *configv1beta1.Collector) (*string, error) {
 	var pods corev1.PodList
 	if err := r.List(ctx, &pods, client.InNamespace(r.OperatorNamespace), client.MatchingLabels(collectorLabels(obj.Name))); err != nil {
 		return nil, fmt.Errorf("list the pods of collector %s: %w", obj.Name, err)

@@ -30,6 +30,7 @@ import (
 	"k8s.io/utils/ptr"
 
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	sdkevidence "github.com/bedag/vexplain/sdk/evidence"
 )
 
@@ -38,7 +39,7 @@ type world struct {
 	t         *testing.T
 	tx        *sql.Tx
 	decl      *declarations
-	records   []fleetv1alpha1.HubEvidence
+	records   []fleetv1beta1.HubEvidence
 	heartbeat []fleetv1alpha1.CollectorHeartbeat
 	now       time.Time
 }
@@ -77,7 +78,7 @@ func (w *world) reach(selector string) reach {
 }
 
 // list is what selector's list holds, whole.
-func (w *world) list(c choice) *fleetv1alpha1.EvidenceRowList {
+func (w *world) list(c choice) *fleetv1beta1.EvidenceRowList {
 	w.t.Helper()
 	list, err := answer(w.t.Context(), w.tx, c, w.decl, w.now, 0, "", bounds{rows: maxRows, bytes: maxTestAnswerBytes})
 	require.NoError(w.t, err)
@@ -89,8 +90,8 @@ func TestAChoiceReachesWhatAPlainWalkFinds(t *testing.T) {
 	types := append([]string{""}, w.decl.types()...)
 	subjects := []string{"", "subject.name=" + aa11, "subject.name=" + bb22, "subject.name=shop", "subject.name=none"}
 	var states []string
-	for _, s := range []fleetv1alpha1.EvidenceState{fleetv1alpha1.EvidenceCurrent, fleetv1alpha1.EvidencePartial,
-		fleetv1alpha1.EvidenceStale, fleetv1alpha1.EvidenceMissing} {
+	for _, s := range []fleetv1beta1.EvidenceState{fleetv1beta1.EvidenceCurrent, fleetv1beta1.EvidencePartial,
+		fleetv1beta1.EvidenceStale, fleetv1beta1.EvidenceMissing} {
 		states = append(states, "state="+string(s), "state!="+string(s))
 	}
 	states = append([]string{"", "state=Missing,state!=Missing"}, states...)
@@ -237,7 +238,7 @@ func TestAChoiceThatMakesNoSense(t *testing.T) {
 	}
 	noValue := "resource.cluster!= takes no value"
 	for selector, names := range map[string]string{"stat=Current": fieldSubjectName, "type=nothing": sdkevidence.TypeSBOM,
-		"type=" + sdkevidence.TypeSBOM + ",state=Fresh": string(fleetv1alpha1.EvidenceStale),
+		"type=" + sdkevidence.TypeSBOM + ",state=Fresh": string(fleetv1beta1.EvidenceStale),
 		"state=Missing": "needs a type", "resource.cluster!=a": noValue, "resource.namespace!=": noValue,
 		"resource.kind!=": noValue, "resource.name!=": noValue} {
 		sel, err := fields.ParseSelector(selector)

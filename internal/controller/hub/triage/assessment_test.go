@@ -50,7 +50,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/a2a"
 	"github.com/bedag/vexplain/internal/agent/cases"
@@ -184,7 +186,7 @@ func agentProfile(name string, maxConcurrentCases, timeoutSeconds int32) *config
 				ModelRef: configv1alpha1.ModelConfigReference{Name: "default"}}},
 			Limits: &configv1alpha1.AgentLimits{MaxConcurrentCases: &maxConcurrentCases, TimeoutSeconds: &timeoutSeconds},
 		},
-		Status: configv1alpha1.AgentProfileStatus{Conditions: []metav1.Condition{{Type: configv1alpha1.ConditionReady,
+		Status: configv1alpha1.AgentProfileStatus{Conditions: []metav1.Condition{{Type: configv1beta1.ConditionReady,
 			Status: metav1.ConditionTrue, Reason: "Valid", Message: "Valid.", LastTransitionTime: metav1.Now()}}},
 	}
 }
@@ -245,8 +247,8 @@ func failedQueued(name string, failed int32) {
 }
 
 // handedTo makes the playbook hand its cases to the profile.
-func handedTo(profile string) func(*configv1alpha1.Playbook) {
-	return func(pb *configv1alpha1.Playbook) { pb.Spec.Triage.AgentProfileRef.Name = profile }
+func handedTo(profile string) func(*configv1beta1.Playbook) {
+	return func(pb *configv1beta1.Playbook) { pb.Spec.Triage.AgentProfileRef.Name = profile }
 }
 
 // submit writes the run's submission into l, as vexplain-mcp ends a run.
@@ -269,7 +271,7 @@ func assessment(g Gomega, name string) *triagev1alpha1.Assessment {
 
 // readyOf returns the Ready condition of the Assessment.
 func readyOf(a *triagev1alpha1.Assessment) *metav1.Condition {
-	return meta.FindStatusCondition(a.Status.Conditions, configv1alpha1.ConditionReady)
+	return meta.FindStatusCondition(a.Status.Conditions, configv1beta1.ConditionReady)
 }
 
 // runningAt waits until the Assessment runs its attempt, and the runner has its task.
@@ -311,18 +313,18 @@ func poke(name string) {
 }
 
 // setAgent sets the agent's switch in the OperatorConfig, which the spec creates.
-func setAgent(state configv1alpha1.AgentState) {
+func setAgent(state configv1beta1.AgentState) {
 	GinkgoHelper()
 	Eventually(func(g Gomega) {
-		var config configv1alpha1.OperatorConfig
+		var config configv1beta1.OperatorConfig
 		err := k8sClient.Get(ctx, client.ObjectKey{Name: settings.ConfigName}, &config)
 		if apierrors.IsNotFound(err) {
-			createObject(&configv1alpha1.OperatorConfig{ObjectMeta: metav1.ObjectMeta{Name: settings.ConfigName},
-				Spec: configv1alpha1.OperatorConfigSpec{Agent: &configv1alpha1.AgentSettings{State: &state}}})
+			createObject(&configv1beta1.OperatorConfig{ObjectMeta: metav1.ObjectMeta{Name: settings.ConfigName},
+				Spec: configv1beta1.OperatorConfigSpec{Agent: &configv1beta1.AgentSettings{State: &state}}})
 			return
 		}
 		g.Expect(err).NotTo(HaveOccurred())
-		config.Spec.Agent = &configv1alpha1.AgentSettings{State: &state}
+		config.Spec.Agent = &configv1beta1.AgentSettings{State: &state}
 		g.Expect(k8sClient.Update(ctx, &config)).To(Succeed())
 	}, waiting, polling).Should(Succeed())
 }
@@ -508,13 +510,13 @@ var _ = Describe("The Assessment controller", func() {
 			g.Expect(assessment(g, name).Status.FailedAttempts).To(HaveValue(BeEquivalentTo(4)))
 		}, waiting, polling).Should(Succeed())
 
-		setAgent(configv1alpha1.AgentStateDisabled)
+		setAgent(configv1beta1.AgentStateDisabled)
 		Eventually(runner.cancelled, waiting, polling).Should(Equal([]string{"task-" + handleOf(name, 5)}))
 		failedQueued(name, 4)
 
 		// Enabled again, the agent gets the case at once, as its fifth try; its task fails, which is the fifth failure.
 		runner.tasks(a2a.StateFailed)
-		setAgent(configv1alpha1.AgentStateEnabled)
+		setAgent(configv1beta1.AgentStateEnabled)
 		Eventually(func(g Gomega) {
 			got := assessment(g, name)
 			g.Expect(readyOf(got).Reason).To(Equal(triagev1alpha1.ReasonJudged))
@@ -667,13 +669,13 @@ var _ = Describe("The Assessment controller", func() {
 		name := s.caseName("a", nil)
 		Eventually(func(g Gomega) { g.Expect(runningAt(name, 1).Status.Task).NotTo(BeNil()) }, waiting, polling).Should(Succeed())
 
-		setAgent(configv1alpha1.AgentStateDisabled)
+		setAgent(configv1beta1.AgentStateDisabled)
 		Eventually(runner.cancelled, waiting, polling).Should(Equal([]string{"task-" + handleOf(name, 1)}))
 		queuedAt(name, 1)
 		Consistently(runner.handles, 2*time.Second, polling).Should(HaveLen(1))
 
 		// Enabled again, the agent gets the case as its next attempt, whose ledger is its own.
-		setAgent(configv1alpha1.AgentStateEnabled)
+		setAgent(configv1beta1.AgentStateEnabled)
 		runningAt(name, 2)
 	})
 
@@ -784,7 +786,7 @@ func runStatus(profile string, inv *triagev1alpha1.Investigation, start time.Tim
 	return triagev1alpha1.AssessmentStatus{
 		Attempt: ptr.To[int32](1), StartTime: &metav1.Time{Time: start}, AgentProfile: &profile,
 		InvestigationRef: &triagev1alpha1.InvestigationReference{Namespace: inv.Namespace, Name: inv.Name, UID: string(inv.UID)},
-		Conditions: []metav1.Condition{{Type: configv1alpha1.ConditionReady, Status: metav1.ConditionFalse,
+		Conditions: []metav1.Condition{{Type: configv1beta1.ConditionReady, Status: metav1.ConditionFalse,
 			Reason: triagev1alpha1.ReasonRunning, Message: "Running.", LastTransitionTime: metav1.Now()}},
 	}
 }
@@ -828,7 +830,7 @@ func newRuns(t *testing.T, status func(inv *triagev1alpha1.Investigation, now ti
 	t.Helper()
 	scheme := runtime.NewScheme()
 	for _, add := range []func(*runtime.Scheme) error{
-		configv1alpha1.AddToScheme, triagev1alpha1.AddToScheme, fleetv1alpha1.AddToScheme,
+		configv1alpha1.AddToScheme, configv1beta1.AddToScheme, triagev1alpha1.AddToScheme, fleetv1alpha1.AddToScheme, fleetv1beta1.AddToScheme,
 	} {
 		require.NoError(t, add(scheme))
 	}
@@ -906,7 +908,7 @@ func (r *runs) submit(t *testing.T, attempt int32, outcome string) {
 func queuedBy(inv *triagev1alpha1.Investigation, _ time.Time) triagev1alpha1.AssessmentStatus {
 	return triagev1alpha1.AssessmentStatus{
 		InvestigationRef: &triagev1alpha1.InvestigationReference{Namespace: inv.Namespace, Name: inv.Name, UID: string(inv.UID)},
-		Conditions: []metav1.Condition{{Type: configv1alpha1.ConditionReady, Status: metav1.ConditionFalse,
+		Conditions: []metav1.Condition{{Type: configv1beta1.ConditionReady, Status: metav1.ConditionFalse,
 			Reason: triagev1alpha1.ReasonQueued, Message: "Waiting for the agent.", LastTransitionTime: metav1.Now()}},
 	}
 }
@@ -1090,13 +1092,13 @@ func TestTheQueuesOrderReadsTheWaitingSubjectsAlone(t *testing.T) {
 		for image, n := range warns {
 			for i := range n {
 				res := resultOf(playbookName, imageRef(image), nil, workload(image+strconv.Itoa(i)), warn)
-				res.Name, res.Labels = fleetv1alpha1.ResultName(res.Playbook, res.Subject, res.Finding, res.Resource),
+				res.Name, res.Labels = fleetv1beta1.ResultName(res.Playbook, res.Subject, res.Finding, res.Resource),
 					res.DerivedLabels()
 				s.objects = append(s.objects, &res)
 			}
 		}
 		s.funcs.List = func(ctx context.Context, c client.WithWatch, l client.ObjectList, opts ...client.ListOption) error {
-			if _, ok := l.(*fleetv1alpha1.ResultList); ok {
+			if _, ok := l.(*fleetv1beta1.ResultList); ok {
 				seen = append(seen, new(client.ListOptions).ApplyOptions(opts).LabelSelector.String())
 			}
 			return c.List(ctx, l, opts...)
@@ -1109,7 +1111,7 @@ func TestTheQueuesOrderReadsTheWaitingSubjectsAlone(t *testing.T) {
 	require.NoError(t, r.c.List(t.Context(), &list))
 	running := []string{}
 	for _, a := range list.Items {
-		if ready := meta.FindStatusCondition(a.Status.Conditions, configv1alpha1.ConditionReady); ready != nil &&
+		if ready := meta.FindStatusCondition(a.Status.Conditions, configv1beta1.ConditionReady); ready != nil &&
 			ready.Reason == triagev1alpha1.ReasonRunning {
 			running = append(running, a.Spec.Subject.Name)
 		}
@@ -1118,8 +1120,8 @@ func TestTheQueuesOrderReadsTheWaitingSubjectsAlone(t *testing.T) {
 	require.Len(t, seen, 3)
 	for _, subject := range []string{"a", "b", "c"} {
 		require.Contains(t, seen, labels.SelectorFromSet(labels.Set{
-			fleetv1alpha1.LabelPlaybook: playbookName, fleetv1alpha1.LabelSubject: imageRef(subject).LabelValue(),
-			fleetv1alpha1.LabelFinding: fleetv1alpha1.FindingNone,
+			fleetv1beta1.LabelPlaybook: playbookName, fleetv1beta1.LabelSubject: imageRef(subject).LabelValue(),
+			fleetv1beta1.LabelFinding: fleetv1beta1.FindingNone,
 		}).String())
 	}
 }
@@ -1207,7 +1209,7 @@ func TestANotFoundOfAnotherObjectIsAnError(t *testing.T) {
 	r := newRuns(t, runningDefault, func(s *runsSetup) {
 		s.ledger = func(l ledger.Ledger) ledger.Ledger {
 			return failingLedger{Ledger: l, err: apierrors.NewNotFound(
-				schema.GroupResource{Group: fleetv1alpha1.SchemeGroupVersion.Group, Resource: "ledgerentries"}, "")}
+				schema.GroupResource{Group: fleetv1beta1.SchemeGroupVersion.Group, Resource: "ledgerentries"}, "")}
 		}
 	})
 	require.True(t, apierrors.IsNotFound(r.look(t)))
@@ -1241,7 +1243,7 @@ func TestTheLooksSkipACaseThatNoInvestigationNames(t *testing.T) {
 }
 
 // runnerAccount is the ServiceAccount of the foreign runners of the tests.
-var runnerAccount = configv1alpha1.ServiceAccountReference{Namespace: "team-a", Name: runnerAudience}
+var runnerAccount = configv1beta1.ServiceAccountReference{Namespace: "team-a", Name: runnerAudience}
 
 // external makes the profile's runner an External one of the audience, whose tokens the check of audiences answers
 // with refused, or lets go when it is nil.
@@ -1261,9 +1263,9 @@ func external(audience string, refused error) func(*runsSetup) {
 
 // Every reason that a queued case waits for is in its Ready condition's message, and the case is not sent.
 func TestEveryReasonACaseWaitsForIsInItsReadyMessage(t *testing.T) {
-	disabled := &configv1alpha1.OperatorConfig{ObjectMeta: metav1.ObjectMeta{Name: settings.ConfigName},
-		Spec: configv1alpha1.OperatorConfigSpec{Agent: &configv1alpha1.AgentSettings{
-			State: ptr.To(configv1alpha1.AgentStateDisabled)}}}
+	disabled := &configv1beta1.OperatorConfig{ObjectMeta: metav1.ObjectMeta{Name: settings.ConfigName},
+		Spec: configv1beta1.OperatorConfigSpec{Agent: &configv1beta1.AgentSettings{
+			State: ptr.To(configv1beta1.AgentStateDisabled)}}}
 	for _, tc := range []struct {
 		name      string
 		configure func(*runsSetup)

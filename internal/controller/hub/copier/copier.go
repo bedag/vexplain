@@ -39,9 +39,10 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
-	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	clusterv1beta1 "github.com/bedag/vexplain/api/cluster/v1beta1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/collector/streams"
 	"github.com/bedag/vexplain/internal/ctrlutil"
@@ -260,24 +261,24 @@ func (c *Copier) probed(ctx context.Context) bool {
 
 // ofCluster selects the hub's objects of the copier's cluster by their cluster label.
 func (c *Copier) ofCluster() labels.Selector {
-	return labels.SelectorFromSet(labels.Set{fleetv1alpha1.LabelCluster: c.opts.Cluster})
+	return labels.SelectorFromSet(labels.Set{fleetv1beta1.LabelCluster: c.opts.Cluster})
 }
 
 func spokeMetadata() *metav1.PartialObjectMetadata {
 	m := &metav1.PartialObjectMetadata{}
-	m.SetGroupVersionKind(clusterv1alpha1.SchemeGroupVersion.WithKind("SpokeEvidence"))
+	m.SetGroupVersionKind(clusterv1beta1.SchemeGroupVersion.WithKind("SpokeEvidence"))
 	return m
 }
 
 func spokeList() *metav1.PartialObjectMetadataList {
 	l := &metav1.PartialObjectMetadataList{}
-	l.SetGroupVersionKind(clusterv1alpha1.SchemeGroupVersion.WithKind("SpokeEvidenceList"))
+	l.SetGroupVersionKind(clusterv1beta1.SchemeGroupVersion.WithKind("SpokeEvidenceList"))
 	return l
 }
 
 func hubList() *metav1.PartialObjectMetadataList {
 	l := &metav1.PartialObjectMetadataList{}
-	l.SetGroupVersionKind(fleetv1alpha1.SchemeGroupVersion.WithKind("HubEvidenceList"))
+	l.SetGroupVersionKind(fleetv1beta1.SchemeGroupVersion.WithKind("HubEvidenceList"))
 	return l
 }
 
@@ -336,7 +337,7 @@ func (c *Copier) reconcile(ctx context.Context, name string) error {
 	if name == "" { // a copy that names no record
 		return c.drop(ctx, name, "")
 	}
-	var e clusterv1alpha1.SpokeEvidence
+	var e clusterv1beta1.SpokeEvidence
 	switch err := c.opts.Spoke.Get(ctx, client.ObjectKey{Name: name}, &e); {
 	case apierrors.IsNotFound(err):
 		return c.drop(ctx, name, "")
@@ -395,7 +396,7 @@ func (c *Copier) drop(ctx context.Context, name, keep string) error {
 		if copyName == keep {
 			continue
 		}
-		err := c.opts.Hub.Delete(ctx, &fleetv1alpha1.HubEvidence{ObjectMeta: metav1.ObjectMeta{Name: copyName}})
+		err := c.opts.Hub.Delete(ctx, &fleetv1beta1.HubEvidence{ObjectMeta: metav1.ObjectMeta{Name: copyName}})
 		if client.IgnoreNotFound(err) != nil {
 			c.note(name, copyName, "")
 			return err
@@ -434,7 +435,7 @@ func (c *Copier) learn() bool {
 		now.sources[h.Collector] = h.UID
 		delete(c.awaited, h.Collector)
 		for _, k := range h.Declaration.Kinds {
-			if k.Scope == configv1alpha1.KindScopeFleet {
+			if k.Scope == configv1beta1.KindScopeFleet {
 				now.fleet[kindKey{k.Group, k.Kind}] = true
 			}
 		}
@@ -445,7 +446,7 @@ func (c *Copier) learn() bool {
 }
 
 // digestOf is the digest of the record e: the one it carries, and else the one that its writer would have set.
-func digestOf(e *clusterv1alpha1.SpokeEvidence) (string, error) {
+func digestOf(e *clusterv1beta1.SpokeEvidence) (string, error) {
 	if d := e.Annotations[records.AnnotationDigest]; d != "" {
 		return d, nil
 	}
@@ -460,12 +461,12 @@ func digestOf(e *clusterv1alpha1.SpokeEvidence) (string, error) {
 	return records.Digest(r), nil
 }
 
-func refOf(r clusterv1alpha1.ObjectRef) collector.Ref {
+func refOf(r clusterv1beta1.ObjectRef) collector.Ref {
 	return collector.Ref{Group: ptr.Deref(r.Group, ""), Kind: r.Kind, Namespace: ptr.Deref(r.Namespace, ""), Name: r.Name}
 }
 
 // refused reports that the hub refuses e.
-func (c *Copier) refused(e *clusterv1alpha1.SpokeEvidence) {
+func (c *Copier) refused(e *clusterv1beta1.SpokeEvidence) {
 	if c.opts.Refused != nil {
 		c.opts.Refused(e.Source)
 	}
@@ -473,12 +474,12 @@ func (c *Copier) refused(e *clusterv1alpha1.SpokeEvidence) {
 
 // copyOf returns the hub's copy of e: its fields as they are, with the cluster, and with its subject's cluster unless
 // the subject is of a kind in fleet.
-func (c *Copier) copyOf(e *clusterv1alpha1.SpokeEvidence, digest string, fleet map[kindKey]bool) *fleetv1alpha1.HubEvidence {
+func (c *Copier) copyOf(e *clusterv1beta1.SpokeEvidence, digest string, fleet map[kindKey]bool) *fleetv1beta1.HubEvidence {
 	cluster := c.opts.Cluster
-	ref := func(r clusterv1alpha1.ObjectRef) fleetv1alpha1.ObjectRef {
-		return fleetv1alpha1.ObjectRef{Cluster: &cluster, Group: r.Group, Kind: r.Kind, Namespace: r.Namespace, Name: r.Name}
+	ref := func(r clusterv1beta1.ObjectRef) fleetv1beta1.ObjectRef {
+		return fleetv1beta1.ObjectRef{Cluster: &cluster, Group: r.Group, Kind: r.Kind, Namespace: r.Namespace, Name: r.Name}
 	}
-	cp := &fleetv1alpha1.HubEvidence{
+	cp := &fleetv1beta1.HubEvidence{
 		Cluster: &cluster, Type: e.Type, Source: e.Source, Time: e.Time, CoveragePercent: e.CoveragePercent,
 		Subject: ref(e.Subject), Data: e.Data, BinaryData: e.BinaryData,
 	}
@@ -489,7 +490,7 @@ func (c *Copier) copyOf(e *clusterv1alpha1.SpokeEvidence, digest string, fleet m
 		cp.Resources = append(cp.Resources, ref(r))
 	}
 	if e.DataContentEncoding != nil {
-		cp.DataContentEncoding = ptr.To(fleetv1alpha1.DataContentEncoding(*e.DataContentEncoding))
+		cp.DataContentEncoding = ptr.To(fleetv1beta1.DataContentEncoding(*e.DataContentEncoding))
 	}
 	cp.Identify()
 	cp.Annotations = map[string]string{records.AnnotationDigest: digest, AnnotationCopyOf: e.Name}

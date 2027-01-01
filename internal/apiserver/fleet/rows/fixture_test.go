@@ -27,8 +27,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	sdkevidence "github.com/bedag/vexplain/sdk/evidence"
 )
 
@@ -106,14 +107,14 @@ const (
 //   - cluster-a's ConfigMap team-a/settings has a key that the Deployments team-a/shop and team-a/worker read.
 //
 // Each type that ships is declared with its schema.
-func fixture(t *testing.T, now time.Time) ([]fleetv1alpha1.HubEvidence, []fleetv1alpha1.CollectorHeartbeat) {
+func fixture(t *testing.T, now time.Time) ([]fleetv1beta1.HubEvidence, []fleetv1alpha1.CollectorHeartbeat) {
 	t.Helper()
 	presence := withSchema(produced(sdkevidence.TypePresence, 0, imageKind), builtIn(t, sdkevidence.TypePresence))
 	exposure := withSchema(produced(sdkevidence.TypeExposure, 0, workloadKinds()...),
 		builtIn(t, sdkevidence.TypeExposure))
 	scan := hubHeartbeat(scanner, now,
 		withSchema(produced(sdkevidence.TypeSBOM, 0, imageKind), builtIn(t, sdkevidence.TypeSBOM)),
-		operation("scan", configv1alpha1.OperationWhenEverySubject, sdkevidence.TypeSBOM, imageContentsType))
+		operation("scan", configv1beta1.OperationWhenEverySubject, sdkevidence.TypeSBOM, imageContentsType))
 	scan.Declaration.Produces = append(scan.Declaration.Produces,
 		withSchema(produced(imageContentsType, 0, imageKind), schemaFile(t, imageContentsSchema)))
 	heartbeats := []fleetv1alpha1.CollectorHeartbeat{
@@ -124,19 +125,19 @@ func fixture(t *testing.T, now time.Time) ([]fleetv1alpha1.HubEvidence, []fleetv
 		heartbeat(clusterA, pulls, now, produced(pullsType, 0, imageKind)),
 		scan,
 		hubHeartbeat(advisories, now, produced(advisoryType, 0, imageKind),
-			operation("advise", configv1alpha1.OperationWhenOnRequest, advisoryType)),
+			operation("advise", configv1beta1.OperationWhenOnRequest, advisoryType)),
 		hubHeartbeat(vulnerabilities, now, withSchema(produced(sdkevidence.TypeVulnerablePackages, 0, imageKind),
 			builtIn(t, sdkevidence.TypeVulnerablePackages)),
-			operation("match", configv1alpha1.OperationWhenEverySubject, sdkevidence.TypeVulnerablePackages)),
+			operation("match", configv1beta1.OperationWhenEverySubject, sdkevidence.TypeVulnerablePackages)),
 		hubHeartbeat(triage, now, withSchema(produced(triageType, 0, imageKind), schemaFile(t, triageSchema)),
-			operation("image", configv1alpha1.OperationWhenEverySubject, triageType)),
+			operation("image", configv1beta1.OperationWhenEverySubject, triageType)),
 		heartbeat(clusterA, configSecrets, now, withSchema(produced(configSecretsType, 0,
-			configv1alpha1.GroupKind{Kind: "ConfigMap"}), schemaFile(t, configSecretsSchema))),
+			configv1beta1.GroupKind{Kind: "ConfigMap"}), schemaFile(t, configSecretsSchema))),
 	}
 
-	pod := fleetv1alpha1.ObjectRef{Cluster: ptr.To(clusterA), Kind: "Pod", Namespace: ptr.To(teamA),
+	pod := fleetv1beta1.ObjectRef{Cluster: ptr.To(clusterA), Kind: "Pod", Namespace: ptr.To(teamA),
 		Name: "canary-7f9c-x2"}
-	records := []fleetv1alpha1.HubEvidence{
+	records := []fleetv1beta1.HubEvidence{
 		labelled(t, presenceOf(t, clusterA, aa11, deploymentRef(clusterA, teamA, shop),
 			deploymentRef(clusterA, teamB, shop))),
 		presenceOf(t, clusterB, aa11, deploymentRef(clusterB, teamA, shop)),
@@ -186,7 +187,7 @@ func fixture(t *testing.T, now time.Time) ([]fleetv1alpha1.HubEvidence, []fleetv
 			"state": "AwaitingVerdict", "outcome": "", "message": "the agent proposes not_affected",
 			"properties": map[string]string{"triage.state": "AwaitingVerdict"},
 		}}}),
-		hubRecord(t, clusterA, configSecretsType, configSecrets, fleetv1alpha1.ObjectRef{Cluster: ptr.To(clusterA),
+		hubRecord(t, clusterA, configSecretsType, configSecrets, fleetv1beta1.ObjectRef{Cluster: ptr.To(clusterA),
 			Kind: "ConfigMap", Namespace: ptr.To(teamA), Name: "settings"}, map[string]any{"keys": []any{map[string]any{
 			keyField: "API_TOKEN", "detectors": []string{"generic-api-key"}, "suspiciousName": true, "readBy": []any{
 				map[string]any{"group": deploymentGK.Group, kindField: deploymentGK.Kind, "namespace": teamA,
@@ -199,7 +200,7 @@ func fixture(t *testing.T, now time.Time) ([]fleetv1alpha1.HubEvidence, []fleetv
 }
 
 // withSchema returns p, declared with schema.
-func withSchema(p configv1alpha1.ProducedType, schema string) configv1alpha1.ProducedType {
+func withSchema(p configv1beta1.ProducedType, schema string) configv1beta1.ProducedType {
 	p.Schema = &schema
 	return p
 }
@@ -221,7 +222,7 @@ func schemaFile(t *testing.T, path string) string {
 }
 
 // labelled gives cluster-a's team-a/shop in aa11's presence its labels and its namespace's.
-func labelled(t *testing.T, e fleetv1alpha1.HubEvidence) fleetv1alpha1.HubEvidence {
+func labelled(t *testing.T, e fleetv1beta1.HubEvidence) fleetv1beta1.HubEvidence {
 	t.Helper()
 	var data sdkevidence.Presence
 	require.NoError(t, json.Unmarshal(e.Data.Raw, &data))
@@ -239,10 +240,10 @@ func labelled(t *testing.T, e fleetv1alpha1.HubEvidence) fleetv1alpha1.HubEviden
 }
 
 // workloadKinds are the kinds of workload that the built-in collectors name, as a declaration names them.
-func workloadKinds() []configv1alpha1.GroupKind {
-	kinds := make([]configv1alpha1.GroupKind, 0, len(sdkevidence.WorkloadKinds))
+func workloadKinds() []configv1beta1.GroupKind {
+	kinds := make([]configv1beta1.GroupKind, 0, len(sdkevidence.WorkloadKinds))
 	for _, k := range sdkevidence.WorkloadKinds {
-		gk := configv1alpha1.GroupKind{Kind: k.Kind}
+		gk := configv1beta1.GroupKind{Kind: k.Kind}
 		if k.Group != "" {
 			gk.Group = ptr.To(k.Group)
 		}
@@ -253,33 +254,33 @@ func workloadKinds() []configv1alpha1.GroupKind {
 
 // heartbeat returns the heartbeat of the collector source in cluster, renewed at renewed, that streams what it
 // declares, or answers it by operations.
-func heartbeat(cluster, source string, renewed time.Time, produces configv1alpha1.ProducedType,
-	operations ...configv1alpha1.CollectorOperation) fleetv1alpha1.CollectorHeartbeat {
-	h := beat(cluster, source, renewed, []configv1alpha1.ProducedType{produces}, operations...)
+func heartbeat(cluster, source string, renewed time.Time, produces configv1beta1.ProducedType,
+	operations ...configv1beta1.CollectorOperation) fleetv1alpha1.CollectorHeartbeat {
+	h := beat(cluster, source, renewed, []configv1beta1.ProducedType{produces}, operations...)
 	h.Name = fleetv1alpha1.HeartbeatName(cluster, source)
 	return *h
 }
 
 // hubHeartbeat returns the heartbeat of the hub's own collector source, renewed at renewed.
-func hubHeartbeat(source string, renewed time.Time, produces configv1alpha1.ProducedType,
-	operations ...configv1alpha1.CollectorOperation) fleetv1alpha1.CollectorHeartbeat {
+func hubHeartbeat(source string, renewed time.Time, produces configv1beta1.ProducedType,
+	operations ...configv1beta1.CollectorOperation) fleetv1alpha1.CollectorHeartbeat {
 	h := heartbeat(hubCluster, source, renewed, produces, operations...)
-	h.Streams[0].Role = configv1alpha1.CollectorRoleHub
+	h.Streams[0].Role = configv1beta1.CollectorRoleHub
 	return h
 }
 
-func imageRef(digest string) fleetv1alpha1.ObjectRef {
-	return fleetv1alpha1.ObjectRef{Group: ptr.To(imageGK.Group), Kind: imageGK.Kind, Name: digest}
+func imageRef(digest string) fleetv1beta1.ObjectRef {
+	return fleetv1beta1.ObjectRef{Group: ptr.To(imageGK.Group), Kind: imageGK.Kind, Name: digest}
 }
 
-func deploymentRef(cluster, namespace, name string) fleetv1alpha1.ObjectRef {
-	return fleetv1alpha1.ObjectRef{Cluster: ptr.To(cluster), Group: ptr.To(deploymentGK.Group), Kind: deploymentGK.Kind,
+func deploymentRef(cluster, namespace, name string) fleetv1beta1.ObjectRef {
+	return fleetv1beta1.ObjectRef{Cluster: ptr.To(cluster), Group: ptr.To(deploymentGK.Group), Kind: deploymentGK.Kind,
 		Namespace: ptr.To(namespace), Name: name}
 }
 
 // presenceOf returns the presence of digest in cluster, run by deployments.
 func presenceOf(t *testing.T, cluster, digest string,
-	deployments ...fleetv1alpha1.ObjectRef) fleetv1alpha1.HubEvidence {
+	deployments ...fleetv1beta1.ObjectRef) fleetv1beta1.HubEvidence {
 	t.Helper()
 	data := sdkevidence.Presence{DigestKind: sdkevidence.DigestKindRepoDigest,
 		Repositories: []string{"artifacts.example/team-a/app"}}
@@ -297,10 +298,10 @@ func presenceOf(t *testing.T, cluster, digest string,
 }
 
 // podOf names the pod of a Deployment, which tells the pods of one name in two namespaces apart.
-func podOf(d fleetv1alpha1.ObjectRef) string { return fmt.Sprintf("%s-%s", d.Name, *d.Namespace) }
+func podOf(d fleetv1beta1.ObjectRef) string { return fmt.Sprintf("%s-%s", d.Name, *d.Namespace) }
 
 // sbomOf returns the hub's SBOM of digest, which covers percent of it, with a document that no row shows.
-func sbomOf(t *testing.T, digest string, percent int32) fleetv1alpha1.HubEvidence {
+func sbomOf(t *testing.T, digest string, percent int32) fleetv1beta1.HubEvidence {
 	t.Helper()
 	e := hubRecord(t, "", sdkevidence.TypeSBOM, scanner, imageRef(digest), sdkevidence.SBOM{
 		Packages: []sdkevidence.SBOMPackage{{ID: pkg1, Name: log4jCore, Version: log4jVersion, Type: javaArchive,
@@ -316,12 +317,12 @@ func sbomOf(t *testing.T, digest string, percent int32) fleetv1alpha1.HubEvidenc
 }
 
 // hubRecord returns a record of evidenceType by source about subject, from cluster, "" for the hub's own.
-func hubRecord(t *testing.T, cluster, evidenceType, source string, subject fleetv1alpha1.ObjectRef, data any,
-	resources ...fleetv1alpha1.ObjectRef) fleetv1alpha1.HubEvidence {
+func hubRecord(t *testing.T, cluster, evidenceType, source string, subject fleetv1beta1.ObjectRef, data any,
+	resources ...fleetv1beta1.ObjectRef) fleetv1beta1.HubEvidence {
 	t.Helper()
 	raw, err := json.Marshal(data)
 	require.NoError(t, err)
-	e := fleetv1alpha1.HubEvidence{Type: evidenceType, Source: source, Subject: subject, Resources: resources,
+	e := fleetv1beta1.HubEvidence{Type: evidenceType, Source: source, Subject: subject, Resources: resources,
 		Time: metav1.NewTime(time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC))}
 	if cluster != "" {
 		e.Cluster = ptr.To(cluster)

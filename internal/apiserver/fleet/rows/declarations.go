@@ -31,8 +31,9 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/utils/ptr"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/catalog"
 	"github.com/bedag/vexplain/internal/evidenceschema"
 	"github.com/bedag/vexplain/internal/playbook"
@@ -135,7 +136,7 @@ func (d *declarations) of(evidenceType string) (declared, bool) {
 		for _, o := range e.Declaration.Operations {
 			if slices.Contains(o.Produces, evidenceType) {
 				t.streamed = false
-				t.onRequest = t.onRequest && o.When == configv1alpha1.OperationWhenOnRequest
+				t.onRequest = t.onRequest && o.When == configv1beta1.OperationWhenOnRequest
 			}
 		}
 	}
@@ -274,7 +275,7 @@ func (d *declarations) types() []string {
 // state returns how far r can be relied on at now, as the engine decides it: Stale where its collector's heartbeat is
 // stale or it is past its maximum age, else Partial where it covers less than all of its subject or its data can't be
 // read as its schema says, and else Current.
-func (d *declarations) state(r record, now time.Time) fleetv1alpha1.EvidenceState {
+func (d *declarations) state(r record, now time.Time) fleetv1beta1.EvidenceState {
 	d.mu.Lock()
 	defer d.mu.Unlock() // so that the maximum age and the freshness come from the same heartbeats
 	if !d.due.IsZero() && !now.Before(d.due) {
@@ -286,9 +287,9 @@ func (d *declarations) state(r record, now time.Time) fleetv1alpha1.EvidenceStat
 		now, d.catalog.MaxAge, func(source, cluster string) bool { return d.catalog.Fresh(source, cluster, now) })
 	switch {
 	case !current:
-		return fleetv1alpha1.EvidenceStale
+		return fleetv1beta1.EvidenceStale
 	case r.unreadable || r.coverage != nil && *r.coverage < 100:
-		return fleetv1alpha1.EvidencePartial
+		return fleetv1beta1.EvidencePartial
 	}
-	return fleetv1alpha1.EvidenceCurrent
+	return fleetv1beta1.EvidenceCurrent
 }

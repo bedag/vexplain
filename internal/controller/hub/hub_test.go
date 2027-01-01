@@ -60,7 +60,9 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/controller/hub/clusters"
 	"github.com/bedag/vexplain/internal/controller/hub/operations"
@@ -94,14 +96,14 @@ const underReview = "under-review"
 
 // verdict is what a result says: its outcome, the rule that decided it, and its message.
 type verdict struct {
-	outcome       fleetv1alpha1.Outcome
+	outcome       fleetv1beta1.Outcome
 	rule, message string
 }
 
 // The verdicts of the role review.
 var (
 	readOnly        = verdict{pass, playbooktest.ReadOnly, "only get, list and watch"}
-	platformDefault = verdict{fleetv1alpha1.OutcomeSkip, playbooktest.PlatformDefault, "a role that the platform puts into every namespace"}
+	platformDefault = verdict{fleetv1beta1.OutcomeSkip, playbooktest.PlatformDefault, "a role that the platform puts into every namespace"}
 	unsettled       = verdict{warn, "", "no rule settled the finding"}
 	reviewed        = verdict{warn, underReview, "under review"}
 )
@@ -143,7 +145,7 @@ func TestNoRunStartsBeforeTheEvidenceIsLoaded(t *testing.T) {
 	// The guard's record sorts after the grants, so that a single record worker would index the grants before it waits.
 	attestation := recordOf(playbooktest.Attest, role(viewer), `{"verdict": "pending"}`)
 	grants := grantsOf(viewer, viewerGrants)
-	for _, e := range []*fleetv1alpha1.HubEvidence{grants, attestation} {
+	for _, e := range []*fleetv1beta1.HubEvidence{grants, attestation} {
 		require.NoError(t, c.Create(t.Context(), e))
 	}
 	bodies := &tapped{Bodies: NewBodies(c)}
@@ -164,7 +166,7 @@ func TestNoRunStartsBeforeTheEvidenceIsLoaded(t *testing.T) {
 func TestRecordsInTheHubBecomeResults(t *testing.T) {
 	config, c := serveBeating(t)
 	broadRecord := grantsOf(broad, broadGrants)
-	for _, e := range []*fleetv1alpha1.HubEvidence{grantsOf(viewer, viewerGrants), grantsOf(platformView, platformViewGrants), broadRecord} {
+	for _, e := range []*fleetv1beta1.HubEvidence{grantsOf(viewer, viewerGrants), grantsOf(platformView, platformViewGrants), broadRecord} {
 		require.NoError(t, c.Create(t.Context(), e))
 	}
 	h, _ := startHub(t, config, Options{})
@@ -188,7 +190,7 @@ func TestAPassExpiresWithItsRecord(t *testing.T) {
 	expiring := declared(playbooktest.Grants, playbooktest.Role)
 	expiring.MaxAgeSeconds = ptr.To[int64](5)
 	require.NoError(t, c.Create(t.Context(), heartbeatOf(rbac, 3600,
-		configv1alpha1.CollectorCapabilities{Produces: []configv1alpha1.ProducedType{expiring}})))
+		configv1beta1.CollectorCapabilities{Produces: []configv1beta1.ProducedType{expiring}})))
 	grants := grantsOf(viewer, viewerGrants)
 	grants.Time = metav1.Now()
 	require.NoError(t, c.Create(t.Context(), grants))
@@ -204,7 +206,7 @@ func TestTheIndexTakesEnvelopesOnly(t *testing.T) {
 	config, c := serveBeating(t)
 	attestation := recordOf(playbooktest.Attest, role(viewer),
 		`{"verdict": "pending", "statement": "`+strings.Repeat("a", 5<<20)+`"}`)
-	for _, e := range []*fleetv1alpha1.HubEvidence{grantsOf(viewer, viewerGrants), attestation} {
+	for _, e := range []*fleetv1beta1.HubEvidence{grantsOf(viewer, viewerGrants), attestation} {
 		require.NoError(t, c.Create(t.Context(), e))
 	}
 	bodies := &tapped{Bodies: NewBodies(c)}
@@ -236,7 +238,7 @@ func TestAResultLeftFromBeforeARestartGoes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			config, c := serveBeating(t)
 			retiredRecord := grantsOf(retired, readOnlyGrants)
-			for _, e := range []*fleetv1alpha1.HubEvidence{grantsOf(viewer, viewerGrants), retiredRecord} {
+			for _, e := range []*fleetv1beta1.HubEvidence{grantsOf(viewer, viewerGrants), retiredRecord} {
 				require.NoError(t, c.Create(t.Context(), e))
 			}
 			first, stop := startHub(t, config, Options{})
@@ -298,7 +300,7 @@ func TestAPlaybookCreatedAgainHasItsStoredResultsQueuedAgain(t *testing.T) {
 // answers its update with NotFound, and is created again, so every subject's results come back.
 func TestAPlaybookCreatedAgainGetsItsResultsBack(t *testing.T) {
 	config, c := serveBeating(t)
-	for _, e := range []*fleetv1alpha1.HubEvidence{grantsOf(viewer, viewerGrants), grantsOf(platformView, platformViewGrants)} {
+	for _, e := range []*fleetv1beta1.HubEvidence{grantsOf(viewer, viewerGrants), grantsOf(platformView, platformViewGrants)} {
 		require.NoError(t, c.Create(t.Context(), e))
 	}
 	var collecting atomic.Bool
@@ -321,8 +323,8 @@ func TestAPlaybookCreatedAgainGetsItsResultsBack(t *testing.T) {
 	collecting.Store(true)
 	h.SetPlan(compile(t, again, playbooktest.NewCatalog()))
 	require.EventuallyWithT(t, func(collect *assert.CollectT) {
-		var list fleetv1alpha1.ResultList
-		if !assert.NoError(collect, c.List(t.Context(), &list, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: roleReview})) {
+		var list fleetv1beta1.ResultList
+		if !assert.NoError(collect, c.List(t.Context(), &list, client.MatchingLabels{fleetv1beta1.LabelPlaybook: roleReview})) {
 			return
 		}
 		got := make(map[string]verdict, len(list.Items))
@@ -338,9 +340,9 @@ func TestAPlaybookCreatedAgainGetsItsResultsBack(t *testing.T) {
 // and one whose collector's heartbeat goes past its grace leaves it. The playbooks that read the type compile again.
 func TestTheCatalogFollowsTheHeartbeatsInTheHub(t *testing.T) {
 	config, c := serveHub(t)
-	require.NoError(t, c.Create(t.Context(), heartbeatOf("workloads", 3600, configv1alpha1.CollectorCapabilities{
-		Kinds:    []configv1alpha1.IntroducedKind{imageKind},
-		Produces: []configv1alpha1.ProducedType{declared(playbooktest.Presence, playbooktest.Image)}})))
+	require.NoError(t, c.Create(t.Context(), heartbeatOf("workloads", 3600, configv1beta1.CollectorCapabilities{
+		Kinds:    []configv1beta1.IntroducedKind{imageKind},
+		Produces: []configv1beta1.ProducedType{declared(playbooktest.Presence, playbooktest.Image)}})))
 	h, _ := startHub(t, config, Options{Tick: 50 * time.Millisecond})
 	require.Eventually(t, h.Catalog().Synced, 10*time.Second, 10*time.Millisecond)
 	readiness := func() playbook.Readiness {
@@ -350,11 +352,11 @@ func TestTheCatalogFollowsTheHeartbeatsInTheHub(t *testing.T) {
 		h.SetPlan(plan)
 		return plan.Readiness()
 	}
-	require.Equal(t, configv1alpha1.ReasonFindingsNotProduced, readiness().Reason)
+	require.Equal(t, configv1beta1.ReasonFindingsNotProduced, readiness().Reason)
 
 	// The renewal keeps whole seconds, so the heartbeat is four seconds fresh at least.
-	require.NoError(t, c.Create(t.Context(), heartbeatOf("scanner", 5, configv1alpha1.CollectorCapabilities{
-		Produces: []configv1alpha1.ProducedType{declared(playbooktest.VulnerablePackages, playbooktest.Image)}})))
+	require.NoError(t, c.Create(t.Context(), heartbeatOf("scanner", 5, configv1beta1.CollectorCapabilities{
+		Produces: []configv1beta1.ProducedType{declared(playbooktest.VulnerablePackages, playbooktest.Image)}})))
 	requireChange(t, h, cves, "a heartbeat that declares the findings type")
 	require.True(t, readiness().Ready)
 
@@ -372,7 +374,7 @@ func TestTheCatalogFollowsTheHeartbeatsInTheHub(t *testing.T) {
 
 	require.NoError(t, c.Delete(t.Context(), &beat))
 	requireChange(t, h, cves, "the deleted heartbeat")
-	require.Equal(t, configv1alpha1.ReasonFindingsNotProduced, readiness().Reason)
+	require.Equal(t, configv1beta1.ReasonFindingsNotProduced, readiness().Reason)
 }
 
 // A findings collector that goes out of reach keeps its type in the catalog, so the playbook stays Ready: the image's
@@ -382,24 +384,24 @@ func TestTheCatalogFollowsTheHeartbeatsInTheHub(t *testing.T) {
 func TestAFindingsCollectorGoingStaleHoldsItsFindingsOpen(t *testing.T) {
 	config, c := serveHub(t)
 	for _, b := range []*fleetv1alpha1.CollectorHeartbeat{
-		heartbeatOf(workloads, 3600, configv1alpha1.CollectorCapabilities{
-			Kinds: []configv1alpha1.IntroducedKind{imageKind},
-			Produces: []configv1alpha1.ProducedType{declared(playbooktest.Presence, playbooktest.Image),
+		heartbeatOf(workloads, 3600, configv1beta1.CollectorCapabilities{
+			Kinds: []configv1beta1.IntroducedKind{imageKind},
+			Produces: []configv1beta1.ProducedType{declared(playbooktest.Presence, playbooktest.Image),
 				declared(playbooktest.WorkloadConfig, playbooktest.Deployment)}}),
-		heartbeatOf("vulnerabilities", 3600, configv1alpha1.CollectorCapabilities{
-			Produces: []configv1alpha1.ProducedType{declared(playbooktest.VulnerablePackages, playbooktest.Image)}}),
+		heartbeatOf("vulnerabilities", 3600, configv1beta1.CollectorCapabilities{
+			Produces: []configv1beta1.ProducedType{declared(playbooktest.VulnerablePackages, playbooktest.Image)}}),
 	} {
 		require.NoError(t, c.Create(t.Context(), b))
 	}
 	cart := shop
 	cart.Name = "cart"
 	presence := recordOf(playbooktest.Presence, image, `{}`)
-	presence.Resources = []fleetv1alpha1.ObjectRef{shop.ObjectRef(), cart.ObjectRef()}
+	presence.Resources = []fleetv1beta1.ObjectRef{shop.ObjectRef(), cart.ObjectRef()}
 	mitigated := recordOf(playbooktest.WorkloadConfig, shop, `{"featureDisabled": true}`)
 	findings := recordOf(playbooktest.VulnerablePackages, image, `{"vulnerabilities": [`+
 		`{"vulnerabilityID": "`+cve1+`", "packageID": "pkg-a"}, {"vulnerabilityID": "`+cve2+`", "packageID": "pkg-b"}]}`)
 	findings.CoveragePercent = ptr.To[int32](100)
-	for source, e := range map[string]*fleetv1alpha1.HubEvidence{
+	for source, e := range map[string]*fleetv1beta1.HubEvidence{
 		workloads: presence, "vulnerabilities": findings,
 	} {
 		e.Source = source
@@ -407,13 +409,13 @@ func TestAFindingsCollectorGoingStaleHoldsItsFindingsOpen(t *testing.T) {
 	}
 	mitigated.Source = workloads
 	mitigated.Identify()
-	for _, e := range []*fleetv1alpha1.HubEvidence{presence, mitigated, findings} {
+	for _, e := range []*fleetv1beta1.HubEvidence{presence, mitigated, findings} {
 		require.NoError(t, c.Create(t.Context(), e))
 	}
 	var deletes atomic.Int32
 	h, _ := startOn(t, newManager(t, config, interceptor.Funcs{
 		Delete: func(ctx context.Context, w client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
-			if _, result := obj.(*fleetv1alpha1.Result); result {
+			if _, result := obj.(*fleetv1beta1.Result); result {
 				deletes.Add(1)
 			}
 			return w.Delete(ctx, obj, opts...)
@@ -458,7 +460,7 @@ func TestAFindingsCollectorGoingStaleHoldsItsFindingsOpen(t *testing.T) {
 		&beat))
 	beat.Streams[0].RenewTime = metav1.NewTime(renewed)
 	require.NoError(t, c.Update(t.Context(), &beat))
-	unavailable := verdict{fleetv1alpha1.OutcomeError, "", "the findings source " + playbooktest.VulnerablePackages +
+	unavailable := verdict{fleetv1beta1.OutcomeError, "", "the findings source " + playbooktest.VulnerablePackages +
 		" is stale: collector vulnerabilities on cluster " + clusterA + " unavailable since " +
 		renewed.Add(time.Hour).UTC().Format(time.RFC3339)}
 	heldOpen := verdict{warn, "", "held open: the finding comes only from stale records of " + playbooktest.VulnerablePackages}
@@ -482,7 +484,7 @@ func TestAFindingsCollectorGoingStaleHoldsItsFindingsOpen(t *testing.T) {
 // them settles.
 func TestACollectorGoingStaleQueuesItsSubjects(t *testing.T) {
 	config, c := serveBeating(t)
-	for _, e := range []*fleetv1alpha1.HubEvidence{
+	for _, e := range []*fleetv1beta1.HubEvidence{
 		grantsOf(viewer, viewerGrants), grantsOf(platformView, platformViewGrants), grantsOf(broad, broadGrants),
 	} {
 		require.NoError(t, c.Create(t.Context(), e))
@@ -599,7 +601,7 @@ func TestNoScrapeSeesTheCountOfAnOutage(t *testing.T) {
 // passes it, and ten for one whose run doesn't, as when an outage holds open what a collector's records passed.
 type outageCounts struct{ counts *counts }
 
-func (o outageCounts) Replace(_ context.Context, name string, subject playbook.Ref, results []fleetv1alpha1.Result,
+func (o outageCounts) Replace(_ context.Context, name string, subject playbook.Ref, results []fleetv1beta1.Result,
 	_ []engine.Kept, _ time.Time) error {
 	n := 10
 	if len(results) == 1 && results[0].Outcome == pass {
@@ -610,10 +612,10 @@ func (o outageCounts) Replace(_ context.Context, name string, subject playbook.R
 }
 
 // needingAction returns n results on cluster-a that need action at once.
-func needingAction(n int) []fleetv1alpha1.Result {
-	urgent := fleetv1alpha1.Result{Outcome: warn, Resource: fleetv1alpha1.ObjectRef{Cluster: ptr.To(clusterA)},
-		ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{fleetv1alpha1.LabelNeedsAction: immediate}}}
-	return slices.Repeat([]fleetv1alpha1.Result{urgent}, n)
+func needingAction(n int) []fleetv1beta1.Result {
+	urgent := fleetv1beta1.Result{Outcome: warn, Resource: fleetv1beta1.ObjectRef{Cluster: ptr.To(clusterA)},
+		ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{fleetv1beta1.LabelNeedsAction: immediate}}}
+	return slices.Repeat([]fleetv1beta1.Result{urgent}, n)
 }
 
 // A scrape asks about freshness after it copies the counts. A heartbeat can expire while it goes on, and a run, which
@@ -650,8 +652,8 @@ func TestAScrapeAsksAboutFreshnessAfterItCopies(t *testing.T) {
 func TestWhatIsJudged(t *testing.T) {
 	const clusterB = "cluster-b"
 	both := []string{clusterA, clusterB}
-	stale := func(source, cluster string, produces ...configv1alpha1.ProducedType) *fleetv1alpha1.CollectorHeartbeat {
-		b := heartbeatOf(source, 3600, configv1alpha1.CollectorCapabilities{Produces: produces})
+	stale := func(source, cluster string, produces ...configv1beta1.ProducedType) *fleetv1alpha1.CollectorHeartbeat {
+		b := heartbeatOf(source, 3600, configv1beta1.CollectorCapabilities{Produces: produces})
 		b.Name, b.Cluster = fleetv1alpha1.HeartbeatName(cluster, source), cluster
 		b.Streams[0].RenewTime = metav1.NewTime(time.Now().Add(-2 * time.Hour))
 		return b
@@ -784,8 +786,8 @@ func TestRecordsOfACollectorWithoutAFreshHeartbeatDontSettle(t *testing.T) {
 	settledRuns(t, h)
 	requireVerdicts(t, c, map[string]verdict{viewer: unsettled}) // never a pass, tick after tick
 
-	require.NoError(t, c.Create(t.Context(), heartbeatOf("e2e", 3600, configv1alpha1.CollectorCapabilities{
-		Produces: []configv1alpha1.ProducedType{declared(playbooktest.Grants, playbooktest.Role)}})))
+	require.NoError(t, c.Create(t.Context(), heartbeatOf("e2e", 3600, configv1beta1.CollectorCapabilities{
+		Produces: []configv1beta1.ProducedType{declared(playbooktest.Grants, playbooktest.Role)}})))
 	requireVerdicts(t, c, map[string]verdict{viewer: readOnly})
 }
 
@@ -796,9 +798,9 @@ func TestHubWorkersHoldNoHeartbeat(t *testing.T) {
 	config, c := serveBeating(t)
 	const declaredType = "example.declared.v1alpha1"
 	declaration := recordOf("example.declaration.v1alpha1",
-		playbook.Ref{Group: configv1alpha1.GroupVersion.Group, Kind: "Collector", Name: rbac},
+		playbook.Ref{Group: configv1beta1.GroupVersion.Group, Kind: "Collector", Name: rbac},
 		`{"graceSeconds": 3600, "types": [{"type": "`+declaredType+`", "subjects": [{"kind": "Pod"}]}]}`)
-	held := []*fleetv1alpha1.HubEvidence{declaration, grantsOf(viewer, viewerGrants)}
+	held := []*fleetv1beta1.HubEvidence{declaration, grantsOf(viewer, viewerGrants)}
 	for _, e := range held {
 		require.NoError(t, c.Create(t.Context(), e))
 	}
@@ -835,8 +837,8 @@ func TestTheCatalogFollowsAHeartbeatsRoles(t *testing.T) {
 	fresh := func(cluster string) bool { return h.Catalog().Fresh(rbac, cluster, time.Now()) }
 	both := rbacHeartbeat()
 	renewed := both.Streams[0].RenewTime
-	both.Streams = append(both.Streams, configv1alpha1.CollectorStream{Role: configv1alpha1.CollectorRoleHub,
-		State: configv1alpha1.CollectorStreamNone, Since: renewed, RenewTime: renewed})
+	both.Streams = append(both.Streams, configv1beta1.CollectorStream{Role: configv1beta1.CollectorRoleHub,
+		State: configv1beta1.CollectorStreamNone, Since: renewed, RenewTime: renewed})
 	events := h.heartbeatEvents(t.Context())
 
 	events.OnAdd(both, false)
@@ -863,22 +865,22 @@ func TestABeatIsTheLastSignOfLife(t *testing.T) {
 	h := idleHub(t, config, Options{})
 	events := h.heartbeatEvents(t.Context())
 	made := time.Now().Add(-time.Hour).Truncate(time.Second)
-	newBeat := func(name string, streams ...configv1alpha1.CollectorStream) *fleetv1alpha1.CollectorHeartbeat {
+	newBeat := func(name string, streams ...configv1beta1.CollectorStream) *fleetv1alpha1.CollectorHeartbeat {
 		b := rbacHeartbeat()
 		b.Name, b.Collector, b.Streams = fleetv1alpha1.HeartbeatName(clusterA, name), name, streams
-		b.Labels = map[string]string{fleetv1alpha1.LabelRole: string(configv1alpha1.CollectorRoleHub)}
+		b.Labels = map[string]string{fleetv1alpha1.LabelRole: string(configv1beta1.CollectorRoleHub)}
 		b.CreationTimestamp = metav1.NewTime(made)
 		return b
 	}
-	stream := func(role configv1alpha1.CollectorRole, renewed time.Time) configv1alpha1.CollectorStream {
-		return configv1alpha1.CollectorStream{Role: role, State: configv1alpha1.CollectorStreamLive,
+	stream := func(role configv1beta1.CollectorRole, renewed time.Time) configv1beta1.CollectorStream {
+		return configv1beta1.CollectorStream{Role: role, State: configv1beta1.CollectorStreamLive,
 			Since: metav1.NewTime(renewed), RenewTime: metav1.NewTime(renewed)}
 	}
 	early, late := made.Add(10*time.Minute), made.Add(20*time.Minute)
-	spoke, hubRole := configv1alpha1.CollectorRoleSpoke, configv1alpha1.CollectorRoleHub
+	spoke, hubRole := configv1beta1.CollectorRoleSpoke, configv1beta1.CollectorRoleHub
 	two := newBeat("two", stream(spoke, late), stream(hubRole, early))
 	none := newBeat("none")
-	never := newBeat("never", configv1alpha1.CollectorStream{Role: spoke, State: configv1alpha1.CollectorStreamNone})
+	never := newBeat("never", configv1beta1.CollectorStream{Role: spoke, State: configv1beta1.CollectorStreamNone})
 	for _, b := range []*fleetv1alpha1.CollectorHeartbeat{two, none, never} {
 		events.OnAdd(b, false)
 	}
@@ -953,7 +955,7 @@ func TestARenewalOfAnUnchangedAnswerRunsNoRule(t *testing.T) {
 
 	renewed := clk.Now()
 	require.Eventually(t, func() bool {
-		var e fleetv1alpha1.HubEvidence
+		var e fleetv1beta1.HubEvidence
 		return c.Get(t.Context(), client.ObjectKey{Name: answer}, &e) == nil && renewed.Equal(e.Time.Time)
 	}, 10*time.Second, 10*time.Millisecond, "the renewal doesn't move the answer's time")
 	require.Never(t, func() bool { return h.RunsStarted() > runs }, 300*time.Millisecond, 10*time.Millisecond,
@@ -981,26 +983,26 @@ func startGuarded(t *testing.T, invoker operations.Invoker, clk clock.WithTicker
 		Operations: []sdkcollector.Operation{{Name: "look-up", Subject: playbooktest.Vulnerability,
 			Produces: []string{playbooktest.KnownExploited}, When: sdkcollector.WhenOnRequest}},
 	}}
-	kev := &configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: knownExploited},
-		Spec: configv1alpha1.CollectorSpec{Role: configv1alpha1.CollectorRoleHub, GraceSeconds: ptr.To[int32](3600)}}
+	kev := &configv1beta1.Collector{ObjectMeta: metav1.ObjectMeta{Name: knownExploited},
+		Spec: configv1beta1.CollectorSpec{Role: configv1beta1.CollectorRoleHub, GraceSeconds: ptr.To[int32](3600)}}
 	// The heartbeat of the hub's collector declares as declared does, with its stream of the hub.
 	vulnerability := playbooktest.APIKind(playbooktest.Vulnerability)
-	hubsOwn := heartbeatOf(knownExploited, 3600, configv1alpha1.CollectorCapabilities{
-		Produces: []configv1alpha1.ProducedType{{Type: playbooktest.KnownExploited,
-			Subjects: []configv1alpha1.GroupKind{vulnerability}, MaxAgeSeconds: ptr.To[int64](3600)}},
-		Operations: []configv1alpha1.CollectorOperation{{Name: "look-up", Subject: vulnerability,
-			Produces: []string{playbooktest.KnownExploited}, When: configv1alpha1.OperationWhenOnRequest,
+	hubsOwn := heartbeatOf(knownExploited, 3600, configv1beta1.CollectorCapabilities{
+		Produces: []configv1beta1.ProducedType{{Type: playbooktest.KnownExploited,
+			Subjects: []configv1beta1.GroupKind{vulnerability}, MaxAgeSeconds: ptr.To[int64](3600)}},
+		Operations: []configv1beta1.CollectorOperation{{Name: "look-up", Subject: vulnerability,
+			Produces: []string{playbooktest.KnownExploited}, When: configv1beta1.OperationWhenOnRequest,
 			TimeoutSeconds: 600}},
 	})
-	hubsOwn.Streams[0].Role, hubsOwn.Streams[0].State = configv1alpha1.CollectorRoleHub, configv1alpha1.CollectorStreamNone
+	hubsOwn.Streams[0].Role, hubsOwn.Streams[0].State = configv1beta1.CollectorRoleHub, configv1beta1.CollectorStreamNone
 	require.NoError(t, c.Create(t.Context(), hubsOwn))
 	presence := recordOf(playbooktest.Presence, image, `{}`)
-	presence.Resources = []fleetv1alpha1.ObjectRef{shop.ObjectRef()}
+	presence.Resources = []fleetv1beta1.ObjectRef{shop.ObjectRef()}
 	findings := recordOf(playbooktest.VulnerablePackages, image,
 		`{"vulnerabilities": [{"vulnerabilityID": "`+cve1+`", "packageID": "pkg-a"}]}`)
 	findings.CoveragePercent = ptr.To[int32](100)
 	mitigated := recordOf(playbooktest.WorkloadConfig, shop, `{"featureDisabled": true}`)
-	for _, e := range []*fleetv1alpha1.HubEvidence{presence, findings, mitigated} {
+	for _, e := range []*fleetv1beta1.HubEvidence{presence, findings, mitigated} {
 		require.NoError(t, c.Create(t.Context(), e))
 	}
 	var ops *operations.Runtime
@@ -1012,6 +1014,7 @@ func startGuarded(t *testing.T, invoker operations.Invoker, clk clock.WithTicker
 	}, func(h *Hub) {
 		scheme := runtime.NewScheme()
 		require.NoError(t, configv1alpha1.AddToScheme(scheme))
+		require.NoError(t, configv1beta1.AddToScheme(scheme))
 		ops = operations.New(operations.Options{
 			Pool: invoker, Catalog: h.Catalog(), Bodies: NewBodies(c), Store: NewStore(c, c),
 			Collectors: fake.NewClientBuilder().WithScheme(scheme).WithObjects(kev).Build(),
@@ -1041,17 +1044,17 @@ func startGuarded(t *testing.T, invoker operations.Invoker, clk clock.WithTicker
 }
 
 // findingOf returns the result of cves for cve1.
-func findingOf(t *testing.T, c client.Reader) fleetv1alpha1.Result {
+func findingOf(t *testing.T, c client.Reader) fleetv1beta1.Result {
 	t.Helper()
-	var list fleetv1alpha1.ResultList
-	require.NoError(t, c.List(t.Context(), &list, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: cves}))
+	var list fleetv1beta1.ResultList
+	require.NoError(t, c.List(t.Context(), &list, client.MatchingLabels{fleetv1beta1.LabelPlaybook: cves}))
 	for _, r := range list.Items {
 		if r.Finding["vulnerabilityID"] == cve1 {
 			return r
 		}
 	}
 	require.FailNow(t, "no result of cves for "+cve1)
-	return fleetv1alpha1.Result{}
+	return fleetv1beta1.Result{}
 }
 
 // requireImageVerdicts waits until the results of cves say want, by their finding's vulnerability, "" for the image's
@@ -1059,8 +1062,8 @@ func findingOf(t *testing.T, c client.Reader) fleetv1alpha1.Result {
 func requireImageVerdicts(t *testing.T, c client.Reader, want map[[2]string]verdict) {
 	t.Helper()
 	require.EventuallyWithT(t, func(collect *assert.CollectT) {
-		var list fleetv1alpha1.ResultList
-		if !assert.NoError(collect, c.List(t.Context(), &list, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: cves})) {
+		var list fleetv1beta1.ResultList
+		if !assert.NoError(collect, c.List(t.Context(), &list, client.MatchingLabels{fleetv1beta1.LabelPlaybook: cves})) {
 			return
 		}
 		got := make(map[[2]string]verdict, len(list.Items))
@@ -1076,8 +1079,8 @@ func requireImageVerdicts(t *testing.T, c client.Reader, want map[[2]string]verd
 func requireFinding(t *testing.T, c client.Reader, want verdict) {
 	t.Helper()
 	require.EventuallyWithT(t, func(collect *assert.CollectT) {
-		var list fleetv1alpha1.ResultList
-		if !assert.NoError(collect, c.List(t.Context(), &list, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: cves})) {
+		var list fleetv1beta1.ResultList
+		if !assert.NoError(collect, c.List(t.Context(), &list, client.MatchingLabels{fleetv1beta1.LabelPlaybook: cves})) {
 			return
 		}
 		got := map[string]verdict{}
@@ -1090,9 +1093,9 @@ func requireFinding(t *testing.T, c client.Reader, want verdict) {
 
 // exploitationGuarded is cves with a guard before its rules that holds a finding open while the record about its
 // vulnerability, keyed by the finding's vulnerabilityID, says that it is exploited.
-func exploitationGuarded() *configv1alpha1.Playbook {
+func exploitationGuarded() *configv1beta1.Playbook {
 	pb := playbooktest.CVEs()
-	pb.Spec.Rules = append([]configv1alpha1.PlaybookRule{{Rule: exploitationGuard}}, pb.Spec.Rules...)
+	pb.Spec.Rules = append([]configv1beta1.PlaybookRule{{Rule: exploitationGuard}}, pb.Spec.Rules...)
 	return pb
 }
 
@@ -1174,7 +1177,7 @@ func TestAChangedSpokeQueuesThePlaybooksThatMatchClusters(t *testing.T) {
 	h := idleHub(t, config, Options{})
 	h.engine.SetPlan(compile(t, inProduction(playbooktest.CVEs()), playbooktest.NewCatalog()))
 	h.engine.Put(playbook.Record{Name: "presence", Type: playbooktest.Presence, Cluster: clusterA, Subject: image})
-	spoke := &configv1alpha1.Spoke{ObjectMeta: metav1.ObjectMeta{Name: clusterA, Generation: 1}}
+	spoke := &configv1beta1.Spoke{ObjectMeta: metav1.ObjectMeta{Name: clusterA, Generation: 1}}
 	relabelled := spoke.DeepCopy()
 	relabelled.Generation = 2
 	events := h.spokeEvents()
@@ -1217,7 +1220,7 @@ func TestTheRunsWaitForTheSpokesAndFollowTheirChanges(t *testing.T) {
 	spokes.Synced()
 	requireVerdicts(t, c, map[string]verdict{viewer: readOnly})
 	runs := settledRuns(t, h)
-	spoke := &configv1alpha1.Spoke{ObjectMeta: metav1.ObjectMeta{Name: clusterA, Generation: 1}}
+	spoke := &configv1beta1.Spoke{ObjectMeta: metav1.ObjectMeta{Name: clusterA, Generation: 1}}
 	relabelled := spoke.DeepCopy()
 	relabelled.Generation = 2
 	spokes.Update(spoke, relabelled)
@@ -1251,7 +1254,7 @@ func TestAfterARestartTheResultsOfAClusterOutOfReachStayAsTheyAre(t *testing.T) 
 	config, c := serveBeating(t)
 	viewerRecord := grantsOf(viewer, viewerGrants)
 	require.NoError(t, c.Create(t.Context(), viewerRecord))
-	inProductionTeams := func() *configv1alpha1.Playbook { return inProductionNamespaces(playbooktest.RoleReview()) }
+	inProductionTeams := func() *configv1beta1.Playbook { return inProductionNamespaces(playbooktest.RoleReview()) }
 	read := clusters.NewRegistry()
 	read.SetNamespaces(clusterA, map[string]map[string]string{teamA: production})
 	first, stop := startWithSpokes(t, config, Options{Registry: read}, controllertest.NewFakeInformer(controllertest.Synced))
@@ -1376,7 +1379,7 @@ func TestTheWorkersStopQuietlyOnceTheContextEnds(t *testing.T) {
 // time moves on, and hands it out again at the next expiry of what it read, if anything it read expires. Any other
 // error is tried again.
 func TestARunThatEndsInRefusalsAloneIsProcessed(t *testing.T) {
-	refusal := apierrors.NewInvalid(fleetv1alpha1.SchemeGroupVersion.WithKind("Result").GroupKind(), "r", nil)
+	refusal := apierrors.NewInvalid(fleetv1beta1.SchemeGroupVersion.WithKind("Result").GroupKind(), "r", nil)
 	refused := func(after time.Duration) error { return &engine.RefusedError{Refusals: []error{refusal}, After: after} }
 	for name, tc := range map[string]struct {
 		err     error
@@ -1459,8 +1462,8 @@ func TestARenewalQueuesNoRun(t *testing.T) {
 	hourly := declared(playbooktest.Grants, playbooktest.Role)
 	hourly.MaxAgeSeconds = ptr.To[int64](3600)
 	grants := grantsOf(viewer, viewerGrants)
-	beat := heartbeatOf(grants.Source, 3600, configv1alpha1.CollectorCapabilities{
-		Produces: []configv1alpha1.ProducedType{hourly}})
+	beat := heartbeatOf(grants.Source, 3600, configv1beta1.CollectorCapabilities{
+		Produces: []configv1beta1.ProducedType{hourly}})
 	now := time.Now()
 	held := playbook.Record{Name: grants.Name, Source: grants.Source, Type: grants.Type, Cluster: clusterA,
 		ResourceVersion: "7", Time: now.Add(-10 * time.Minute), Subject: role(viewer),
@@ -1552,14 +1555,14 @@ func TestObserveHearsOfEveryRecordBeforeTheCatalogIsSynced(t *testing.T) {
 var production = labels.Set{"tier": "production"}
 
 // inProduction returns pb, covering the clusters labelled production alone.
-func inProduction(pb *configv1alpha1.Playbook) *configv1alpha1.Playbook {
-	pb.Spec.Match = &configv1alpha1.PlaybookMatch{Clusters: &metav1.LabelSelector{MatchLabels: production}}
+func inProduction(pb *configv1beta1.Playbook) *configv1beta1.Playbook {
+	pb.Spec.Match = &configv1beta1.PlaybookMatch{Clusters: &metav1.LabelSelector{MatchLabels: production}}
 	return pb
 }
 
 // inProductionNamespaces returns pb, covering the namespaces labelled production alone.
-func inProductionNamespaces(pb *configv1alpha1.Playbook) *configv1alpha1.Playbook {
-	pb.Spec.Match = &configv1alpha1.PlaybookMatch{Namespaces: &metav1.LabelSelector{MatchLabels: production}}
+func inProductionNamespaces(pb *configv1beta1.Playbook) *configv1beta1.Playbook {
+	pb.Spec.Match = &configv1beta1.PlaybookMatch{Namespaces: &metav1.LabelSelector{MatchLabels: production}}
 	return pb
 }
 
@@ -1579,7 +1582,7 @@ func TestARecordIsGoneOnlyWhenTheHubLacksIt(t *testing.T) {
 type lacking struct{ cache.Cache }
 
 func (lacking) Get(_ context.Context, key client.ObjectKey, _ client.Object, _ ...client.GetOption) error {
-	return apierrors.NewNotFound(fleetv1alpha1.SchemeGroupVersion.WithResource("hubevidences").GroupResource(), key.Name)
+	return apierrors.NewNotFound(fleetv1beta1.SchemeGroupVersion.WithResource("hubevidences").GroupResource(), key.Name)
 }
 
 func TestAVersionIsAtLeastAnotherAsANumber(t *testing.T) {
@@ -1656,7 +1659,7 @@ type withSpokes struct {
 }
 
 func (c withSpokes) GetInformer(ctx context.Context, obj client.Object, opts ...cache.InformerGetOption) (cache.Informer, error) {
-	if _, spoke := obj.(*configv1alpha1.Spoke); spoke {
+	if _, spoke := obj.(*configv1beta1.Spoke); spoke {
 		return c.spokes, nil
 	}
 	return c.Cache.GetInformer(ctx, obj, opts...)
@@ -1696,7 +1699,7 @@ type failingLists struct {
 }
 
 func (r *failingLists) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
-	if _, results := list.(*fleetv1alpha1.ResultList); results && r.fail() {
+	if _, results := list.(*fleetv1beta1.ResultList); results && r.fail() {
 		return errUnavailable
 	}
 	return r.Reader.List(ctx, list, opts...)
@@ -1762,7 +1765,9 @@ func newManager(t *testing.T, config *rest.Config, writes ...interceptor.Funcs) 
 	scheme := runtime.NewScheme()
 	require.NoError(t, clientgoscheme.AddToScheme(scheme))
 	require.NoError(t, configv1alpha1.AddToScheme(scheme))
+	require.NoError(t, configv1beta1.AddToScheme(scheme))
 	require.NoError(t, fleetv1alpha1.AddToScheme(scheme))
+	require.NoError(t, fleetv1beta1.AddToScheme(scheme))
 	options := ctrl.Options{Scheme: scheme, Metrics: metricsserver.Options{BindAddress: "0"}}
 	if len(writes) > 0 {
 		options.NewClient = func(config *rest.Config, opts client.Options) (client.Client, error) {
@@ -1783,18 +1788,18 @@ const exploitationGuard = "exploitation-guard"
 
 // compile compiles pb with playbooktest's Rules, underReview and exploitationGuard, catalog, and playbooktest's kinds,
 // and requires that it is Ready. With playbooktest's catalog, what the hub has loaded can't change a plan.
-func compile(t *testing.T, pb *configv1alpha1.Playbook, catalog playbook.Catalog) *playbook.Plan {
+func compile(t *testing.T, pb *configv1beta1.Playbook, catalog playbook.Catalog) *playbook.Plan {
 	t.Helper()
 	rules := playbooktest.Rules()
-	rules[underReview] = &configv1alpha1.Rule{ObjectMeta: metav1.ObjectMeta{Name: underReview}, Spec: configv1alpha1.RuleSpec{
-		Inputs:            []configv1alpha1.RuleInput{{Name: "attest", Type: playbooktest.Attest}},
+	rules[underReview] = &configv1beta1.Rule{ObjectMeta: metav1.ObjectMeta{Name: underReview}, Spec: configv1beta1.RuleSpec{
+		Inputs:            []configv1beta1.RuleInput{{Name: "attest", Type: playbooktest.Attest}},
 		Condition:         "attest.verdict == 'pending'",
 		OutcomeExpression: ptr.To("'Warn'"),
 		MessageExpression: ptr.To("'under review'"),
 	}}
-	rules[exploitationGuard] = &configv1alpha1.Rule{ObjectMeta: metav1.ObjectMeta{Name: exploitationGuard},
-		Spec: configv1alpha1.RuleSpec{
-			Inputs: []configv1alpha1.RuleInput{
+	rules[exploitationGuard] = &configv1beta1.Rule{ObjectMeta: metav1.ObjectMeta{Name: exploitationGuard},
+		Spec: configv1beta1.RuleSpec{
+			Inputs: []configv1beta1.RuleInput{
 				{Name: "kev", Type: playbooktest.KnownExploited, Key: ptr.To("finding.vulnerabilityID")},
 			},
 			Condition:         "kev.exploited",
@@ -1808,44 +1813,44 @@ func compile(t *testing.T, pb *configv1alpha1.Playbook, catalog playbook.Catalog
 }
 
 // guarded is the role review with underReview before its rules.
-func guarded() *configv1alpha1.Playbook {
+func guarded() *configv1beta1.Playbook {
 	pb := playbooktest.RoleReview()
-	pb.Spec.Rules = append([]configv1alpha1.PlaybookRule{{Rule: underReview}}, pb.Spec.Rules...)
+	pb.Spec.Rules = append([]configv1beta1.PlaybookRule{{Rule: underReview}}, pb.Spec.Rules...)
 	return pb
 }
 
 // imageKind is how the collector workloads introduces the images: by their digest, fleet-wide.
-var imageKind = configv1alpha1.IntroducedKind{Group: playbooktest.Image.Group, Kind: playbooktest.Image.Kind,
-	Key: "digest", Scope: configv1alpha1.KindScopeFleet}
+var imageKind = configv1beta1.IntroducedKind{Group: playbooktest.Image.Group, Kind: playbooktest.Image.Kind,
+	Key: "digest", Scope: configv1beta1.KindScopeFleet}
 
 // rbacTypes are the types that the collector rbac declares, which the fixtures' records are of.
-var rbacTypes = []configv1alpha1.ProducedType{
+var rbacTypes = []configv1beta1.ProducedType{
 	declared(playbooktest.Grants, playbooktest.Role), declared(playbooktest.Attest, playbooktest.Role),
 }
 
 // declared declares evidenceType about kind, untyped, current until replaced.
-func declared(evidenceType string, kind schema.GroupKind) configv1alpha1.ProducedType {
-	return configv1alpha1.ProducedType{Type: evidenceType, Subjects: []configv1alpha1.GroupKind{playbooktest.APIKind(kind)}}
+func declared(evidenceType string, kind schema.GroupKind) configv1beta1.ProducedType {
+	return configv1beta1.ProducedType{Type: evidenceType, Subjects: []configv1beta1.GroupKind{playbooktest.APIKind(kind)}}
 }
 
 // heartbeatOf returns the heartbeat of the collector source of cluster-a, which declares d, and whose Spoke stream,
 // renewed now, stays available for grace seconds. It is unlabelled, as a test's stand-in, which the hub's own writer
 // leaves alone.
-func heartbeatOf(source string, grace int32, d configv1alpha1.CollectorCapabilities) *fleetv1alpha1.CollectorHeartbeat {
+func heartbeatOf(source string, grace int32, d configv1beta1.CollectorCapabilities) *fleetv1alpha1.CollectorHeartbeat {
 	now := metav1.Now()
-	d.Watch = configv1alpha1.CollectorWatchSupported
+	d.Watch = configv1beta1.CollectorWatchSupported
 	return &fleetv1alpha1.CollectorHeartbeat{
 		ObjectMeta: metav1.ObjectMeta{Name: fleetv1alpha1.HeartbeatName(clusterA, source)},
 		Cluster:    clusterA, Collector: source, GraceSeconds: grace, Declaration: &d,
-		Streams: []configv1alpha1.CollectorStream{{Role: configv1alpha1.CollectorRoleSpoke,
-			State: configv1alpha1.CollectorStreamLive, Since: now, RenewTime: now}},
+		Streams: []configv1beta1.CollectorStream{{Role: configv1beta1.CollectorRoleSpoke,
+			State: configv1beta1.CollectorStreamLive, Since: now, RenewTime: now}},
 	}
 }
 
 // rbacHeartbeat returns the heartbeat of rbac, the source of the fixtures' records, renewed now and available for an
 // hour.
 func rbacHeartbeat() *fleetv1alpha1.CollectorHeartbeat {
-	return heartbeatOf(rbac, 3600, configv1alpha1.CollectorCapabilities{Produces: rbacTypes})
+	return heartbeatOf(rbac, 3600, configv1beta1.CollectorCapabilities{Produces: rbacTypes})
 }
 
 // serveBeating serves a hub as serveHub does, which holds rbacHeartbeat.
@@ -1862,14 +1867,14 @@ func role(name string) playbook.Ref {
 }
 
 // grantsOf returns the Evidence of the grants of the Role name, with data in JSON.
-func grantsOf(name, data string) *fleetv1alpha1.HubEvidence {
+func grantsOf(name, data string) *fleetv1beta1.HubEvidence {
 	return recordOf(playbooktest.Grants, role(name), data)
 }
 
 // recordOf returns the Evidence of evidenceType about subject from cluster-a, with data in JSON, named and labelled by
 // its fields.
-func recordOf(evidenceType string, subject playbook.Ref, data string) *fleetv1alpha1.HubEvidence {
-	e := &fleetv1alpha1.HubEvidence{
+func recordOf(evidenceType string, subject playbook.Ref, data string) *fleetv1beta1.HubEvidence {
+	e := &fleetv1beta1.HubEvidence{
 		Cluster: ptr.To(clusterA),
 		Type:    evidenceType,
 		Source:  rbac,
@@ -1885,8 +1890,8 @@ func recordOf(evidenceType string, subject playbook.Ref, data string) *fleetv1al
 func requireVerdicts(t *testing.T, c client.Reader, want map[string]verdict) {
 	t.Helper()
 	require.EventuallyWithT(t, func(collect *assert.CollectT) {
-		var list fleetv1alpha1.ResultList
-		if !assert.NoError(collect, c.List(t.Context(), &list, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: roleReview})) {
+		var list fleetv1beta1.ResultList
+		if !assert.NoError(collect, c.List(t.Context(), &list, client.MatchingLabels{fleetv1beta1.LabelPlaybook: roleReview})) {
 			return
 		}
 		got := make(map[string]verdict, len(list.Items))

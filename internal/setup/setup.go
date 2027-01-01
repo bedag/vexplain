@@ -47,9 +47,11 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 
-	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
+	clusterv1beta1 "github.com/bedag/vexplain/api/cluster/v1beta1"
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/a2a"
 	"github.com/bedag/vexplain/internal/agent/evidence"
@@ -89,9 +91,9 @@ const eventSource = "vexplain"
 var (
 	schemeBuilder = runtime.NewSchemeBuilder(
 		clientgoscheme.AddToScheme,
-		configv1alpha1.AddToScheme,
-		clusterv1alpha1.AddToScheme,
-		fleetv1alpha1.AddToScheme,
+		configv1alpha1.AddToScheme, configv1beta1.AddToScheme,
+		clusterv1beta1.AddToScheme,
+		fleetv1alpha1.AddToScheme, fleetv1beta1.AddToScheme,
 		triagev1alpha1.AddToScheme,
 	)
 	// AddToScheme adds every API that the operator uses to a scheme: the built-in kinds and the
@@ -314,9 +316,9 @@ func Register(mgr ctrl.Manager, opts Options) error {
 			return s.ClusterName, err
 		}
 		if err := mgr.Add(heartbeats.New(heartbeats.Options{Collectors: collectors, Hub: c, HubReader: c,
-			Cluster: ownName, Role: configv1alpha1.CollectorRoleHub, Queue: "hub-heartbeats",
-			Note: func(cluster, name string, c *configv1alpha1.Collector) {
-				registry.SetCollector(cluster, configv1alpha1.CollectorRoleHub, name, c)
+			Cluster: ownName, Role: configv1beta1.CollectorRoleHub, Queue: "hub-heartbeats",
+			Note: func(cluster, name string, c *configv1beta1.Collector) {
+				registry.SetCollector(cluster, configv1beta1.CollectorRoleHub, name, c)
 			}})); err != nil {
 			return fmt.Errorf("add the writer of the hub's own heartbeats: %w", err)
 		}
@@ -348,11 +350,11 @@ func Register(mgr ctrl.Manager, opts Options) error {
 func registerStreams(mgr ctrl.Manager, opts Options, pool *collectorclient.Pool,
 	clusterContext func(context.Context) (*collectorv1beta1.Context, error),
 	feeds func(source string, feed sdkcollector.Feed, subjects []sdkcollector.Ref)) (*streams.Runtime, error) {
-	stores := map[configv1alpha1.CollectorRole]streams.Store{}
+	stores := map[configv1beta1.CollectorRole]streams.Store{}
 	if opts.Mode == ModeHub {
-		stores[configv1alpha1.CollectorRoleHub] = hub.NewStore(mgr.GetClient(), mgr.GetAPIReader())
+		stores[configv1beta1.CollectorRoleHub] = hub.NewStore(mgr.GetClient(), mgr.GetAPIReader())
 	} else {
-		stores[configv1alpha1.CollectorRoleSpoke] = streams.SpokeStore(mgr.GetClient(), mgr.GetAPIReader())
+		stores[configv1beta1.CollectorRoleSpoke] = streams.SpokeStore(mgr.GetClient(), mgr.GetAPIReader())
 	}
 	collectorStreams := streams.New(streams.Options{Pool: pool, Stores: stores, Context: clusterContext, Feeds: feeds})
 	if err := mgr.Add(collectorStreams); err != nil {

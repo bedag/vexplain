@@ -43,6 +43,7 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/controller/hub/clusters"
 	"github.com/bedag/vexplain/internal/remote"
 )
@@ -75,23 +76,24 @@ const (
 // that holds its identity and objects, under parent, and the Spoke and the client; a set's workers are those that
 // workers gives.
 func newTestReconciler(t *testing.T, parent context.Context, workers func(string, remote.Clients) []worker,
-	objects ...client.Object) (*Reconciler, *configv1alpha1.Spoke, client.Client) {
+	objects ...client.Object) (*Reconciler, *configv1beta1.Spoke, client.Client) {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	require.NoError(t, clientgoscheme.AddToScheme(scheme))
 	require.NoError(t, configv1alpha1.AddToScheme(scheme))
-	spoke := &configv1alpha1.Spoke{ObjectMeta: metav1.ObjectMeta{Name: testSpoke, Finalizers: []string{Finalizer}},
-		Spec: configv1alpha1.SpokeSpec{
-			CredentialsSecretRef: configv1alpha1.SecretReference{Name: testSpoke + "-credentials"}},
-		Status: configv1alpha1.SpokeStatus{ClusterID: ptr.To(testClusterID), Conditions: []metav1.Condition{{
-			Type: configv1alpha1.ConditionReady, Status: metav1.ConditionTrue, Reason: configv1alpha1.ReasonConnected,
+	require.NoError(t, configv1beta1.AddToScheme(scheme))
+	spoke := &configv1beta1.Spoke{ObjectMeta: metav1.ObjectMeta{Name: testSpoke, Finalizers: []string{Finalizer}},
+		Spec: configv1beta1.SpokeSpec{
+			CredentialsSecretRef: configv1beta1.SecretReference{Name: testSpoke + "-credentials"}},
+		Status: configv1beta1.SpokeStatus{ClusterID: ptr.To(testClusterID), Conditions: []metav1.Condition{{
+			Type: configv1beta1.ConditionReady, Status: metav1.ConditionTrue, Reason: configv1beta1.ReasonConnected,
 			LastTransitionTime: metav1.Now()}}}}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(append(objects, spoke,
 		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: metav1.NamespaceSystem, UID: testClusterID}})...).Build()
 	r := &Reconciler{Client: c, APIReader: c, OperatorNamespace: "vexplain-hub", Registry: clusters.NewRegistry(),
 		parent: parent, sets: map[string]*set{}, ended: make(chan event.GenericEvent),
 		backoff: workqueue.NewTypedItemExponentialFailureRateLimiter[string](50*time.Millisecond, time.Second),
-		Connect: func(context.Context, *configv1alpha1.Spoke) (remote.Clients, error) {
+		Connect: func(context.Context, *configv1beta1.Spoke) (remote.Clients, error) {
 			return remote.Clients{Kube: c}, nil
 		},
 		newWorkers: workers}
@@ -361,8 +363,8 @@ func TestALateNoteDoesNotRestoreACollectorOfAFailedSet(t *testing.T) {
 // noteWorkloads holds a Collector workloads of the cluster named in r's registry, as the writer of its heartbeats notes
 // it.
 func noteWorkloads(r *Reconciler, name string) {
-	r.Registry.SetCollector(name, configv1alpha1.CollectorRoleSpoke, "workloads",
-		&configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: "workloads"}})
+	r.Registry.SetCollector(name, configv1beta1.CollectorRoleSpoke, "workloads",
+		&configv1beta1.Collector{ObjectMeta: metav1.ObjectMeta{Name: "workloads"}})
 }
 
 // A worker that returns at once, while the set still starts the following ones, can't race them for the set's record

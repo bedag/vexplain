@@ -24,7 +24,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/text"
 )
@@ -40,21 +40,21 @@ const (
 // heartbeats, at now, given whether the Spoke is Ready. A Spoke that isn't Ready can't know its collectors, which is
 // not the same as unavailable ones, so they read Unknown.
 func summarize(heartbeats []fleetv1alpha1.CollectorHeartbeat, ready bool, now time.Time) (
-	metav1.Condition, string, []configv1alpha1.SpokeCollector) {
+	metav1.Condition, string, []configv1beta1.SpokeCollector) {
 	heartbeats = slices.SortedFunc(slices.Values(heartbeats), func(a, b fleetv1alpha1.CollectorHeartbeat) int {
 		return strings.Compare(a.Collector, b.Collector)
 	})
-	collectors := make([]configv1alpha1.SpokeCollector, 0, len(heartbeats))
+	collectors := make([]configv1beta1.SpokeCollector, 0, len(heartbeats))
 	var down []string
 	for _, h := range heartbeats {
-		collector := configv1alpha1.SpokeCollector{Name: h.Collector, Roles: make([]configv1alpha1.SpokeCollectorRole, 0, len(h.Streams))}
+		collector := configv1beta1.SpokeCollector{Name: h.Collector, Roles: make([]configv1beta1.SpokeCollectorRole, 0, len(h.Streams))}
 		if h.Version != nil {
 			version := text.CutChars(*h.Version, maxSpokeVersion)
 			collector.Version = &version
 		}
 		grace := time.Duration(h.GraceSeconds) * time.Second
 		for _, s := range h.Streams {
-			role := configv1alpha1.SpokeCollectorRole{Role: s.Role, State: s.State, RenewTime: s.RenewTime.DeepCopy(),
+			role := configv1beta1.SpokeCollectorRole{Role: s.Role, State: s.State, RenewTime: s.RenewTime.DeepCopy(),
 				Available: metav1.ConditionUnknown}
 			if ready {
 				role.Available = metav1.ConditionFalse
@@ -73,18 +73,18 @@ func summarize(heartbeats []fleetv1alpha1.CollectorHeartbeat, ready bool, now ti
 		collectors = collectors[:maxSpokeCollectors]
 	}
 	n := len(heartbeats)
-	cond := metav1.Condition{Type: configv1alpha1.ConditionCollectorsAvailable}
+	cond := metav1.Condition{Type: configv1beta1.ConditionCollectorsAvailable}
 	switch {
 	case !ready:
-		cond.Status, cond.Reason = metav1.ConditionUnknown, configv1alpha1.ReasonCollectorsUnknown
+		cond.Status, cond.Reason = metav1.ConditionUnknown, configv1beta1.ReasonCollectorsUnknown
 		cond.Message = "The hub can't reach the cluster, so it can't know its collectors; Ready says why."
 	case n == 0:
-		cond.Status, cond.Reason = metav1.ConditionFalse, configv1alpha1.ReasonNoCollectors
+		cond.Status, cond.Reason = metav1.ConditionFalse, configv1beta1.ReasonNoCollectors
 		cond.Message = "The cluster runs no Collector."
 	case len(down) == 0:
-		cond.Status, cond.Reason = metav1.ConditionTrue, configv1alpha1.ReasonCollectorsAvailable
+		cond.Status, cond.Reason = metav1.ConditionTrue, configv1beta1.ReasonCollectorsAvailable
 	default:
-		cond.Status, cond.Reason = metav1.ConditionFalse, configv1alpha1.ReasonCollectorsUnavailable
+		cond.Status, cond.Reason = metav1.ConditionFalse, configv1beta1.ReasonCollectorsUnavailable
 		cond.Message = text.TruncateBytes(strings.Join(down, "; "))
 	}
 	available := 0

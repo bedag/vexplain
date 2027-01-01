@@ -37,7 +37,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/evidence"
@@ -74,8 +75,8 @@ func open(c *mcpservertest.Setup) {
 	c.Objects = append(c.Objects, warns("sha256:0002", lookedUp, "web")...)
 	c.Objects = append(c.Objects, warns("sha256:0003", lookedUp, "web")...)
 	c.Objects = append(c.Objects,
-		ruled(found(mcpservertest.Playbook, "sha256:0004", key, fleetv1alpha1.OutcomePass, "web", nil), fixAvailable),
-		found(mcpservertest.Playbook, "sha256:0005", key, fleetv1alpha1.OutcomeFail, "web", nil),
+		ruled(found(mcpservertest.Playbook, "sha256:0004", key, fleetv1beta1.OutcomePass, "web", nil), fixAvailable),
+		found(mcpservertest.Playbook, "sha256:0005", key, fleetv1beta1.OutcomeFail, "web", nil),
 		assessed("sha256:0005", inForce(metav1.ConditionTrue, triagev1alpha1.ReasonVerdict),
 			func(st *triagev1alpha1.AssessmentStatus) {
 				st.Verdict = &triagev1alpha1.DecidingVerdict{Name: "cve-2026-0009-x7k2p",
@@ -86,7 +87,7 @@ func open(c *mcpservertest.Setup) {
 // settledOnly adds a case of lookedUp that a rule settled, and nothing open.
 func settledOnly(c *mcpservertest.Setup) {
 	c.Objects = append(c.Objects, ruled(found(mcpservertest.Playbook, "sha256:0004", keyOf(lookedUp),
-		fleetv1alpha1.OutcomePass, "web", nil), fixAvailable))
+		fleetv1beta1.OutcomePass, "web", nil), fixAvailable))
 }
 
 // ran returns an Assessment of the default playbook, labelled as the triage controller labels it, whose run is judged
@@ -101,7 +102,7 @@ func ran(name string, judged bool, tokens ...int64) *triagev1alpha1.Assessment {
 			Labels: map[string]string{triagev1alpha1.LabelPlaybook: mcpservertest.Playbook}},
 		Spec: triagev1alpha1.AssessmentSpec{PlaybookRef: triagev1alpha1.PlaybookReference{Name: mcpservertest.Playbook},
 			Subject: imageSubject(name)},
-		Status: triagev1alpha1.AssessmentStatus{Conditions: []metav1.Condition{{Type: configv1alpha1.ConditionReady,
+		Status: triagev1alpha1.AssessmentStatus{Conditions: []metav1.Condition{{Type: configv1beta1.ConditionReady,
 			Status: metav1.ConditionFalse, Reason: reason, LastTransitionTime: metav1.NewTime(mcpservertest.Start)}}},
 	}
 	if len(tokens) == 2 {
@@ -262,7 +263,7 @@ func TestStartAnInvestigationAsTheAnalyst(t *testing.T) {
 	require.Equal(t, triagev1alpha1.InvestigationSpec{
 		PlaybookRef: triagev1alpha1.PlaybookReference{Name: mcpservertest.Playbook},
 		ResultSelector: &metav1.LabelSelector{MatchLabels: map[string]string{
-			fleetv1alpha1.FindingLabelPrefix + vulnerabilityID: lookedUp}},
+			fleetv1beta1.FindingLabelPrefix + vulnerabilityID: lookedUp}},
 		Trigger:  &triagev1alpha1.InvestigationTrigger{Type: triagev1alpha1.TriggerOnce},
 		State:    ptr.To(triagev1alpha1.InvestigationEnabled),
 		MaxCases: 50,
@@ -323,15 +324,15 @@ func TestTheQuestionSaysThatPeoplesAgentsTakeTheCases(t *testing.T) {
 
 // What needs action at once is picked by its label, and the question counts its cases read whole.
 func TestStartWhatNeedsActionAtOnce(t *testing.T) {
-	now := map[string]string{fleetv1alpha1.PropertyUrgency: string(configv1alpha1.RuleUrgencyImmediate)}
+	now := map[string]string{fleetv1beta1.PropertyUrgency: string(configv1beta1.RuleUrgencyImmediate)}
 	key := keyOf(lookedUp)
 	s, namespace := investigationsOf(t, asMCP, func(c *mcpservertest.Setup) {
 		c.Objects = append(c.Objects,
 			// Open: one of its results needs action, and the other is read with it.
-			found(mcpservertest.Playbook, "sha256:0001", key, fleetv1alpha1.OutcomeWarn, "web", now),
-			found(mcpservertest.Playbook, "sha256:0001", key, fleetv1alpha1.OutcomeWarn, "api", nil),
+			found(mcpservertest.Playbook, "sha256:0001", key, fleetv1beta1.OutcomeWarn, "web", now),
+			found(mcpservertest.Playbook, "sha256:0001", key, fleetv1beta1.OutcomeWarn, "api", nil),
 			// Decided by a Verdict.
-			found(mcpservertest.Playbook, "sha256:0005", key, fleetv1alpha1.OutcomeFail, "web", now),
+			found(mcpservertest.Playbook, "sha256:0005", key, fleetv1beta1.OutcomeFail, "web", now),
 			assessed("sha256:0005", inForce(metav1.ConditionTrue, triagev1alpha1.ReasonVerdict), nil))
 	})
 	session := asks(t, s, alice, accept, "", nil)
@@ -345,7 +346,7 @@ func TestStartWhatNeedsActionAtOnce(t *testing.T) {
 	written := investigationsIn(t, namespace)
 	require.Len(t, written, 1)
 	require.True(t, strings.HasPrefix(written[0].Name, "needs-action-immediate-"), written[0].Name)
-	require.Equal(t, map[string]string{fleetv1alpha1.LabelNeedsAction: immediate},
+	require.Equal(t, map[string]string{fleetv1beta1.LabelNeedsAction: immediate},
 		written[0].Spec.ResultSelector.MatchLabels)
 }
 
@@ -357,7 +358,7 @@ func TestNothingOpenStartsNothing(t *testing.T) {
 		second := c.Playbook.DeepCopy()
 		second.Name, second.Spec.Triage = untriaged, nil
 		c.Objects = append(c.Objects, second,
-			found(untriaged, "sha256:0001", keyOf(lookedUp), fleetv1alpha1.OutcomeWarn, "web", nil))
+			found(untriaged, "sha256:0001", keyOf(lookedUp), fleetv1beta1.OutcomeWarn, "web", nil))
 	})
 	session := asks(t, s, alice, accept, "", nil)
 
@@ -394,13 +395,13 @@ func TestWhatNoAgentInvestigatesStartsNothing(t *testing.T) {
 func TestWhatNeedsActionStartsWithoutAFindingsLine(t *testing.T) {
 	s, namespace := investigationsOf(t, asMCP, withSecrets, func(c *mcpservertest.Setup) {
 		for _, o := range c.Objects {
-			if pb, ok := o.(*configv1alpha1.Playbook); ok && pb.Name == secrets {
+			if pb, ok := o.(*configv1beta1.Playbook); ok && pb.Name == secrets {
 				pb.Spec.Triage = c.Playbook.Spec.Triage.DeepCopy()
 			}
 		}
 		// Only a warn is open. It stands without a finding, on the subject that is its own resource.
-		c.Objects = append(c.Objects, found(secrets, "sha256:0001", nil, fleetv1alpha1.OutcomeWarn, "web",
-			map[string]string{fleetv1alpha1.PropertyUrgency: immediate}))
+		c.Objects = append(c.Objects, found(secrets, "sha256:0001", nil, fleetv1beta1.OutcomeWarn, "web",
+			map[string]string{fleetv1beta1.PropertyUrgency: immediate}))
 	})
 	session := asks(t, s, alice, accept, "", nil)
 	args := map[string]any{argNeedsAction: immediate, argPlaybook: secrets}
@@ -607,7 +608,7 @@ func TestAYesHoldsForTheWholeStart(t *testing.T) {
 		second := c.Playbook.DeepCopy()
 		second.Name = other
 		c.Objects = append(c.Objects, second,
-			found(other, "sha256:0001", keyOf(lookedUp), fleetv1alpha1.OutcomeWarn, "web", nil))
+			found(other, "sha256:0001", keyOf(lookedUp), fleetv1beta1.OutcomeWarn, "web", nil))
 		c.Objects = append(c.Objects, warns("sha256:0006", otherValue, "web")...)
 	})
 	elsewhere := namespace + "-other"
@@ -688,7 +689,7 @@ func TestNobodyIsActedForWithoutAName(t *testing.T) {
 func TestAFailingConditionQuotesNoFinding(t *testing.T) {
 	const secret = "AKIA-not-for-a-model"
 	s, _ := investigationsOf(t, asMCP, open, func(c *mcpservertest.Setup) {
-		c.Playbook.Spec.Triage.MatchConditions = []configv1alpha1.MatchCondition{
+		c.Playbook.Spec.Triage.MatchConditions = []configv1beta1.MatchCondition{
 			{Name: "ours", Expression: "ip(case.finding.match).family() == 4"}}
 		kind := c.Types[mcpservertest.FindingsType]
 		kind.Withheld = []string{"/vulnerabilities/*/match"}
@@ -719,13 +720,13 @@ func TestNothingStartedFitsAnAnswer(t *testing.T) {
 	s, _ := investigationsOf(t, asMCP, settledOnly, func(c *mcpservertest.Setup) {
 		for i := range n { // a rule each, so a group each
 			c.Objects = append(c.Objects, ruled(found(mcpservertest.Playbook, fmt.Sprintf("sha256:9%03d", i),
-				keyOf(lookedUp), fleetv1alpha1.OutcomePass, "web", nil), fmt.Sprintf("rule-%03d", i)))
+				keyOf(lookedUp), fleetv1beta1.OutcomePass, "web", nil), fmt.Sprintf("rule-%03d", i)))
 		}
 		for i := range 8 { // and playbooks that no agent investigates, which notStarted names one by one
 			untriaged := c.Playbook.DeepCopy()
 			untriaged.Name, untriaged.Spec.Triage = fmt.Sprintf("untriaged-%d", i), nil
 			c.Objects = append(c.Objects, untriaged,
-				found(untriaged.Name, "sha256:0001", keyOf(lookedUp), fleetv1alpha1.OutcomeWarn, "web", nil))
+				found(untriaged.Name, "sha256:0001", keyOf(lookedUp), fleetv1beta1.OutcomeWarn, "web", nil))
 		}
 	})
 

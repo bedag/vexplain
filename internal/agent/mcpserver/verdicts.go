@@ -33,8 +33,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/ask"
 	"github.com/bedag/vexplain/internal/agent/cases"
@@ -220,7 +220,7 @@ func (s *Server) planVerdict(ctx context.Context, who identity.Caller, args reco
 			return plannedVerdict{}, gateway.Refuse("the cases are in the playbooks %s, and later ones are selected in "+
 				"one playbook: name it; nobody was asked", strings.Join(playbooks, ", "))
 		}
-		byFinding := fleetv1alpha1.FindingLabels(map[string]string{fields[playbooks[0]]: value})
+		byFinding := fleetv1beta1.FindingLabels(map[string]string{fields[playbooks[0]]: value})
 		if len(byFinding) == 0 {
 			return plannedVerdict{}, gateway.Refuse("the field %s of the finding makes no label, so later cases can't be "+
 				"selected by it: leave later out; nobody was asked", fields[playbooks[0]])
@@ -260,7 +260,7 @@ func (s *Server) planVerdict(ctx context.Context, who identity.Caller, args reco
 // proposes says whether the Assessment is judged, isn't being deleted, and carries the label of the proposal.
 func proposes(a *triagev1alpha1.Assessment, proposal triagev1alpha1.Outcome) bool {
 	return a != nil && a.DeletionTimestamp.IsZero() && slices.Contains(verdictOutcomes, proposal) &&
-		reasonOf(a.Status.Conditions, configv1alpha1.ConditionReady) == triagev1alpha1.ReasonJudged &&
+		reasonOf(a.Status.Conditions, configv1beta1.ConditionReady) == triagev1alpha1.ReasonJudged &&
 		a.Labels[triagev1alpha1.LabelOutcome] == string(proposal)
 }
 
@@ -273,17 +273,17 @@ func (s *Server) casesProposed(ctx context.Context, value, named string, proposa
 	if value == "" {
 		return nil, nil, 0, gateway.Refuse("the value is only spaces: give one, such as a CVE's ID")
 	}
-	var list configv1alpha1.PlaybookList
+	var list configv1beta1.PlaybookList
 	if err := s.o.Client.List(ctx, &list); err != nil {
 		return nil, nil, 0, s.unavailable(ctx, "list the Playbooks", err)
 	}
-	playbooks := slices.DeleteFunc(list.Items, func(p configv1alpha1.Playbook) bool {
+	playbooks := slices.DeleteFunc(list.Items, func(p configv1beta1.Playbook) bool {
 		return p.Spec.Findings == nil || named != "" && p.Name != named
 	})
 	if named != "" && len(playbooks) == 0 {
 		return nil, nil, 0, gateway.Refuse("there is no Playbook %q with a findings line", named)
 	}
-	slices.SortFunc(playbooks, func(a, b configv1alpha1.Playbook) int { return cmp.Compare(a.Name, b.Name) })
+	slices.SortFunc(playbooks, func(a, b configv1beta1.Playbook) int { return cmp.Compare(a.Name, b.Name) })
 	var chosen []decided
 	fields := map[string]string{}
 	settledBy, settled, otherProposals := sets.New[string](), 0, false
@@ -380,7 +380,7 @@ func (r ranks) triageRule() string {
 // the first rule whose inputs read what the triage plane decides. A playbook that is gone has none.
 func (s *Server) ranksOf(ctx context.Context, name string) (ranks, error) {
 	r := ranks{order: map[string]int{}, triage: -1}
-	var pb configv1alpha1.Playbook
+	var pb configv1beta1.Playbook
 	switch err := s.o.Client.Get(ctx, client.ObjectKey{Name: name}, &pb); {
 	case apierrors.IsNotFound(err):
 		return r, nil
@@ -392,14 +392,14 @@ func (s *Server) ranksOf(ctx context.Context, name string) (ranks, error) {
 		if r.triage >= 0 {
 			continue
 		}
-		var rule configv1alpha1.Rule
+		var rule configv1beta1.Rule
 		switch err := s.o.Client.Get(ctx, client.ObjectKey{Name: entry.Rule}, &rule); {
 		case apierrors.IsNotFound(err):
 			continue
 		case err != nil:
 			return r, s.unavailable(ctx, "read the Rule "+entry.Rule, err)
 		}
-		if slices.ContainsFunc(rule.Spec.Inputs, func(in configv1alpha1.RuleInput) bool {
+		if slices.ContainsFunc(rule.Spec.Inputs, func(in configv1beta1.RuleInput) bool {
 			return in.Type == triagev1alpha1.TriageType
 		}) {
 			r.triage = i
@@ -442,7 +442,7 @@ func (s *Server) reachOf(ctx context.Context, chosen []decided, outcome triagev1
 				untold = append(untold, d.c.Playbook)
 			}
 		}
-		if err := selection.ReadResults(ctx, s.o.Hub, d.c, func(page []fleetv1alpha1.Result) {
+		if err := selection.ReadResults(ctx, s.o.Hub, d.c, func(page []fleetv1beta1.Result) {
 			for _, result := range page {
 				resource := result.Resource.LabelValue()
 				workloads.Insert(resource)
@@ -451,11 +451,11 @@ func (s *Server) reachOf(ctx context.Context, chosen []decided, outcome triagev1
 				}
 				rule := ptr.Deref(result.Rule, "")
 				at, ranked := r.order[rule]
-				if outcome != triagev1alpha1.OutcomeFail && result.Outcome == fleetv1alpha1.OutcomeFail &&
+				if outcome != triagev1alpha1.OutcomeFail && result.Outcome == fleetv1beta1.OutcomeFail &&
 					ranked && at > r.triage {
 					takenAlong.Insert(resource)
 				}
-				if _, needs := result.Labels[fleetv1alpha1.LabelNeedsAction]; needs && lifts &&
+				if _, needs := result.Labels[fleetv1beta1.LabelNeedsAction]; needs && lifts &&
 					(rule == "" || ranked && at >= r.triage) {
 					leaving.Insert(resource)
 				}

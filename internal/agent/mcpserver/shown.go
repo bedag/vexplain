@@ -24,6 +24,7 @@ import (
 	"unicode/utf8"
 
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/agent/evidence"
 	"github.com/bedag/vexplain/internal/agent/ledger"
 	"github.com/bedag/vexplain/internal/evidenceschema"
@@ -49,15 +50,15 @@ const maxShownResources = 32
 // envelope is a record without its data, under the record's own names. A record can name every resource that its
 // subject runs in, so the envelope shows the first of them and counts them all.
 type envelope struct {
-	Type            string                    `json:"type"`
-	Source          string                    `json:"source"`
-	Cluster         *string                   `json:"cluster,omitempty"`
-	Subject         fleetv1alpha1.ObjectRef   `json:"subject"`
-	Resources       []fleetv1alpha1.ObjectRef `json:"resources,omitempty"`
-	ResourceCount   int                       `json:"resourceCount"`
-	Time            time.Time                 `json:"time"`
-	CoveragePercent *int32                    `json:"coveragePercent,omitempty"`
-	StaleSince      *time.Time                `json:"staleSince,omitempty"`
+	Type            string                   `json:"type"`
+	Source          string                   `json:"source"`
+	Cluster         *string                  `json:"cluster,omitempty"`
+	Subject         fleetv1beta1.ObjectRef   `json:"subject"`
+	Resources       []fleetv1beta1.ObjectRef `json:"resources,omitempty"`
+	ResourceCount   int                      `json:"resourceCount"`
+	Time            time.Time                `json:"time"`
+	CoveragePercent *int32                   `json:"coveragePercent,omitempty"`
+	StaleSince      *time.Time               `json:"staleSince,omitempty"`
 }
 
 // envelopeOf returns the record without its data, with at most most of its resources.

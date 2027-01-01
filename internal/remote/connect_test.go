@@ -38,7 +38,7 @@ import (
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/remote"
 	"github.com/bedag/vexplain/internal/testenv"
 )
@@ -377,7 +377,7 @@ func TestSpokeConfigTakesTheSpokesCredential(t *testing.T) {
 	require.ErrorContains(t, err, "no credentialsSecretRef")
 
 	_, err = remote.SpokeConfig(ctx, hub.client, namespace,
-		&configv1alpha1.Spoke{ObjectMeta: metav1.ObjectMeta{Name: "cluster-without-credential"}}, local)
+		&configv1beta1.Spoke{ObjectMeta: metav1.ObjectMeta{Name: "cluster-without-credential"}}, local)
 	require.ErrorContains(t, err, "names no credential")
 	require.Equal(t, 1, asked)
 }

@@ -36,7 +36,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/identity"
@@ -74,7 +76,7 @@ func secondCase() string {
 // queuedStatus is the status of a case that waits for a person's agent, handed out by the Investigation.
 func queuedStatus(ref *triagev1alpha1.InvestigationReference) triagev1alpha1.AssessmentStatus {
 	return triagev1alpha1.AssessmentStatus{InvestigationRef: ref, Conditions: []metav1.Condition{{
-		Type: configv1alpha1.ConditionReady, Status: metav1.ConditionFalse, Reason: triagev1alpha1.ReasonQueued,
+		Type: configv1beta1.ConditionReady, Status: metav1.ConditionFalse, Reason: triagev1alpha1.ReasonQueued,
 		Message: waitsForAPerson, LastTransitionTime: metav1.NewTime(mcpservertest.Start)}}}
 }
 
@@ -83,7 +85,7 @@ func queuedStatus(ref *triagev1alpha1.InvestigationReference) triagev1alpha1.Ass
 // to the first's two.
 func interactive(c *mcpservertest.Setup) {
 	c.Profile.Spec.Runner = configv1alpha1.AgentRunner{Type: configv1alpha1.RunnerInteractive}
-	c.Profile.Status.Conditions = []metav1.Condition{{Type: configv1alpha1.ConditionReady,
+	c.Profile.Status.Conditions = []metav1.Condition{{Type: configv1beta1.ConditionReady,
 		Status: metav1.ConditionTrue, Reason: "Valid", LastTransitionTime: metav1.NewTime(mcpservertest.Start)}}
 	c.Assessment.Status = queuedStatus(c.Assessment.Status.InvestigationRef)
 
@@ -91,14 +93,14 @@ func interactive(c *mcpservertest.Setup) {
 	second.Name, second.UID, second.Spec.FindingKey = secondCase(), "a1b2c3d4-0000-4000-8000-000000000003", secondKey()
 	ref := cases.Ref(mcpservertest.Subject())
 	// A copy of a result of the first case, for the second's finding on another workload.
-	var result *fleetv1alpha1.Result
+	var result *fleetv1beta1.Result
 	for _, o := range c.Objects {
-		if first, isResult := o.(*fleetv1alpha1.Result); isResult && result == nil {
+		if first, isResult := o.(*fleetv1beta1.Result); isResult && result == nil {
 			result = first.DeepCopy()
 		}
 	}
 	result.Finding, result.Resource.Name = secondKey(), "worker"
-	result.Name = fleetv1alpha1.ResultName(mcpservertest.Playbook, ref, secondKey(), result.Resource)
+	result.Name = fleetv1beta1.ResultName(mcpservertest.Playbook, ref, secondKey(), result.Resource)
 	result.Labels = result.DerivedLabels()
 	c.Objects = append(c.Objects, second, result)
 	for i := range c.Records {
@@ -154,7 +156,7 @@ func handOut(t *testing.T, s *mcpservertest.Served) {
 // look does what the controller does to one case.
 func look(ctx context.Context, s *mcpservertest.Served, a *triagev1alpha1.Assessment) {
 	st := &a.Status
-	ready := meta.FindStatusCondition(st.Conditions, configv1alpha1.ConditionReady)
+	ready := meta.FindStatusCondition(st.Conditions, configv1beta1.ConditionReady)
 	switch {
 	case ready.Reason == triagev1alpha1.ReasonQueued:
 		_, attempt, person, err := ledger.Starts(ctx, s.Ledger, a.Name, ptr.Deref(st.Attempt, 0), s.Clock.Now())
@@ -163,7 +165,7 @@ func look(ctx context.Context, s *mcpservertest.Served, a *triagev1alpha1.Assess
 		}
 		st.Attempt, st.StartTime, st.AgentProfile, st.TakenBy = &attempt, ptr.To(metav1.NewTime(s.Clock.Now())),
 			ptr.To(mcpservertest.Profile), &person
-		meta.SetStatusCondition(&st.Conditions, metav1.Condition{Type: configv1alpha1.ConditionReady,
+		meta.SetStatusCondition(&st.Conditions, metav1.Condition{Type: configv1beta1.ConditionReady,
 			Status: metav1.ConditionFalse, Reason: triagev1alpha1.ReasonRunning, Message: "taken"})
 	case ready.Reason == triagev1alpha1.ReasonRunning && st.TakenBy != nil:
 		submitted, err := s.Ledger.Submission(ctx, a.Name, *st.Attempt)
@@ -171,7 +173,7 @@ func look(ctx context.Context, s *mcpservertest.Served, a *triagev1alpha1.Assess
 			return
 		}
 		st.StartTime, st.TakenBy = nil, nil
-		meta.SetStatusCondition(&st.Conditions, metav1.Condition{Type: configv1alpha1.ConditionReady,
+		meta.SetStatusCondition(&st.Conditions, metav1.Condition{Type: configv1beta1.ConditionReady,
 			Status: metav1.ConditionFalse, Reason: triagev1alpha1.ReasonQueued, Message: waitsForAPerson})
 	default:
 		return
@@ -476,7 +478,7 @@ func TestAPersonGetsTheCaseToolsWhileAnInteractiveProfileExists(t *testing.T) {
 func TestAPersonsCaseComesQuoted(t *testing.T) {
 	s, group := takers(t, func(c *mcpservertest.Setup) {
 		for _, obj := range c.Objects {
-			if result, isResult := obj.(*fleetv1alpha1.Result); isResult {
+			if result, isResult := obj.(*fleetv1beta1.Result); isResult {
 				result.Properties = map[string]string{"long": strings.Repeat("x", 4000)}
 			}
 		}

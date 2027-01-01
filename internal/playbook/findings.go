@@ -28,15 +28,15 @@ import (
 
 	"k8s.io/utils/ptr"
 
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/sdk/evidence"
 )
 
 // cautious lists the outcomes from the most cautious: of the verdicts on the entries that deliver one finding, the most
 // cautious stands, so that one source's pass never hides another's fail.
-var cautious = []fleetv1alpha1.Outcome{
-	fleetv1alpha1.OutcomeFail, fleetv1alpha1.OutcomeWarn, fleetv1alpha1.OutcomeError, fleetv1alpha1.OutcomePass,
-	fleetv1alpha1.OutcomeSkip,
+var cautious = []fleetv1beta1.Outcome{
+	fleetv1beta1.OutcomeFail, fleetv1beta1.OutcomeWarn, fleetv1beta1.OutcomeError, fleetv1beta1.OutcomePass,
+	fleetv1beta1.OutcomeSkip,
 }
 
 // listed is one finding of the union: its key's fields, the JSON of the key, by which the findings are ordered, and the
@@ -92,9 +92,9 @@ func (j *judgement) judgeFindings(ctx context.Context) ([]Verdict, error) {
 				}
 			}
 			stands.urgency = most
-			if held && (stands.Outcome == fleetv1alpha1.OutcomePass || stands.Outcome == fleetv1alpha1.OutcomeSkip) {
+			if held && (stands.Outcome == fleetv1beta1.OutcomePass || stands.Outcome == fleetv1beta1.OutcomeSkip) {
 				// A pass or skip held open keeps only the notes' properties: the rest would contradict an open finding.
-				stands.Outcome, stands.Rule = fleetv1alpha1.OutcomeWarn, ""
+				stands.Outcome, stands.Rule = fleetv1beta1.OutcomeWarn, ""
 				stands.Properties = markMissing(maps.Clone(notes), j.plan.findings.Type)
 				stands.Message = "held open: the finding comes only from stale records of " + j.plan.findings.Type
 			}
@@ -117,7 +117,7 @@ func (j *judgement) list(ctx context.Context) (Verdict, []*listed, error) {
 	}
 	missing := lack{evidenceType: f.Type, about: j.in.Subject}
 	if len(records) == 0 {
-		return ownError(fleetv1alpha1.ReasonFindingsMissing, j.why(fmt.Sprintf(
+		return ownError(fleetv1beta1.ReasonFindingsMissing, j.why(fmt.Sprintf(
 			"no record of %s is about the subject: the findings source is missing", f.Type), missing)), nil, nil
 	}
 	records = inOrder(records)
@@ -178,12 +178,12 @@ func (j *judgement) list(ctx context.Context) (Verdict, []*listed, error) {
 
 	switch {
 	case !anyFresh:
-		return ownError(fleetv1alpha1.ReasonFindingsStale, j.why(j.staleness(f.Type, stale), missing)), findings, nil
+		return ownError(fleetv1beta1.ReasonFindingsStale, j.why(j.staleness(f.Type, stale), missing)), findings, nil
 	case listless:
-		return ownError(fleetv1alpha1.ReasonFindingsMalformed,
+		return ownError(fleetv1beta1.ReasonFindingsMalformed,
 			fmt.Sprintf("the data of %s holds no list %s", f.Type, f.Each)), findings, nil
 	case unkeyed != "":
-		return ownError(fleetv1alpha1.ReasonFindingsMalformed, unkeyed), findings, nil
+		return ownError(fleetv1beta1.ReasonFindingsMalformed, unkeyed), findings, nil
 	}
 	return j.listedInFull(len(findings), coverage, known, stale), findings, nil
 }
@@ -198,17 +198,17 @@ func (j *judgement) listedInFull(findings int, coverage int32, known bool, stale
 	}
 	switch minimum := ptr.Deref(j.plan.findings.MinCoveragePercent, 100); {
 	case stale != nil:
-		own.Outcome, own.Message = fleetv1alpha1.OutcomeWarn, j.staleness(stale.Source, stale)
+		own.Outcome, own.Message = fleetv1beta1.OutcomeWarn, j.staleness(stale.Source, stale)
 		markMissing(own.Properties, j.plan.findings.Type)
-		own.Properties[fleetv1alpha1.PropertyReason] = fleetv1alpha1.ReasonSourceStale
+		own.Properties[fleetv1beta1.PropertyReason] = fleetv1beta1.ReasonSourceStale
 	case coverage < minimum:
-		own.Outcome, own.Message = fleetv1alpha1.OutcomeWarn, checked(coverage, known, minimum, findings)
-		own.Properties[fleetv1alpha1.PropertyReason] = fleetv1alpha1.ReasonCoverageBelowMinimum
+		own.Outcome, own.Message = fleetv1beta1.OutcomeWarn, checked(coverage, known, minimum, findings)
+		own.Properties[fleetv1beta1.PropertyReason] = fleetv1beta1.ReasonCoverageBelowMinimum
 		if !known {
-			own.Properties[fleetv1alpha1.PropertyReason] = fleetv1alpha1.ReasonCoverageUnknown
+			own.Properties[fleetv1beta1.PropertyReason] = fleetv1beta1.ReasonCoverageUnknown
 		}
 	default:
-		own.Outcome, own.Message = fleetv1alpha1.OutcomePass, checked(coverage, known, minimum, findings)
+		own.Outcome, own.Message = fleetv1beta1.OutcomePass, checked(coverage, known, minimum, findings)
 	}
 	return own
 }
@@ -268,8 +268,8 @@ func origin(r *Record) string {
 // ownError is the subject's own result for a findings source that can't be listed in full. It carries no property but
 // its reason: the others would describe a listing that the error contradicts.
 func ownError(reason, message string) Verdict {
-	return Verdict{Outcome: fleetv1alpha1.OutcomeError, Message: message,
-		Properties: map[string]string{fleetv1alpha1.PropertyReason: reason}}
+	return Verdict{Outcome: fleetv1beta1.OutcomeError, Message: message,
+		Properties: map[string]string{fleetv1beta1.PropertyReason: reason}}
 }
 
 // KeyOf returns the key of an entry of a findings record, each field of key with its value's text; or, when a field has

@@ -25,7 +25,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"sigs.k8s.io/yaml"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/check"
 	"github.com/bedag/vexplain/internal/agent/ledger"
@@ -33,12 +33,12 @@ import (
 
 // sampleTriage returns the triage section of the sample playbook container-cves in config/samples, which an admin
 // copies: the sample is read as the API server reads a manifest, with no field that the type doesn't know.
-func sampleTriage(t *testing.T) *configv1alpha1.PlaybookTriage {
+func sampleTriage(t *testing.T) *configv1beta1.PlaybookTriage {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("..", "..", "..", "config", "samples", "config_v1beta1_playbook.yaml"))
 	require.NoError(t, err)
 	for doc := range strings.SplitSeq(string(data), "\n---\n") {
-		var playbook configv1alpha1.Playbook
+		var playbook configv1beta1.Playbook
 		require.NoError(t, yaml.UnmarshalStrict([]byte(doc), &playbook))
 		if playbook.Name == "container-cves" {
 			require.NotNil(t, playbook.Spec.Triage, "the sample playbook has a triage section")

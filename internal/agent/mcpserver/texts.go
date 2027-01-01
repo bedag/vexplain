@@ -24,7 +24,7 @@ import (
 
 	"k8s.io/utils/ptr"
 
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 )
 
 const (
@@ -42,7 +42,7 @@ const (
 type texts map[string]map[string]int
 
 // add counts the texts of r.
-func (t texts) add(r fleetv1alpha1.Result) {
+func (t texts) add(r fleetv1beta1.Result) {
 	if m := ptr.Deref(r.Message, ""); m != "" {
 		t.count(ofMessage, m, 1)
 	}
@@ -166,7 +166,7 @@ func (d *details) into(results map[string]any) int {
 // its cases, "" for none, and those that rated its results.
 func (t texts) groupDetails(rule string) *details {
 	d := t.details(maxDetails, func(v any) any { return quote(v) })
-	d.rules = slices.Sorted(maps.Keys(t[fleetv1alpha1.PropertyUrgencyRule]))
+	d.rules = slices.Sorted(maps.Keys(t[fleetv1beta1.PropertyUrgencyRule]))
 	if rule != "" {
 		d.rules = append(d.rules, rule)
 	}

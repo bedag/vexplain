@@ -35,7 +35,8 @@ import (
 	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/controller/hub"
 	"github.com/bedag/vexplain/internal/controller/hub/clusters"
@@ -52,6 +53,7 @@ func scheme(t *testing.T) *runtime.Scheme {
 	t.Helper()
 	s := runtime.NewScheme()
 	require.NoError(t, configv1alpha1.AddToScheme(s))
+	require.NoError(t, configv1beta1.AddToScheme(s))
 	require.NoError(t, triagev1alpha1.AddToScheme(s))
 	return s
 }
@@ -109,12 +111,12 @@ func TestReadyIsOneForWhatIsInEffect(t *testing.T) {
 			gen, conds = ready(metav1.ConditionFalse, 2)
 		}
 		objs = append(objs,
-			&configv1alpha1.Spoke{ObjectMeta: meta(n),
-				Status: configv1alpha1.SpokeStatus{ObservedGeneration: gen, Conditions: conds}},
-			&configv1alpha1.Rule{ObjectMeta: meta(n),
-				Status: configv1alpha1.RuleStatus{ObservedGeneration: gen, Conditions: conds}},
-			&configv1alpha1.Playbook{ObjectMeta: meta(n),
-				Status: configv1alpha1.PlaybookStatus{ObservedGeneration: gen, Conditions: conds}},
+			&configv1beta1.Spoke{ObjectMeta: meta(n),
+				Status: configv1beta1.SpokeStatus{ObservedGeneration: gen, Conditions: conds}},
+			&configv1beta1.Rule{ObjectMeta: meta(n),
+				Status: configv1beta1.RuleStatus{ObservedGeneration: gen, Conditions: conds}},
+			&configv1beta1.Playbook{ObjectMeta: meta(n),
+				Status: configv1beta1.PlaybookStatus{ObservedGeneration: gen, Conditions: conds}},
 			&configv1alpha1.ModelConfig{ObjectMeta: meta(n),
 				Status: configv1alpha1.ModelConfigStatus{ObservedGeneration: gen, Conditions: conds}},
 			&configv1alpha1.MCPServer{ObjectMeta: meta(n),
@@ -175,8 +177,8 @@ func (f failingList) List(ctx context.Context, l client.ObjectList, o ...client.
 func TestAScrapeTellsWhatItCan(t *testing.T) {
 	gen, conds := ready(metav1.ConditionTrue, 2)
 	r := fake.NewClientBuilder().WithScheme(scheme(t)).WithObjects(
-		&configv1alpha1.Rule{ObjectMeta: meta("r"),
-			Status: configv1alpha1.RuleStatus{ObservedGeneration: gen, Conditions: conds}},
+		&configv1beta1.Rule{ObjectMeta: meta("r"),
+			Status: configv1beta1.RuleStatus{ObservedGeneration: gen, Conditions: conds}},
 		&configv1alpha1.MCPServer{ObjectMeta: meta("m"),
 			Status: configv1alpha1.MCPServerStatus{ObservedGeneration: gen, Conditions: conds}},
 	).Build()
@@ -197,7 +199,7 @@ func TestTheMetricsAreTheLeadersAlone(t *testing.T) {
 		return false
 	}
 	// One object makes the series exist.
-	r := fake.NewClientBuilder().WithScheme(scheme(t)).WithObjects(&configv1alpha1.Rule{ObjectMeta: meta("r")}).Build()
+	r := fake.NewClientBuilder().WithScheme(scheme(t)).WithObjects(&configv1beta1.Rule{ObjectMeta: meta("r")}).Build()
 	m := hubmetrics.New(hubmetrics.Options{Reader: r})
 	require.True(t, m.NeedLeaderElection())
 	ctx, cancel := context.WithCancel(context.Background())
@@ -211,12 +213,12 @@ func TestTheMetricsAreTheLeadersAlone(t *testing.T) {
 
 func TestACollectorIsToldOnceForEachCluster(t *testing.T) {
 	reg := clusters.NewRegistry()
-	spoke := configv1alpha1.CollectorRoleSpoke
-	c := func(refused int64) *configv1alpha1.Collector {
+	spoke := configv1beta1.CollectorRoleSpoke
+	c := func(refused int64) *configv1beta1.Collector {
 		gen, conds := ready(metav1.ConditionTrue, 2)
-		return &configv1alpha1.Collector{ObjectMeta: meta("workloads"), Status: configv1alpha1.CollectorStatus{
+		return &configv1beta1.Collector{ObjectMeta: meta("workloads"), Status: configv1beta1.CollectorStatus{
 			ObservedGeneration: gen, Conditions: conds,
-			Refusals: []configv1alpha1.RefusedType{{Type: "t", Count: refused, LastReason: "TooLarge"}}}}
+			Refusals: []configv1beta1.RefusedType{{Type: "t", Count: refused, LastReason: "TooLarge"}}}}
 	}
 	reg.SetCollector(clusterA, spoke, "workloads", c(3))
 	reg.SetCollector(clusterB, spoke, "workloads", c(0))
@@ -314,8 +316,8 @@ func TestTheVulnerabilitiesAreAsOldAsTheyAre(t *testing.T) {
 	start := time.Unix(1_800_000_000, 0)
 	built := start.Add(-8 * 24 * time.Hour)
 	renewed := start.Add(-time.Hour)
-	beats := []hub.Beat{{Cluster: cluster, Collector: matcher, Role: configv1alpha1.CollectorRoleHub, Time: renewed},
-		{Cluster: clusterB, Collector: matcher, Role: configv1alpha1.CollectorRoleSpoke, Time: renewed}}
+	beats := []hub.Beat{{Cluster: cluster, Collector: matcher, Role: configv1beta1.CollectorRoleHub, Time: renewed},
+		{Cluster: clusterB, Collector: matcher, Role: configv1beta1.CollectorRoleSpoke, Time: renewed}}
 	m := hubmetrics.New(hubmetrics.Options{Reader: fake.NewClientBuilder().WithScheme(scheme(t)).Build(),
 		Beats: func() []hub.Beat { return beats }, Now: func() time.Time { return start },
 		Built: func() map[string]time.Time {
@@ -341,24 +343,24 @@ func TestTheVulnerabilitiesAreAsOldAsTheyAre(t *testing.T) {
 }
 
 // spoke is a Spoke that is Ready at its generation, or is not Ready.
-func spoke(name string, isReady bool) *configv1alpha1.Spoke {
+func spoke(name string, isReady bool) *configv1beta1.Spoke {
 	status := metav1.ConditionFalse
 	if isReady {
 		status = metav1.ConditionTrue
 	}
 	gen, conds := ready(status, 2)
-	return &configv1alpha1.Spoke{ObjectMeta: meta(name),
-		Status: configv1alpha1.SpokeStatus{ObservedGeneration: gen, Conditions: conds}}
+	return &configv1beta1.Spoke{ObjectMeta: meta(name),
+		Status: configv1beta1.SpokeStatus{ObservedGeneration: gen, Conditions: conds}}
 }
 
 func TestAnOutcomeWithoutAResultIsToldAsZero(t *testing.T) {
-	immediate := string(configv1alpha1.RuleUrgencyImmediate)
+	immediate := string(configv1beta1.RuleUrgencyImmediate)
 	r := fake.NewClientBuilder().WithScheme(scheme(t)).WithObjects(spoke(clusterA, true), spoke(clusterB, true)).
 		Build()
 	counts := func([]string) []hub.PlaybookCounts {
 		return []hub.PlaybookCounts{{Playbook: "container-cves", Results: map[hub.Counted]int{
-			{Cluster: clusterA, Outcome: fleetv1alpha1.OutcomeFail, Rule: "fix-available"}:                     3,
-			{Cluster: clusterA, Outcome: fleetv1alpha1.OutcomeFail, Rule: "fix-available", Urgency: immediate}: 2,
+			{Cluster: clusterA, Outcome: fleetv1beta1.OutcomeFail, Rule: "fix-available"}:                     3,
+			{Cluster: clusterA, Outcome: fleetv1beta1.OutcomeFail, Rule: "fix-available", Urgency: immediate}: 2,
 		}}}
 	}
 
@@ -377,18 +379,18 @@ func TestAnOutcomeWithoutAResultIsToldAsZero(t *testing.T) {
 func TestWhatNeedsActionIsMissingWhileItCantBeTrusted(t *testing.T) {
 	r := fake.NewClientBuilder().WithScheme(scheme(t)).WithObjects(spoke(clusterA, true), spoke(clusterB, false),
 		spoke(clusterC, true)).Build()
-	immediate := hub.Counted{Cluster: clusterA, Outcome: fleetv1alpha1.OutcomeFail,
-		Urgency: string(configv1alpha1.RuleUrgencyImmediate)}
+	immediate := hub.Counted{Cluster: clusterA, Outcome: fleetv1beta1.OutcomeFail,
+		Urgency: string(configv1beta1.RuleUrgencyImmediate)}
 	counts := func(asked []string) []hub.PlaybookCounts {
 		require.ElementsMatch(t, []string{clusterA, clusterB, clusterC}, asked)
 		return []hub.PlaybookCounts{
 			{Playbook: "judged", Results: map[hub.Counted]int{immediate: 2,
-				{Cluster: clusterA, Outcome: fleetv1alpha1.OutcomeFail, Urgency: "OutOfCycle"}: 1,
+				{Cluster: clusterA, Outcome: fleetv1beta1.OutcomeFail, Urgency: "OutOfCycle"}: 1,
 				// A cluster whose Spoke is gone has results still, and no series.
-				{Cluster: "cluster-gone", Outcome: fleetv1alpha1.OutcomeFail, Urgency: "Immediate"}: 7},
+				{Cluster: "cluster-gone", Outcome: fleetv1beta1.OutcomeFail, Urgency: "Immediate"}: 7},
 				Judged: map[string]bool{clusterA: true, clusterB: true, clusterC: false}},
 			// A playbook without an urgency has two zeros.
-			{Playbook: "plain", Results: map[hub.Counted]int{{Cluster: clusterA, Outcome: fleetv1alpha1.OutcomePass}: 4},
+			{Playbook: "plain", Results: map[hub.Counted]int{{Cluster: clusterA, Outcome: fleetv1beta1.OutcomePass}: 4},
 				Judged: map[string]bool{clusterA: true}},
 		}
 	}

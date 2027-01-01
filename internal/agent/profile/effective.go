@@ -33,6 +33,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/agent/prompt"
 )
 
@@ -106,7 +107,7 @@ func Resolve(ctx context.Context, c client.Reader, namespace, name string) (Effe
 	if err := c.Get(ctx, client.ObjectKey{Name: name}, &p); err != nil {
 		return Effective{}, fmt.Errorf("read the AgentProfile %q: %w", name, err)
 	}
-	ready := meta.FindStatusCondition(p.Status.Conditions, configv1alpha1.ConditionReady)
+	ready := meta.FindStatusCondition(p.Status.Conditions, configv1beta1.ConditionReady)
 	if ready == nil || ready.Status != metav1.ConditionTrue || ready.ObservedGeneration != p.Generation {
 		return Effective{}, fmt.Errorf("the AgentProfile %q is not Ready", name)
 	}
@@ -127,7 +128,7 @@ func Load(ctx context.Context, c client.Reader, namespace string, p *configv1alp
 	case configv1alpha1.RunnerBuiltin:
 		if runner.Builtin == nil {
 			// The CRD's rule requires it with the type Builtin. An object that skipped the schema can lack it.
-			return Effective{}, &Problem{Reason: configv1alpha1.ReasonInvalid, Message: "spec.runner.builtin is not set"}
+			return Effective{}, &Problem{Reason: configv1beta1.ReasonInvalid, Message: "spec.runner.builtin is not set"}
 		}
 		if model, err = modelOf(ctx, c, runner.Builtin.ModelRef.Name); err != nil {
 			return Effective{}, err
@@ -135,14 +136,14 @@ func Load(ctx context.Context, c client.Reader, namespace string, p *configv1alp
 	case configv1alpha1.RunnerExternal:
 		// A foreign agent brings its own model, and whether it answers shows in its cases.
 		if runner.External == nil {
-			return Effective{}, &Problem{Reason: configv1alpha1.ReasonInvalid, Message: "spec.runner.external is not set"}
+			return Effective{}, &Problem{Reason: configv1beta1.ReasonInvalid, Message: "spec.runner.external is not set"}
 		}
 	case configv1alpha1.RunnerInteractive:
 		// People's own agents bring their models.
 	default:
 		// The CRD's enum stops it at admission: one gets here when a newer CRD admitted a type that this older
 		// operator doesn't know.
-		return Effective{}, &Problem{Reason: configv1alpha1.ReasonUnknownValue,
+		return Effective{}, &Problem{Reason: configv1beta1.ReasonUnknownValue,
 			Message: fmt.Sprintf("spec.runner.type: %q is not a type that this version of the operator knows", runner.Type)}
 	}
 	sum := sha256.Sum256([]byte(text))
@@ -164,13 +165,13 @@ func modelOf(ctx context.Context, c client.Reader, name string) (configv1alpha1.
 	var model configv1alpha1.ModelConfig
 	if err := c.Get(ctx, client.ObjectKey{Name: name}, &model); err != nil {
 		if apierrors.IsNotFound(err) {
-			return model, &Problem{Reason: configv1alpha1.ReasonModelConfigMissing,
+			return model, &Problem{Reason: configv1beta1.ReasonModelConfigMissing,
 				Message: fmt.Sprintf("the ModelConfig %q does not exist", name)}
 		}
 		return model, fmt.Errorf("read the ModelConfig %q: %w", name, err)
 	}
 	if model.Spec.ContextWindowTokens == nil {
-		return model, &Problem{Reason: configv1alpha1.ReasonContextWindowUnknown,
+		return model, &Problem{Reason: configv1beta1.ReasonContextWindowUnknown,
 			Message: fmt.Sprintf("the ModelConfig %q states no contextWindowTokens, which the runner compacts at and "+
 				"stops at", name)}
 	}
@@ -203,7 +204,7 @@ func LimitsOf(l *configv1alpha1.AgentLimits) Limits {
 // InstructionsOf returns the text of in, and the resourceVersion of the ConfigMap that holds it, empty for any other
 // text. Absent instructions, or ones that set neither member, are the embedded text. The ConfigMap is read from
 // namespace alone, so a cluster-scoped profile never reaches into another namespace.
-func InstructionsOf(ctx context.Context, c client.Reader, namespace string, in *configv1alpha1.Instructions) (
+func InstructionsOf(ctx context.Context, c client.Reader, namespace string, in *configv1beta1.Instructions) (
 	text, resourceVersion string, err error) {
 	switch {
 	case in == nil || (in.Inline == nil && in.ConfigMapKeyRef == nil):
@@ -217,14 +218,14 @@ func InstructionsOf(ctx context.Context, c client.Reader, namespace string, in *
 	var configMap corev1.ConfigMap
 	if err := c.Get(ctx, key, &configMap); err != nil {
 		if apierrors.IsNotFound(err) {
-			return "", "", &Problem{Reason: configv1alpha1.ReasonInstructionsMissing,
+			return "", "", &Problem{Reason: configv1beta1.ReasonInstructionsMissing,
 				Message: fmt.Sprintf("the ConfigMap %s of the instructions does not exist", key)}
 		}
 		return "", "", fmt.Errorf("read the ConfigMap %s of the instructions: %w", key, err)
 	}
 	text = configMap.Data[ref.Key]
 	if strings.TrimSpace(text) == "" {
-		return "", "", &Problem{Reason: configv1alpha1.ReasonInstructionsMissing,
+		return "", "", &Problem{Reason: configv1beta1.ReasonInstructionsMissing,
 			Message: fmt.Sprintf("the ConfigMap %s of the instructions holds no text under the key %q", key, ref.Key)}
 	}
 	return text, configMap.ResourceVersion, nil

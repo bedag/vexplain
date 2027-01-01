@@ -31,8 +31,8 @@ import (
 	"k8s.io/client-go/dynamic"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	clusterv1beta1 "github.com/bedag/vexplain/api/cluster/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/apiserver/server"
 	"github.com/bedag/vexplain/internal/apiserver/store"
 )
@@ -104,7 +104,7 @@ func TestAReportIsAppliedInEitherVersion(t *testing.T) {
 		r.Annotations = map[string]string{fmt.Sprintf("apply-%d", i): version}
 		fields, err := runtime.DefaultUnstructuredConverter.ToUnstructured(r)
 		require.NoError(t, err)
-		gv := schema.GroupVersion{Group: clusterv1alpha1.SchemeGroupVersion.Group, Version: version}
+		gv := schema.GroupVersion{Group: clusterv1beta1.SchemeGroupVersion.Group, Version: version}
 		u := &unstructured.Unstructured{Object: fields}
 		u.SetGroupVersionKind(gv.WithKind("ResourceReport"))
 		got, err := d.Resource(gv.WithResource(resourceReports)).Namespace(teamA).Apply(t.Context(), r.Name, u,
@@ -120,7 +120,7 @@ func TestAReportIsAppliedInEitherVersion(t *testing.T) {
 
 // Either version takes the fields that a kind is selected by. Those of the rows go to their storage as they are.
 func TestEitherVersionTakesTheSameFieldSelectors(t *testing.T) {
-	cluster, fleet := clusterv1alpha1.SchemeGroupVersion.Group, fleetv1alpha1.SchemeGroupVersion.Group
+	cluster, fleet := clusterv1beta1.SchemeGroupVersion.Group, fleetv1beta1.SchemeGroupVersion.Group
 	for _, tc := range []struct {
 		mode     server.Mode
 		resource schema.GroupResource

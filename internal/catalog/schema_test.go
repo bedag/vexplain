@@ -25,7 +25,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"k8s.io/apiserver/pkg/cel/common"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/catalog"
 	"github.com/bedag/vexplain/internal/rules"
 	"github.com/bedag/vexplain/sdk/evidence"
@@ -43,8 +43,8 @@ func TestASchemaWithDefsTypesARule(t *testing.T) {
 			"timeoutSeconds": {"type": "integer"}}}}}`))
 	require.NotNil(t, s)
 	compile := func(condition string) error {
-		_, err := rules.Compile(configv1alpha1.RuleSpec{
-			Inputs:    []configv1alpha1.RuleInput{{Name: "d", Type: "example.declaration.v1alpha1"}},
+		_, err := rules.Compile(configv1beta1.RuleSpec{
+			Inputs:    []configv1beta1.RuleInput{{Name: "d", Type: "example.declaration.v1alpha1"}},
 			Condition: condition,
 		}, rules.Declarations{Schemas: map[string]common.Schema{"d": s}})
 		return err
@@ -88,8 +88,8 @@ func TestAListOfTextsReadsAsText(t *testing.T) {
 	"$defs": {"way": {"enum": ["In", "Out"]}}}`))
 	require.NotNil(t, s)
 	compile := func(condition string) error {
-		_, err := rules.Compile(configv1alpha1.RuleSpec{
-			Inputs:    []configv1alpha1.RuleInput{{Name: "d", Type: "example.gaps.v1alpha1"}},
+		_, err := rules.Compile(configv1beta1.RuleSpec{
+			Inputs:    []configv1beta1.RuleInput{{Name: "d", Type: "example.gaps.v1alpha1"}},
 			Condition: condition,
 		}, rules.Declarations{Schemas: map[string]common.Schema{"d": s}})
 		return err
@@ -119,8 +119,8 @@ func TestARuleReadsEveryListOfTextsOfTheBuiltInTypes(t *testing.T) {
 		"d.platforms.exists(p, p.document.format == 'syft-json')":                              of(evidence.TypeSBOM),
 		"d.keys.exists(k, k.readBy.exists(r, 'env' in r.via))":                                 secrets,
 	} {
-		_, err := rules.Compile(configv1alpha1.RuleSpec{
-			Inputs:    []configv1alpha1.RuleInput{{Name: "d", Type: "example.built-in.v1alpha1"}},
+		_, err := rules.Compile(configv1beta1.RuleSpec{
+			Inputs:    []configv1beta1.RuleInput{{Name: "d", Type: "example.built-in.v1alpha1"}},
 			Condition: condition,
 		}, rules.Declarations{Schemas: map[string]common.Schema{"d": catalog.Schema(raw)}})
 		require.NoError(t, err, condition)

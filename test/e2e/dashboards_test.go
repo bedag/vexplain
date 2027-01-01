@@ -35,7 +35,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/sdk/evidence"
 	"github.com/bedag/vexplain/test/utils"
 )
@@ -145,7 +145,7 @@ subjects:
 		owners := func(g Gomega, as ...string) []evidence.KeyValue {
 			out, err := getRaw(rows, as...)
 			g.Expect(err).NotTo(HaveOccurred(), out)
-			var list fleetv1alpha1.EvidenceRowList
+			var list fleetv1beta1.EvidenceRowList
 			g.Expect(json.Unmarshal([]byte(out), &list)).To(Succeed())
 			g.Expect(list.Items).NotTo(BeEmpty(), "the presence rows of %s", teamD)
 			var data struct {
@@ -164,7 +164,7 @@ subjects:
 	It("finds a package by a part of its name, and tells no such name from more names and from no choice", func() {
 		// ask lists the packages' entries with selector and limit, 0 for none, as Grafana's group. It reads stdout
 		// alone, since kubectl warns on stderr of the images without an SBOM.
-		ask := func(selector string, limit int) (list fleetv1alpha1.EvidenceRowList, err error) {
+		ask := func(selector string, limit int) (list fleetv1beta1.EvidenceRowList, err error) {
 			query := url.Values{"limit": {strconv.Itoa(limit)},
 				"fieldSelector": {"type=" + evidence.TypeSBOM + ",each=packages," + selector}}
 			out, err := utils.RunStdout(exec.Command("kubectl", "get", "--raw",

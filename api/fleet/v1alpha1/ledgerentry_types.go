@@ -23,6 +23,8 @@ import (
 	"strings"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 )
 
 // The labels of a LedgerEntry, by which a reader lists a run, and the triage controller watches how runs end.
@@ -134,12 +136,12 @@ type LedgerRecord struct {
 	Cluster *string `json:"cluster,omitempty"`
 	// subject is what the record is about. Required.
 	// +required
-	Subject ObjectRef `json:"subject,omitzero"`
+	Subject fleetv1beta1.ObjectRef `json:"subject,omitzero"`
 	// resources are the Kubernetes objects that the record concerns. At most 4096.
 	// +optional
 	// +listType=atomic
 	// +k8s:validation:maxItems=4096
-	Resources []ObjectRef `json:"resources,omitempty"`
+	Resources []fleetv1beta1.ObjectRef `json:"resources,omitempty"`
 	// time is when the record was made. Required.
 	// +required
 	Time metav1.Time `json:"time,omitzero"`
@@ -217,7 +219,7 @@ type LedgerEntry struct {
 	// outputContentEncoding says how output is stored, as HTTP's Content-Encoding says it; absent when it is stored as
 	// it is.
 	// +optional
-	OutputContentEncoding *DataContentEncoding `json:"outputContentEncoding,omitempty"`
+	OutputContentEncoding *fleetv1beta1.DataContentEncoding `json:"outputContentEncoding,omitempty"`
 	// time is when the entry was made. Required.
 	// +required
 	Time metav1.Time `json:"time,omitzero"`

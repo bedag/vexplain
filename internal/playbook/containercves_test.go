@@ -26,7 +26,7 @@ import (
 	k8sjson "k8s.io/apimachinery/pkg/util/json"
 	"k8s.io/utils/ptr"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/catalog"
 	"github.com/bedag/vexplain/internal/evidenceschema"
 	"github.com/bedag/vexplain/internal/playbook"
@@ -51,14 +51,14 @@ const (
 
 // containerCVEs is the sample playbook with the sample rules and the rules in front, which it lists before its two
 // urgency rules, over a catalog with the schemas that the collectors ship.
-func containerCVEs(t *testing.T, inFront ...*configv1alpha1.Rule) fixtures {
+func containerCVEs(t *testing.T, inFront ...*configv1beta1.Rule) fixtures {
 	t.Helper()
 	const samples = "../../config/samples/config_v1beta1_"
-	f := fixtures{rules: map[string]*configv1alpha1.Rule{}, catalog: playbooktest.NewCatalog()}
-	for _, rule := range append(documents[configv1alpha1.Rule](t, samples+"rule.yaml"), inFront...) {
+	f := fixtures{rules: map[string]*configv1beta1.Rule{}, catalog: playbooktest.NewCatalog()}
+	for _, rule := range append(documents[configv1beta1.Rule](t, samples+"rule.yaml"), inFront...) {
 		f.rules[rule.Name] = rule
 	}
-	f.pb = documents[configv1alpha1.Playbook](t, samples+"playbook.yaml")[0]
+	f.pb = documents[configv1beta1.Playbook](t, samples+"playbook.yaml")[0]
 	f.pb.Spec.Match = nil
 	last := len(f.pb.Spec.Rules) - 2
 	require.Equal(t, entries([]string{"urgency-not-exposed", "urgency"}), f.pb.Spec.Rules[last:])
@@ -216,12 +216,12 @@ func TestTheSamplePlaybookReadsWhatCanBeAutomated(t *testing.T) {
 func TestASitesOwnRuleInFrontLowersTheUrgency(t *testing.T) {
 	exploited := facts{true, "", automatable}
 	shop := deploymentRef(clusterA, "shop")
-	exposureInput := configv1alpha1.RuleInput{Name: exposureName, Type: evidence.TypeExposure}
+	exposureInput := configv1beta1.RuleInput{Name: exposureName, Type: evidence.TypeExposure}
 
 	t.Run("what its reverse proxy doesn't publish", func(t *testing.T) {
 		rule := rates("finding.knownExploited ? 'OutOfCycle' : 'Scheduled'",
 			"size(exposure.external.unchecked) == 0 && answers.all(a, !a.internet)", exposureInput,
-			configv1alpha1.RuleInput{Name: answersName, Type: proxyType,
+			configv1beta1.RuleInput{Name: answersName, Type: proxyType,
 				Keys: ptr.To("exposure.external.entryPoints.map(e, e.addresses).flatten()")})
 		rule.Name = "urgency-not-published"
 		f := containerCVEs(t, rule)
@@ -239,7 +239,7 @@ func TestASitesOwnRuleInFrontLowersTheUrgency(t *testing.T) {
 			variables.workload.namespace == 'team-a' && variables.workload.kind == 'Deployment' &&
 			variables.workload.name == 'shop'`, exposureInput)
 		rule.Name = "urgency-shop-cve-1"
-		rule.Spec.Variables = []configv1alpha1.RuleVariable{{Name: "workload", Expression: "meta.exposure.subject"}}
+		rule.Spec.Variables = []configv1beta1.RuleVariable{{Name: "workload", Expression: "meta.exposure.subject"}}
 		f := containerCVEs(t, rule)
 		ev := imageWith(t, exploited, "true")
 		elsewhere := []playbook.Ref{deploymentRef(clusterB, "shop"), deploymentRef(clusterA, "blog"),

@@ -25,8 +25,8 @@ import (
 	"slices"
 	"time"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/rules"
 	"github.com/bedag/vexplain/sdk/evidence"
 )
@@ -58,7 +58,7 @@ func (p *Plan) Judge(ctx context.Context, in Input) (Judgement, error) {
 		// Each resource says why, in place of its findings' results, so that its report neither keeps stale passes nor
 		// falls silent.
 		for _, resource := range in.Resources {
-			v := ownError(fleetv1alpha1.ReasonPlaybookNotReady, "the playbook isn't Ready: "+p.readiness.Message)
+			v := ownError(fleetv1beta1.ReasonPlaybookNotReady, "the playbook isn't Ready: "+p.readiness.Message)
 			v.Resource = resource
 			verdicts = append(verdicts, v)
 		}
@@ -90,10 +90,10 @@ func withinLimit(verdicts []Verdict) []Verdict {
 	for i := range verdicts {
 		v := &verdicts[i]
 		v.writeUrgency()
-		if n := len(v.Properties); n > fleetv1alpha1.MaxResultProperties {
-			v.Outcome, v.Rule, v.Properties = fleetv1alpha1.OutcomeError, "", nil
+		if n := len(v.Properties); n > fleetv1beta1.MaxResultProperties {
+			v.Outcome, v.Rule, v.Properties = fleetv1beta1.OutcomeError, "", nil
 			v.Message = fmt.Sprintf("the finding has %d properties, more than the %d properties of a result", n,
-				fleetv1alpha1.MaxResultProperties)
+				fleetv1beta1.MaxResultProperties)
 			v.writeUrgency()
 		}
 		v.urgency = urgency{}
@@ -111,14 +111,14 @@ type judgement struct {
 // result is what one rule gives for one finding on one resource, over every combination of its records.
 type result struct {
 	held    bool
-	outcome configv1alpha1.RuleOutcome // when held; "" for a note
+	outcome configv1beta1.RuleOutcome // when held; "" for a note
 	// lacking is the input that the first combination lacking one misses; the zero lack when none lacks one.
 	lacking lack
 	// failed is the message of a rule that failed: its CEL failed, or it hit a limit; "" when it didn't.
 	failed     string
-	message    string                     // of the first combination that held with the outcome
-	properties map[string]string          // of the first combination that held with the outcome
-	urgency    configv1alpha1.RuleUrgency // the most urgent of every combination that held
+	message    string                    // of the first combination that held with the outcome
+	properties map[string]string         // of the first combination that held with the outcome
+	urgency    configv1beta1.RuleUrgency // the most urgent of every combination that held
 }
 
 // walk runs the rules in order for one finding on one resource, until the first that settles, and after it the notes
@@ -141,8 +141,8 @@ func (j *judgement) walk(ctx context.Context, finding any, key map[string]string
 	var failed *Verdict // what the first rule that failed makes of the finding
 	// The key is the engine's, so a rule's value for it never stays on a finding that isn't held open.
 	unmark := func() {
-		delete(v.Properties, fleetv1alpha1.PropertyMissingEvidence)
-		delete(notes, fleetv1alpha1.PropertyMissingEvidence)
+		delete(v.Properties, fleetv1beta1.PropertyMissingEvidence)
+		delete(notes, fleetv1beta1.PropertyMissingEvidence)
 	}
 	for i, s := range j.plan.steps {
 		if settled && s.outcome != "" {
@@ -165,9 +165,9 @@ func (j *judgement) walk(ctx context.Context, finding any, key map[string]string
 		case r.failed != "":
 			// A note too, even after a rule settled, since its properties would otherwise be missing without a word.
 			if failed == nil {
-				failed = &Verdict{Finding: v.Finding, Resource: resource, Outcome: fleetv1alpha1.OutcomeError, Rule: s.name,
+				failed = &Verdict{Finding: v.Finding, Resource: resource, Outcome: fleetv1beta1.OutcomeError, Rule: s.name,
 					Message: r.failed, Properties: maps.Clone(notes)}
-				delete(failed.Properties, fleetv1alpha1.PropertyMissingEvidence)
+				delete(failed.Properties, fleetv1beta1.PropertyMissingEvidence)
 			}
 		case !r.held:
 			if blind == "" && r.lacking != (lack{}) && towardsFailOrWarn(s) {
@@ -192,13 +192,13 @@ func (j *judgement) walk(ctx context.Context, finding any, key map[string]string
 		return *failed, failed.Properties, nil
 	}
 	if v.Outcome == "" && blind != "" {
-		v.Outcome, v.Rule = fleetv1alpha1.OutcomeWarn, blind
+		v.Outcome, v.Rule = fleetv1beta1.OutcomeWarn, blind
 		v.Message = j.why(fmt.Sprintf("held open: %s couldn't run: no fresh record of %s", blind, lacked.evidenceType),
 			lacked)
 		v.Properties = markMissing(v.Properties, lacked.evidenceType)
 		return v, notes, nil
 	} else if v.Outcome == "" {
-		v.Outcome, v.Message = fleetv1alpha1.OutcomeWarn, "no rule settled the finding"
+		v.Outcome, v.Message = fleetv1beta1.OutcomeWarn, "no rule settled the finding"
 	}
 	unmark()
 	return v, notes, nil
@@ -210,24 +210,24 @@ func markMissing(properties map[string]string, evidenceType string) map[string]s
 	if properties == nil {
 		properties = make(map[string]string, 1)
 	}
-	properties[fleetv1alpha1.PropertyMissingEvidence] = evidenceType
+	properties[fleetv1beta1.PropertyMissingEvidence] = evidenceType
 	return properties
 }
 
 // outcome names a rule's outcome in a result's words. A word it doesn't know is an error rather than a pass, so that
 // a value one API gains and the other lacks can't settle a finding as fine.
-func outcome(o configv1alpha1.RuleOutcome) fleetv1alpha1.Outcome {
+func outcome(o configv1beta1.RuleOutcome) fleetv1beta1.Outcome {
 	switch o {
-	case configv1alpha1.RuleOutcomePass:
-		return fleetv1alpha1.OutcomePass
-	case configv1alpha1.RuleOutcomeFail:
-		return fleetv1alpha1.OutcomeFail
-	case configv1alpha1.RuleOutcomeWarn:
-		return fleetv1alpha1.OutcomeWarn
-	case configv1alpha1.RuleOutcomeSkip:
-		return fleetv1alpha1.OutcomeSkip
+	case configv1beta1.RuleOutcomePass:
+		return fleetv1beta1.OutcomePass
+	case configv1beta1.RuleOutcomeFail:
+		return fleetv1beta1.OutcomeFail
+	case configv1beta1.RuleOutcomeWarn:
+		return fleetv1beta1.OutcomeWarn
+	case configv1beta1.RuleOutcomeSkip:
+		return fleetv1beta1.OutcomeSkip
 	}
-	return fleetv1alpha1.OutcomeError
+	return fleetv1beta1.OutcomeError
 }
 
 // towardsFailOrWarn says whether rule s may settle a finding as one that needs a look: a constant Fail or Warn, or an
@@ -238,11 +238,11 @@ func towardsFailOrWarn(s step) bool {
 
 // caution ranks a rule's outcome: Fail above Warn, and both above the others, which settle a finding only when every
 // combination of records gives the same one.
-func caution(o configv1alpha1.RuleOutcome) int {
+func caution(o configv1beta1.RuleOutcome) int {
 	switch o {
-	case configv1alpha1.RuleOutcomeFail:
+	case configv1beta1.RuleOutcomeFail:
 		return 2
-	case configv1alpha1.RuleOutcomeWarn:
+	case configv1beta1.RuleOutcomeWarn:
 		return 1
 	}
 	return 0

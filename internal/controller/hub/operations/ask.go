@@ -33,7 +33,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/catalog"
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/playbook"
@@ -278,9 +278,9 @@ func (r *Runtime) due(ops []catalog.Operation, k askKey, op catalog.Operation, n
 	if a != nil && (a.torn || a.requested != "" && !r.holdsFresh(k.collector, a.requested, k.subject, now)) {
 		return true
 	}
-	streamed := op.When == configv1alpha1.OperationWhenEverySubject && r.streamed(ops, k.subject)
+	streamed := op.When == configv1beta1.OperationWhenEverySubject && r.streamed(ops, k.subject)
 	if !r.answered(op, k.subject) {
-		return streamed || op.When == configv1alpha1.OperationWhenOnRequest && r.holdsFreshPart(op, k.subject, now)
+		return streamed || op.When == configv1beta1.OperationWhenOnRequest && r.holdsFreshPart(op, k.subject, now)
 	}
 	if a != nil && a.changes > a.answered {
 		return true
@@ -483,7 +483,7 @@ func (r *Runtime) finish(k askKey, done chan struct{}) {
 // askOnce asks k once its collector has a slot free, and returns how long to wait before it is asked again after a
 // failure; 0 once it has its answer, it is no longer due, or ctx ended.
 func (r *Runtime) askOnce(ctx context.Context, k askKey) time.Duration {
-	var c configv1alpha1.Collector
+	var c configv1beta1.Collector
 	if err := r.opts.Collectors.Get(ctx, client.ObjectKey{Name: k.collector}, &c); err != nil {
 		return r.fail(ctx, k, err)
 	}
@@ -696,14 +696,14 @@ func operationOf(ops []catalog.Operation, k askKey) (catalog.Operation, bool) {
 }
 
 // kindOf returns gk as the API machinery names a kind.
-func kindOf(gk configv1alpha1.GroupKind) schema.GroupKind {
+func kindOf(gk configv1beta1.GroupKind) schema.GroupKind {
 	return schema.GroupKind{Group: ptr.Deref(gk.Group, ""), Kind: gk.Kind}
 }
 
 // asksAgain says whether a change of an input of evidenceType asks op again: unless op consumes it with Ignore.
 func asksAgain(op catalog.Operation, evidenceType string) bool {
-	return slices.ContainsFunc(op.Consumes, func(c configv1alpha1.ConsumedType) bool {
-		return c.Type == evidenceType && c.OnChange != configv1alpha1.OnChangeIgnore
+	return slices.ContainsFunc(op.Consumes, func(c configv1beta1.ConsumedType) bool {
+		return c.Type == evidenceType && c.OnChange != configv1beta1.OnChangeIgnore
 	})
 }
 
@@ -724,7 +724,7 @@ func feedsStamp(feeds []collector.Feed) string {
 }
 
 // settingsOf returns the Collector's settings, or {} without any.
-func settingsOf(c *configv1alpha1.Collector) []byte {
+func settingsOf(c *configv1beta1.Collector) []byte {
 	if c.Spec.Settings == nil || len(c.Spec.Settings.Raw) == 0 {
 		return []byte("{}")
 	}

@@ -24,25 +24,25 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 )
 
 // These specs check the schema of the Playbook against the API server.
 var _ = Describe("Playbook API", func() {
 	// playbookNamed returns a playbook that the schema accepts.
-	playbookNamed := func(name string) *configv1alpha1.Playbook {
-		return &configv1alpha1.Playbook{
+	playbookNamed := func(name string) *configv1beta1.Playbook {
+		return &configv1beta1.Playbook{
 			ObjectMeta: metav1.ObjectMeta{Name: name},
-			Spec: configv1alpha1.PlaybookSpec{
-				Subject: configv1alpha1.GroupKind{Group: ptr.To("rbac.authorization.k8s.io"), Kind: kindRole},
-				Report:  []configv1alpha1.GroupKind{{Group: ptr.To("rbac.authorization.k8s.io"), Kind: kindRole}},
-				Rules:   []configv1alpha1.PlaybookRule{{Rule: "read-only"}},
+			Spec: configv1beta1.PlaybookSpec{
+				Subject: configv1beta1.GroupKind{Group: ptr.To("rbac.authorization.k8s.io"), Kind: kindRole},
+				Report:  []configv1beta1.GroupKind{{Group: ptr.To("rbac.authorization.k8s.io"), Kind: kindRole}},
+				Rules:   []configv1beta1.PlaybookRule{{Rule: "read-only"}},
 			},
 		}
 	}
 
 	It("accepts the sample playbook, as config/samples holds it", func() {
-		samples := samplesOf[configv1alpha1.Playbook]("config_v1beta1_playbook.yaml")
+		samples := samplesOf[configv1beta1.Playbook]("config_v1beta1_playbook.yaml")
 		Expect(samples).To(HaveLen(1))
 		for _, sample := range samples {
 			createObject(sample.DeepCopy())
@@ -54,7 +54,7 @@ var _ = Describe("Playbook API", func() {
 					want.Rules[i].Priority = ptr.To(int32(0))
 				}
 			}
-			var got configv1alpha1.Playbook
+			var got configv1beta1.Playbook
 			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(&sample), &got)).To(Succeed())
 			Expect(got.Spec).To(Equal(*want))
 		}
@@ -63,7 +63,7 @@ var _ = Describe("Playbook API", func() {
 	// The sample playbook sends its open findings to the agent, with the procedure of its use case in a ConfigMap of the
 	// hub's namespace, which the sample of the instructions is.
 	It("names, in its triage section, the ConfigMap of the instructions that the samples hold", func() {
-		triage := samplesOf[configv1alpha1.Playbook]("config_v1beta1_playbook.yaml")[0].Spec.Triage
+		triage := samplesOf[configv1beta1.Playbook]("config_v1beta1_playbook.yaml")[0].Spec.Triage
 		Expect(triage).NotTo(BeNil())
 		Expect(triage.Instructions).NotTo(BeNil())
 		ref := triage.Instructions.ConfigMapKeyRef
@@ -94,7 +94,7 @@ var _ = Describe("Playbook API", func() {
 
 	It("accepts one kind in two groups", func() {
 		playbook := playbookNamed(apiName("two-groups"))
-		playbook.Spec.Report = []configv1alpha1.GroupKind{
+		playbook.Spec.Report = []configv1beta1.GroupKind{
 			{Group: ptr.To("apps"), Kind: kindDeployment}, {Group: ptr.To("example.com"), Kind: kindDeployment},
 		}
 		createObject(playbook)
@@ -102,7 +102,7 @@ var _ = Describe("Playbook API", func() {
 
 	It("refuses a minCoveragePercent above 100", func() {
 		playbook := playbookNamed(apiName("coverage"))
-		playbook.Spec.Findings = &configv1alpha1.PlaybookFindings{
+		playbook.Spec.Findings = &configv1beta1.PlaybookFindings{
 			Type: findingsType, Each: vulnerabilitiesName, Key: []string{"id"}, MinCoveragePercent: ptr.To(int32(101)),
 		}
 		Expect(k8sClient.Create(ctx, playbook)).To(refusedWith("spec.findings.minCoveragePercent", "less than or equal to 100"))
@@ -141,11 +141,11 @@ var _ = Describe("Playbook API", func() {
 		createObject(playbook)
 		base := playbook.DeepCopy()
 		playbook.Spec.Report = append(playbook.Spec.Report,
-			configv1alpha1.GroupKind{Group: ptr.To("rbac.authorization.k8s.io"), Kind: kindClusterRole})
+			configv1beta1.GroupKind{Group: ptr.To("rbac.authorization.k8s.io"), Kind: kindClusterRole})
 		Expect(k8sClient.Patch(ctx, playbook, client.MergeFrom(base))).To(Succeed())
 
 		base = playbook.DeepCopy()
-		playbook.Spec.Rules = append(playbook.Spec.Rules, configv1alpha1.PlaybookRule{Rule: "platform-default"})
+		playbook.Spec.Rules = append(playbook.Spec.Rules, configv1beta1.PlaybookRule{Rule: "platform-default"})
 		Expect(k8sClient.Patch(ctx, playbook, client.MergeFrom(base))).To(Succeed())
 	})
 

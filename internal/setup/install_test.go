@@ -38,7 +38,7 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/yaml"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/controller/hub/cabundle"
 	"github.com/bedag/vexplain/internal/setup"
 )
@@ -363,13 +363,13 @@ func TestEachInstallRunsItsMode(t *testing.T) {
 // claim of its file in the spoke's namespace. The default install ships all six, and no install ships another, no
 // advisories collector nor a runtime config for one.
 func TestEachInstallShipsTheCollectorsOfItsRole(t *testing.T) {
-	hubCollectors := map[string]configv1alpha1.CollectorRole{
-		collectorScanner: configv1alpha1.CollectorRoleHub, collectorVulnerabilities: configv1alpha1.CollectorRoleHub,
-		"triage": configv1alpha1.CollectorRoleHub,
+	hubCollectors := map[string]configv1beta1.CollectorRole{
+		collectorScanner: configv1beta1.CollectorRoleHub, collectorVulnerabilities: configv1beta1.CollectorRoleHub,
+		"triage": configv1beta1.CollectorRoleHub,
 	}
-	spokeCollectors := map[string]configv1alpha1.CollectorRole{
-		"config-secrets": configv1alpha1.CollectorRoleSpoke, "network-reach": configv1alpha1.CollectorRoleSpoke,
-		collectorWorkloads: configv1alpha1.CollectorRoleSpoke,
+	spokeCollectors := map[string]configv1beta1.CollectorRole{
+		"config-secrets": configv1beta1.CollectorRoleSpoke, "network-reach": configv1beta1.CollectorRoleSpoke,
+		collectorWorkloads: configv1beta1.CollectorRoleSpoke,
 	}
 	all := maps.Clone(hubCollectors)
 	maps.Copy(all, spokeCollectors)
@@ -378,7 +378,7 @@ func TestEachInstallShipsTheCollectorsOfItsRole(t *testing.T) {
 		stateClaim    = "vexplain-collector-workloads-state"
 	)
 	for dir, want := range map[string]struct {
-		collectors     map[string]configv1alpha1.CollectorRole
+		collectors     map[string]configv1beta1.CollectorRole
 		runtimeConfigs []string
 		// claims holds the namespace of each claim of a collector that the install ships.
 		claims map[string]string
@@ -389,9 +389,9 @@ func TestEachInstallShipsTheCollectorsOfItsRole(t *testing.T) {
 			map[string]string{databaseClaim: hubNamespace, stateClaim: spokeNamespace}},
 	} {
 		objects := render(t, dir)
-		got := map[string]configv1alpha1.CollectorRole{}
+		got := map[string]configv1beta1.CollectorRole{}
 		for _, name := range kinds(objects, "Collector") {
-			got[name] = as[configv1alpha1.Collector](t, objects["Collector/"+name]).Spec.Role
+			got[name] = as[configv1beta1.Collector](t, objects["Collector/"+name]).Spec.Role
 		}
 		require.Equal(t, want.collectors, got, dir)
 
@@ -408,10 +408,10 @@ func TestEachInstallShipsTheCollectorsOfItsRole(t *testing.T) {
 			continue
 		}
 		// The workloads collector keeps its file on the claim, which one pod can mount, so its rollout recreates.
-		collector := as[configv1alpha1.Collector](t, objects["Collector/"+collectorWorkloads])
+		collector := as[configv1beta1.Collector](t, objects["Collector/"+collectorWorkloads])
 		require.NotNil(t, collector.Spec.RuntimeConfigRef, dir)
 		require.Equal(t, collectorWorkloads, collector.Spec.RuntimeConfigRef.Name, dir)
-		raw := as[configv1alpha1.CollectorRuntimeConfig](t, objects["CollectorRuntimeConfig/"+collectorWorkloads]).
+		raw := as[configv1beta1.CollectorRuntimeConfig](t, objects["CollectorRuntimeConfig/"+collectorWorkloads]).
 			Spec.DeploymentTemplate
 		require.NotNil(t, raw, dir)
 		var deployment appsv1.Deployment
@@ -560,11 +560,11 @@ func TestTheDefaultInstallDeclaresTheHubsOwnSpoke(t *testing.T) {
 		objects := render(t, dir)
 		require.Equal(t, []string{cluster}, kinds(objects, "Spoke"), dir)
 		require.Equal(t, []string{"default"}, kinds(objects, "OperatorConfig"), dir)
-		config := as[configv1alpha1.OperatorConfig](t, objects["OperatorConfig/default"])
+		config := as[configv1beta1.OperatorConfig](t, objects["OperatorConfig/default"])
 		require.Equal(t, cluster, *config.Spec.ClusterName, dir)
 
-		spoke := as[configv1alpha1.Spoke](t, objects["Spoke/"+cluster])
-		require.Equal(t, configv1alpha1.ServiceAccountReference{Namespace: spokeNamespace, Name: hubName},
+		spoke := as[configv1beta1.Spoke](t, objects["Spoke/"+cluster])
+		require.Equal(t, configv1beta1.ServiceAccountReference{Namespace: spokeNamespace, Name: hubName},
 			spoke.Spec.InCluster.ServiceAccountRef, dir)
 		require.Empty(t, spoke.Spec.CredentialsSecretRef.Name, dir)
 		require.Empty(t, spoke.Spec.Labels, dir)
@@ -634,8 +634,8 @@ func TestOneSharedNamespaceRendersAConsistentInstall(t *testing.T) {
 	}
 	require.Equal(t, []string{shared}, kinds(objects, "Namespace"))
 
-	spoke := as[configv1alpha1.Spoke](t, objects["Spoke/local"])
-	require.Equal(t, configv1alpha1.ServiceAccountReference{Namespace: shared, Name: hubName},
+	spoke := as[configv1beta1.Spoke](t, objects["Spoke/local"])
+	require.Equal(t, configv1beta1.ServiceAccountReference{Namespace: shared, Name: hubName},
 		spoke.Spec.InCluster.ServiceAccountRef)
 	require.Len(t, tokenGrants(t, objects, rbacv1.Subject{Kind: kindServiceAccount, Name: hubManager, Namespace: shared}), 1)
 

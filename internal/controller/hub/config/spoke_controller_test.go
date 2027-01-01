@@ -45,8 +45,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	hubconfig "github.com/bedag/vexplain/internal/controller/hub/config"
 	"github.com/bedag/vexplain/internal/controller/hub/workers"
 	"github.com/bedag/vexplain/internal/remote"
@@ -113,7 +114,7 @@ var _ = Describe("Spoke controller", Ordered, func() {
 	// nameCluster has the cluster that c writes name itself so, in its OperatorConfig, as an install names it.
 	nameCluster := func(c client.Client, name string) {
 		GinkgoHelper()
-		obj := &configv1alpha1.OperatorConfig{ObjectMeta: metav1.ObjectMeta{Name: settings.ConfigName}}
+		obj := &configv1beta1.OperatorConfig{ObjectMeta: metav1.ObjectMeta{Name: settings.ConfigName}}
 		_, err := controllerutil.CreateOrUpdate(ctx, c, obj, func() error {
 			obj.Spec.ClusterName = ptr.To(name)
 			return nil
@@ -128,8 +129,8 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: operatorNamespace, Name: name + "-credentials"},
 			Data: data}
 		createObject(secret)
-		createObject(&configv1alpha1.Spoke{ObjectMeta: metav1.ObjectMeta{Name: name},
-			Spec: configv1alpha1.SpokeSpec{CredentialsSecretRef: configv1alpha1.SecretReference{Name: secret.Name}}})
+		createObject(&configv1beta1.Spoke{ObjectMeta: metav1.ObjectMeta{Name: name},
+			Spec: configv1beta1.SpokeSpec{CredentialsSecretRef: configv1beta1.SecretReference{Name: secret.Name}}})
 		return secret
 	}
 
@@ -137,7 +138,7 @@ var _ = Describe("Spoke controller", Ordered, func() {
 	// hub had renewed it, and returns its Secret, which goes when the spec ends.
 	ownToken := func(name, token, server string, ca []byte) *corev1.Secret {
 		GinkgoHelper()
-		var obj configv1alpha1.Spoke
+		var obj configv1beta1.Spoke
 		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, &obj)).To(Succeed())
 		own := &corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{Namespace: operatorNamespace, Name: remote.TokenSecretName(name)},
@@ -153,12 +154,12 @@ var _ = Describe("Spoke controller", Ordered, func() {
 	touch := func(name string) {
 		GinkgoHelper()
 		Eventually(func() error {
-			var obj configv1alpha1.Spoke
+			var obj configv1beta1.Spoke
 			if err := k8sClient.Get(ctx, client.ObjectKey{Name: name}, &obj); err != nil {
 				return err
 			}
-			obj.Spec.Labels = map[string]configv1alpha1.LabelValue{
-				"example.com/rewrite": configv1alpha1.LabelValue(fmt.Sprint(nameCounter.Add(1))),
+			obj.Spec.Labels = map[string]configv1beta1.LabelValue{
+				"example.com/rewrite": configv1beta1.LabelValue(fmt.Sprint(nameCounter.Add(1))),
 			}
 			return k8sClient.Update(ctx, &obj)
 		}, waitTimeout, waitPoll).Should(Succeed())
@@ -177,19 +178,19 @@ var _ = Describe("Spoke controller", Ordered, func() {
 	// expectConnected waits until the controller has acted on the Spoke's generation with the Connected condition of
 	// the status and reason, and returns the Spoke. While the hub doesn't reach the spoke, Ready says what Connected
 	// says, as kstatus expects it; once it does, expectReady checks Ready.
-	expectConnected := func(name string, want metav1.ConditionStatus, reason string) *configv1alpha1.Spoke {
+	expectConnected := func(name string, want metav1.ConditionStatus, reason string) *configv1beta1.Spoke {
 		GinkgoHelper()
-		got := &configv1alpha1.Spoke{}
+		got := &configv1beta1.Spoke{}
 		Eventually(func(g Gomega) {
 			g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, got)).To(Succeed())
 			g.Expect(ptr.Deref(got.Status.ObservedGeneration, 0)).To(Equal(got.Generation))
-			connected := meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionConnected)
+			connected := meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionConnected)
 			g.Expect(connected).NotTo(BeNil())
 			g.Expect(connected.Reason).To(Equal(reason), connected.Message)
 			g.Expect(connected.Status).To(Equal(want))
 		}, waitTimeout, waitPoll).Should(Succeed())
 		if want != metav1.ConditionTrue {
-			ready := meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionReady)
+			ready := meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionReady)
 			Expect(ready).NotTo(BeNil())
 			Expect(ready.Status).To(Equal(want))
 			Expect(ready.Reason).To(Equal(reason))
@@ -200,15 +201,15 @@ var _ = Describe("Spoke controller", Ordered, func() {
 
 	// expectReady waits until the Spoke of the name is Ready, as Connected makes it, and returns it. The hub copies
 	// nothing, so the Spoke holds no condition of a copy.
-	expectReady := func(name string) *configv1alpha1.Spoke {
+	expectReady := func(name string) *configv1beta1.Spoke {
 		GinkgoHelper()
-		got := &configv1alpha1.Spoke{}
+		got := &configv1beta1.Spoke{}
 		Eventually(func(g Gomega) {
 			g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, got)).To(Succeed())
-			ready := meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionReady)
+			ready := meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionReady)
 			g.Expect(ready).NotTo(BeNil())
 			g.Expect(ready.Status).To(Equal(metav1.ConditionTrue))
-			g.Expect(ready.Reason).To(Equal(configv1alpha1.ReasonConnected))
+			g.Expect(ready.Reason).To(Equal(configv1beta1.ReasonConnected))
 			g.Expect(meta.FindStatusCondition(got.Status.Conditions, "Synced")).To(BeNil())
 		}, waitTimeout, waitPoll).Should(Succeed())
 		expectConsistentConditions(got.Generation, ptr.Deref(got.Status.ObservedGeneration, 0), got.Status.Conditions)
@@ -219,7 +220,7 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		name := apiName("cluster-a")
 		secret := newSpoke(name, credentials(spokeCfg.Host, spokeCfg.CAData, tokenOf(spokeK8s)))
 
-		got := expectConnected(name, metav1.ConditionTrue, configv1alpha1.ReasonConnected)
+		got := expectConnected(name, metav1.ConditionTrue, configv1beta1.ReasonConnected)
 		Expect(got.Status.ClusterID).To(HaveValue(Equal(spokeID)))
 		Expect(got.Status.TokenExpirationTime).NotTo(BeNil())
 		Expect(got.Status.TokenExpirationTime.Time).To(BeTemporally("~", time.Now().Add(10*time.Minute), time.Minute),
@@ -232,7 +233,7 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		hubCfg := k8sManager.GetConfig()
 		rewrite(name, secret, credentials(hubCfg.Host, hubCfg.CAData, tokenOf(k8sClient)))
 
-		got = expectConnected(name, metav1.ConditionFalse, configv1alpha1.ReasonIdentityChanged)
+		got = expectConnected(name, metav1.ConditionFalse, configv1beta1.ReasonIdentityChanged)
 		Expect(got.Status.ClusterID).To(HaveValue(Equal(spokeID)), "the identity of the first contact stays")
 		Expect(kstatusOf(got)).To(Equal(status.FailedStatus))
 	})
@@ -242,11 +243,11 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		GinkgoHelper()
 		hb := &fleetv1alpha1.CollectorHeartbeat{
 			ObjectMeta: metav1.ObjectMeta{Name: fleetv1alpha1.HeartbeatName(name, collector),
-				Labels: map[string]string{fleetv1alpha1.LabelCluster: name,
-					fleetv1alpha1.LabelRole: string(configv1alpha1.CollectorRoleSpoke)}},
+				Labels: map[string]string{fleetv1beta1.LabelCluster: name,
+					fleetv1alpha1.LabelRole: string(configv1beta1.CollectorRoleSpoke)}},
 			Cluster: name, Collector: collector, GraceSeconds: 300, Version: ptr.To("0.3.1"),
-			Streams: []configv1alpha1.CollectorStream{{Role: configv1alpha1.CollectorRoleSpoke,
-				State: configv1alpha1.CollectorStreamLive, Since: metav1.NewTime(time.Now().Add(-time.Hour)),
+			Streams: []configv1beta1.CollectorStream{{Role: configv1beta1.CollectorRoleSpoke,
+				State: configv1beta1.CollectorStreamLive, Since: metav1.NewTime(time.Now().Add(-time.Hour)),
 				RenewTime: metav1.NewTime(time.Now().Add(-age))}}}
 		Expect(hub.Create(ctx, hb)).To(Succeed())
 		DeferCleanup(func() { Expect(client.IgnoreNotFound(hub.Delete(ctx, hb))).To(Succeed()) })
@@ -258,15 +259,15 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		beat(name, "workloads", 19*time.Minute)
 		newSpoke(name, credentials(spokeCfg.Host, spokeCfg.CAData, tokenOf(spokeK8s)))
 
-		got := &configv1alpha1.Spoke{}
+		got := &configv1beta1.Spoke{}
 		Eventually(func(g Gomega) {
 			g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, got)).To(Succeed())
 			g.Expect(got.Status.AvailableCollectors).To(HaveValue(Equal("1/2")))
 		}, waitTimeout, waitPoll).Should(Succeed())
-		cond := meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionCollectorsAvailable)
+		cond := meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionCollectorsAvailable)
 		Expect(cond).NotTo(BeNil())
 		Expect(cond.Status).To(Equal(metav1.ConditionFalse))
-		Expect(cond.Reason).To(Equal(configv1alpha1.ReasonCollectorsUnavailable))
+		Expect(cond.Reason).To(Equal(configv1beta1.ReasonCollectorsUnavailable))
 		Expect(cond.Message).To(Equal("workloads: no heartbeat for 19m (grace 5m), stream was Live"))
 		Expect(got.Status.Collectors).To(HaveLen(2))
 		Expect(got.Status.Collectors[0].Name).To(Equal("rbac"))
@@ -281,25 +282,25 @@ var _ = Describe("Spoke controller", Ordered, func() {
 			time.Now().Add(-2*time.Hour), time.Now().Add(-time.Hour))
 		newSpoke(name, credentials(spokeCfg.Host, spokeCfg.CAData, expired))
 
-		expectConnected(name, metav1.ConditionFalse, configv1alpha1.ReasonTokenExpired)
-		got := &configv1alpha1.Spoke{}
+		expectConnected(name, metav1.ConditionFalse, configv1beta1.ReasonTokenExpired)
+		got := &configv1beta1.Spoke{}
 		Eventually(func(g Gomega) {
 			g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, got)).To(Succeed())
 			g.Expect(got.Status.AvailableCollectors).To(HaveValue(Equal("0/1")))
 		}, waitTimeout, waitPoll).Should(Succeed())
-		cond := meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionCollectorsAvailable)
+		cond := meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionCollectorsAvailable)
 		Expect(cond).NotTo(BeNil())
 		Expect(cond.Status).To(Equal(metav1.ConditionUnknown))
-		Expect(cond.Reason).To(Equal(configv1alpha1.ReasonCollectorsUnknown))
+		Expect(cond.Reason).To(Equal(configv1beta1.ReasonCollectorsUnknown))
 		Expect(got.Status.Collectors[0].Roles[0].Available).To(Equal(metav1.ConditionUnknown))
 	})
 
 	It("records what it found of a cluster, and says its collectors are unknown, when it can't read the heartbeats", func() {
 		scheme := k8sClient.Scheme()
-		spoke := &configv1alpha1.Spoke{ObjectMeta: metav1.ObjectMeta{Name: "cluster-b"},
-			Spec: configv1alpha1.SpokeSpec{CredentialsSecretRef: configv1alpha1.SecretReference{Name: "missing"}}}
+		spoke := &configv1beta1.Spoke{ObjectMeta: metav1.ObjectMeta{Name: "cluster-b"},
+			Spec: configv1beta1.SpokeSpec{CredentialsSecretRef: configv1beta1.SecretReference{Name: "missing"}}}
 		kube := fake.NewClientBuilder().WithScheme(scheme).WithObjects(spoke).
-			WithStatusSubresource(&configv1alpha1.Spoke{}).Build()
+			WithStatusSubresource(&configv1beta1.Spoke{}).Build()
 		failing := interceptor.NewClient(kube, interceptor.Funcs{List: func(context.Context, client.WithWatch,
 			client.ObjectList, ...client.ListOption) error {
 			return errors.New("the hub API server is down")
@@ -310,11 +311,11 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		_, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(spoke)})
 
 		Expect(err).To(MatchError(ContainSubstring("the hub API server is down")))
-		var got configv1alpha1.Spoke
+		var got configv1beta1.Spoke
 		Expect(kube.Get(ctx, client.ObjectKeyFromObject(spoke), &got)).To(Succeed())
-		Expect(meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionConnected)).NotTo(BeNil(),
+		Expect(meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionConnected)).NotTo(BeNil(),
 			"the check's own result is written")
-		cond := meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionCollectorsAvailable)
+		cond := meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionCollectorsAvailable)
 		Expect(cond).NotTo(BeNil())
 		Expect(cond.Status).To(Equal(metav1.ConditionUnknown))
 		Expect(cond.Message).To(ContainSubstring("heartbeats"))
@@ -326,7 +327,7 @@ var _ = Describe("Spoke controller", Ordered, func() {
 			time.Now().Add(-2*time.Hour), time.Now().Add(-time.Hour))
 		secret := newSpoke(name, credentials(spokeCfg.Host, spokeCfg.CAData, expired))
 
-		got := expectConnected(name, metav1.ConditionFalse, configv1alpha1.ReasonTokenExpired)
+		got := expectConnected(name, metav1.ConditionFalse, configv1beta1.ReasonTokenExpired)
 		Expect(kstatusOf(got)).To(Equal(status.FailedStatus))
 		for _, c := range got.Status.Conditions {
 			for part := range strings.SplitSeq(expired, ".") {
@@ -335,7 +336,7 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		}
 
 		rewrite(name, secret, credentials(spokeCfg.Host, spokeCfg.CAData, tokenOf(spokeK8s)))
-		expectConnected(name, metav1.ConditionTrue, configv1alpha1.ReasonConnected)
+		expectConnected(name, metav1.ConditionTrue, configv1beta1.ReasonConnected)
 	})
 
 	It("marks a Spoke that can't be reached Unreachable: Reconciling within the grace, and Stalled after it", func() {
@@ -348,8 +349,8 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		token := testenv.UnsignedToken(operatorNamespace, testenv.HubAccount, time.Now(), time.Now().Add(time.Hour))
 		secret := newSpoke(name, credentials("https://"+address, spokeCfg.CAData, token))
 
-		got := expectConnected(name, metav1.ConditionFalse, configv1alpha1.ReasonUnreachable)
-		Expect(meta.IsStatusConditionTrue(got.Status.Conditions, configv1alpha1.ConditionReconciling)).To(BeTrue())
+		got := expectConnected(name, metav1.ConditionFalse, configv1beta1.ReasonUnreachable)
+		Expect(meta.IsStatusConditionTrue(got.Status.Conditions, configv1beta1.ConditionReconciling)).To(BeTrue())
 		Expect(kstatusOf(got)).To(Equal(status.InProgressStatus))
 
 		// The hub lost the spoke longer ago than the grace.
@@ -357,7 +358,7 @@ var _ = Describe("Spoke controller", Ordered, func() {
 			if err := k8sClient.Get(ctx, client.ObjectKey{Name: name}, got); err != nil {
 				return err
 			}
-			connected := meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionConnected)
+			connected := meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionConnected)
 			connected.LastTransitionTime = metav1.NewTime(connected.LastTransitionTime.Add(-3 * time.Minute))
 			return k8sClient.Status().Update(ctx, got)
 		}, waitTimeout, waitPoll).Should(Succeed())
@@ -366,7 +367,7 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		Eventually(func(g Gomega) {
 			g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, got)).To(Succeed())
 			g.Expect(ptr.Deref(got.Status.ObservedGeneration, 0)).To(Equal(got.Generation))
-			g.Expect(meta.IsStatusConditionTrue(got.Status.Conditions, configv1alpha1.ConditionStalled)).To(BeTrue())
+			g.Expect(meta.IsStatusConditionTrue(got.Status.Conditions, configv1beta1.ConditionStalled)).To(BeTrue())
 		}, waitTimeout, waitPoll).Should(Succeed())
 		Expect(kstatusOf(got)).To(Equal(status.FailedStatus))
 	})
@@ -390,7 +391,7 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		newSpoke(name, credentials(server, ca,
 			testenv.UnsignedToken(operatorNamespace, testenv.HubAccount, time.Now(), time.Now().Add(time.Hour))))
 
-		expectConnected(name, metav1.ConditionFalse, configv1alpha1.ReasonUnreachable)
+		expectConnected(name, metav1.ConditionFalse, configv1beta1.ReasonUnreachable)
 	})
 
 	It("marks a Spoke whose token the hub can't renew CredentialsInvalid, though the spoke takes it", func() {
@@ -403,7 +404,7 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		})
 		newSpoke(name, credentials(server, ca, "an-opaque-token"))
 
-		got := expectConnected(name, metav1.ConditionFalse, configv1alpha1.ReasonCredentialsInvalid)
+		got := expectConnected(name, metav1.ConditionFalse, configv1beta1.ReasonCredentialsInvalid)
 		Expect(got.Status.ClusterID).To(HaveValue(Equal(uid)), "the spoke answered")
 		Expect(kstatusOf(got)).To(Equal(status.FailedStatus))
 	})
@@ -420,15 +421,15 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		newSpoke(name, credentials(server, ca,
 			testenv.UnsignedToken(operatorNamespace, testenv.HubAccount, time.Now(), time.Now().Add(time.Hour))))
 
-		got := expectConnected(name, metav1.ConditionFalse, configv1alpha1.ReasonCredentialsInvalid)
-		Expect(meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionConnected).Message).
+		got := expectConnected(name, metav1.ConditionFalse, configv1beta1.ReasonCredentialsInvalid)
+		Expect(meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionConnected).Message).
 			To(ContainSubstring("no UUID"))
 		Expect(got.Status.ClusterID).To(BeNil())
 		Expect(kstatusOf(got)).To(Equal(status.FailedStatus))
 	})
 
 	// expectNoToken checks that no condition of got, and no line that the suite logged, holds a part of the tokens.
-	expectNoToken := func(got *configv1alpha1.Spoke, tokens ...string) {
+	expectNoToken := func(got *configv1beta1.Spoke, tokens ...string) {
 		GinkgoHelper()
 		for _, token := range tokens {
 			for part := range strings.SplitSeq(token, ".") {
@@ -464,8 +465,8 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		ownToken(name, own, server, ca)
 		rewrite(name, secret, secret.Data)
 
-		got := expectConnected(name, metav1.ConditionFalse, configv1alpha1.ReasonCredentialsInvalid)
-		Expect(meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionConnected).Message).
+		got := expectConnected(name, metav1.ConditionFalse, configv1beta1.ReasonCredentialsInvalid)
+		Expect(meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionConnected).Message).
 			To(ContainSubstring("no such token"), "the spoke's answer")
 		expectNoToken(got, own, admin)
 	})
@@ -494,7 +495,7 @@ var _ = Describe("Spoke controller", Ordered, func() {
 			Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, own))).To(Succeed())
 		})
 
-		got := expectConnected(name, metav1.ConditionTrue, configv1alpha1.ReasonConnected)
+		got := expectConnected(name, metav1.ConditionTrue, configv1beta1.ReasonConnected)
 		Expect(got.Status.TokenExpirationTime.Time).To(BeTemporally("~", time.Now().Add(24*time.Hour), time.Minute),
 			"the renewed token")
 		expectNoToken(got, token)
@@ -504,24 +505,24 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		name := apiName("cluster-h")
 		newSpoke(name, credentials(spokeCfg.Host, k8sManager.GetConfig().CAData, tokenOf(spokeK8s)))
 
-		got := expectConnected(name, metav1.ConditionFalse, configv1alpha1.ReasonCredentialsInvalid)
-		Expect(meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionConnected).Message).
+		got := expectConnected(name, metav1.ConditionFalse, configv1beta1.ReasonCredentialsInvalid)
+		Expect(meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionConnected).Message).
 			To(ContainSubstring("x509"))
 	})
 
 	It("marks a Spoke whose Secret is missing CredentialsInvalid, and lets it go once deleted", func() {
 		name := apiName("cluster-d")
-		obj := &configv1alpha1.Spoke{ObjectMeta: metav1.ObjectMeta{Name: name},
-			Spec: configv1alpha1.SpokeSpec{CredentialsSecretRef: configv1alpha1.SecretReference{Name: name + "-missing"}}}
+		obj := &configv1beta1.Spoke{ObjectMeta: metav1.ObjectMeta{Name: name},
+			Spec: configv1beta1.SpokeSpec{CredentialsSecretRef: configv1beta1.SecretReference{Name: name + "-missing"}}}
 		Expect(k8sClient.Create(ctx, obj)).To(Succeed())
 
-		got := expectConnected(name, metav1.ConditionFalse, configv1alpha1.ReasonCredentialsInvalid)
+		got := expectConnected(name, metav1.ConditionFalse, configv1beta1.ReasonCredentialsInvalid)
 		Expect(kstatusOf(got)).To(Equal(status.FailedStatus))
 
 		Expect(k8sClient.Delete(ctx, obj)).To(Succeed())
 		letGo(name)
 		Eventually(func() error {
-			return k8sClient.Get(ctx, client.ObjectKey{Name: name}, &configv1alpha1.Spoke{})
+			return k8sClient.Get(ctx, client.ObjectKey{Name: name}, &configv1beta1.Spoke{})
 		}, waitTimeout, waitPoll).Should(Satisfy(apierrors.IsNotFound))
 	})
 
@@ -531,7 +532,7 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		GinkgoHelper()
 		nameCluster(k8sClient, name)
 		DeferCleanup(func() {
-			Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, &configv1alpha1.OperatorConfig{
+			Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, &configv1beta1.OperatorConfig{
 				ObjectMeta: metav1.ObjectMeta{Name: settings.ConfigName}}))).To(Succeed())
 		})
 	}
@@ -548,9 +549,9 @@ var _ = Describe("Spoke controller", Ordered, func() {
 			Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
 				Namespace: operatorNamespace, Name: remote.TokenSecretName(name)}}))).To(Succeed())
 		})
-		createObject(&configv1alpha1.Spoke{ObjectMeta: metav1.ObjectMeta{Name: name},
-			Spec: configv1alpha1.SpokeSpec{InCluster: configv1alpha1.SpokeInCluster{
-				ServiceAccountRef: configv1alpha1.ServiceAccountReference{Namespace: namespace, Name: account}}}})
+		createObject(&configv1beta1.Spoke{ObjectMeta: metav1.ObjectMeta{Name: name},
+			Spec: configv1beta1.SpokeSpec{InCluster: configv1beta1.SpokeInCluster{
+				ServiceAccountRef: configv1beta1.ServiceAccountReference{Namespace: namespace, Name: account}}}})
 		return name
 	}
 
@@ -570,7 +571,7 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		Expect(err).NotTo(HaveOccurred())
 		name := ownSpoke(operatorNamespace, testenv.HubAccount)
 
-		got := expectConnected(name, metav1.ConditionTrue, configv1alpha1.ReasonConnected)
+		got := expectConnected(name, metav1.ConditionTrue, configv1beta1.ReasonConnected)
 		Expect(kstatusOf(expectReady(name))).To(Equal(status.CurrentStatus))
 		Expect(got.Status.ClusterID).To(HaveValue(Equal(hubID)))
 		Expect(got.Status.TokenExpirationTime).NotTo(BeNil())
@@ -602,10 +603,10 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		for _, account := range []rbacv1.Subject{{Namespace: operatorNamespace, Name: "vexplain-other"}, hubManager} {
 			name := ownSpoke(account.Namespace, account.Name)
 
-			got := expectConnected(name, metav1.ConditionFalse, configv1alpha1.ReasonCredentialsInvalid)
-			Expect(meta.IsStatusConditionTrue(got.Status.Conditions, configv1alpha1.ConditionStalled)).To(BeTrue())
+			got := expectConnected(name, metav1.ConditionFalse, configv1beta1.ReasonCredentialsInvalid)
+			Expect(meta.IsStatusConditionTrue(got.Status.Conditions, configv1beta1.ConditionStalled)).To(BeTrue())
 			Expect(kstatusOf(got)).To(Equal(status.FailedStatus))
-			message := meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionConnected).Message
+			message := meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionConnected).Message
 			Expect(message).To(ContainSubstring(account.Namespace + "/" + account.Name))
 			Expect(message).To(ContainSubstring("may request tokens of vexplain-hub alone"))
 			Expect(got.Status.ClusterID).To(BeNil(), "the hub reached no cluster")
@@ -624,9 +625,9 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		ownToken(name, planted, local.Host, local.CAData)
 		touch(name)
 
-		got := expectConnected(name, metav1.ConditionFalse, configv1alpha1.ReasonCredentialsInvalid)
-		Expect(meta.IsStatusConditionTrue(got.Status.Conditions, configv1alpha1.ConditionStalled)).To(BeTrue())
-		Expect(meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionConnected).Message).
+		got := expectConnected(name, metav1.ConditionFalse, configv1beta1.ReasonCredentialsInvalid)
+		Expect(meta.IsStatusConditionTrue(got.Status.Conditions, configv1beta1.ConditionStalled)).To(BeTrue())
+		Expect(meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionConnected).Message).
 			To(ContainSubstring("may request tokens of vexplain-hub alone"))
 		Expect(got.Status.ClusterID).To(BeNil(), "the hub read the cluster's identity with the token")
 		Expect(got.Status.TokenExpirationTime).To(BeNil())
@@ -637,7 +638,7 @@ var _ = Describe("Spoke controller", Ordered, func() {
 	// at once, rather than wait for the old one to be due.
 	It("requests a new token at once when its own cluster refuses the one that the hub holds", func() {
 		name := ownSpoke(operatorNamespace, testenv.HubAccount)
-		expectConnected(name, metav1.ConditionTrue, configv1alpha1.ReasonConnected)
+		expectConnected(name, metav1.ConditionTrue, configv1beta1.ReasonConnected)
 
 		By("putting a token into the hub's own Secret that its claims say is valid, and the cluster refuses")
 		refused := testenv.UnsignedToken(operatorNamespace, testenv.HubAccount, time.Now(), time.Now().Add(time.Hour))
@@ -648,7 +649,7 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		Expect(k8sClient.Update(ctx, own)).To(Succeed())
 		touch(name)
 
-		got := expectConnected(name, metav1.ConditionTrue, configv1alpha1.ReasonConnected)
+		got := expectConnected(name, metav1.ConditionTrue, configv1beta1.ReasonConnected)
 		renewed, _ := ownTokenOf(name)
 		Expect(renewed).NotTo(Equal(refused), "the hub's own Secret holds a new token")
 		Expect(got.Status.TokenExpirationTime.Time).To(BeTemporally("~",
@@ -658,7 +659,7 @@ var _ = Describe("Spoke controller", Ordered, func() {
 
 	It("renews the hub's own cluster's token at half its lifetime", func() {
 		name := ownSpoke(operatorNamespace, testenv.HubAccount)
-		first := expectConnected(name, metav1.ConditionTrue, configv1alpha1.ReasonConnected).Status.TokenExpirationTime
+		first := expectConnected(name, metav1.ConditionTrue, configv1beta1.ReasonConnected).Status.TokenExpirationTime
 		issued, _ := ownTokenOf(name)
 
 		By("moving the clock of the hub's tokens past half their lifetime")
@@ -668,9 +669,9 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		// in whole seconds.
 		Eventually(func(g Gomega) {
 			touch(name)
-			var got configv1alpha1.Spoke
+			var got configv1beta1.Spoke
 			g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, &got)).To(Succeed())
-			g.Expect(meta.IsStatusConditionTrue(got.Status.Conditions, configv1alpha1.ConditionConnected)).To(BeTrue())
+			g.Expect(meta.IsStatusConditionTrue(got.Status.Conditions, configv1beta1.ConditionConnected)).To(BeTrue())
 			g.Expect(got.Status.TokenExpirationTime.Time).To(BeTemporally(">", first.Time))
 		}, waitTimeout, time.Second).Should(Succeed())
 		renewed, _ := ownTokenOf(name)
@@ -687,7 +688,7 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		hubCfg := k8sManager.GetConfig()
 		newSpoke(name, credentials(hubCfg.Host, hubCfg.CAData, tokenOf(k8sClient)))
 
-		got := expectConnected(name, metav1.ConditionTrue, configv1alpha1.ReasonConnected)
+		got := expectConnected(name, metav1.ConditionTrue, configv1beta1.ReasonConnected)
 		Expect(got.Status.ClusterID).To(HaveValue(Equal(hubID)))
 	})
 
@@ -698,7 +699,7 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		nameHub(name)
 		newSpoke(name, credentials(spokeCfg.Host, spokeCfg.CAData, tokenOf(spokeK8s)))
 
-		got := expectConnected(name, metav1.ConditionTrue, configv1alpha1.ReasonConnected)
+		got := expectConnected(name, metav1.ConditionTrue, configv1beta1.ReasonConnected)
 		Expect(got.Status.ClusterID).To(HaveValue(Equal(spokeID)))
 	})
 
@@ -716,20 +717,20 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		// The Spoke goes before the other API server stops.
 		DeferCleanup(func() {
 			Eventually(func() bool {
-				return apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKey{Name: name}, &configv1alpha1.Spoke{}))
+				return apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKey{Name: name}, &configv1beta1.Spoke{}))
 			}, waitTimeout, waitPoll).Should(BeTrue())
 		})
 		secret := newSpoke(name, credentials(spokeCfg.Host, spokeCfg.CAData, tokenOf(spokeK8s)))
 		Expect(expectReady(name).Status.ClusterID).To(HaveValue(Equal(spokeID)))
 
 		rewrite(name, secret, credentials(otherCfg.Host, otherCfg.CAData, tokenOf(otherK8s)))
-		got := expectConnected(name, metav1.ConditionFalse, configv1alpha1.ReasonIdentityChanged)
+		got := expectConnected(name, metav1.ConditionFalse, configv1beta1.ReasonIdentityChanged)
 		Expect(kstatusOf(got)).To(Equal(status.FailedStatus))
 		Expect(got.Status.ClusterID).To(HaveValue(Equal(spokeID)), "the identity of the first contact stays")
 
 		By("clearing status.clusterID, as an admin who accepts the other cluster does")
 		Eventually(func() error {
-			var obj configv1alpha1.Spoke
+			var obj configv1beta1.Spoke
 			if err := k8sClient.Get(ctx, client.ObjectKey{Name: name}, &obj); err != nil {
 				return err
 			}
@@ -745,20 +746,20 @@ var _ = Describe("Spoke controller", Ordered, func() {
 	It("marks a second Spoke of a cluster IdentityInUse, until the first Spoke is gone", func() {
 		first := apiName("cluster-n")
 		newSpoke(first, credentials(spokeCfg.Host, spokeCfg.CAData, tokenOf(spokeK8s)))
-		expectConnected(first, metav1.ConditionTrue, configv1alpha1.ReasonConnected)
+		expectConnected(first, metav1.ConditionTrue, configv1beta1.ReasonConnected)
 
 		second := apiName("cluster-o")
 		secret := newSpoke(second, credentials(spokeCfg.Host, spokeCfg.CAData, tokenOf(spokeK8s)))
-		got := expectConnected(second, metav1.ConditionFalse, configv1alpha1.ReasonIdentityInUse)
+		got := expectConnected(second, metav1.ConditionFalse, configv1beta1.ReasonIdentityInUse)
 		Expect(kstatusOf(got)).To(Equal(status.FailedStatus))
-		Expect(meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionConnected).Message).
+		Expect(meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionConnected).Message).
 			To(ContainSubstring(first))
 		Expect(got.Status.ClusterID).To(BeNil(), "the hub records no identity")
 
 		By("deleting the first Spoke")
-		Expect(k8sClient.Delete(ctx, &configv1alpha1.Spoke{ObjectMeta: metav1.ObjectMeta{Name: first}})).To(Succeed())
+		Expect(k8sClient.Delete(ctx, &configv1beta1.Spoke{ObjectMeta: metav1.ObjectMeta{Name: first}})).To(Succeed())
 		rewrite(second, secret, secret.Data)
-		got = expectConnected(second, metav1.ConditionTrue, configv1alpha1.ReasonConnected)
+		got = expectConnected(second, metav1.ConditionTrue, configv1beta1.ReasonConnected)
 		Expect(got.Status.ClusterID).To(HaveValue(Equal(spokeID)))
 	})
 
@@ -768,12 +769,12 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		name := apiName("cluster-p")
 		nameCluster(spokeK8s, name+"-elsewhere")
 		DeferCleanup(func() {
-			Expect(client.IgnoreNotFound(spokeK8s.Delete(ctx, &configv1alpha1.OperatorConfig{
+			Expect(client.IgnoreNotFound(spokeK8s.Delete(ctx, &configv1beta1.OperatorConfig{
 				ObjectMeta: metav1.ObjectMeta{Name: settings.ConfigName}}))).To(Succeed())
 		})
 		newSpoke(name, credentials(spokeCfg.Host, spokeCfg.CAData, tokenOf(spokeK8s)))
 
-		got := expectConnected(name, metav1.ConditionTrue, configv1alpha1.ReasonConnected)
+		got := expectConnected(name, metav1.ConditionTrue, configv1beta1.ReasonConnected)
 		Expect(got.Status.ClusterID).To(HaveValue(Equal(spokeID)))
 	})
 
@@ -781,20 +782,20 @@ var _ = Describe("Spoke controller", Ordered, func() {
 	// cluster's pods by, so the hub's own Spoke must carry it.
 	It("marks the hub's own Spoke ClusterNameMismatch until its name matches the hub's OperatorConfig", func() {
 		name := ownSpoke(operatorNamespace, testenv.HubAccount)
-		expectConnected(name, metav1.ConditionTrue, configv1alpha1.ReasonConnected)
+		expectConnected(name, metav1.ConditionTrue, configv1beta1.ReasonConnected)
 
 		By("naming the cluster otherwise in the hub's OperatorConfig")
 		nameCluster(k8sClient, name+"-renamed")
 		touch(name)
-		got := expectConnected(name, metav1.ConditionFalse, configv1alpha1.ReasonClusterNameMismatch)
+		got := expectConnected(name, metav1.ConditionFalse, configv1beta1.ReasonClusterNameMismatch)
 		Expect(kstatusOf(got)).To(Equal(status.FailedStatus))
-		Expect(meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionConnected).Message).
+		Expect(meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionConnected).Message).
 			To(ContainSubstring(`"` + name + `-renamed"`))
 
 		By("naming the cluster as the Spoke")
 		nameCluster(k8sClient, name)
 		touch(name)
-		expectConnected(name, metav1.ConditionTrue, configv1alpha1.ReasonConnected)
+		expectConnected(name, metav1.ConditionTrue, configv1beta1.ReasonConnected)
 	})
 
 	// A spoke refuses every token of a ServiceAccount that was made anew, whatever their expiry says, so a token that
@@ -813,14 +814,14 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		}
 		name := apiName("cluster-e")
 		secret := newSpoke(name, credentials(spokeCfg.Host, spokeCfg.CAData, tokenOf(spokeK8s)))
-		expectConnected(name, metav1.ConditionTrue, configv1alpha1.ReasonConnected)
+		expectConnected(name, metav1.ConditionTrue, configv1beta1.ReasonConnected)
 
 		// The hub holds a token of its own, an hour long, as if it had renewed it a moment ago.
 		refused, err := testenv.Token(ctx, spokeK8s, operatorNamespace, testenv.HubAccount, 3600)
 		Expect(err).NotTo(HaveOccurred())
 		own := ownToken(name, refused, spokeCfg.Host, spokeCfg.CAData)
 		rewrite(name, secret, secret.Data)
-		got := expectConnected(name, metav1.ConditionTrue, configv1alpha1.ReasonConnected)
+		got := expectConnected(name, metav1.ConditionTrue, configv1beta1.ReasonConnected)
 		Expect(got.Status.TokenExpirationTime.Time).To(BeTemporally("~", time.Now().Add(time.Hour), time.Minute),
 			"the hub's own token")
 
@@ -833,16 +834,16 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		}, waitTimeout, waitPoll).Should(Succeed())
 		Eventually(func() error { return asHub(refused) }, waitTimeout, waitPoll).Should(Satisfy(apierrors.IsUnauthorized))
 		rewrite(name, secret, secret.Data)
-		expectConnected(name, metav1.ConditionFalse, configv1alpha1.ReasonCredentialsInvalid)
+		expectConnected(name, metav1.ConditionFalse, configv1beta1.ReasonCredentialsInvalid)
 
 		By("applying the admin's Secret again with an expired token")
 		rewrite(name, secret, credentials(spokeCfg.Host, spokeCfg.CAData, testenv.UnsignedToken(operatorNamespace,
 			testenv.HubAccount, time.Now().Add(-2*time.Hour), time.Now().Add(-time.Hour))))
-		expectConnected(name, metav1.ConditionFalse, configv1alpha1.ReasonTokenExpired)
+		expectConnected(name, metav1.ConditionFalse, configv1beta1.ReasonTokenExpired)
 
 		By("putting a new bootstrap token into the admin's Secret")
 		rewrite(name, secret, credentials(spokeCfg.Host, spokeCfg.CAData, tokenOf(spokeK8s)))
-		got = expectConnected(name, metav1.ConditionTrue, configv1alpha1.ReasonConnected)
+		got = expectConnected(name, metav1.ConditionTrue, configv1beta1.ReasonConnected)
 		Expect(got.Status.TokenExpirationTime.Time).To(BeTemporally("~", time.Now().Add(24*time.Hour), time.Minute),
 			"a token renewed at once, of the hub's lifetime")
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(own), own)).To(Succeed())

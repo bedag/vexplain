@@ -19,6 +19,8 @@ package v1alpha1
 import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 )
 
 // LLMAPIKeyLabel is the label that a Secret must carry, with the value "true", before a
@@ -58,7 +60,7 @@ type ModelConfigSpec struct {
 	// vexplain.bedag.ch/llm-api-key: "true", and the key of the Secret that holds the API key.
 	// Unlabelled Secrets are treated as missing.
 	// +required
-	APIKeySecretRef SecretKeyRef `json:"apiKeySecretRef,omitzero"`
+	APIKeySecretRef configv1beta1.SecretKeyRef `json:"apiKeySecretRef,omitzero"`
 	// caBundle holds the PEM certificates that the endpoint's certificate is checked against, and then they alone.
 	// Without it, the system's roots check it. It holds at most 65536 bytes, which base64 writes in 87384 characters.
 	// +optional

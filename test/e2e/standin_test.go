@@ -31,8 +31,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/collector/records"
 )
 
@@ -50,7 +51,7 @@ var standInState struct {
 // player is a collector that the suite plays: its name, its cluster, and what its heartbeat declares.
 type player struct {
 	source, cluster string
-	declaration     configv1alpha1.CollectorCapabilities
+	declaration     configv1beta1.CollectorCapabilities
 }
 
 // standIn plays the collector source of cluster, whose heartbeat declares d, until the suite ends: it writes the
@@ -59,8 +60,8 @@ type player struct {
 // Of the labels of the hub's own heartbeats it has the cluster's alone: the cluster's copier finds by it the kinds that
 // d introduces, and copies the records of source while the heartbeat is there, and the hub's own writer leaves a
 // heartbeat without the others alone.
-func standIn(source, cluster string, d configv1alpha1.CollectorCapabilities) {
-	d.Watch = configv1alpha1.CollectorWatchSupported
+func standIn(source, cluster string, d configv1beta1.CollectorCapabilities) {
+	d.Watch = configv1beta1.CollectorWatchSupported
 	p := player{source: source, cluster: cluster, declaration: d}
 	standInState.mu.Lock()
 	standInState.players = append(slices.DeleteFunc(standInState.players, p.is), p)
@@ -80,8 +81,8 @@ func standInGone(source, cluster string) {
 }
 
 // declaring declares evidenceType about subjects, untyped and current until replaced, as a played collector does.
-func declaring(evidenceType string, subjects ...configv1alpha1.GroupKind) configv1alpha1.ProducedType {
-	return configv1alpha1.ProducedType{Type: evidenceType, Subjects: subjects}
+func declaring(evidenceType string, subjects ...configv1beta1.GroupKind) configv1beta1.ProducedType {
+	return configv1beta1.ProducedType{Type: evidenceType, Subjects: subjects}
 }
 
 func (p player) is(other player) bool { return p.source == other.source && p.cluster == other.cluster }
@@ -93,11 +94,11 @@ func (p player) name() string { return fleetv1alpha1.HeartbeatName(p.cluster, p.
 func (p player) renew(ctx context.Context) error {
 	now := metav1.Now()
 	h := &fleetv1alpha1.CollectorHeartbeat{
-		ObjectMeta: metav1.ObjectMeta{Name: p.name(), Labels: map[string]string{fleetv1alpha1.LabelCluster: p.cluster}},
+		ObjectMeta: metav1.ObjectMeta{Name: p.name(), Labels: map[string]string{fleetv1beta1.LabelCluster: p.cluster}},
 		Cluster:    p.cluster, Collector: p.source, GraceSeconds: records.DefaultGraceSeconds,
 		Declaration: p.declaration.DeepCopy(),
-		Streams: []configv1alpha1.CollectorStream{{Role: configv1alpha1.CollectorRoleSpoke,
-			State: configv1alpha1.CollectorStreamLive, Since: now, RenewTime: now}},
+		Streams: []configv1beta1.CollectorStream{{Role: configv1beta1.CollectorRoleSpoke,
+			State: configv1beta1.CollectorStreamLive, Since: now, RenewTime: now}},
 	}
 	var held fleetv1alpha1.CollectorHeartbeat
 	switch err := k8s.Get(ctx, client.ObjectKeyFromObject(h), &held); {

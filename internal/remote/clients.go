@@ -26,8 +26,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 
-	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	clusterv1beta1 "github.com/bedag/vexplain/api/cluster/v1beta1"
 )
 
 // Clients are the hub's clients of one cluster: Kube for the Kubernetes kinds (Namespaces, Collectors, the token's
@@ -64,7 +63,7 @@ func NewClients(cfg *rest.Config) (Clients, error) {
 	if c.Kube, err = build(clientgoscheme.AddToScheme, configv1alpha1.AddToScheme); err != nil {
 		return Clients{}, fmt.Errorf("build the Kubernetes client: %w", err)
 	}
-	if c.Cluster, err = build(clusterv1alpha1.AddToScheme); err != nil {
+	if c.Cluster, err = build(clusterv1beta1.AddToScheme); err != nil {
 		return Clients{}, fmt.Errorf("build the cluster client: %w", err)
 	}
 	if c.Discovery, err = discovery.NewDiscoveryClientForConfigAndClient(cfg, httpClient); err != nil {

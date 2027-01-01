@@ -19,16 +19,16 @@ package selection
 import (
 	"context"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/evidence"
 )
 
 // SelectCases is selectCases over the results, as if the hub held them alone.
-func SelectCases(ctx context.Context, reader evidence.Reader, pb *configv1alpha1.Playbook,
-	inv *triagev1alpha1.Investigation, results []fleetv1alpha1.Result) (Selection, error) {
+func SelectCases(ctx context.Context, reader evidence.Reader, pb *configv1beta1.Playbook,
+	inv *triagev1alpha1.Investigation, results []fleetv1beta1.Result) (Selection, error) {
 	groups := cases.NewGroups(pb.Name)
 	groups.Add(results)
 	return selectCases(ctx, reader, pb, inv, groups)

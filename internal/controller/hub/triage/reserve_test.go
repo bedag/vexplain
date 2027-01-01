@@ -41,7 +41,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/evidence"
 	"github.com/bedag/vexplain/internal/controller/hub/triage"
@@ -63,11 +65,11 @@ type world struct {
 }
 
 func newWorld(t *testing.T, investigation *triagev1alpha1.Investigation, funcs interceptor.Funcs,
-	changes ...func(*configv1alpha1.Playbook)) *world {
+	changes ...func(*configv1beta1.Playbook)) *world {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	for _, add := range []func(*runtime.Scheme) error{
-		configv1alpha1.AddToScheme, triagev1alpha1.AddToScheme, fleetv1alpha1.AddToScheme,
+		configv1alpha1.AddToScheme, configv1beta1.AddToScheme, triagev1alpha1.AddToScheme, fleetv1alpha1.AddToScheme, fleetv1beta1.AddToScheme,
 	} {
 		require.NoError(t, add(scheme))
 	}
@@ -79,7 +81,7 @@ func newWorld(t *testing.T, investigation *triagev1alpha1.Investigation, funcs i
 	objects = append(objects, pb, investigation)
 	for _, image := range []string{"a", "b", "c"} {
 		r := resultOf(reservedPlaybook, imageRef(image), nil, workload(image), warn)
-		r.Name, r.Labels = fleetv1alpha1.ResultName(r.Playbook, r.Subject, r.Finding, r.Resource), r.DerivedLabels()
+		r.Name, r.Labels = fleetv1beta1.ResultName(r.Playbook, r.Subject, r.Finding, r.Resource), r.DerivedLabels()
 		objects = append(objects, &r)
 	}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).
@@ -214,8 +216,8 @@ func TestAScheduleSavesItsRunWithTheCharge(t *testing.T) {
 func TestARefusalIsCountedByItsReasonAndLoggedOncePerPass(t *testing.T) {
 	var out strings.Builder
 	log := funcr.New(func(prefix, args string) { out.WriteString(prefix + args + "\n") }, funcr.Options{})
-	w := newWorld(t, investigationWith(3, nil), interceptor.Funcs{}, func(pb *configv1alpha1.Playbook) {
-		pb.Spec.Triage.Evidence = &configv1alpha1.TriageEvidence{Include: []configv1alpha1.TriageEvidenceType{
+	w := newWorld(t, investigationWith(3, nil), interceptor.Funcs{}, func(pb *configv1beta1.Playbook) {
+		pb.Spec.Triage.Evidence = &configv1beta1.TriageEvidence{Include: []configv1beta1.TriageEvidenceType{
 			{Type: sbomType, Key: ptr.To("case.subject.name.(")}}}
 	})
 	w.evidence.Serve(sbomType, evidence.Type{Subjects: []schema.GroupKind{{Group: subjectGroup, Kind: subjectKind}}})
@@ -251,7 +253,7 @@ func TestACompletedInvestigationKeepsItsSums(t *testing.T) {
 		Attempt: ptr.To[int32](1),
 		InvestigationRef: &triagev1alpha1.InvestigationReference{Namespace: inv.Namespace, Name: inv.Name,
 			UID: string(inv.UID)},
-		Conditions: []metav1.Condition{{Type: configv1alpha1.ConditionReady, Status: metav1.ConditionTrue,
+		Conditions: []metav1.Condition{{Type: configv1beta1.ConditionReady, Status: metav1.ConditionTrue,
 			Reason: triagev1alpha1.ReasonJudged, Message: "Judged.", LastTransitionTime: metav1.Now()}},
 		Usage: &triagev1alpha1.AssessmentUsage{InputTokens: ptr.To[int64](100), OutputTokens: ptr.To[int64](10)},
 	}
@@ -285,7 +287,7 @@ func TestACaseQueuedAgainCountsNothing(t *testing.T) {
 		Verdict: &triagev1alpha1.DecidingVerdict{Name: "fixed", Outcome: triagev1alpha1.OutcomePass,
 			Message: "Checked."},
 		Conditions: []metav1.Condition{
-			{Type: configv1alpha1.ConditionReady, Status: metav1.ConditionTrue, Reason: triagev1alpha1.ReasonJudged,
+			{Type: configv1beta1.ConditionReady, Status: metav1.ConditionTrue, Reason: triagev1alpha1.ReasonJudged,
 				Message: judgedMessage, LastTransitionTime: metav1.Now()},
 			{Type: triagev1alpha1.ConditionInForce, Status: metav1.ConditionTrue, Reason: triagev1alpha1.ReasonVerdict,
 				Message: "The Verdict fixed decides Pass.", LastTransitionTime: metav1.Now()},
@@ -298,7 +300,7 @@ func TestACaseQueuedAgainCountsNothing(t *testing.T) {
 	var got triagev1alpha1.Assessment
 	require.NoError(t, w.c.Get(t.Context(), client.ObjectKeyFromObject(a), &got))
 	require.Equal(t, triagev1alpha1.ReasonQueued,
-		meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionReady).Reason)
+		meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionReady).Reason)
 	require.Nil(t, meta.FindStatusCondition(got.Status.Conditions, triagev1alpha1.ConditionInForce))
 	require.Nil(t, got.Status.Verdict)
 }
@@ -325,7 +327,7 @@ func TestAConflictOnTheQueueOfACaseIsRetried(t *testing.T) {
 	require.NoError(t, w.c.List(t.Context(), &list))
 	require.Len(t, list.Items, 3)
 	for _, a := range list.Items {
-		ready := meta.FindStatusCondition(a.Status.Conditions, configv1alpha1.ConditionReady)
+		ready := meta.FindStatusCondition(a.Status.Conditions, configv1beta1.ConditionReady)
 		require.NotNil(t, ready, a.Name)
 		require.Equal(t, triagev1alpha1.ReasonQueued, ready.Reason, a.Name)
 	}

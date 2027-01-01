@@ -28,7 +28,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	"k8s.io/utils/ptr"
 
-	v1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
+	v1beta1 "github.com/bedag/vexplain/api/cluster/v1beta1"
 	"github.com/bedag/vexplain/internal/apiserver/registry"
 )
 
@@ -39,7 +39,7 @@ const maxKeyLength = 63
 var scopeNamespace = field.NewPath("scope", "namespace")
 
 // scopeFields returns the fields that a list of reports selects by: the kind and the name of their resource.
-func scopeFields(scope v1alpha1.ReportScope) fields.Set {
+func scopeFields(scope v1beta1.ReportScope) fields.Set {
 	return fields.Set{"scope.kind": scope.Kind, "scope.name": scope.Name}
 }
 
@@ -53,27 +53,27 @@ var reportColumns = []registry.Column{
 	{Definition: registry.StringColumn("Urgency",
 		"How soon the most urgent finding that failed, is open or couldn't be checked asks somebody to act."),
 		Cell: func(obj runtime.Object, _ time.Time) any {
-			if step := asReport(obj).Labels[v1alpha1.LabelUrgency]; step != "" {
+			if step := asReport(obj).Labels[v1beta1.LabelUrgency]; step != "" {
 				return step
 			}
 			return nil
 		}},
-	countColumn("Failed", "The checks that failed.", 0, func(s v1alpha1.ReportSummary) *int32 { return s.Fail }),
+	countColumn("Failed", "The checks that failed.", 0, func(s v1beta1.ReportSummary) *int32 { return s.Fail }),
 	countColumn("Open", "The checks that no rule settled yet, which the security team looks at.", 0,
-		func(s v1alpha1.ReportSummary) *int32 { return s.Warn }),
+		func(s v1beta1.ReportSummary) *int32 { return s.Warn }),
 	countColumn("Not checked", "The checks that couldn't run, such as without the evidence they need.", 0,
-		func(s v1alpha1.ReportSummary) *int32 { return s.Error }),
+		func(s v1beta1.ReportSummary) *int32 { return s.Error }),
 	{Definition: registry.StringColumn("Age", "How long ago the report was first written."),
 		Cell: func(obj runtime.Object, now time.Time) any {
 			return registry.AgeCell(asReport(obj).CreationTimestamp.Time, now)
 		}},
-	countColumn("Passed", "The checks that passed.", 1, func(s v1alpha1.ReportSummary) *int32 { return s.Pass }),
-	countColumn("Skipped", "The checks that didn't apply.", 1, func(s v1alpha1.ReportSummary) *int32 { return s.Skip }),
+	countColumn("Passed", "The checks that passed.", 1, func(s v1beta1.ReportSummary) *int32 { return s.Pass }),
+	countColumn("Skipped", "The checks that didn't apply.", 1, func(s v1beta1.ReportSummary) *int32 { return s.Skip }),
 }
 
 // countColumn returns the column of a count of a report's summary, which count picks; its cell is nil without one.
 // kubectl shows a column whose priority isn't 0 only with -o wide.
-func countColumn(name, description string, priority int32, count func(v1alpha1.ReportSummary) *int32) registry.Column {
+func countColumn(name, description string, priority int32, count func(v1beta1.ReportSummary) *int32) registry.Column {
 	return registry.Column{
 		Definition: metav1.TableColumnDefinition{Name: name, Type: "integer", Priority: priority, Description: description},
 		Cell: func(obj runtime.Object, _ time.Time) any {
@@ -87,27 +87,27 @@ func countColumn(name, description string, priority int32, count func(v1alpha1.R
 
 // asReport returns obj, a ResourceReport or a ClusterResourceReport, as a ResourceReport: the two kinds have the same
 // fields.
-func asReport(obj runtime.Object) *v1alpha1.ResourceReport {
-	if r, ok := obj.(*v1alpha1.ClusterResourceReport); ok {
-		return (*v1alpha1.ResourceReport)(r)
+func asReport(obj runtime.Object) *v1beta1.ResourceReport {
+	if r, ok := obj.(*v1beta1.ClusterResourceReport); ok {
+		return (*v1beta1.ResourceReport)(r)
 	}
-	return obj.(*v1alpha1.ResourceReport)
+	return obj.(*v1beta1.ResourceReport)
 }
 
 // Kinds returns the kinds of the group: spokeevidences and clusterresourcereports, which are cluster-scoped, and
 // resourcereports, which are namespaced.
 func Kinds() []registry.Kind {
-	group := v1alpha1.SchemeGroupVersion.Group
+	group := v1beta1.SchemeGroupVersion.Group
 	return []registry.Kind{{
 		Resource:   schema.GroupResource{Group: group, Resource: "spokeevidences"},
 		Singular:   "spokeevidence",
 		ShortNames: []string{"sev"},
-		New:        func() runtime.Object { return &v1alpha1.SpokeEvidence{} },
-		NewList:    func() runtime.Object { return &v1alpha1.SpokeEvidenceList{} },
-		Definition: v1alpha1.SpokeEvidence{}.OpenAPIModelName(),
+		New:        func() runtime.Object { return &v1beta1.SpokeEvidence{} },
+		NewList:    func() runtime.Object { return &v1beta1.SpokeEvidenceList{} },
+		Definition: v1beta1.SpokeEvidence{}.OpenAPIModelName(),
 		Beta:       true,
 		StandIn: func(obj runtime.Object) (runtime.Object, field.ErrorList) {
-			e := *obj.(*v1alpha1.SpokeEvidence)
+			e := *obj.(*v1beta1.SpokeEvidence)
 			var errs field.ErrorList
 			e.Data, errs = registry.StandInData(e.Data)
 			e.BinaryData = nil // the request limit bounds it, and the server never decodes it
@@ -115,30 +115,30 @@ func Kinds() []registry.Kind {
 		},
 		KeepsNoManagedFields: true,
 		Invariants: func(obj runtime.Object) field.ErrorList {
-			e := obj.(*v1alpha1.SpokeEvidence)
+			e := obj.(*v1beta1.SpokeEvidence)
 			errs := registry.EvidenceForm(e.Data, e.BinaryData, (*string)(e.DataContentEncoding))
 			// The copier and a reader find a record by its name and its labels, so a record whose own disagreed with its
 			// fields would hide from them or twin another.
-			return append(errs, registry.EvidenceIdentity(e.Name, v1alpha1.EvidenceName(e.Type, e.Subject, e.Source),
+			return append(errs, registry.EvidenceIdentity(e.Name, v1beta1.EvidenceName(e.Type, e.Subject, e.Source),
 				e.Labels, e.DerivedLabels())...)
 		},
 		Columns: []registry.Column{
 			{Definition: registry.StringColumn("Type", "The evidence type."),
-				Cell: func(obj runtime.Object, _ time.Time) any { return obj.(*v1alpha1.SpokeEvidence).Type }},
+				Cell: func(obj runtime.Object, _ time.Time) any { return obj.(*v1beta1.SpokeEvidence).Type }},
 			{Definition: registry.StringColumn("Subject", "What the record is about."),
 				Cell: func(obj runtime.Object, _ time.Time) any {
-					s := obj.(*v1alpha1.SpokeEvidence).Subject
+					s := obj.(*v1beta1.SpokeEvidence).Subject
 					return registry.SubjectCell(s.Group, s.Kind, s.Namespace, s.Name)
 				}},
 			{Definition: registry.StringColumn("Source", "The Collector that delivered the record."),
-				Cell: func(obj runtime.Object, _ time.Time) any { return obj.(*v1alpha1.SpokeEvidence).Source }},
+				Cell: func(obj runtime.Object, _ time.Time) any { return obj.(*v1beta1.SpokeEvidence).Source }},
 			{Definition: registry.StringColumn("Coverage", "How much of the subject the record covers."),
 				Cell: func(obj runtime.Object, _ time.Time) any {
-					return registry.CoverageCell(obj.(*v1alpha1.SpokeEvidence).CoveragePercent)
+					return registry.CoverageCell(obj.(*v1beta1.SpokeEvidence).CoveragePercent)
 				}},
 			{Definition: registry.StringColumn("Age", "How long ago the record was made."),
 				Cell: func(obj runtime.Object, now time.Time) any {
-					return registry.AgeCell(obj.(*v1alpha1.SpokeEvidence).Time.Time, now)
+					return registry.AgeCell(obj.(*v1beta1.SpokeEvidence).Time.Time, now)
 				}},
 		},
 	}, {
@@ -146,15 +146,15 @@ func Kinds() []registry.Kind {
 		Singular:   "resourcereport",
 		ShortNames: []string{"rr"},
 		Namespaced: true,
-		New:        func() runtime.Object { return &v1alpha1.ResourceReport{} },
-		NewList:    func() runtime.Object { return &v1alpha1.ResourceReportList{} },
-		Definition: v1alpha1.ResourceReport{}.OpenAPIModelName(),
+		New:        func() runtime.Object { return &v1beta1.ResourceReport{} },
+		NewList:    func() runtime.Object { return &v1beta1.ResourceReportList{} },
+		Definition: v1beta1.ResourceReport{}.OpenAPIModelName(),
 		Beta:       true,
-		Fields:     func(obj runtime.Object) fields.Set { return scopeFields(obj.(*v1alpha1.ResourceReport).Scope) },
+		Fields:     func(obj runtime.Object) fields.Set { return scopeFields(obj.(*v1beta1.ResourceReport).Scope) },
 		Invariants: func(obj runtime.Object) field.ErrorList {
 			// A report in another namespace than its resource's would show that namespace's findings to the viewers of
 			// its own.
-			r := obj.(*v1alpha1.ResourceReport)
+			r := obj.(*v1beta1.ResourceReport)
 			errs := rowKeys(r.Results)
 			if ns := ptr.Deref(r.Scope.Namespace, ""); ns != r.Namespace {
 				errs = append(errs, field.Invalid(scopeNamespace, ns, "must be the report's own namespace"))
@@ -166,13 +166,13 @@ func Kinds() []registry.Kind {
 		Resource:   schema.GroupResource{Group: group, Resource: "clusterresourcereports"},
 		Singular:   "clusterresourcereport",
 		ShortNames: []string{"crr"},
-		New:        func() runtime.Object { return &v1alpha1.ClusterResourceReport{} },
-		NewList:    func() runtime.Object { return &v1alpha1.ClusterResourceReportList{} },
-		Definition: v1alpha1.ClusterResourceReport{}.OpenAPIModelName(),
+		New:        func() runtime.Object { return &v1beta1.ClusterResourceReport{} },
+		NewList:    func() runtime.Object { return &v1beta1.ClusterResourceReportList{} },
+		Definition: v1beta1.ClusterResourceReport{}.OpenAPIModelName(),
 		Beta:       true,
-		Fields:     func(obj runtime.Object) fields.Set { return scopeFields(obj.(*v1alpha1.ClusterResourceReport).Scope) },
+		Fields:     func(obj runtime.Object) fields.Set { return scopeFields(obj.(*v1beta1.ClusterResourceReport).Scope) },
 		Invariants: func(obj runtime.Object) field.ErrorList {
-			r := obj.(*v1alpha1.ClusterResourceReport)
+			r := obj.(*v1beta1.ClusterResourceReport)
 			errs := rowKeys(r.Results)
 			if r.Scope.Namespace != nil {
 				errs = append(errs, field.Forbidden(scopeNamespace, "a ClusterResourceReport is about a cluster-scoped resource"))
@@ -185,7 +185,7 @@ func Kinds() []registry.Kind {
 
 // rowKeys refuses a key of a row's properties above maxKeyLength: openapi-gen writes no propertyNames, so the schema
 // can't hold it.
-func rowKeys(results []v1alpha1.ReportResult) field.ErrorList {
+func rowKeys(results []v1beta1.ReportResult) field.ErrorList {
 	var errs field.ErrorList
 	for i, r := range results {
 		for k := range r.Properties {
@@ -199,10 +199,10 @@ func rowKeys(results []v1alpha1.ReportResult) field.ErrorList {
 
 // Install adds the group to scheme at v1alpha1, at v1beta1 and at the internal version, and prefers v1beta1.
 func Install(scheme *runtime.Scheme) error {
-	if err := v1alpha1.AddToScheme(scheme); err != nil {
+	if err := v1beta1.AddToScheme(scheme); err != nil {
 		return err
 	}
-	registry.AddInternalKinds(scheme, v1alpha1.SchemeGroupVersion, Kinds())
-	beta := registry.AddBetaKinds(scheme, v1alpha1.SchemeGroupVersion.Group, Kinds())
-	return scheme.SetVersionPriority(beta, v1alpha1.SchemeGroupVersion)
+	registry.AddInternalKinds(scheme, v1beta1.SchemeGroupVersion, Kinds())
+	beta := registry.AddBetaKinds(scheme, v1beta1.SchemeGroupVersion.Group, Kinds())
+	return scheme.SetVersionPriority(beta, v1beta1.SchemeGroupVersion)
 }

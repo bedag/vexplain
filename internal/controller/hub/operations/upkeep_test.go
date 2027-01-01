@@ -27,7 +27,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/controller/hub"
 	"github.com/bedag/vexplain/internal/controller/hub/operations"
@@ -365,7 +365,7 @@ func TestAFeedChangeHeardBeforeTheStartIsAskedOnceTheDeployerReportsIt(t *testin
 func TestEverySubjectAnswersGoADayAfterTheirSubjectsLastStreamRecord(t *testing.T) {
 	e := newEnv(t, collectorOf(scanner, scannerDeclared()), collectorOf(vulnerabilities, vulnerabilitiesDeclared()))
 	stopped, back := imageOf(0), imageOf(1)
-	presences := []*fleetv1alpha1.HubEvidence{e.runs(t, stopped), e.runs(t, back)}
+	presences := []*fleetv1beta1.HubEvidence{e.runs(t, stopped), e.runs(t, back)}
 	e.answerCalls(t, 0, 4)
 	answersOf := func(subject playbook.Ref) []string {
 		return []string{e.nameOf(scanner, sbom, subject), e.nameOf(vulnerabilities, vulnerablePackages, subject)}
@@ -415,7 +415,7 @@ func TestAnAnswerThatIsntWholeGoesADayAfterItsSubjectsLastStreamRecord(t *testin
 	e.stored(t, licensesName)
 	require.NoError(t, e.api.Delete(t.Context(), ran))
 	e.waitWhy(t, sbom, stopped, "scan of scanner waits for "+presence)
-	require.NoError(t, e.api.Delete(t.Context(), &fleetv1alpha1.HubEvidence{ObjectMeta: metav1.ObjectMeta{Name: sbomName}}))
+	require.NoError(t, e.api.Delete(t.Context(), &fleetv1beta1.HubEvidence{ObjectMeta: metav1.ObjectMeta{Name: sbomName}}))
 	// The index tells of the records in order, so that the scan of another image comes once the runtime took in the
 	// SBOM's deletion.
 	e.runs(t, runs)
@@ -647,7 +647,7 @@ func (e *env) waitDeadline(t *testing.T) {
 
 // current says whether r is current at the clock's time, as the engine's runs read it: its collector's heartbeat is
 // fresh, and it is within its maximum age, when its type has one.
-func (e *env) current(r *fleetv1alpha1.HubEvidence) bool {
+func (e *env) current(r *fleetv1beta1.HubEvidence) bool {
 	now := e.clock.Now()
 	maxAge := e.catalog.MaxAge(r.Type, r.Source)
 	return e.catalog.Fresh(r.Source, "", now) && (maxAge == 0 || r.Time.Add(maxAge).After(now))

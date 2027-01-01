@@ -23,7 +23,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/controller/hub/triage"
 )
@@ -45,7 +45,7 @@ const (
 // judgedWith returns an Assessment that the agent judged: its proposal's outcome, or a no-verdict for "".
 func judgedWith(outcome triagev1alpha1.Outcome) *triagev1alpha1.Assessment {
 	a := &triagev1alpha1.Assessment{ObjectMeta: metav1.ObjectMeta{Name: "a", Generation: 1}}
-	a.Status.Conditions = []metav1.Condition{{Type: configv1alpha1.ConditionReady, Status: metav1.ConditionTrue,
+	a.Status.Conditions = []metav1.Condition{{Type: configv1beta1.ConditionReady, Status: metav1.ConditionTrue,
 		Reason: triagev1alpha1.ReasonJudged, Message: judgedMessage}}
 	if outcome == "" {
 		a.Status.NoVerdict = &triagev1alpha1.NoVerdict{Reason: triagev1alpha1.NoVerdictGaveUp, Message: "Gave up."}

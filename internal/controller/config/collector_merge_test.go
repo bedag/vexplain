@@ -27,7 +27,7 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/collector/certs"
 )
 
@@ -43,7 +43,7 @@ var _ = Describe("Shaping a collector with a runtime config", func() {
 	// deletes it when the spec ends. It returns the name.
 	newRuntimeConfig := func(deployment, serviceAccount string) string {
 		GinkgoHelper()
-		config := &configv1alpha1.CollectorRuntimeConfig{ObjectMeta: metav1.ObjectMeta{Name: apiName("runtime")}}
+		config := &configv1beta1.CollectorRuntimeConfig{ObjectMeta: metav1.ObjectMeta{Name: apiName("runtime")}}
 		if deployment != "" {
 			config.Spec.DeploymentTemplate = &runtime.RawExtension{Raw: []byte(deployment)}
 		}
@@ -57,7 +57,7 @@ var _ = Describe("Shaping a collector with a runtime config", func() {
 	setTemplate := func(name, deployment string) {
 		GinkgoHelper()
 		Eventually(func() error {
-			var config configv1alpha1.CollectorRuntimeConfig
+			var config configv1beta1.CollectorRuntimeConfig
 			if err := k8sClient.Get(ctx, client.ObjectKey{Name: name}, &config); err != nil {
 				return err
 			}
@@ -66,9 +66,9 @@ var _ = Describe("Shaping a collector with a runtime config", func() {
 		}, deployTimeout, deployPoll).Should(Succeed())
 	}
 	// shapedBy returns the spec of a Collector that the runtime config shapes.
-	shapedBy := func(config string) configv1alpha1.CollectorSpec {
+	shapedBy := func(config string) configv1beta1.CollectorSpec {
 		spec := helloSpec("")
-		spec.RuntimeConfigRef = &configv1alpha1.RuntimeConfigReference{Name: config}
+		spec.RuntimeConfigRef = &configv1beta1.RuntimeConfigReference{Name: config}
 		return spec
 	}
 	// collectorContainer returns the container named collector of a Deployment.
@@ -179,7 +179,7 @@ var _ = Describe("Shaping a collector with a runtime config", func() {
 		}, deployTimeout, deployPoll).Should(Succeed())
 
 		Eventually(func() error {
-			var obj configv1alpha1.CollectorRuntimeConfig
+			var obj configv1beta1.CollectorRuntimeConfig
 			if err := k8sClient.Get(ctx, client.ObjectKey{Name: config}, &obj); err != nil {
 				return err
 			}
@@ -261,11 +261,11 @@ var _ = Describe("Shaping a collector with a runtime config", func() {
 		func(deployment, serviceAccount, says string) {
 			config := newRuntimeConfig("", "")
 			name := newCollector(shapedBy(config))
-			expectReady(name, metav1.ConditionUnknown, configv1alpha1.ReasonProgressing)
+			expectReady(name, metav1.ConditionUnknown, configv1beta1.ReasonProgressing)
 			deployed := deploymentOf(name)
 
 			Eventually(func() error {
-				var obj configv1alpha1.CollectorRuntimeConfig
+				var obj configv1beta1.CollectorRuntimeConfig
 				if err := k8sClient.Get(ctx, client.ObjectKey{Name: config}, &obj); err != nil {
 					return err
 				}
@@ -278,7 +278,7 @@ var _ = Describe("Shaping a collector with a runtime config", func() {
 				return k8sClient.Update(ctx, &obj)
 			}, deployTimeout, deployPoll).Should(Succeed())
 
-			_, ready := expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonRuntimeConfigInvalid)
+			_, ready := expectReady(name, metav1.ConditionFalse, configv1beta1.ReasonRuntimeConfigInvalid)
 			Expect(ready.Message).To(ContainSubstring(says))
 			Expect(deploymentOf(name).ResourceVersion).To(Equal(deployed.ResourceVersion))
 			Eventually(unhealthyEvents(name), deployTimeout, deployPoll).Should(HaveLen(1))
@@ -287,7 +287,7 @@ var _ = Describe("Shaping a collector with a runtime config", func() {
 			setTemplate(config, `{"spec": {"replicas": 1}}`)
 			if serviceAccount != "" {
 				Eventually(func() error {
-					var obj configv1alpha1.CollectorRuntimeConfig
+					var obj configv1beta1.CollectorRuntimeConfig
 					if err := k8sClient.Get(ctx, client.ObjectKey{Name: config}, &obj); err != nil {
 						return err
 					}
@@ -295,7 +295,7 @@ var _ = Describe("Shaping a collector with a runtime config", func() {
 					return k8sClient.Update(ctx, &obj)
 				}, deployTimeout, deployPoll).Should(Succeed())
 			}
-			expectReady(name, metav1.ConditionUnknown, configv1alpha1.ReasonProgressing)
+			expectReady(name, metav1.ConditionUnknown, configv1beta1.ReasonProgressing)
 		},
 		Entry("a replica count that is no number", `{"spec": {"replicas": "one"}}`, "", "replicas"),
 		Entry("a field that a Deployment doesn't have", `{"spec": {"template": {"spec": {"nodeSelectr": {}}}}}`, "", "nodeSelectr"),
@@ -310,13 +310,13 @@ var _ = Describe("Shaping a collector with a runtime config", func() {
 		missing := apiName("runtime")
 		name := newCollector(shapedBy(missing))
 
-		_, ready := expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonRuntimeConfigInvalid)
+		_, ready := expectReady(name, metav1.ConditionFalse, configv1beta1.ReasonRuntimeConfigInvalid)
 		Expect(ready.Message).To(ContainSubstring(missing))
 		notDeployed(name)
 
-		createObject(&configv1alpha1.CollectorRuntimeConfig{ObjectMeta: metav1.ObjectMeta{Name: missing}})
+		createObject(&configv1beta1.CollectorRuntimeConfig{ObjectMeta: metav1.ObjectMeta{Name: missing}})
 		deploymentOf(name)
-		expectReady(name, metav1.ConditionUnknown, configv1alpha1.ReasonProgressing)
+		expectReady(name, metav1.ConditionUnknown, configv1beta1.ReasonProgressing)
 	})
 
 	// A Collector that names no runtime config is shaped by the one named default.
@@ -324,7 +324,7 @@ var _ = Describe("Shaping a collector with a runtime config", func() {
 		name := newCollector(helloSpec(""))
 		deploymentOf(name)
 		Eventually(func() error {
-			var config configv1alpha1.CollectorRuntimeConfig
+			var config configv1beta1.CollectorRuntimeConfig
 			if err := k8sClient.Get(ctx, client.ObjectKey{Name: defaultRuntimeConfig}, &config); err != nil {
 				return err
 			}
@@ -335,11 +335,11 @@ var _ = Describe("Shaping a collector with a runtime config", func() {
 		}, deployTimeout, deployPoll).Should(Succeed())
 		DeferCleanup(func() {
 			Eventually(func() error {
-				var config configv1alpha1.CollectorRuntimeConfig
+				var config configv1beta1.CollectorRuntimeConfig
 				if err := k8sClient.Get(ctx, client.ObjectKey{Name: defaultRuntimeConfig}, &config); err != nil {
 					return err
 				}
-				config.Spec = configv1alpha1.CollectorRuntimeConfigSpec{}
+				config.Spec = configv1beta1.CollectorRuntimeConfigSpec{}
 				return k8sClient.Update(ctx, &config)
 			}, deployTimeout, deployPoll).Should(Succeed())
 		})

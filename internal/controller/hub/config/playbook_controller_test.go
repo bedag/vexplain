@@ -36,7 +36,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/controller/hub/clusters"
 	hubconfig "github.com/bedag/vexplain/internal/controller/hub/config"
 	"github.com/bedag/vexplain/internal/engine"
@@ -69,13 +69,13 @@ func (c movingCatalog) Type(evidenceType string) (playbook.Type, bool) {
 
 // fixtures are what a test starts from: a playbook, the Rules in the cluster by name, and the catalog.
 type fixtures struct {
-	pb      *configv1alpha1.Playbook
-	rules   map[string]*configv1alpha1.Rule
+	pb      *configv1beta1.Playbook
+	rules   map[string]*configv1beta1.Rule
 	catalog *playbooktest.Catalog
 }
 
 // newFixtures returns pb, every Rule of playbooktest and its catalog.
-func newFixtures(pb *configv1alpha1.Playbook) fixtures {
+func newFixtures(pb *configv1beta1.Playbook) fixtures {
 	return fixtures{pb: pb, rules: playbooktest.Rules(), catalog: playbooktest.NewCatalog()}
 }
 
@@ -104,11 +104,11 @@ func newPlaybookEnv(t *testing.T, f fixtures, others ...client.Object) *playbook
 }
 
 // reconcile reconciles the playbook name, and returns the result and the playbook as the client holds it then.
-func (e *playbookEnv) reconcile(t *testing.T, name string) (ctrl.Result, *configv1alpha1.Playbook) {
+func (e *playbookEnv) reconcile(t *testing.T, name string) (ctrl.Result, *configv1beta1.Playbook) {
 	t.Helper()
 	result, err := e.r.Reconcile(t.Context(), requestFor(name))
 	require.NoError(t, err)
-	var got configv1alpha1.Playbook
+	var got configv1beta1.Playbook
 	require.NoError(t, e.client.Get(t.Context(), client.ObjectKey{Name: name}, &got))
 	return result, &got
 }
@@ -122,7 +122,7 @@ func TestAReadyPlaybookIsCurrentAndPublishesItsPlan(t *testing.T) {
 	require.Zero(t, result)
 	ready := readyIn(t, got.Status.Conditions)
 	require.Equal(t, metav1.ConditionTrue, ready.Status)
-	require.Equal(t, configv1alpha1.ReasonValid, ready.Reason)
+	require.Equal(t, configv1beta1.ReasonValid, ready.Reason)
 	require.Equal(t, int64(1), ready.ObservedGeneration)
 	require.Equal(t, ptr.To[int64](1), got.Status.ObservedGeneration)
 	require.Empty(t, got.Status.UnfedRules)
@@ -144,25 +144,25 @@ var unknownKind = schema.GroupKind{Group: "example.com", Kind: "Unknown"}
 func TestAPlaybookThatIsntReadyIsStalledAndPublishesItsPlan(t *testing.T) {
 	tests := []struct {
 		name         string
-		playbook     func() *configv1alpha1.Playbook
+		playbook     func() *configv1beta1.Playbook
 		change       func(fixtures)
 		reason       string
 		requeueAfter time.Duration
 	}{
 		{"a Rule that doesn't exist", playbooktest.RoleReview,
-			func(f fixtures) { delete(f.rules, playbooktest.ReadOnly) }, configv1alpha1.ReasonRuleNotFound, 0},
+			func(f fixtures) { delete(f.rules, playbooktest.ReadOnly) }, configv1beta1.ReasonRuleNotFound, 0},
 		{"a Rule that compiles alone, and reads the finding of a playbook without findings", playbooktest.RoleReview,
 			func(f fixtures) { f.rules[playbooktest.ReadOnly].Spec.Condition = "finding.verbs.size() > 0" },
-			configv1alpha1.ReasonRuleInvalid, 0},
+			configv1beta1.ReasonRuleInvalid, 0},
 		{"a subject kind that is neither a Kubernetes kind nor introduced", playbooktest.RoleReview,
 			func(f fixtures) { f.pb.Spec.Subject = playbooktest.APIKind(unknownKind) },
-			configv1alpha1.ReasonKindNotFound, time.Minute},
+			configv1beta1.ReasonKindNotFound, time.Minute},
 		{"a findings type that nothing produces", playbooktest.CVEs,
 			func(f fixtures) { f.catalog.RemoveType(playbooktest.VulnerablePackages) },
-			configv1alpha1.ReasonFindingsNotProduced, 0},
+			configv1beta1.ReasonFindingsNotProduced, 0},
 		{"a namespace selector that doesn't parse", playbooktest.RoleReview,
-			func(f fixtures) { f.pb.Spec.Match = &configv1alpha1.PlaybookMatch{Namespaces: badSelector()} },
-			configv1alpha1.ReasonInvalid, 0},
+			func(f fixtures) { f.pb.Spec.Match = &configv1beta1.PlaybookMatch{Namespaces: badSelector()} },
+			configv1beta1.ReasonInvalid, 0},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -176,7 +176,7 @@ func TestAPlaybookThatIsntReadyIsStalledAndPublishesItsPlan(t *testing.T) {
 			ready := readyIn(t, got.Status.Conditions)
 			require.Equal(t, metav1.ConditionFalse, ready.Status)
 			require.Equal(t, tc.reason, ready.Reason)
-			require.True(t, meta.IsStatusConditionTrue(got.Status.Conditions, configv1alpha1.ConditionStalled))
+			require.True(t, meta.IsStatusConditionTrue(got.Status.Conditions, configv1beta1.ConditionStalled))
 			require.Equal(t, status.FailedStatus, kstatus(t, got))
 			plan := e.plans.held[f.pb.Name]
 			require.NotNil(t, plan)
@@ -200,7 +200,7 @@ func TestAPlaybookCutsALongMessage(t *testing.T) {
 	_, got := e.reconcile(t, f.pb.Name)
 
 	ready := readyIn(t, got.Status.Conditions)
-	require.Equal(t, configv1alpha1.ReasonRuleInvalid, ready.Reason)
+	require.Equal(t, configv1beta1.ReasonRuleInvalid, ready.Reason)
 	full := e.plans.held[f.pb.Name].Readiness().Message
 	require.Greater(t, utf8.RuneCountInString(full), messageLimit, "the fixture must be too long")
 	require.Equal(t, messageLimit, utf8.RuneCountInString(ready.Message))
@@ -218,7 +218,7 @@ func TestUnfedRulesShowInTheStatus(t *testing.T) {
 	_, got := e.reconcile(t, f.pb.Name)
 
 	require.Equal(t, []string{playbooktest.PlatformDefault, playbooktest.ReadOnly}, got.Status.UnfedRules)
-	require.True(t, meta.IsStatusConditionTrue(got.Status.Conditions, configv1alpha1.ConditionReady),
+	require.True(t, meta.IsStatusConditionTrue(got.Status.Conditions, configv1beta1.ConditionReady),
 		"rules that nothing feeds leave the playbook Ready")
 	require.Equal(t, status.CurrentStatus, kstatus(t, got))
 
@@ -275,16 +275,16 @@ func TestANewPlaybookIsReconcilingWhileTheCatalogLoads(t *testing.T) {
 	require.Equal(t, ctrl.Result{RequeueAfter: 5 * time.Second}, result)
 	ready := readyIn(t, got.Status.Conditions)
 	require.Equal(t, metav1.ConditionUnknown, ready.Status)
-	require.Equal(t, configv1alpha1.ReasonCatalogLoading, ready.Reason)
+	require.Equal(t, configv1beta1.ReasonCatalogLoading, ready.Reason)
 	require.Equal(t, "the engine hasn't loaded the hub's evidence yet", ready.Message)
-	require.True(t, meta.IsStatusConditionTrue(got.Status.Conditions, configv1alpha1.ConditionReconciling))
+	require.True(t, meta.IsStatusConditionTrue(got.Status.Conditions, configv1beta1.ConditionReconciling))
 	require.Equal(t, status.InProgressStatus, kstatus(t, got))
 	require.Empty(t, e.plans.held)
 
 	// Once the catalog has loaded, the playbook is compiled.
 	f.catalog.SetSynced(true)
 	_, got = e.reconcile(t, f.pb.Name)
-	require.Equal(t, configv1alpha1.ReasonValid, readyIn(t, got.Status.Conditions).Reason)
+	require.Equal(t, configv1beta1.ReasonValid, readyIn(t, got.Status.Conditions).Reason)
 	require.Equal(t, status.CurrentStatus, kstatus(t, got))
 	require.Contains(t, e.plans.held, f.pb.Name)
 }
@@ -309,7 +309,7 @@ func TestAPlaybookIsCompiledAgainWhenTheCatalogMovedMeanwhile(t *testing.T) {
 
 		result, got := e.reconcile(t, f.pb.Name)
 
-		require.Equal(t, configv1alpha1.ReasonKindNotFound, readyIn(t, got.Status.Conditions).Reason)
+		require.Equal(t, configv1beta1.ReasonKindNotFound, readyIn(t, got.Status.Conditions).Reason)
 		require.Equal(t, ctrl.Result{RequeueAfter: 5 * time.Second}, result)
 	})
 }
@@ -361,7 +361,7 @@ func TestAPlaybookIsCompiledAgainWhenKindsFail(t *testing.T) {
 
 	require.ErrorIs(t, err, errDiscovery)
 	require.Empty(t, e.plans.held)
-	var got configv1alpha1.Playbook
+	var got configv1beta1.Playbook
 	require.NoError(t, e.client.Get(t.Context(), client.ObjectKey{Name: f.pb.Name}, &got))
 	require.Empty(t, got.Status.Conditions)
 	require.Nil(t, got.Status.ObservedGeneration)
@@ -370,7 +370,7 @@ func TestAPlaybookIsCompiledAgainWhenKindsFail(t *testing.T) {
 func TestARuleReachesThePlaybooksThatNameIt(t *testing.T) {
 	readOnlyRoles := playbooktest.RoleReview()
 	readOnlyRoles.Name = "read-only-roles"
-	readOnlyRoles.Spec.Rules = []configv1alpha1.PlaybookRule{{Rule: playbooktest.ReadOnly}}
+	readOnlyRoles.Spec.Rules = []configv1beta1.PlaybookRule{{Rule: playbooktest.ReadOnly}}
 	e := newPlaybookEnv(t, newFixtures(playbooktest.RoleReview()), readOnlyRoles, playbooktest.CVEs())
 
 	got := e.r.PlaybooksNaming(t.Context(), playbooktest.Rules()[playbooktest.ReadOnly])
@@ -409,14 +409,14 @@ func TestAReportKindThatAnotherClusterServesLeavesThePlaybookReady(t *testing.T)
 
 	registry.SetMapper("cluster-b", serving(rbacv1.SchemeGroupVersion.WithKind("Role")))
 	_, got := e.reconcile(t, f.pb.Name)
-	require.Equal(t, configv1alpha1.ReasonKindNotFound, readyIn(t, got.Status.Conditions).Reason,
+	require.Equal(t, configv1beta1.ReasonKindNotFound, readyIn(t, got.Status.Conditions).Reason,
 		"no cluster serves Deployments")
 
 	registry.SetMapper("cluster-b", serving(appsv1.SchemeGroupVersion.WithKind("Deployment")))
 	_, got = e.reconcile(t, f.pb.Name)
 	ready := readyIn(t, got.Status.Conditions)
 	require.Equal(t, metav1.ConditionTrue, ready.Status)
-	require.Equal(t, configv1alpha1.ReasonValid, ready.Reason)
+	require.Equal(t, configv1beta1.ReasonValid, ready.Reason)
 	require.Equal(t, status.CurrentStatus, kstatus(t, got))
 }
 
@@ -447,7 +447,7 @@ func TestThePlaybooksFollowTheClustersWhoseDiscoveryTheHubKnows(t *testing.T) {
 	_, got = e.reconcile(t, f.pb.Name)
 	ready := readyIn(t, got.Status.Conditions)
 	require.Equal(t, metav1.ConditionFalse, ready.Status)
-	require.Equal(t, configv1alpha1.ReasonKindNotFound, ready.Reason)
+	require.Equal(t, configv1beta1.ReasonKindNotFound, ready.Reason)
 	require.Contains(t, ready.Message, "no cluster serves the report kind apps/Deployment")
 	require.False(t, e.plans.held[f.pb.Name].Readiness().Ready, "the engine holds the plan, which isn't Ready")
 }
@@ -463,10 +463,10 @@ func requireWaiting(t *testing.T, e *playbookEnv, name, unread string) {
 	require.Empty(t, e.plans.held)
 	ready := readyIn(t, got.Status.Conditions)
 	require.Equal(t, metav1.ConditionUnknown, ready.Status)
-	require.Equal(t, configv1alpha1.ReasonClustersLoading, ready.Reason)
+	require.Equal(t, configv1beta1.ReasonClustersLoading, ready.Reason)
 	require.Equal(t, "the hub hasn't read yet what these clusters serve: "+unread+", which may serve the kind "+
 		"Deployment.apps", ready.Message)
-	require.True(t, meta.IsStatusConditionTrue(got.Status.Conditions, configv1alpha1.ConditionReconciling))
+	require.True(t, meta.IsStatusConditionTrue(got.Status.Conditions, configv1beta1.ConditionReconciling))
 	require.Equal(t, status.InProgressStatus, kstatus(t, got))
 }
 
@@ -499,8 +499,8 @@ func TestAPlaybookWaitsForTheClustersThatTheHubHasntRead(t *testing.T) {
 }
 
 // spokeOf returns the Spoke of the cluster named.
-func spokeOf(name string) *configv1alpha1.Spoke {
-	return &configv1alpha1.Spoke{ObjectMeta: metav1.ObjectMeta{Name: name}}
+func spokeOf(name string) *configv1beta1.Spoke {
+	return &configv1beta1.Spoke{ObjectMeta: metav1.ObjectMeta{Name: name}}
 }
 
 // next returns the next request of q, which it waits for.

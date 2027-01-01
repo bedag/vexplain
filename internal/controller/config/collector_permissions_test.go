@@ -23,7 +23,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/collector/certs"
 	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 )
@@ -41,7 +41,7 @@ const (
 // where the operator grants none: a spec binds them, as an admin would.
 var _ = Describe("Checking a collector's permissions", func() {
 	BeforeEach(func() {
-		setPolicy(configv1alpha1.CollectorPolicy{Permissions: ptr.To(configv1alpha1.PermissionsModeCheck)})
+		setPolicy(configv1beta1.CollectorPolicy{Permissions: ptr.To(configv1beta1.PermissionsModeCheck)})
 	})
 
 	It("is MissingPermissions while its service account lacks what the collector declares, lists what it lacks, and is Healthy once it holds it all", func() {
@@ -57,7 +57,7 @@ var _ = Describe("Checking a collector's permissions", func() {
 		makeAvailable(name, runningDigest)
 		account := certs.ServiceName(name)
 
-		got, ready := expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonMissingPermissions)
+		got, ready := expectReady(name, metav1.ConditionFalse, configv1beta1.ReasonMissingPermissions)
 		Expect(ready.Message).To(And(
 			ContainSubstring(account),
 			ContainSubstring("get pods in "+operatorNamespace),
@@ -78,7 +78,7 @@ var _ = Describe("Checking a collector's permissions", func() {
 			return ready.Message
 		}, deployTimeout, deployPoll).ShouldNot(ContainSubstring(pods))
 		_, ready = readyOf(name)(Default)
-		Expect(ready.Reason).To(Equal(configv1alpha1.ReasonMissingPermissions))
+		Expect(ready.Reason).To(Equal(configv1beta1.ReasonMissingPermissions))
 		Expect(ready.Message).To(ContainSubstring("watch deployments.apps across the cluster"))
 
 		By("binding a ClusterRole, which grants what it needs across the cluster")
@@ -86,7 +86,7 @@ var _ = Describe("Checking a collector's permissions", func() {
 			ObjectMeta: metav1.ObjectMeta{Name: apiName("collector")},
 			Rules:      []rbacv1.PolicyRule{{APIGroups: []string{groupApps}, Resources: []string{"deployments"}, Verbs: []string{"list", "watch"}}},
 		})
-		expectReady(name, metav1.ConditionTrue, configv1alpha1.ReasonHealthy)
+		expectReady(name, metav1.ConditionTrue, configv1beta1.ReasonHealthy)
 		Expect(unhealthyEvents(name)(Default)).To(HaveLen(1), "recovering records no event")
 	})
 
@@ -103,7 +103,7 @@ var _ = Describe("Checking a collector's permissions", func() {
 			Rules:      []rbacv1.PolicyRule{{APIGroups: []string{""}, Resources: []string{nodes}, Verbs: []string{verbGet}}},
 		})
 
-		_, ready := expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonMissingPermissions)
+		_, ready := expectReady(name, metav1.ConditionFalse, configv1beta1.ReasonMissingPermissions)
 		Expect(ready.Message).To(ContainSubstring("get nodes across the cluster"))
 	})
 })

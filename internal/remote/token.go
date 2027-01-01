@@ -34,7 +34,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/remote/owntoken"
 )
 
@@ -72,19 +72,19 @@ type Renewer struct {
 // the request anyway. A token that says no lifetime is due at once, and a token that names no ServiceAccount, or whose
 // claims can't be read, is refused with ErrNotRenewable. Renew writes the hub's own Secret whatever it holds, which
 // Config checked to be the hub's, and never the admin's. Its errors hold no token.
-func (r *Renewer) Renew(ctx context.Context, spoke *configv1alpha1.Spoke, cfg *rest.Config) (time.Time, error) {
+func (r *Renewer) Renew(ctx context.Context, spoke *configv1beta1.Spoke, cfg *rest.Config) (time.Time, error) {
 	return r.renew(ctx, spoke, cfg, false)
 }
 
 // RenewNow renews as Renew does, at once, whatever the age of the token that cfg holds. Once the spoke has refused the
 // hub's own token, a token renewed from the admin's, which AdminConfig gives, replaces it before the next check.
-func (r *Renewer) RenewNow(ctx context.Context, spoke *configv1alpha1.Spoke, cfg *rest.Config) (time.Time, error) {
+func (r *Renewer) RenewNow(ctx context.Context, spoke *configv1beta1.Spoke, cfg *rest.Config) (time.Time, error) {
 	return r.renew(ctx, spoke, cfg, true)
 }
 
 // renew is Renew, which renews a token that isn't due yet too when atOnce says so. Its calls, the TokenRequest and the
 // write of the hub's own Secret, are quiet: their bodies hold the token.
-func (r *Renewer) renew(ctx context.Context, spoke *configv1alpha1.Spoke, cfg *rest.Config, atOnce bool) (
+func (r *Renewer) renew(ctx context.Context, spoke *configv1beta1.Spoke, cfg *rest.Config, atOnce bool) (
 	time.Time, error) {
 	ctx = Quiet(ctx)
 	c, err := claimsOf(cfg.BearerToken)
@@ -114,7 +114,7 @@ func (r *Renewer) renew(ctx context.Context, spoke *configv1alpha1.Spoke, cfg *r
 // returns when the token expires. It refuses an account other than owntoken.Account before it asks, as hubAccount
 // does, and wraps the cluster's own refusal, a Forbidden, alike. Its calls are quiet, as Renew's, and its errors hold
 // no token.
-func (r *Renewer) RenewInCluster(ctx context.Context, spoke *configv1alpha1.Spoke, local, cfg *rest.Config,
+func (r *Renewer) RenewInCluster(ctx context.Context, spoke *configv1beta1.Spoke, local, cfg *rest.Config,
 	atOnce bool) (time.Time, error) {
 	account, err := hubAccount(spoke)
 	if err != nil {
@@ -149,7 +149,7 @@ func (r *Renewer) RenewInCluster(ctx context.Context, spoke *configv1alpha1.Spok
 // whose token the hub requests and uses there, and ErrNotRenewable otherwise. The hub's manager holds the token of its
 // own account too, which no Spoke may take, whatever the roles grant, so this is the check of every token of the hub's
 // own cluster, before the hub's own Secret is read, a config built or a token requested.
-func hubAccount(spoke *configv1alpha1.Spoke) (configv1alpha1.ServiceAccountReference, error) {
+func hubAccount(spoke *configv1beta1.Spoke) (configv1beta1.ServiceAccountReference, error) {
 	account := spoke.Spec.InCluster.ServiceAccountRef
 	if account.Name != owntoken.Account {
 		return account, refused(account, ErrNotRenewable)
@@ -158,7 +158,7 @@ func hubAccount(spoke *configv1alpha1.Spoke) (configv1alpha1.ServiceAccountRefer
 }
 
 // refused says that the hub gets no token of account, and why: the hub may request tokens of owntoken.Account alone.
-func refused(account configv1alpha1.ServiceAccountReference, err error) error {
+func refused(account configv1beta1.ServiceAccountReference, err error) error {
 	return fmt.Errorf("the hub gets no token of the ServiceAccount %s/%s: the hub may request tokens of %s alone: %w",
 		account.Namespace, account.Name, owntoken.Account, err)
 }
@@ -177,7 +177,7 @@ func (r *Renewer) request(ctx context.Context, cfg *rest.Config, namespace, acco
 // store writes token into the hub's own Secret of the spoke, with the server and the hash of the CA bundle that it was
 // issued for, labelled with the Spoke's name and owned by the Spoke, so that the token goes nowhere else. Its error
 // holds no token.
-func (r *Renewer) store(ctx context.Context, spoke *configv1alpha1.Spoke, token, server string, ca []byte) error {
+func (r *Renewer) store(ctx context.Context, spoke *configv1beta1.Spoke, token, server string, ca []byte) error {
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Namespace: r.Namespace, Name: TokenSecretName(spoke.Name),
 			Labels: map[string]string{SpokeLabel: spoke.Name}},

@@ -34,7 +34,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/source"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/controller/hub/clusters"
 	"github.com/bedag/vexplain/internal/remote"
 )
@@ -73,7 +73,7 @@ type Reconciler struct {
 	// rest.InClusterConfig.
 	Local func() (*rest.Config, error)
 	// Connect builds a Spoke's clients; nil: remote.Config or remote.InClusterConfig, then remote.NewClients.
-	Connect func(ctx context.Context, spoke *configv1alpha1.Spoke) (remote.Clients, error)
+	Connect func(ctx context.Context, spoke *configv1beta1.Spoke) (remote.Clients, error)
 	// Registry keeps what each set last read of its cluster, its namespaces and its discovery, also while its Spoke
 	// isn't Ready; the clean-up of a deleted Spoke forgets it.
 	Registry *clusters.Registry
@@ -100,7 +100,7 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		return err
 	}
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&configv1alpha1.Spoke{}).
+		For(&configv1beta1.Spoke{}).
 		WatchesRawSource(source.Channel(r.ended, &handler.EnqueueRequestForObject{})).
 		Named("spoke-workers").
 		WithOptions(controller.Options{MaxConcurrentReconciles: 4}).
@@ -133,7 +133,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	if parent == nil {
 		return ctrl.Result{RequeueAfter: notStarted}, nil
 	}
-	var spoke configv1alpha1.Spoke
+	var spoke configv1beta1.Spoke
 	switch err := r.Get(ctx, req.NamespacedName, &spoke); {
 	case apierrors.IsNotFound(err):
 		// Someone removed the finalizer by hand.
@@ -161,7 +161,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		}
 	}
 	r.Registry.See(spoke.Name)
-	if !meta.IsStatusConditionTrue(spoke.Status.Conditions, configv1alpha1.ConditionReady) {
+	if !meta.IsStatusConditionTrue(spoke.Status.Conditions, configv1beta1.ConditionReady) {
 		r.backoff.Forget(spoke.Name)
 		r.stop(ctx, spoke.Name)
 		return ctrl.Result{}, nil
@@ -170,7 +170,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 }
 
 // connect builds the Spoke's clients through Connect, or else through the one seam of a Spoke's credential.
-func (r *Reconciler) connect(ctx context.Context, spoke *configv1alpha1.Spoke) (remote.Clients, error) {
+func (r *Reconciler) connect(ctx context.Context, spoke *configv1beta1.Spoke) (remote.Clients, error) {
 	if r.Connect != nil {
 		return r.Connect(ctx, spoke)
 	}
@@ -187,7 +187,7 @@ func (r *Reconciler) connect(ctx context.Context, spoke *configv1alpha1.Spoke) (
 
 // withheld returns the text of err, a cluster's, without any token that the hub holds for the Spoke's cluster: a
 // cluster's text can echo what the hub sent.
-func (r *Reconciler) withheld(ctx context.Context, spoke *configv1alpha1.Spoke, err error) string {
+func (r *Reconciler) withheld(ctx context.Context, spoke *configv1beta1.Spoke, err error) string {
 	tokens, _ := remote.Tokens(ctx, r.APIReader, r.OperatorNamespace, spoke)
 	return remote.Withhold(err.Error(), tokens)
 }

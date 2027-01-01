@@ -49,6 +49,7 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/agent/gateway"
 )
 
@@ -313,7 +314,7 @@ func (u *upstream) sawAuthorization() string {
 // withAuthorization makes the MCPServer send the value of headerSecret as its Authorization header.
 func withAuthorization(server *configv1alpha1.MCPServer) *configv1alpha1.MCPServer {
 	server.Spec.HeadersFrom = []configv1alpha1.HeaderFrom{{Name: "Authorization", ValueFrom: configv1alpha1.HeaderValueSource{
-		SecretKeyRef: &configv1alpha1.SecretKeyRef{Name: headerSecret, Key: headerKey}}}}
+		SecretKeyRef: &configv1beta1.SecretKeyRef{Name: headerSecret, Key: headerKey}}}}
 	return server
 }
 
@@ -338,7 +339,7 @@ func secretOf(value string, labelled bool) *corev1.Secret {
 	s := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: headerSecret},
 		Data: map[string][]byte{headerKey: []byte(value)}}
 	if labelled {
-		s.Labels = map[string]string{configv1alpha1.LabelMCPHeaders: "true"}
+		s.Labels = map[string]string{configv1beta1.LabelMCPHeaders: "true"}
 	}
 	return s
 }
@@ -349,6 +350,7 @@ func over(t *testing.T, objects ...client.Object) *gateway.Gateway {
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1.AddToScheme(scheme))
 	require.NoError(t, configv1alpha1.AddToScheme(scheme))
+	require.NoError(t, configv1beta1.AddToScheme(scheme))
 	return gateway.New(fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build(), namespace)
 }
 

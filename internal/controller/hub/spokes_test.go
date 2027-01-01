@@ -32,6 +32,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/controller/hub/clusters"
 	"github.com/bedag/vexplain/internal/settings"
 )
@@ -42,9 +43,9 @@ var prod = labels.Set{"env": "prod"}
 // Every cluster takes its labels from its Spoke, the hub's own too, under the name that its OperatorConfig gives it: a
 // cluster without a Spoke isn't known.
 func TestTheHubsOwnClusterTakesItsSpokesLabels(t *testing.T) {
-	places := newSpokes(cacheOf(t, operatorConfigOf(clusterA), &configv1alpha1.Spoke{
+	places := newSpokes(cacheOf(t, operatorConfigOf(clusterA), &configv1beta1.Spoke{
 		ObjectMeta: metav1.ObjectMeta{Name: clusterA},
-		Spec:       configv1alpha1.SpokeSpec{Labels: map[string]configv1alpha1.LabelValue{"env": "prod"}},
+		Spec:       configv1beta1.SpokeSpec{Labels: map[string]configv1beta1.LabelValue{"env": "prod"}},
 	}), clusters.NewRegistry())
 
 	set, known := places.ClusterLabels(clusterA)
@@ -70,13 +71,14 @@ func cacheOf(t *testing.T, objs ...client.Object) client.WithWatch {
 	scheme := runtime.NewScheme()
 	require.NoError(t, clientgoscheme.AddToScheme(scheme))
 	require.NoError(t, configv1alpha1.AddToScheme(scheme))
+	require.NoError(t, configv1beta1.AddToScheme(scheme))
 	return fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build()
 }
 
 // operatorConfigOf returns the OperatorConfig that names the hub's own cluster cluster.
-func operatorConfigOf(cluster string) *configv1alpha1.OperatorConfig {
-	return &configv1alpha1.OperatorConfig{
+func operatorConfigOf(cluster string) *configv1beta1.OperatorConfig {
+	return &configv1beta1.OperatorConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: settings.ConfigName},
-		Spec:       configv1alpha1.OperatorConfigSpec{ClusterName: ptr.To(cluster)},
+		Spec:       configv1beta1.OperatorConfigSpec{ClusterName: ptr.To(cluster)},
 	}
 }

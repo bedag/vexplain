@@ -33,7 +33,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/schedule"
 	"github.com/bedag/vexplain/internal/text"
 	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
@@ -159,7 +159,7 @@ func NewScheduler(firer Firer, clusterContext func(context.Context) (*collectorv
 // Sync takes what the Collector c says now: whether it is Ready for its generation, its settings, the schedules that
 // its status lists, its run-now annotation, and the run-now value that its status records. The deployer calls it after
 // each reconcile. A Collector that is being deleted is forgotten.
-func (s *Scheduler) Sync(c *configv1alpha1.Collector) {
+func (s *Scheduler) Sync(c *configv1beta1.Collector) {
 	if !c.DeletionTimestamp.IsZero() {
 		s.Forget(c.Name)
 		return
@@ -345,7 +345,7 @@ func (s *Scheduler) finish(ctx context.Context, e *entry, sl *slot, runNow strin
 // its status.
 func (s *Scheduler) notify(ctx context.Context, collector string) {
 	select {
-	case s.events <- event.GenericEvent{Object: &configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: collector}}}:
+	case s.events <- event.GenericEvent{Object: &configv1beta1.Collector{ObjectMeta: metav1.ObjectMeta{Name: collector}}}:
 	case <-ctx.Done():
 	}
 }
@@ -360,7 +360,7 @@ func (s *Scheduler) signal() {
 
 // fired returns what the scheduler recorded of the fires of the Collector c since this process started: the last fire
 // of each schedule, by name, and the run-now value that it handled last, or "" for none.
-func (s *Scheduler) fired(c *configv1alpha1.Collector) (map[string]fire, string) {
+func (s *Scheduler) fired(c *configv1beta1.Collector) (map[string]fire, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e := s.entries[c.Name]
@@ -378,7 +378,7 @@ func (s *Scheduler) fired(c *configv1alpha1.Collector) (map[string]fire, string)
 
 // list takes the schedules that the Collector's status lists. A schedule that is new, listed again, or whose cron
 // expression changed counts its times from now. One that the status no longer lists stops.
-func (e *entry) list(schedules []configv1alpha1.ScheduleStatus, now time.Time) {
+func (e *entry) list(schedules []configv1beta1.ScheduleStatus, now time.Time) {
 	listed := make(map[string]bool, len(schedules))
 	for _, listing := range schedules {
 		listed[listing.Name] = true
@@ -429,16 +429,16 @@ func (e *entry) settle() bool {
 
 // readyForGeneration says whether the Collector c is Ready for its generation: the deployer found its collector
 // healthy, and its spec, its triggers among it, valid.
-func readyForGeneration(c *configv1alpha1.Collector) bool {
-	ready := meta.FindStatusCondition(c.Status.Conditions, configv1alpha1.ConditionReady)
+func readyForGeneration(c *configv1beta1.Collector) bool {
+	ready := meta.FindStatusCondition(c.Status.Conditions, configv1beta1.ConditionReady)
 	return ready != nil && ready.Status == metav1.ConditionTrue && ready.ObservedGeneration == c.Generation
 }
 
 // runNowOf returns the run-now value of the Collector c, as its status records one: the first characters of its
 // annotation, as many as the status holds. It returns "" when the annotation is absent or empty, which asks for
 // nothing.
-func runNowOf(c *configv1alpha1.Collector) string {
-	return text.CutChars(c.Annotations[configv1alpha1.AnnotationRunNow], maxRunNowLength)
+func runNowOf(c *configv1beta1.Collector) string {
+	return text.CutChars(c.Annotations[configv1beta1.AnnotationRunNow], maxRunNowLength)
 }
 
 // failureOf returns what the status says of the error of a fire: printable, and cut to what the status holds, or ""
@@ -464,41 +464,41 @@ func earliest(a, b time.Time) time.Time {
 // order, each with the cron expression that spec.triggers sets for it, if it sets one. It refuses, for TriggersInvalid,
 // a trigger that names no schedule that the collector declares, and a cron expression that the operator can't run, and
 // names the trigger or the schedule.
-func effectiveSchedules(declared []configv1alpha1.CollectorSchedule, triggers []configv1alpha1.CollectorTrigger) (
-	[]configv1alpha1.CollectorSchedule, *refusal) {
-	named := func(name string) func(configv1alpha1.CollectorSchedule) bool {
-		return func(s configv1alpha1.CollectorSchedule) bool { return s.Name == name }
+func effectiveSchedules(declared []configv1beta1.CollectorSchedule, triggers []configv1beta1.CollectorTrigger) (
+	[]configv1beta1.CollectorSchedule, *refusal) {
+	named := func(name string) func(configv1beta1.CollectorSchedule) bool {
+		return func(s configv1beta1.CollectorSchedule) bool { return s.Name == name }
 	}
 	for _, trigger := range triggers {
 		if !slices.ContainsFunc(declared, named(trigger.Name)) {
-			return nil, refuse(configv1alpha1.ReasonTriggersInvalid,
+			return nil, refuse(configv1beta1.ReasonTriggersInvalid,
 				"spec.triggers names %s, and the collector declares no schedule of that name.", quote(trigger.Name))
 		}
 	}
-	effective := make([]configv1alpha1.CollectorSchedule, 0, len(declared))
+	effective := make([]configv1beta1.CollectorSchedule, 0, len(declared))
 	for _, declaration := range declared {
 		expression, from := declaration.Cron, "the collector declares"
-		i := slices.IndexFunc(triggers, func(t configv1alpha1.CollectorTrigger) bool { return t.Name == declaration.Name })
+		i := slices.IndexFunc(triggers, func(t configv1beta1.CollectorTrigger) bool { return t.Name == declaration.Name })
 		if i >= 0 && triggers[i].Schedule != nil {
 			expression, from = *triggers[i].Schedule, "spec.triggers sets"
 		}
 		if _, err := schedule.Parse(expression); err != nil {
-			return nil, refuse(configv1alpha1.ReasonTriggersInvalid,
+			return nil, refuse(configv1beta1.ReasonTriggersInvalid,
 				"The cron expression %s, which %s for the schedule %s, isn't five fields in UTC: %v.",
 				quote(expression), from, quote(declaration.Name), err)
 		}
-		effective = append(effective, configv1alpha1.CollectorSchedule{Name: declaration.Name, Cron: expression})
+		effective = append(effective, configv1beta1.CollectorSchedule{Name: declaration.Name, Cron: expression})
 	}
 	return effective, nil
 }
 
 // scheduleStatuses returns the status of the schedules that run, each with the last fire that recorded holds for its
 // name: a restart of the operator, whose scheduler has recorded nothing yet, keeps it.
-func scheduleStatuses(schedules []configv1alpha1.CollectorSchedule, recorded []configv1alpha1.ScheduleStatus) []configv1alpha1.ScheduleStatus {
-	statuses := make([]configv1alpha1.ScheduleStatus, 0, len(schedules))
+func scheduleStatuses(schedules []configv1beta1.CollectorSchedule, recorded []configv1beta1.ScheduleStatus) []configv1beta1.ScheduleStatus {
+	statuses := make([]configv1beta1.ScheduleStatus, 0, len(schedules))
 	for _, running := range schedules {
-		current := configv1alpha1.ScheduleStatus{Name: running.Name, Schedule: running.Cron}
-		i := slices.IndexFunc(recorded, func(r configv1alpha1.ScheduleStatus) bool { return r.Name == running.Name })
+		current := configv1beta1.ScheduleStatus{Name: running.Name, Schedule: running.Cron}
+		i := slices.IndexFunc(recorded, func(r configv1beta1.ScheduleStatus) bool { return r.Name == running.Name })
 		if i >= 0 {
 			current.LastFireTime, current.LastFailure = recorded[i].LastFireTime, recorded[i].LastFailure
 		}
@@ -509,7 +509,7 @@ func scheduleStatuses(schedules []configv1alpha1.CollectorSchedule, recorded []c
 
 // recordFires writes into the status of obj what the deployer's scheduler recorded of its fires: the last fire of each
 // schedule that the status lists, and the run-now value that it handled last.
-func (r *CollectorReconciler) recordFires(obj *configv1alpha1.Collector) {
+func (r *CollectorReconciler) recordFires(obj *configv1beta1.Collector) {
 	fires, handled := r.Scheduler.fired(obj)
 	for i := range obj.Status.Schedules {
 		listed := &obj.Status.Schedules[i]

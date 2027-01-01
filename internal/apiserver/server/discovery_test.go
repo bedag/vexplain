@@ -22,8 +22,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/discovery"
 
-	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	clusterv1beta1 "github.com/bedag/vexplain/api/cluster/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/apiserver/server"
 )
 
@@ -42,12 +42,12 @@ func TestDiscoveryNamesEachKindOnce(t *testing.T) {
 		gv   string
 		want map[string]served
 	}{
-		{server.ModeSpoke, clusterv1alpha1.SchemeGroupVersion.String(), map[string]served{
+		{server.ModeSpoke, clusterv1beta1.SchemeGroupVersion.String(), map[string]served{
 			"spokeevidences":       {"spokeevidence", []string{"sev"}, "SpokeEvidence"},
 			resourceReports:        {"resourcereport", []string{"rr"}, "ResourceReport"},
 			clusterResourceReports: {"clusterresourcereport", []string{"crr"}, "ClusterResourceReport"},
 		}},
-		{server.ModeHub, fleetv1alpha1.SchemeGroupVersion.String(), map[string]served{
+		{server.ModeHub, fleetv1beta1.SchemeGroupVersion.String(), map[string]served{
 			"hubevidences":  {"hubevidence", []string{"hev"}, "HubEvidence"},
 			results:         {"result", nil, "Result"},
 			"ledgerentries": {"ledgerentry", nil, "LedgerEntry"},

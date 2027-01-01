@@ -35,7 +35,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/utils/ptr"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/ctrlutil"
 	"github.com/bedag/vexplain/internal/text"
 	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
@@ -72,23 +72,23 @@ var (
 
 // The roles, scopes, answers to a change and moments of the collector API, by those of a Collector's status.
 var (
-	collectorRoles = map[collector.Role]configv1alpha1.CollectorRole{
-		collector.RoleSpoke: configv1alpha1.CollectorRoleSpoke,
-		collector.RoleHub:   configv1alpha1.CollectorRoleHub,
+	collectorRoles = map[collector.Role]configv1beta1.CollectorRole{
+		collector.RoleSpoke: configv1beta1.CollectorRoleSpoke,
+		collector.RoleHub:   configv1beta1.CollectorRoleHub,
 	}
-	kindScopes = map[collector.KindScope]configv1alpha1.KindScope{
-		collector.KindScopeFleet:   configv1alpha1.KindScopeFleet,
-		collector.KindScopeCluster: configv1alpha1.KindScopeCluster,
+	kindScopes = map[collector.KindScope]configv1beta1.KindScope{
+		collector.KindScopeFleet:   configv1beta1.KindScopeFleet,
+		collector.KindScopeCluster: configv1beta1.KindScopeCluster,
 	}
 	// An unset OnChange reads as Ask.
-	onChanges = map[collector.OnChange]configv1alpha1.OnChange{
-		0:                        configv1alpha1.OnChangeAsk,
-		collector.OnChangeAsk:    configv1alpha1.OnChangeAsk,
-		collector.OnChangeIgnore: configv1alpha1.OnChangeIgnore,
+	onChanges = map[collector.OnChange]configv1beta1.OnChange{
+		0:                        configv1beta1.OnChangeAsk,
+		collector.OnChangeAsk:    configv1beta1.OnChangeAsk,
+		collector.OnChangeIgnore: configv1beta1.OnChangeIgnore,
 	}
-	operationWhens = map[collector.When]configv1alpha1.OperationWhen{
-		collector.WhenEverySubject: configv1alpha1.OperationWhenEverySubject,
-		collector.WhenOnRequest:    configv1alpha1.OperationWhenOnRequest,
+	operationWhens = map[collector.When]configv1beta1.OperationWhen{
+		collector.WhenEverySubject: configv1beta1.OperationWhenEverySubject,
+		collector.WhenOnRequest:    configv1beta1.OperationWhenOnRequest,
 	}
 )
 
@@ -97,18 +97,18 @@ var (
 // name or a version, or with a version that the status can't hold.
 func checkInfo(info *collectorv1beta1.GetInfoResponse) (string, *refusal) {
 	if !slices.Contains(info.GetApiVersions(), collector.APIVersion) {
-		return "", refuse(configv1alpha1.ReasonUnsupportedAPIVersion,
+		return "", refuse(configv1beta1.ReasonUnsupportedAPIVersion,
 			"The collector speaks %s of the collector API, and this operator speaks %s.", spoken(info.GetApiVersions()),
 			collector.APIVersion)
 	}
 	version := info.GetVersion()
 	switch {
 	case info.GetName() == "":
-		return "", refuse(configv1alpha1.ReasonPackageInvalid, "The collector's answer to GetInfo gives no name.")
+		return "", refuse(configv1beta1.ReasonPackageInvalid, "The collector's answer to GetInfo gives no name.")
 	case version == "":
-		return "", refuse(configv1alpha1.ReasonPackageInvalid, "The collector's answer to GetInfo gives no version.")
+		return "", refuse(configv1beta1.ReasonPackageInvalid, "The collector's answer to GetInfo gives no version.")
 	case utf8.RuneCountInString(version) > maxVersionLength || text.Printable(version) != version:
-		return "", refuse(configv1alpha1.ReasonPackageInvalid,
+		return "", refuse(configv1beta1.ReasonPackageInvalid,
 			"The collector's answer to GetInfo gives the version %s, and a version is at most %d printable characters.",
 			quote(version), maxVersionLength)
 	}
@@ -122,7 +122,7 @@ func checkInfo(info *collectorv1beta1.GetInfoResponse) (string, *refusal) {
 func feedsOf(info *collectorv1beta1.GetInfoResponse) ([]collector.Feed, *refusal) {
 	feeds := info.GetFeeds()
 	if len(feeds) > maxFeeds {
-		return nil, refuse(configv1alpha1.ReasonPackageInvalid,
+		return nil, refuse(configv1beta1.ReasonPackageInvalid,
 			"The collector's answer to GetInfo lists %d feeds, more than the %d that the status holds.", len(feeds), maxFeeds)
 	}
 	var recorded []collector.Feed
@@ -144,7 +144,7 @@ func feedsOf(info *collectorv1beta1.GetInfoResponse) ([]collector.Feed, *refusal
 				maxVersionLength)
 		}
 		if problem != "" {
-			return nil, refuse(configv1alpha1.ReasonPackageInvalid, "The collector's answer to GetInfo is malformed: %s.",
+			return nil, refuse(configv1beta1.ReasonPackageInvalid, "The collector's answer to GetInfo is malformed: %s.",
 				problem)
 		}
 		item := collector.Feed{Name: name, Version: version}
@@ -158,10 +158,10 @@ func feedsOf(info *collectorv1beta1.GetInfoResponse) ([]collector.Feed, *refusal
 }
 
 // feedStatuses returns the status of feeds.
-func feedStatuses(feeds []collector.Feed) []configv1alpha1.CollectorFeed {
-	recorded := make([]configv1alpha1.CollectorFeed, 0, len(feeds))
+func feedStatuses(feeds []collector.Feed) []configv1beta1.CollectorFeed {
+	recorded := make([]configv1beta1.CollectorFeed, 0, len(feeds))
 	for _, feed := range feeds {
-		item := configv1alpha1.CollectorFeed{Name: feed.Name, Version: feed.Version}
+		item := configv1beta1.CollectorFeed{Name: feed.Name, Version: feed.Version}
 		if !feed.BuiltTime.IsZero() {
 			built := metav1.NewTime(feed.BuiltTime)
 			item.BuiltTime = &built
@@ -208,14 +208,14 @@ type declarations struct {
 // this version doesn't know, a name that isn't printable, more than the status holds, a settings schema that doesn't
 // compile, or more permissions than the deployer checks. Nothing of such an answer is recorded.
 func capabilitiesOf(answer *collectorv1beta1.GetCapabilitiesResponse, namespace string) (
-	collector.Capabilities, *configv1alpha1.CollectorCapabilities, *declarations, error) {
+	collector.Capabilities, *configv1beta1.CollectorCapabilities, *declarations, error) {
 	declared, err := collector.CapabilitiesOf(answer)
 	if err != nil {
 		return collector.Capabilities{}, nil, nil, err
 	}
-	capabilities := &configv1alpha1.CollectorCapabilities{Watch: configv1alpha1.CollectorWatchNotSupported}
+	capabilities := &configv1beta1.CollectorCapabilities{Watch: configv1beta1.CollectorWatchNotSupported}
 	if declared.Watches {
-		capabilities.Watch = configv1alpha1.CollectorWatchSupported
+		capabilities.Watch = configv1beta1.CollectorWatchSupported
 	}
 	if capabilities.Roles, err = rolesOf(declared.Roles); err != nil {
 		return collector.Capabilities{}, nil, nil, err
@@ -244,8 +244,8 @@ func capabilitiesOf(answer *collectorv1beta1.GetCapabilitiesResponse, namespace 
 }
 
 // rolesOf returns the roles of an answer, sorted.
-func rolesOf(roles []collector.Role) ([]configv1alpha1.CollectorRole, error) {
-	var recorded []configv1alpha1.CollectorRole
+func rolesOf(roles []collector.Role) ([]configv1beta1.CollectorRole, error) {
+	var recorded []configv1beta1.CollectorRole
 	for _, role := range roles {
 		known := collectorRoles[role]
 		if slices.Contains(recorded, known) {
@@ -258,11 +258,11 @@ func rolesOf(roles []collector.Role) ([]configv1alpha1.CollectorRole, error) {
 }
 
 // kindsOf returns the introduced kinds of an answer, sorted by group and kind.
-func kindsOf(kinds []collector.Kind) ([]configv1alpha1.IntroducedKind, error) {
+func kindsOf(kinds []collector.Kind) ([]configv1beta1.IntroducedKind, error) {
 	if len(kinds) > maxKinds {
 		return nil, fmt.Errorf("the introduced kinds are %d, more than the %d that the status holds", len(kinds), maxKinds)
 	}
-	recorded := make([]configv1alpha1.IntroducedKind, 0, len(kinds))
+	recorded := make([]configv1beta1.IntroducedKind, 0, len(kinds))
 	for _, kind := range kinds {
 		if err := checkGroupKind("the introduced kind", kind.GroupKind); err != nil {
 			return nil, err
@@ -270,11 +270,11 @@ func kindsOf(kinds []collector.Kind) ([]configv1alpha1.IntroducedKind, error) {
 		if utf8.RuneCountInString(kind.Key) > maxKeyLength || text.Printable(kind.Key) != kind.Key {
 			return nil, fmt.Errorf("the key of the kind %s isn't at most %d printable characters", quote(kind.Kind), maxKeyLength)
 		}
-		recorded = append(recorded, configv1alpha1.IntroducedKind{
+		recorded = append(recorded, configv1beta1.IntroducedKind{
 			Group: kind.Group, Kind: kind.Kind, Key: kind.Key, Scope: kindScopes[kind.Scope],
 		})
 	}
-	slices.SortFunc(recorded, func(a, b configv1alpha1.IntroducedKind) int {
+	slices.SortFunc(recorded, func(a, b configv1beta1.IntroducedKind) int {
 		return cmp.Or(strings.Compare(a.Group, b.Group), strings.Compare(a.Kind, b.Kind))
 	})
 	return recorded, nil
@@ -292,7 +292,7 @@ func checkGroupKind(what string, gk schema.GroupKind) error {
 }
 
 // groupKindsOf returns the kinds, sorted, in the status's form, at most limit of them.
-func groupKindsOf(what string, kinds []schema.GroupKind, limit int) ([]configv1alpha1.GroupKind, error) {
+func groupKindsOf(what string, kinds []schema.GroupKind, limit int) ([]configv1beta1.GroupKind, error) {
 	if len(kinds) > limit {
 		return nil, fmt.Errorf("%s are %d, more than the %d that the status holds", what, len(kinds), limit)
 	}
@@ -300,7 +300,7 @@ func groupKindsOf(what string, kinds []schema.GroupKind, limit int) ([]configv1a
 	slices.SortFunc(sorted, func(a, b schema.GroupKind) int {
 		return cmp.Or(strings.Compare(a.Group, b.Group), strings.Compare(a.Kind, b.Kind))
 	})
-	var recorded []configv1alpha1.GroupKind
+	var recorded []configv1beta1.GroupKind
 	for i, gk := range sorted {
 		if err := checkGroupKind(what, gk); err != nil {
 			return nil, err
@@ -314,8 +314,8 @@ func groupKindsOf(what string, kinds []schema.GroupKind, limit int) ([]configv1a
 }
 
 // groupKindOf returns gk in the status's form: the core group is no group.
-func groupKindOf(gk schema.GroupKind) configv1alpha1.GroupKind {
-	out := configv1alpha1.GroupKind{Kind: gk.Kind}
+func groupKindOf(gk schema.GroupKind) configv1beta1.GroupKind {
+	out := configv1beta1.GroupKind{Kind: gk.Kind}
 	if gk.Group != "" {
 		out.Group = &gk.Group
 	}
@@ -323,11 +323,11 @@ func groupKindOf(gk schema.GroupKind) configv1alpha1.GroupKind {
 }
 
 // producedTypesOf returns the produced types of an answer, sorted by type.
-func producedTypesOf(produced []collector.EvidenceType) ([]configv1alpha1.ProducedType, error) {
+func producedTypesOf(produced []collector.EvidenceType) ([]configv1beta1.ProducedType, error) {
 	if len(produced) > maxTypes {
 		return nil, fmt.Errorf("the produced types are %d, more than the %d that the status holds", len(produced), maxTypes)
 	}
-	recorded := make([]configv1alpha1.ProducedType, 0, len(produced))
+	recorded := make([]configv1beta1.ProducedType, 0, len(produced))
 	for _, p := range produced {
 		if err := checkType(p.Type); err != nil {
 			return nil, fmt.Errorf("the produced types: %w", err)
@@ -340,7 +340,7 @@ func producedTypesOf(produced []collector.EvidenceType) ([]configv1alpha1.Produc
 		if err != nil {
 			return nil, err
 		}
-		item := configv1alpha1.ProducedType{Type: p.Type, Subjects: subjects, Resources: resources}
+		item := configv1beta1.ProducedType{Type: p.Type, Subjects: subjects, Resources: resources}
 		if len(p.Schema) > maxSchemaBytes {
 			return nil, fmt.Errorf("the schema of the type %s is %d bytes, more than the %d that the status holds", quote(p.Type), len(p.Schema), maxSchemaBytes)
 		}
@@ -352,7 +352,7 @@ func producedTypesOf(produced []collector.EvidenceType) ([]configv1alpha1.Produc
 		}
 		recorded = append(recorded, item)
 	}
-	slices.SortFunc(recorded, func(a, b configv1alpha1.ProducedType) int { return strings.Compare(a.Type, b.Type) })
+	slices.SortFunc(recorded, func(a, b configv1beta1.ProducedType) int { return strings.Compare(a.Type, b.Type) })
 	total := 0
 	for _, p := range recorded {
 		total += len(ptr.Deref(p.Schema, ""))
@@ -367,14 +367,14 @@ func producedTypesOf(produced []collector.EvidenceType) ([]configv1alpha1.Produc
 // doesn't produce, or that no operation of it returns, or that set a longer maxAge than the collector declares, and
 // names those types. A maxAge applies to the evidence that operations return: a stream writes a record only when it
 // changes, so a maxAge would expire current records.
-func checkProduces(overrides []configv1alpha1.ProducedTypeOverride, capabilities *configv1alpha1.CollectorCapabilities) *refusal {
+func checkProduces(overrides []configv1beta1.ProducedTypeOverride, capabilities *configv1beta1.CollectorCapabilities) *refusal {
 	var unknown, streamed, longer []string
 	for _, o := range overrides {
-		i := slices.IndexFunc(capabilities.Produces, func(p configv1alpha1.ProducedType) bool { return p.Type == o.Type })
+		i := slices.IndexFunc(capabilities.Produces, func(p configv1beta1.ProducedType) bool { return p.Type == o.Type })
 		switch {
 		case i < 0:
 			unknown = append(unknown, quote(o.Type))
-		case !slices.ContainsFunc(capabilities.Operations, func(op configv1alpha1.CollectorOperation) bool {
+		case !slices.ContainsFunc(capabilities.Operations, func(op configv1beta1.CollectorOperation) bool {
 			return slices.Contains(op.Produces, o.Type)
 		}):
 			streamed = append(streamed, quote(o.Type))
@@ -384,14 +384,14 @@ func checkProduces(overrides []configv1alpha1.ProducedTypeOverride, capabilities
 	}
 	switch {
 	case len(unknown) > 0:
-		return refuse(configv1alpha1.ReasonProducesInvalid,
+		return refuse(configv1beta1.ReasonProducesInvalid,
 			"spec.produces overrides the maxAge of %s, and the collector declares no such type as produced.", strings.Join(unknown, ", "))
 	case len(streamed) > 0:
-		return refuse(configv1alpha1.ReasonProducesInvalid,
+		return refuse(configv1beta1.ReasonProducesInvalid,
 			"spec.produces overrides the maxAge of %s, which no operation of the collector returns: a maxAge applies to "+
 				"the evidence that operations return.", strings.Join(streamed, ", "))
 	case len(longer) > 0:
-		return refuse(configv1alpha1.ReasonProducesInvalid,
+		return refuse(configv1beta1.ReasonProducesInvalid,
 			"spec.produces sets the maxAge of %s longer than the collector declares. It may only shorten it, or evidence "+
 				"would count for longer than its collector stands for.", strings.Join(longer, ", "))
 	}
@@ -425,11 +425,11 @@ func typesOf(list string, types []string) ([]string, error) {
 }
 
 // operationsOf returns the operations of an answer, sorted by name, with their types sorted.
-func operationsOf(operations []collector.Operation) ([]configv1alpha1.CollectorOperation, error) {
+func operationsOf(operations []collector.Operation) ([]configv1beta1.CollectorOperation, error) {
 	if len(operations) > maxOperations {
 		return nil, fmt.Errorf("the operations are %d, more than the %d that the status holds", len(operations), maxOperations)
 	}
-	recorded := make([]configv1alpha1.CollectorOperation, 0, len(operations))
+	recorded := make([]configv1beta1.CollectorOperation, 0, len(operations))
 	for _, op := range operations {
 		name := op.Name
 		switch {
@@ -457,22 +457,22 @@ func operationsOf(operations []collector.Operation) ([]configv1alpha1.CollectorO
 		if timeout == 0 {
 			timeout = collector.DefaultTimeout
 		}
-		recorded = append(recorded, configv1alpha1.CollectorOperation{
+		recorded = append(recorded, configv1beta1.CollectorOperation{
 			Name: name, Subject: groupKindOf(op.Subject), Produces: produces, Consumes: consumes, When: when,
 			TimeoutSeconds: int64(timeout / time.Second),
 		})
 	}
-	slices.SortFunc(recorded, func(a, b configv1alpha1.CollectorOperation) int { return strings.Compare(a.Name, b.Name) })
+	slices.SortFunc(recorded, func(a, b configv1beta1.CollectorOperation) int { return strings.Compare(a.Name, b.Name) })
 	return recorded, nil
 }
 
 // consumedOf returns the types that an operation consumes, sorted by type.
-func consumedOf(operation string, consumed []collector.Consumed) ([]configv1alpha1.ConsumedType, error) {
+func consumedOf(operation string, consumed []collector.Consumed) ([]configv1beta1.ConsumedType, error) {
 	list := "the types that the operation " + quote(operation) + " consumes"
 	if len(consumed) > maxConsumed {
 		return nil, fmt.Errorf("%s are %d, more than the %d that the status holds", list, len(consumed), maxConsumed)
 	}
-	var recorded []configv1alpha1.ConsumedType
+	var recorded []configv1beta1.ConsumedType
 	for _, c := range consumed {
 		if err := checkType(c.Type); err != nil {
 			return nil, fmt.Errorf("%s: %w", list, err)
@@ -482,22 +482,22 @@ func consumedOf(operation string, consumed []collector.Consumed) ([]configv1alph
 		case !ok:
 			return nil, fmt.Errorf("the operation %s consumes %s with an answer to a change that this version doesn't know",
 				quote(operation), quote(c.Type))
-		case slices.ContainsFunc(recorded, func(r configv1alpha1.ConsumedType) bool { return r.Type == c.Type }):
+		case slices.ContainsFunc(recorded, func(r configv1beta1.ConsumedType) bool { return r.Type == c.Type }):
 			return nil, fmt.Errorf("%s list %s twice", list, quote(c.Type))
 		}
-		recorded = append(recorded, configv1alpha1.ConsumedType{Type: c.Type, OnChange: onChange})
+		recorded = append(recorded, configv1beta1.ConsumedType{Type: c.Type, OnChange: onChange})
 	}
-	slices.SortFunc(recorded, func(a, b configv1alpha1.ConsumedType) int { return strings.Compare(a.Type, b.Type) })
+	slices.SortFunc(recorded, func(a, b configv1beta1.ConsumedType) int { return strings.Compare(a.Type, b.Type) })
 	return recorded, nil
 }
 
 // schedulesOf returns the schedules of an answer, sorted by name. Each has a printable name of its own and a cron
 // expression that the status can hold. The operator parses the expression when it runs the schedule.
-func schedulesOf(schedules []collector.Schedule) ([]configv1alpha1.CollectorSchedule, error) {
+func schedulesOf(schedules []collector.Schedule) ([]configv1beta1.CollectorSchedule, error) {
 	if len(schedules) > maxSchedules {
 		return nil, fmt.Errorf("the schedules are %d, more than the %d that the status holds", len(schedules), maxSchedules)
 	}
-	var recorded []configv1alpha1.CollectorSchedule
+	var recorded []configv1beta1.CollectorSchedule
 	for _, schedule := range schedules {
 		name, cron := schedule.Name, schedule.Cron
 		switch {
@@ -508,9 +508,9 @@ func schedulesOf(schedules []collector.Schedule) ([]configv1alpha1.CollectorSche
 			return nil, fmt.Errorf("the cron expression of the schedule %s isn't at most %d printable characters",
 				quote(name), maxScheduleCronLength)
 		}
-		recorded = append(recorded, configv1alpha1.CollectorSchedule{Name: name, Cron: cron})
+		recorded = append(recorded, configv1beta1.CollectorSchedule{Name: name, Cron: cron})
 	}
-	slices.SortFunc(recorded, func(a, b configv1alpha1.CollectorSchedule) int { return strings.Compare(a.Name, b.Name) })
+	slices.SortFunc(recorded, func(a, b configv1beta1.CollectorSchedule) int { return strings.Compare(a.Name, b.Name) })
 	return recorded, nil
 }
 
@@ -543,7 +543,7 @@ func compileSchema(document []byte) (*jsonschema.Schema, error) {
 // settingsProblems checks the settings of obj against the collector's settings schema, and then, when they pass it,
 // with the collector's own check, which may rely on the schema. It returns what is wrong with them, and an error when
 // the collector's check fails.
-func (r *CollectorReconciler) settingsProblems(ctx context.Context, obj *configv1alpha1.Collector,
+func (r *CollectorReconciler) settingsProblems(ctx context.Context, obj *configv1beta1.Collector,
 	compiled *jsonschema.Schema) ([]string, error) {
 	var settings []byte
 	if obj.Spec.Settings != nil {

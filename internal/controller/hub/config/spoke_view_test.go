@@ -22,15 +22,15 @@ import (
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 )
 
 func TestSummarize(t *testing.T) {
 	now := time.Date(2026, 12, 10, 9, 31, 0, 0, time.UTC)
-	beat := func(name string, age time.Duration, state configv1alpha1.CollectorStreamState) fleetv1alpha1.CollectorHeartbeat {
+	beat := func(name string, age time.Duration, state configv1beta1.CollectorStreamState) fleetv1alpha1.CollectorHeartbeat {
 		return fleetv1alpha1.CollectorHeartbeat{Collector: name, GraceSeconds: 300,
-			Streams: []configv1alpha1.CollectorStream{{Role: configv1alpha1.CollectorRoleSpoke, State: state,
+			Streams: []configv1beta1.CollectorStream{{Role: configv1beta1.CollectorRoleSpoke, State: state,
 				RenewTime: metav1.NewTime(now.Add(-age))}}}
 	}
 	fresh := []fleetv1alpha1.CollectorHeartbeat{beat("workloads", time.Minute, "Live"), beat("rbac", time.Minute, "Live")}

@@ -38,8 +38,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/apiserver/server"
 	"github.com/bedag/vexplain/internal/apiserver/server/servertest"
 	"github.com/bedag/vexplain/internal/apiserver/sqlstore"
@@ -54,7 +55,7 @@ const (
 	cves, roleReview       = "cves", "role-review" // playbooks
 	clusterA               = "cluster-a"
 	cve1, cve2, cve3, cve4 = "CVE-2026-1111", "CVE-2026-2222", "CVE-2026-3333", "CVE-2026-4444"
-	pass, fail, warn       = fleetv1alpha1.OutcomePass, fleetv1alpha1.OutcomeFail, fleetv1alpha1.OutcomeWarn
+	pass, fail, warn       = fleetv1beta1.OutcomePass, fleetv1beta1.OutcomeFail, fleetv1beta1.OutcomeWarn
 )
 
 var (
@@ -65,7 +66,7 @@ var (
 )
 
 func TestReplaceCreatesUpdatesAndDeletes(t *testing.T) {
-	first := []fleetv1alpha1.Result{
+	first := []fleetv1beta1.Result{
 		result(cves, image, cve1, pass),
 		judged(result(cves, image, cve2, fail), "affected", "the vulnerable function is called", "affected"),
 		result(cves, image, cve3, warn),
@@ -81,24 +82,24 @@ func TestReplaceCreatesUpdatesAndDeletes(t *testing.T) {
 		name   string
 		writes func(t *testing.T) interceptor.Funcs // what the second call's writes meet; nil: the server alone
 		err    func(error) bool                     // nil: none
-		want   []fleetv1alpha1.Result               // what the server holds then
+		want   []fleetv1beta1.Result                // what the server holds then
 	}{{
 		name: "the server holds the results of the second call",
-		want: []fleetv1alpha1.Result{kept, changed, added},
+		want: []fleetv1beta1.Result{kept, changed, added},
 	}, {
 		// The update of changed answers NotFound, so it is created instead: a run must leave no wanted result out.
 		name:   "an update or a delete that answers NotFound is not an error",
 		writes: deletedFirst,
-		want:   []fleetv1alpha1.Result{kept, changed, added},
+		want:   []fleetv1beta1.Result{kept, changed, added},
 	}, {
 		name:   "an update that answers Conflict fails the run",
 		writes: changedFirst,
 		err:    apierrors.IsConflict,
-		want:   []fleetv1alpha1.Result{kept, first[1], gone},
+		want:   []fleetv1beta1.Result{kept, first[1], gone},
 	}, {
 		name:   "a create that answers AlreadyExists adopts the result",
 		writes: createdFirst,
-		want:   []fleetv1alpha1.Result{kept, changed, added},
+		want:   []fleetv1beta1.Result{kept, changed, added},
 	}} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := newHub(t)
@@ -108,7 +109,7 @@ func TestReplaceCreatesUpdatesAndDeletes(t *testing.T) {
 				writes = tc.writes(t)
 			}
 			err := newResults(c, interceptor.NewClient(c, writes), &counts{}).Replace(t.Context(), cves, image,
-				[]fleetv1alpha1.Result{added, kept, changed}, nil, made)
+				[]fleetv1beta1.Result{added, kept, changed}, nil, made)
 			requireError(t, tc.err, err)
 			require.Equal(t, said(tc.want...), said(held(t, c)...))
 		})
@@ -126,11 +127,11 @@ func TestReplaceAdoptsAResultThatItsListMissed(t *testing.T) {
 		name   string
 		writes func(t *testing.T) interceptor.Funcs // nil: the server alone
 		err    func(error) bool                     // nil: none
-		holds  []fleetv1alpha1.Result               // what the server holds then
+		holds  []fleetv1beta1.Result                // what the server holds then
 	}{
-		{name: "it is updated to the wanted result", holds: []fleetv1alpha1.Result{want}},
+		{name: "it is updated to the wanted result", holds: []fleetv1beta1.Result{want}},
 		{name: "a Conflict on its update fails the run", writes: changedFirst, err: apierrors.IsConflict,
-			holds: []fleetv1alpha1.Result{stray}},
+			holds: []fleetv1beta1.Result{stray}},
 		// The garbage collector can remove it between the read and the update, as the result of a Playbook deleted
 		// and created again under its name.
 		{name: "its update finding the result gone fails the run", writes: deletedFirst, err: apierrors.IsNotFound},
@@ -142,27 +143,27 @@ func TestReplaceAdoptsAResultThatItsListMissed(t *testing.T) {
 			if tc.writes != nil {
 				writes = tc.writes(t)
 			}
-			err := newResults(blind(c), interceptor.NewClient(c, writes), &counts{}).Replace(t.Context(), cves, image, []fleetv1alpha1.Result{want}, nil, made)
+			err := newResults(blind(c), interceptor.NewClient(c, writes), &counts{}).Replace(t.Context(), cves, image, []fleetv1beta1.Result{want}, nil, made)
 			requireError(t, tc.err, err)
 			require.Equal(t, said(tc.holds...), said(held(t, c)...))
 
-			require.NoError(t, newResults(c, c, &counts{}).Replace(t.Context(), cves, image, []fleetv1alpha1.Result{want}, nil, made), "the retry")
+			require.NoError(t, newResults(c, c, &counts{}).Replace(t.Context(), cves, image, []fleetv1beta1.Result{want}, nil, made), "the retry")
 			require.Equal(t, said(want), said(held(t, c)...))
 		})
 	}
 }
 
 // ownOn is the image's own result on the resource, one without a finding, with the outcome.
-func ownOn(resource string, outcome fleetv1alpha1.Outcome) fleetv1alpha1.Result {
+func ownOn(resource string, outcome fleetv1beta1.Outcome) fleetv1beta1.Result {
 	r := result(cves, image, cve1, outcome)
 	r.Finding, r.Resource.Name = nil, resource
-	r.Name, r.Labels = fleetv1alpha1.ResultName(cves, r.Subject, nil, r.Resource), r.DerivedLabels()
+	r.Name, r.Labels = fleetv1beta1.ResultName(cves, r.Subject, nil, r.Resource), r.DerivedLabels()
 	return r
 }
 
 // byName sorts rs by name.
-func byName(rs ...fleetv1alpha1.Result) []fleetv1alpha1.Result {
-	slices.SortFunc(rs, func(a, b fleetv1alpha1.Result) int { return cmp.Compare(a.Name, b.Name) })
+func byName(rs ...fleetv1beta1.Result) []fleetv1beta1.Result {
+	slices.SortFunc(rs, func(a, b fleetv1beta1.Result) int { return cmp.Compare(a.Name, b.Name) })
 	return rs
 }
 
@@ -192,7 +193,7 @@ func TestReplaceWritesTheSubjectsOwnResultsLast(t *testing.T) {
 	gone := result(cves, image, cve4, warn)
 	require.Less(t, own[0].Name, found[len(found)-1].Name, "in name order, an own result would come before a finding's")
 	c := newHub(t)
-	require.NoError(t, newResults(c, c, &counts{}).Replace(t.Context(), cves, image, []fleetv1alpha1.Result{gone}, nil, made))
+	require.NoError(t, newResults(c, c, &counts{}).Replace(t.Context(), cves, image, []fleetv1beta1.Result{gone}, nil, made))
 	var written []string
 
 	require.NoError(t, newResults(c, noting(c, &written), &counts{}).Replace(t.Context(), cves, image,
@@ -211,16 +212,16 @@ func TestReplaceTakesAPassBackFirstAmongOwnResults(t *testing.T) {
 	own := byName(ownOn("shop", pass), ownOn("shop-canary", pass), ownOn("shop-jobs", pass))
 	fresh, stays, back := own[0], own[1], own[2] // back comes last by name
 	was := fresh
-	was.Outcome = fleetv1alpha1.OutcomeError
+	was.Outcome = fleetv1beta1.OutcomeError
 	c := newHub(t)
 	require.NoError(t, newResults(c, c, &counts{}).Replace(t.Context(), cves, image,
-		[]fleetv1alpha1.Result{was, stays, back}, nil, made))
+		[]fleetv1beta1.Result{was, stays, back}, nil, made))
 	stays.Message, back.Outcome = ptr.To("no finding is open"), warn
 	found := result(cves, image, cve1, warn)
 	var written []string
 
 	require.NoError(t, newResults(c, noting(c, &written), &counts{}).Replace(t.Context(), cves, image,
-		[]fleetv1alpha1.Result{fresh, stays, back, found}, nil, made))
+		[]fleetv1beta1.Result{fresh, stays, back, found}, nil, made))
 
 	require.Equal(t, []string{"update " + back.Name, "create " + found.Name, "update " + fresh.Name,
 		"update " + stays.Name}, written)
@@ -231,19 +232,19 @@ func TestReplaceTakesAPassBackFirstAmongOwnResults(t *testing.T) {
 func TestReplaceLeavesNoOwnPassWhileAFindingsWriteFails(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
-		from, to fleetv1alpha1.Outcome
-		want     fleetv1alpha1.Outcome
+		from, to fleetv1beta1.Outcome
+		want     fleetv1beta1.Outcome
 	}{
-		{name: "a pass that becomes an error", from: pass, to: fleetv1alpha1.OutcomeError,
-			want: fleetv1alpha1.OutcomeError},
+		{name: "a pass that becomes an error", from: pass, to: fleetv1beta1.OutcomeError,
+			want: fleetv1beta1.OutcomeError},
 		{name: "a pass that becomes a warn", from: pass, to: warn, want: warn},
-		{name: "an error that becomes a pass", from: fleetv1alpha1.OutcomeError, to: pass,
-			want: fleetv1alpha1.OutcomeError},
+		{name: "an error that becomes a pass", from: fleetv1beta1.OutcomeError, to: pass,
+			want: fleetv1beta1.OutcomeError},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := newHub(t)
 			require.NoError(t, newResults(c, c, &counts{}).Replace(t.Context(), cves, image,
-				[]fleetv1alpha1.Result{ownOn("shop", tc.from)}, nil, made))
+				[]fleetv1beta1.Result{ownOn("shop", tc.from)}, nil, made))
 			refuses := interceptor.NewClient(c, interceptor.Funcs{
 				Create: func(context.Context, client.WithWatch, client.Object, ...client.CreateOption) error {
 					return errors.New("the finding's result can't be written")
@@ -251,10 +252,10 @@ func TestReplaceLeavesNoOwnPassWhileAFindingsWriteFails(t *testing.T) {
 			})
 
 			require.ErrorContains(t, newResults(c, refuses, &counts{}).Replace(t.Context(), cves, image,
-				[]fleetv1alpha1.Result{result(cves, image, cve1, warn), ownOn("shop", tc.to)}, nil, made),
+				[]fleetv1beta1.Result{result(cves, image, cve1, warn), ownOn("shop", tc.to)}, nil, made),
 				"the finding's result can't be written")
 
-			var own fleetv1alpha1.Result
+			var own fleetv1beta1.Result
 			require.NoError(t, c.Get(t.Context(), client.ObjectKey{Name: ownOn("shop", tc.to).Name}, &own))
 			require.Equal(t, tc.want, own.Outcome)
 		})
@@ -266,24 +267,24 @@ func TestUnchangedComparesAllButTheTime(t *testing.T) {
 	base := judged(result(cves, image, cve1, fail), "affected", "the vulnerable function is called", "affected")
 	for _, tc := range []struct {
 		name      string
-		change    func(old, want *fleetv1alpha1.Result)
+		change    func(old, want *fleetv1beta1.Result)
 		unchanged bool
 	}{
-		{"another playbook", func(_, w *fleetv1alpha1.Result) { w.Playbook = roleReview }, false},
-		{"another subject", func(_, w *fleetv1alpha1.Result) { w.Subject = otherImage.ObjectRef() }, false},
-		{"another finding", func(_, w *fleetv1alpha1.Result) { w.Finding["vulnerabilityID"] = cve2 }, false},
-		{"another resource", func(_, w *fleetv1alpha1.Result) { w.Resource.Name = canaryName }, false},
-		{"another outcome", func(_, w *fleetv1alpha1.Result) { w.Outcome = pass }, false},
-		{"another rule", func(_, w *fleetv1alpha1.Result) { w.Rule = ptr.To("mitigated-by-config") }, false},
-		{"another message", func(_, w *fleetv1alpha1.Result) { w.Message = ptr.To("the vulnerable feature is turned off") }, false},
-		{"another property", func(_, w *fleetv1alpha1.Result) { w.Properties["vex.status"] = "not_affected" }, false},
-		{"a label less", func(_, w *fleetv1alpha1.Result) { delete(w.Labels, fleetv1alpha1.LabelResource) }, false},
-		{"another owner", func(_, w *fleetv1alpha1.Result) { w.OwnerReferences[0].UID = "cves-uid-2" }, false},
-		{"another time", func(_, w *fleetv1alpha1.Result) { w.Time = metav1.NewTime(made.Add(time.Hour)) }, true},
-		{"the metadata that the server sets", func(o, _ *fleetv1alpha1.Result) {
+		{"another playbook", func(_, w *fleetv1beta1.Result) { w.Playbook = roleReview }, false},
+		{"another subject", func(_, w *fleetv1beta1.Result) { w.Subject = otherImage.ObjectRef() }, false},
+		{"another finding", func(_, w *fleetv1beta1.Result) { w.Finding["vulnerabilityID"] = cve2 }, false},
+		{"another resource", func(_, w *fleetv1beta1.Result) { w.Resource.Name = canaryName }, false},
+		{"another outcome", func(_, w *fleetv1beta1.Result) { w.Outcome = pass }, false},
+		{"another rule", func(_, w *fleetv1beta1.Result) { w.Rule = ptr.To("mitigated-by-config") }, false},
+		{"another message", func(_, w *fleetv1beta1.Result) { w.Message = ptr.To("the vulnerable feature is turned off") }, false},
+		{"another property", func(_, w *fleetv1beta1.Result) { w.Properties["vex.status"] = "not_affected" }, false},
+		{"a label less", func(_, w *fleetv1beta1.Result) { delete(w.Labels, fleetv1beta1.LabelResource) }, false},
+		{"another owner", func(_, w *fleetv1beta1.Result) { w.OwnerReferences[0].UID = "cves-uid-2" }, false},
+		{"another time", func(_, w *fleetv1beta1.Result) { w.Time = metav1.NewTime(made.Add(time.Hour)) }, true},
+		{"the metadata that the server sets", func(o, _ *fleetv1beta1.Result) {
 			o.ResourceVersion, o.UID, o.CreationTimestamp = "42", "cves-result-uid", metav1.NewTime(made)
 		}, true},
-		{"empty properties where there were none", func(o, w *fleetv1alpha1.Result) {
+		{"empty properties where there were none", func(o, w *fleetv1beta1.Result) {
 			o.Properties, w.Properties = nil, map[string]string{}
 		}, true},
 	} {
@@ -301,7 +302,7 @@ func TestUnchangedComparesAllButTheTime(t *testing.T) {
 func TestReplaceWritesNothingForUnchangedResults(t *testing.T) {
 	c := newHub(t)
 	r := newResults(c, c, &counts{})
-	want := make([]fleetv1alpha1.Result, fleetclient.PageSize+1)
+	want := make([]fleetv1beta1.Result, fleetclient.PageSize+1)
 	for i := range want {
 		want[i] = result(cves, image, fmt.Sprintf("CVE-2026-%05d", i), fail)
 		want[i].Properties = map[string]string{}
@@ -326,17 +327,17 @@ func TestReplaceReadsOnlyTheSubjectsResults(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, s.Close()) })
 	c := hubOver(t, s)
 	r := newResults(c, c, &counts{})
-	others := make([]fleetv1alpha1.Result, fleetclient.PageSize)
+	others := make([]fleetv1beta1.Result, fleetclient.PageSize)
 	for i := range others {
 		others[i] = result(cves, otherImage, fmt.Sprintf("CVE-2026-%05d", i), fail)
 	}
 	require.NoError(t, r.Replace(t.Context(), cves, otherImage, others, nil, made))
 	kept, gone := result(roleReview, image, cve1, fail), result(roleReview, image, cve2, fail)
-	require.NoError(t, r.Replace(t.Context(), roleReview, image, []fleetv1alpha1.Result{kept, gone}, nil, made))
+	require.NoError(t, r.Replace(t.Context(), roleReview, image, []fleetv1beta1.Result{kept, gone}, nil, made))
 	stay := versions(held(t, c))
 	delete(stay, gone.Name)
 	var pages []page
-	require.NoError(t, newResults(recording(c, &pages), c, &counts{}).Replace(t.Context(), roleReview, image, []fleetv1alpha1.Result{kept}, nil, made))
+	require.NoError(t, newResults(recording(c, &pages), c, &counts{}).Replace(t.Context(), roleReview, image, []fleetv1beta1.Result{kept}, nil, made))
 	require.Equal(t, []page{{limit: 500, items: 2}}, pages)
 	require.Equal(t, stay, versions(held(t, c)))
 }
@@ -348,35 +349,35 @@ func TestReplaceHoldsOpenThePassAndSkipOfAKeptResource(t *testing.T) {
 	r := newResults(c, c, &counts{})
 	other := shop
 	other.Namespace = teamB
-	at := func(res fleetv1alpha1.Result, resource playbook.Ref) fleetv1alpha1.Result {
+	at := func(res fleetv1beta1.Result, resource playbook.Ref) fleetv1beta1.Result {
 		res.Resource = resource.ObjectRef()
-		res.Name, res.Labels = fleetv1alpha1.ResultName(cves, res.Subject, res.Finding, res.Resource), res.DerivedLabels()
+		res.Name, res.Labels = fleetv1beta1.ResultName(cves, res.Subject, res.Finding, res.Resource), res.DerivedLabels()
 		return res
 	}
 	passed := judged(result(cves, image, cve1, pass), "mitigated", "fine", "not_affected")
-	passed.Properties[fleetv1alpha1.PropertyUrgency] = string(configv1alpha1.RuleUrgencyImmediate) // which a pass isn't labelled with
+	passed.Properties[fleetv1beta1.PropertyUrgency] = string(configv1beta1.RuleUrgencyImmediate) // which a pass isn't labelled with
 	passed = at(passed, other)
-	skipped := at(result(cves, image, cve2, fleetv1alpha1.OutcomeSkip), other)
+	skipped := at(result(cves, image, cve2, fleetv1beta1.OutcomeSkip), other)
 	own := result(cves, image, cve1, pass)
 	own.Finding = nil
 	own = at(own, other)
 	failed := at(result(cves, image, cve3, fail), other)
 	warned := at(result(cves, image, cve4, warn), other)
-	errored := at(result(cves, image, "CVE-2026-5555", fleetv1alpha1.OutcomeError), other)
+	errored := at(result(cves, image, "CVE-2026-5555", fleetv1beta1.OutcomeError), other)
 	elsewhere := result(cves, image, cve1, pass) // shop, which is not kept
-	all := []fleetv1alpha1.Result{passed, skipped, own, failed, warned, errored, elsewhere}
+	all := []fleetv1beta1.Result{passed, skipped, own, failed, warned, errored, elsewhere}
 	require.NoError(t, r.Replace(t.Context(), cves, image, all, nil, made))
 	before := versions(held(t, c))
 
 	later := made.Add(time.Hour)
-	require.NoError(t, r.Replace(t.Context(), cves, image, []fleetv1alpha1.Result{elsewhere},
+	require.NoError(t, r.Replace(t.Context(), cves, image, []fleetv1beta1.Result{elsewhere},
 		[]engine.Kept{{Resource: other, HeldOpen: heldOpen, MissingEvidence: playbooktest.Presence}}, later))
-	now := map[string]fleetv1alpha1.Result{}
+	now := map[string]fleetv1beta1.Result{}
 	for _, res := range held(t, c) {
 		now[res.Name] = res
 	}
 	require.Len(t, now, len(all), "nothing of a kept resource is deleted")
-	for _, res := range []fleetv1alpha1.Result{passed, skipped, own} {
+	for _, res := range []fleetv1beta1.Result{passed, skipped, own} {
 		got := now[res.Name]
 		require.Equal(t, warn, got.Outcome)
 		require.Nil(t, got.Rule)
@@ -390,13 +391,13 @@ func TestReplaceHoldsOpenThePassAndSkipOfAKeptResource(t *testing.T) {
 		require.Equal(t, res.Labels, got.Labels)
 		require.Equal(t, res.OwnerReferences, got.OwnerReferences)
 	}
-	for _, res := range []fleetv1alpha1.Result{failed, warned, errored, elsewhere} {
+	for _, res := range []fleetv1beta1.Result{failed, warned, errored, elsewhere} {
 		require.Equal(t, before[res.Name], now[res.Name].ResourceVersion+" "+now[res.Name].Time.UTC().Format(time.RFC3339), "untouched")
 	}
 
 	// A second run finds them held open already, and writes nothing.
 	held2 := versions(held(t, c))
-	require.NoError(t, r.Replace(t.Context(), cves, image, []fleetv1alpha1.Result{elsewhere},
+	require.NoError(t, r.Replace(t.Context(), cves, image, []fleetv1beta1.Result{elsewhere},
 		[]engine.Kept{{Resource: other, HeldOpen: heldOpen}}, later.Add(time.Hour)))
 	require.Equal(t, held2, versions(held(t, c)))
 }
@@ -406,9 +407,9 @@ func TestReplaceHoldsOpenAPassBesideAKeptResultThatTheServerRefuses(t *testing.T
 	c := hubOver(t, s)
 	refused, open := shop, shop
 	refused.Namespace, open.Namespace = teamB, "team-c"
-	at := func(res fleetv1alpha1.Result, resource playbook.Ref) fleetv1alpha1.Result {
+	at := func(res fleetv1beta1.Result, resource playbook.Ref) fleetv1beta1.Result {
 		res.Resource = resource.ObjectRef()
-		res.Name, res.Labels = fleetv1alpha1.ResultName(cves, res.Subject, res.Finding, res.Resource), res.DerivedLabels()
+		res.Name, res.Labels = fleetv1beta1.ResultName(cves, res.Subject, res.Finding, res.Resource), res.DerivedLabels()
 		return res
 	}
 	judgedNow, gone := shop, shop
@@ -420,7 +421,7 @@ func TestReplaceHoldsOpenAPassBesideAKeptResultThatTheServerRefuses(t *testing.T
 	storeAsBefore(t, s, failed)
 	storeAsBefore(t, s, passed)
 	storeAsBefore(t, s, stale)
-	invalid := apierrors.NewInvalid(fleetv1alpha1.SchemeGroupVersion.WithKind("Result").GroupKind(), failed.Name, nil)
+	invalid := apierrors.NewInvalid(fleetv1beta1.SchemeGroupVersion.WithKind("Result").GroupKind(), failed.Name, nil)
 	writes := interceptor.Funcs{Update: func(ctx context.Context, c client.WithWatch, obj client.Object,
 		opts ...client.UpdateOption) error {
 		if obj.GetName() == failed.Name {
@@ -431,13 +432,13 @@ func TestReplaceHoldsOpenAPassBesideAKeptResultThatTheServerRefuses(t *testing.T
 	later := made.Add(time.Hour)
 	// The refused result comes first among the kept resources, and the pass after it.
 	err := newResults(c, interceptor.NewClient(c, writes), &counts{}).Replace(t.Context(), cves, image,
-		[]fleetv1alpha1.Result{fresh},
+		[]fleetv1beta1.Result{fresh},
 		[]engine.Kept{{Resource: refused, HeldOpen: heldOpen}, {Resource: open, HeldOpen: heldOpen}}, later)
 	require.True(t, apierrors.IsInvalid(err), "the refusal is returned: %v", err)
 	var refusedErr *engine.RefusedError
 	require.ErrorAs(t, err, &refusedErr, "as refusals alone")
 	require.Len(t, refusedErr.Refusals, 1)
-	var got fleetv1alpha1.Result
+	var got fleetv1beta1.Result
 	require.NoError(t, c.Get(t.Context(), client.ObjectKey{Name: passed.Name}, &got))
 	require.Equal(t, warn, got.Outcome, "the pass is held open")
 	require.NoError(t, c.Get(t.Context(), client.ObjectKey{Name: fresh.Name}, &got), "the run's result is written")
@@ -447,20 +448,20 @@ func TestReplaceHoldsOpenAPassBesideAKeptResultThatTheServerRefuses(t *testing.T
 
 // storeAsBefore writes r into s as a hub held it before a Result carried a label per field of its finding: with the
 // four labels of its playbook, subject, resource and cluster alone, which the API server no longer takes.
-func storeAsBefore(t *testing.T, s store.Store, r fleetv1alpha1.Result) {
+func storeAsBefore(t *testing.T, s store.Store, r fleetv1beta1.Result) {
 	t.Helper()
 	old := map[string]string{}
 	for _, l := range []string{
-		fleetv1alpha1.LabelPlaybook, fleetv1alpha1.LabelSubject, fleetv1alpha1.LabelResource, fleetv1alpha1.LabelCluster,
+		fleetv1beta1.LabelPlaybook, fleetv1beta1.LabelSubject, fleetv1beta1.LabelResource, fleetv1beta1.LabelCluster,
 	} {
 		old[l] = r.DerivedLabels()[l]
 	}
 	r.Labels = old
-	r.APIVersion, r.Kind = fleetv1alpha1.SchemeGroupVersion.String(), "Result"
+	r.APIVersion, r.Kind = fleetv1beta1.SchemeGroupVersion.String(), "Result"
 	data, err := json.Marshal(r)
 	require.NoError(t, err)
 	_, err = s.Create(t.Context(), store.Object{
-		Key:    store.Key{Resource: fleetv1alpha1.SchemeGroupVersion.WithResource("results").GroupResource(), Name: r.Name},
+		Key:    store.Key{Resource: fleetv1beta1.SchemeGroupVersion.WithResource("results").GroupResource(), Name: r.Name},
 		Labels: old, Data: data,
 	})
 	require.NoError(t, err)
@@ -469,9 +470,9 @@ func storeAsBefore(t *testing.T, s store.Store, r fleetv1alpha1.Result) {
 func TestReplaceLabelsAnewWhatItKeeps(t *testing.T) {
 	other := shop
 	other.Namespace = teamB
-	at := func(res fleetv1alpha1.Result) fleetv1alpha1.Result {
+	at := func(res fleetv1beta1.Result) fleetv1beta1.Result {
 		res.Resource = other.ObjectRef()
-		res.Name, res.Labels = fleetv1alpha1.ResultName(cves, res.Subject, res.Finding, res.Resource), res.DerivedLabels()
+		res.Name, res.Labels = fleetv1beta1.ResultName(cves, res.Subject, res.Finding, res.Resource), res.DerivedLabels()
 		return res
 	}
 	passed := at(judged(result(cves, image, cve1, pass), "mitigated", "fine", "not_affected"))
@@ -481,11 +482,11 @@ func TestReplaceLabelsAnewWhatItKeeps(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		kept engine.Kept
-		want fleetv1alpha1.Result // the pass afterwards
+		want fleetv1beta1.Result // the pass afterwards
 	}{{
 		name: "a pass is held open",
 		kept: engine.Kept{Resource: other, HeldOpen: heldOpen},
-		want: func() fleetv1alpha1.Result {
+		want: func() fleetv1beta1.Result {
 			w := passed
 			w.Outcome, w.Rule, w.Properties, w.Message = warn, nil, nil, ptr.To(heldOpen)
 			return w
@@ -503,7 +504,7 @@ func TestReplaceLabelsAnewWhatItKeeps(t *testing.T) {
 				Manager: "kubectl", Operation: metav1.ManagedFieldsOperationUpdate, APIVersion: "fleet.vexplain.bedag.ch/v1alpha1",
 				FieldsType: "FieldsV1", FieldsV1: &metav1.FieldsV1{Raw: []byte("{}")},
 			}}
-			for _, r := range []fleetv1alpha1.Result{passed, failed, warned} {
+			for _, r := range []fleetv1beta1.Result{passed, failed, warned} {
 				r.ManagedFields = stale
 				storeAsBefore(t, s, r)
 			}
@@ -537,7 +538,7 @@ func TestReplaceLeavesTheTimeWhereOnlyLabelsAreNew(t *testing.T) {
 	// The engine builds what it wants with the run's time.
 	renewed, other := same, other
 	renewed.Time, other.Time, other.Message = metav1.NewTime(later), metav1.NewTime(later), ptr.To("another message")
-	require.NoError(t, newResults(c, c, &counts{}).Replace(t.Context(), cves, image, []fleetv1alpha1.Result{renewed, other}, nil, later))
+	require.NoError(t, newResults(c, c, &counts{}).Replace(t.Context(), cves, image, []fleetv1beta1.Result{renewed, other}, nil, later))
 	got := said(held(t, c)...)
 	require.Equal(t, said(renewed, other), got, "both have their labels")
 	for _, res := range held(t, c) {
@@ -553,8 +554,8 @@ func TestReplaceLeavesOtherSubjectsAlone(t *testing.T) {
 	c := newHub(t)
 	r := newResults(c, c, &counts{})
 	own := result(cves, image, cve1, fail)
-	for _, res := range []fleetv1alpha1.Result{own, result(cves, otherImage, cve1, fail), result(roleReview, image, cve1, fail)} {
-		require.NoError(t, r.Replace(t.Context(), res.Playbook, playbook.RefOf(res.Subject), []fleetv1alpha1.Result{res}, nil, made))
+	for _, res := range []fleetv1beta1.Result{own, result(cves, otherImage, cve1, fail), result(roleReview, image, cve1, fail)} {
+		require.NoError(t, r.Replace(t.Context(), res.Playbook, playbook.RefOf(res.Subject), []fleetv1beta1.Result{res}, nil, made))
 	}
 	stay := versions(held(t, c))
 	require.Len(t, stay, 3)
@@ -581,7 +582,7 @@ func TestTheServerAcceptsWhatTheEngineWrites(t *testing.T) {
 		r.Properties[fmt.Sprintf("%063d", i)] = strings.Repeat("v", 1024)
 	}
 	r.Labels = r.DerivedLabels()
-	require.NoError(t, newResults(c, c, &counts{}).Replace(t.Context(), pb, image, []fleetv1alpha1.Result{r}, nil, made))
+	require.NoError(t, newResults(c, c, &counts{}).Replace(t.Context(), pb, image, []fleetv1beta1.Result{r}, nil, made))
 	require.Equal(t, said(r), said(held(t, c)...))
 }
 
@@ -612,6 +613,7 @@ func clientOf(t *testing.T, config *rest.Config) client.WithWatch {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	require.NoError(t, fleetv1alpha1.AddToScheme(scheme))
+	require.NoError(t, fleetv1beta1.AddToScheme(scheme))
 	c, err := client.NewWithWatch(config, client.Options{Scheme: scheme})
 	require.NoError(t, err)
 	return c
@@ -619,11 +621,11 @@ func clientOf(t *testing.T, config *rest.Config) client.WithWatch {
 
 // result returns the Result of the playbook pb for the vulnerability id of subject on shop, as the engine writes it:
 // with its name, its labels and its owner.
-func result(pb string, subject playbook.Ref, id string, outcome fleetv1alpha1.Outcome) fleetv1alpha1.Result {
-	r := fleetv1alpha1.Result{
+func result(pb string, subject playbook.Ref, id string, outcome fleetv1beta1.Outcome) fleetv1beta1.Result {
+	r := fleetv1beta1.Result{
 		ObjectMeta: metav1.ObjectMeta{
 			OwnerReferences: []metav1.OwnerReference{{
-				APIVersion: configv1alpha1.GroupVersion.String(), Kind: "Playbook", Name: pb, UID: types.UID(pb + "-uid"),
+				APIVersion: configv1beta1.GroupVersion.String(), Kind: "Playbook", Name: pb, UID: types.UID(pb + "-uid"),
 			}},
 		},
 		Playbook: pb,
@@ -633,30 +635,30 @@ func result(pb string, subject playbook.Ref, id string, outcome fleetv1alpha1.Ou
 		Outcome:  outcome,
 		Time:     metav1.NewTime(made),
 	}
-	r.Name, r.Labels = fleetv1alpha1.ResultName(pb, r.Subject, r.Finding, r.Resource), r.DerivedLabels()
+	r.Name, r.Labels = fleetv1beta1.ResultName(pb, r.Subject, r.Finding, r.Resource), r.DerivedLabels()
 	return r
 }
 
 // judged returns r with a rule, a message and the property vex.status, as a rule that decided writes them.
-func judged(r fleetv1alpha1.Result, rule, message, status string) fleetv1alpha1.Result {
+func judged(r fleetv1beta1.Result, rule, message, status string) fleetv1beta1.Result {
 	r.Rule, r.Message, r.Properties = ptr.To(rule), ptr.To(message), map[string]string{"vex.status": status}
 	return r
 }
 
 // held returns the results that the hub holds.
-func held(t *testing.T, c client.Reader) []fleetv1alpha1.Result {
+func held(t *testing.T, c client.Reader) []fleetv1beta1.Result {
 	t.Helper()
-	var list fleetv1alpha1.ResultList
+	var list fleetv1beta1.ResultList
 	require.NoError(t, c.List(t.Context(), &list))
 	return list.Items
 }
 
 // said returns what each of results says, by name: all that the engine writes but the time, without the metadata that
 // the server sets.
-func said(results ...fleetv1alpha1.Result) map[string]fleetv1alpha1.Result {
-	byName := make(map[string]fleetv1alpha1.Result, len(results))
+func said(results ...fleetv1beta1.Result) map[string]fleetv1beta1.Result {
+	byName := make(map[string]fleetv1beta1.Result, len(results))
 	for _, r := range results {
-		byName[r.Name] = fleetv1alpha1.Result{
+		byName[r.Name] = fleetv1beta1.Result{
 			ObjectMeta: metav1.ObjectMeta{Name: r.Name, Labels: r.Labels, OwnerReferences: r.OwnerReferences},
 			Playbook:   r.Playbook, Subject: r.Subject, Finding: r.Finding, Resource: r.Resource, Outcome: r.Outcome,
 			Rule: r.Rule, Message: r.Message, Properties: r.Properties,
@@ -667,7 +669,7 @@ func said(results ...fleetv1alpha1.Result) map[string]fleetv1alpha1.Result {
 
 // versions returns the resource version and the time of each of results, by name: a diff of hundreds of whole results
 // would take testify minutes.
-func versions(results []fleetv1alpha1.Result) map[string]string {
+func versions(results []fleetv1beta1.Result) map[string]string {
 	v := make(map[string]string, len(results))
 	for _, r := range results {
 		v[r.Name] = r.ResourceVersion + " " + r.Time.UTC().Format(time.RFC3339)
@@ -699,7 +701,7 @@ func recording(c client.WithWatch, pages *[]page) client.WithWatch {
 			if err := c.List(ctx, list, opts...); err != nil {
 				return err
 			}
-			got := list.(*fleetv1alpha1.ResultList)
+			got := list.(*fleetv1beta1.ResultList)
 			*pages = append(*pages, page{(&client.ListOptions{}).ApplyOptions(opts).Limit, len(got.Items), got.Continue != ""})
 			return nil
 		},

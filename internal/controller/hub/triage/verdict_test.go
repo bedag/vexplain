@@ -43,7 +43,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/evidence"
@@ -53,7 +55,7 @@ import (
 
 const (
 	// vulnerabilityLabel is the label of an Assessment that holds its finding's vulnerability.
-	vulnerabilityLabel = fleetv1alpha1.FindingLabelPrefix + idField
+	vulnerabilityLabel = fleetv1beta1.FindingLabelPrefix + idField
 	// checked is the message of a Verdict, and checkedAgain that of an edited one.
 	checked      = "Checked against the advisory."
 	checkedAgain = "Checked against the advisory again."
@@ -66,7 +68,7 @@ func keyOf(vulnerability string) map[string]string { return map[string]string{id
 // a no-verdict for "".
 func judgedStatus(hash string, outcome triagev1alpha1.Outcome) triagev1alpha1.AssessmentStatus {
 	st := triagev1alpha1.AssessmentStatus{Attempt: ptr.To[int32](1), InputHash: &hash,
-		Conditions: []metav1.Condition{{Type: configv1alpha1.ConditionReady, Status: metav1.ConditionTrue,
+		Conditions: []metav1.Condition{{Type: configv1beta1.ConditionReady, Status: metav1.ConditionTrue,
 			Reason: triagev1alpha1.ReasonJudged, Message: judgedMessage, LastTransitionTime: metav1.Now()}}}
 	if outcome == "" {
 		st.NoVerdict = &triagev1alpha1.NoVerdict{Reason: triagev1alpha1.NoVerdictGaveUp, Message: nothingToGoOn}
@@ -100,9 +102,9 @@ func (s *scene) judgedCase(image, vulnerability string, outcome triagev1alpha1.O
 // hashOf is the input hash that get_case gives the case on the scene's evidence now.
 func (s *scene) hashOf(c cases.Case) string {
 	GinkgoHelper()
-	include := make([]configv1alpha1.TriageEvidenceType, 0, len(s.types))
+	include := make([]configv1beta1.TriageEvidenceType, 0, len(s.types))
 	for _, t := range s.types {
-		include = append(include, configv1alpha1.TriageEvidenceType{Type: t})
+		include = append(include, configv1beta1.TriageEvidenceType{Type: t})
 	}
 	records, err := cases.Included(ctx, s.fake, include, c)
 	Expect(err).NotTo(HaveOccurred())
@@ -167,7 +169,7 @@ func verdictCounts(v *triagev1alpha1.Verdict, selected, inForce, overruled, conf
 		var got triagev1alpha1.Verdict
 		g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(v), &got)).To(Succeed())
 		g.Expect(got.Status.ObservedGeneration).To(HaveValue(Equal(got.Generation)))
-		ready := meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionReady)
+		ready := meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionReady)
 		g.Expect(ready).NotTo(BeNil())
 		g.Expect(ready.Status).To(Equal(metav1.ConditionTrue))
 		g.Expect(got.Status.Assessments).To(Equal(&triagev1alpha1.VerdictAssessments{Selected: &selected, InForce: &inForce,
@@ -293,10 +295,10 @@ var _ = Describe("Verdicts", func() {
 		countsAs(name, triagev1alpha1.ReasonVerdict, decidedBy(v, outcomePass))
 		before := assessment(Default, name).Status
 
-		editPlaybook := func(edit func(*configv1alpha1.Playbook)) {
+		editPlaybook := func(edit func(*configv1beta1.Playbook)) {
 			GinkgoHelper()
 			Eventually(func(g Gomega) {
-				var pb configv1alpha1.Playbook
+				var pb configv1beta1.Playbook
 				g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: s.playbook}, &pb)).To(Succeed())
 				edit(&pb)
 				g.Expect(k8sClient.Update(ctx, &pb)).To(Succeed())
@@ -304,8 +306,8 @@ var _ = Describe("Verdicts", func() {
 		}
 
 		By("editing the playbook outside its triage section")
-		editPlaybook(func(pb *configv1alpha1.Playbook) {
-			pb.Spec.Rules = append(pb.Spec.Rules, configv1alpha1.PlaybookRule{Rule: "another-rule"})
+		editPlaybook(func(pb *configv1beta1.Playbook) {
+			pb.Spec.Rules = append(pb.Spec.Rules, configv1beta1.PlaybookRule{Rule: "another-rule"})
 		})
 		Consistently(func(g Gomega) {
 			g.Expect(assessment(g, name).Status).To(Equal(before))
@@ -314,9 +316,9 @@ var _ = Describe("Verdicts", func() {
 		By("including one more type, whose record the case's hash doesn't cover")
 		s.fake.Serve(findingsType, evidence.Type{Subjects: []schema.GroupKind{{Group: subjectGroup, Kind: subjectKind}}})
 		s.record(findingsType, "a", `{"vulnerabilities":[]}`)
-		editPlaybook(func(pb *configv1alpha1.Playbook) {
+		editPlaybook(func(pb *configv1beta1.Playbook) {
 			pb.Spec.Triage.Evidence.Include = append(pb.Spec.Triage.Evidence.Include,
-				configv1alpha1.TriageEvidenceType{Type: findingsType})
+				configv1beta1.TriageEvidenceType{Type: findingsType})
 		})
 		countsAs(name, triagev1alpha1.ReasonSuperseded, nil)
 		Expect(inForce(assessment(Default, name)).Message).To(ContainSubstring("changed"))
@@ -375,10 +377,10 @@ var _ = Describe("Verdicts", func() {
 			var got triagev1alpha1.Verdict
 			g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(v), &got)).To(Succeed())
 			g.Expect(got.Status.ObservedGeneration).To(HaveValue(Equal(got.Generation)))
-			ready := meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionReady)
+			ready := meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionReady)
 			g.Expect(ready).NotTo(BeNil())
 			g.Expect(ready.Status).To(Equal(metav1.ConditionFalse))
-			g.Expect(ready.Reason).To(Equal(configv1alpha1.ReasonInvalid))
+			g.Expect(ready.Reason).To(Equal(configv1beta1.ReasonInvalid))
 			g.Expect(ready.Message).To(HavePrefix("The selector selects nothing"))
 			g.Expect(utf8.RuneCountInString(ready.Message)).To(BeNumerically("<=", triage.MaxMessageChars))
 		}, waiting, polling).Should(Succeed())
@@ -391,7 +393,7 @@ type unreadable struct {
 	failing atomic.Bool
 }
 
-func (u *unreadable) Records(ctx context.Context, evidenceType string, subject fleetv1alpha1.ObjectRef) (
+func (u *unreadable) Records(ctx context.Context, evidenceType string, subject fleetv1beta1.ObjectRef) (
 	[]evidence.Record, error) {
 	if u.failing.Load() {
 		return nil, errors.New("the hub API server doesn't answer")
@@ -417,15 +419,15 @@ func newVerdictWorld(t *testing.T, proposed map[string]triagev1alpha1.Outcome) *
 	t.Helper()
 	scheme := runtime.NewScheme()
 	for _, add := range []func(*runtime.Scheme) error{
-		configv1alpha1.AddToScheme, triagev1alpha1.AddToScheme, fleetv1alpha1.AddToScheme,
+		configv1alpha1.AddToScheme, configv1beta1.AddToScheme, triagev1alpha1.AddToScheme, fleetv1alpha1.AddToScheme, fleetv1beta1.AddToScheme,
 	} {
 		require.NoError(t, add(scheme))
 	}
 	w := &verdictWorld{names: map[string]string{}, evidence: &unreadable{Fake: &evidence.Fake{}}}
 	w.evidence.Serve(sbomType, evidence.Type{Subjects: []schema.GroupKind{{Group: subjectGroup, Kind: subjectKind}}})
 	pb := triagePlaybook(playbookName)
-	include := []configv1alpha1.TriageEvidenceType{{Type: sbomType}}
-	pb.Spec.Triage.Evidence = &configv1alpha1.TriageEvidence{Include: include}
+	include := []configv1beta1.TriageEvidenceType{{Type: sbomType}}
+	pb.Spec.Triage.Evidence = &configv1beta1.TriageEvidence{Include: include}
 	objects := make([]client.Object, 0, 1+len(proposed))
 	objects = append(objects, pb)
 	for image, outcome := range proposed {

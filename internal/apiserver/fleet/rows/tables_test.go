@@ -36,8 +36,9 @@ import (
 	runtimeschema "k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/utils/ptr"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/apiserver/store"
 	"github.com/bedag/vexplain/internal/evidenceschema"
 	sdkevidence "github.com/bedag/vexplain/sdk/evidence"
@@ -128,7 +129,7 @@ func TestTheOrderOfDeclarationsChangesNothing(t *testing.T) {
 	schemaA := `{"type": "object", "properties": {"x": {"type": "string"}}}`
 	schemaB := `{"type": "object", "properties": {"y": {"type": "string", "title": "Y"}}}`
 	declaring := func(cluster, schema string) *fleetv1alpha1.CollectorHeartbeat {
-		return beat(cluster, scanner, now, []configv1alpha1.ProducedType{withSchema(produced(sbomType, 0, imageKind),
+		return beat(cluster, scanner, now, []configv1beta1.ProducedType{withSchema(produced(sbomType, 0, imageKind),
 			schema)})
 	}
 	a, b, alsoA := declaring(clusterA, schemaA), declaring(clusterB, schemaB), declaring(clusterC, schemaA)
@@ -163,7 +164,7 @@ func TestTheOrderOfDeclarationsChangesNothing(t *testing.T) {
 	require.NotEqual(t, want.fingerprint, got.fingerprint)
 
 	silent := newDeclarations()
-	silent.put(beat(clusterA, scanner, now, []configv1alpha1.ProducedType{produced(sbomType, 0, imageKind)}), now)
+	silent.put(beat(clusterA, scanner, now, []configv1beta1.ProducedType{produced(sbomType, 0, imageKind)}), now)
 	got, _ = silent.of(sbomType)
 	require.Equal(t, "it declares no schema", got.noTable)
 	require.Empty(t, got.fingerprint)
@@ -242,7 +243,7 @@ func TestAnAuthorsNamesAreNoSQL(t *testing.T) {
 }
 
 // seeded returns a store that holds records and beats.
-func seeded(t *testing.T, records []fleetv1alpha1.HubEvidence, beats []fleetv1alpha1.CollectorHeartbeat) store.Store {
+func seeded(t *testing.T, records []fleetv1beta1.HubEvidence, beats []fleetv1alpha1.CollectorHeartbeat) store.Store {
 	t.Helper()
 	s := store.NewMemory(storeOptions)
 	for i := range records {
@@ -301,7 +302,7 @@ func retitled(schema string) string {
 }
 
 // sbomNames returns the names of the fixture's SBOMs.
-func sbomNames(records []fleetv1alpha1.HubEvidence) []string {
+func sbomNames(records []fleetv1beta1.HubEvidence) []string {
 	var out []string
 	for _, e := range records {
 		if e.Type == sdkevidence.TypeSBOM {
@@ -507,7 +508,7 @@ func TestATypeThatNobodyDeclaresHasNoRows(t *testing.T) {
 	require.Eventually(t, func() bool {
 		d, _ := f.decl.of(sdkevidence.TypeSBOM)
 		r := record{evidenceType: d.name, source: scanner, made: time.Now()}
-		return f.decl.state(r, time.Now()) == fleetv1alpha1.EvidenceStale
+		return f.decl.state(r, time.Now()) == fleetv1beta1.EvidenceStale
 	}, 5*time.Second, 10*time.Millisecond)
 	aligned(t, f)
 	tx, err = f.wait(t.Context(), d)

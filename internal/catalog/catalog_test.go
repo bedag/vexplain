@@ -29,7 +29,7 @@ import (
 	"k8s.io/apiserver/pkg/cel/common"
 	"k8s.io/utils/ptr"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/catalog"
 	"github.com/bedag/vexplain/internal/collector/records"
@@ -87,7 +87,7 @@ var (
 // records.DeclarationOf gives for capabilities and feeds, with the default grace.
 func beat(name, cluster string, renewed time.Time, capabilities collector.Capabilities,
 	feeds ...collector.Feed) catalog.Heartbeat {
-	c := &configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: name}}
+	c := &configv1beta1.Collector{ObjectMeta: metav1.ObjectMeta{Name: name}}
 	d := records.Declared{Version: "1.0.0", Feeds: feeds, Capabilities: capabilities}
 	return catalog.Heartbeat{
 		Name:        fmt.Sprintf("%s-%s", name, cluster),
@@ -490,8 +490,8 @@ func TestARuleOutlivesAClusterBehind(t *testing.T) {
 	exposure, ok := c.Type(evidence.TypeExposure)
 	require.True(t, ok)
 	compile := func(properties string) error {
-		_, err := rules.Compile(configv1alpha1.RuleSpec{
-			Inputs:               []configv1alpha1.RuleInput{{Name: "exposure", Type: evidence.TypeExposure}},
+		_, err := rules.Compile(configv1beta1.RuleSpec{
+			Inputs:               []configv1beta1.RuleInput{{Name: "exposure", Type: evidence.TypeExposure}},
 			Condition:            "true",
 			PropertiesExpression: &properties,
 		}, rules.Declarations{Schemas: map[string]common.Schema{"exposure": exposure.Schema}})
@@ -513,8 +513,8 @@ func TestARuleFailsOverARecordOfTheClusterBehind(t *testing.T) {
 	got, ok := c.Type(grants)
 	require.True(t, ok)
 	require.NotNil(t, got.Schema, "typed: the evaluation of an untyped rule fails in the same words")
-	rule, err := rules.Compile(configv1alpha1.RuleSpec{
-		Inputs:    []configv1alpha1.RuleInput{{Name: input, Type: grants}},
+	rule, err := rules.Compile(configv1beta1.RuleSpec{
+		Inputs:    []configv1beta1.RuleInput{{Name: input, Type: grants}},
 		Condition: "role.advisory == ''",
 	}, rules.Declarations{Schemas: map[string]common.Schema{input: got.Schema}})
 	require.NoError(t, err)
@@ -559,7 +559,7 @@ func TestAHeartbeatTurnsNoPlaybook(t *testing.T) {
 	const owned = `{"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object", "properties": {` +
 		`"owner": {"type": "string"%s}}}`
 	pb := playbooktest.RoleReview()
-	pb.Spec.Rules = []configv1alpha1.PlaybookRule{{Rule: playbooktest.ReadOnly}}
+	pb.Spec.Rules = []configv1beta1.PlaybookRule{{Rule: playbooktest.ReadOnly}}
 	pool := playbooktest.Rules()
 	pool[playbooktest.ReadOnly].Spec.Condition = "true"
 	pool[playbooktest.ReadOnly].Spec.MessageExpression = ptr.To("'ask ' + role.owner")
@@ -568,7 +568,7 @@ func TestAHeartbeatTurnsNoPlaybook(t *testing.T) {
 		t.Helper()
 		plan, err := playbook.Compile(pb, pool, c, c.Generation(), playbooktest.NewKinds())
 		require.NoError(t, err)
-		require.Equal(t, configv1alpha1.ReasonRuleInvalid, plan.Readiness().Reason, when)
+		require.Equal(t, configv1beta1.ReasonRuleInvalid, plan.Readiness().Reason, when)
 		require.Contains(t, plan.Readiness().Message, "reads role.owner, which its type withholds", when)
 	}
 
@@ -721,51 +721,51 @@ func TestTheCatalogServesItsReadersAtOnce(t *testing.T) {
 // heartbeat's cluster, and a Hub stream's are the hub's own. Each declares what the heartbeat does, with its version
 // and grace, and an operation that declares no timeout has 600 seconds.
 func TestHeartbeatsOfSplitsRoles(t *testing.T) {
-	apiKind := func(gk schema.GroupKind) configv1alpha1.GroupKind {
-		return configv1alpha1.GroupKind{Group: ptr.To(gk.Group), Kind: gk.Kind}
+	apiKind := func(gk schema.GroupKind) configv1beta1.GroupKind {
+		return configv1beta1.GroupKind{Group: ptr.To(gk.Group), Kind: gk.Kind}
 	}
 	// The collector of the heartbeat, its operation, the key of the kind that it introduces, and its feed's version.
 	const source, operation, key, version = "inventory", "look-up", "digest of the image", "2026-12-09"
 	since, spokeRenewed, hubRenewed := t0.Add(-time.Hour), t0.Add(-time.Minute), t0.Add(-2*time.Minute)
 	built := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
-	consumes := []configv1alpha1.ConsumedType{{Type: presence, OnChange: configv1alpha1.OnChangeIgnore}}
+	consumes := []configv1beta1.ConsumedType{{Type: presence, OnChange: configv1beta1.OnChangeIgnore}}
 	h := &fleetv1alpha1.CollectorHeartbeat{
 		ObjectMeta: metav1.ObjectMeta{Name: "cluster-a.inventory"},
 		Cluster:    clusterA, Collector: source, Version: ptr.To("1.0.0"), GraceSeconds: 120,
-		Declaration: &configv1alpha1.CollectorCapabilities{
-			Kinds: []configv1alpha1.IntroducedKind{
-				{Group: image.Group, Kind: image.Kind, Key: key, Scope: configv1alpha1.KindScopeFleet},
+		Declaration: &configv1beta1.CollectorCapabilities{
+			Kinds: []configv1beta1.IntroducedKind{
+				{Group: image.Group, Kind: image.Kind, Key: key, Scope: configv1beta1.KindScopeFleet},
 			},
-			Produces: []configv1alpha1.ProducedType{{
-				Type: sbom, Subjects: []configv1alpha1.GroupKind{apiKind(image)},
-				Resources: []configv1alpha1.GroupKind{apiKind(deployment)}, MaxAgeSeconds: ptr.To[int64](3600),
+			Produces: []configv1beta1.ProducedType{{
+				Type: sbom, Subjects: []configv1beta1.GroupKind{apiKind(image)},
+				Resources: []configv1beta1.GroupKind{apiKind(deployment)}, MaxAgeSeconds: ptr.To[int64](3600),
 				Schema: ptr.To(sbomSchema),
 			}},
-			Watch: configv1alpha1.CollectorWatchSupported,
-			Operations: []configv1alpha1.CollectorOperation{{
+			Watch: configv1beta1.CollectorWatchSupported,
+			Operations: []configv1beta1.CollectorOperation{{
 				Name: operation, Subject: apiKind(image), Produces: []string{sbom}, Consumes: consumes,
-				When: configv1alpha1.OperationWhenEverySubject,
+				When: configv1beta1.OperationWhenEverySubject,
 			}},
 		},
-		Feeds: []configv1alpha1.CollectorFeed{{Name: "db", Version: version, BuiltTime: ptr.To(metav1.NewTime(built))}},
-		Streams: []configv1alpha1.CollectorStream{
-			{Role: configv1alpha1.CollectorRoleSpoke, State: configv1alpha1.CollectorStreamLive,
+		Feeds: []configv1beta1.CollectorFeed{{Name: "db", Version: version, BuiltTime: ptr.To(metav1.NewTime(built))}},
+		Streams: []configv1beta1.CollectorStream{
+			{Role: configv1beta1.CollectorRoleSpoke, State: configv1beta1.CollectorStreamLive,
 				Since: metav1.NewTime(since), RenewTime: metav1.NewTime(spokeRenewed)},
-			{Role: configv1alpha1.CollectorRoleHub, State: configv1alpha1.CollectorStreamNone,
+			{Role: configv1beta1.CollectorRoleHub, State: configv1beta1.CollectorStreamNone,
 				Since: metav1.NewTime(since), RenewTime: metav1.NewTime(hubRenewed)},
 		},
 	}
-	live, none := string(configv1alpha1.CollectorStreamLive), string(configv1alpha1.CollectorStreamNone)
+	live, none := string(configv1beta1.CollectorStreamLive), string(configv1beta1.CollectorStreamNone)
 	declared := func(stream records.Stream) records.Declaration {
 		return records.Declaration{
 			Version: "1.0.0", GraceSeconds: 120,
 			Kinds: []records.DeclaredKind{{Group: image.Group, Kind: image.Kind, Key: key,
-				Scope: configv1alpha1.KindScopeFleet}},
-			Types: []records.DeclaredType{{Type: sbom, Subjects: []configv1alpha1.GroupKind{apiKind(image)},
-				Resources: []configv1alpha1.GroupKind{apiKind(deployment)}, MaxAgeSeconds: ptr.To[int64](3600),
+				Scope: configv1beta1.KindScopeFleet}},
+			Types: []records.DeclaredType{{Type: sbom, Subjects: []configv1beta1.GroupKind{apiKind(image)},
+				Resources: []configv1beta1.GroupKind{apiKind(deployment)}, MaxAgeSeconds: ptr.To[int64](3600),
 				Schema: json.RawMessage(sbomSchema)}},
 			Operations: []records.DeclaredOperation{{Name: operation, Subject: apiKind(image), Produces: []string{sbom},
-				Consumes: consumes, When: configv1alpha1.OperationWhenEverySubject, TimeoutSeconds: 600}},
+				Consumes: consumes, When: configv1beta1.OperationWhenEverySubject, TimeoutSeconds: 600}},
 			Feeds:  []records.DeclaredFeed{{Name: "db", Version: version, BuiltTime: &built}},
 			Stream: stream,
 		}

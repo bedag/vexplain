@@ -23,14 +23,14 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/conditions"
 )
 
 const generation = 3
 
 func ready(status metav1.ConditionStatus, reason string) metav1.Condition {
-	return metav1.Condition{Type: configv1alpha1.ConditionReady, Status: status, Reason: reason,
+	return metav1.Condition{Type: configv1beta1.ConditionReady, Status: status, Reason: reason,
 		Message: "The message of " + reason + ".", ObservedGeneration: generation}
 }
 
@@ -45,7 +45,7 @@ func types(list []metav1.Condition) map[string]metav1.ConditionStatus {
 
 func TestSetReadyKeepsTheThreeConditionsConsistent(t *testing.T) {
 	yes, no, unknown := metav1.ConditionTrue, metav1.ConditionFalse, metav1.ConditionUnknown
-	readyType, reconcilingType, stalledType := configv1alpha1.ConditionReady, configv1alpha1.ConditionReconciling, configv1alpha1.ConditionStalled
+	readyType, reconcilingType, stalledType := configv1beta1.ConditionReady, configv1beta1.ConditionReconciling, configv1beta1.ConditionStalled
 	for name, tc := range map[string]struct {
 		ready    metav1.ConditionStatus
 		progress conditions.Progress
@@ -65,8 +65,8 @@ func TestSetReadyKeepsTheThreeConditionsConsistent(t *testing.T) {
 			// longer hold.
 			for _, before := range [][]metav1.Condition{
 				nil,
-				{ready(no, "Before"), {Type: configv1alpha1.ConditionStalled, Status: yes, Reason: "Before"}},
-				{ready(unknown, "Before"), {Type: configv1alpha1.ConditionReconciling, Status: yes, Reason: "Before"}},
+				{ready(no, "Before"), {Type: configv1beta1.ConditionStalled, Status: yes, Reason: "Before"}},
+				{ready(unknown, "Before"), {Type: configv1beta1.ConditionReconciling, Status: yes, Reason: "Before"}},
 			} {
 				list := append([]metav1.Condition(nil), before...)
 				in := ready(tc.ready, "Now")
@@ -84,12 +84,12 @@ func TestSetReadyKeepsTheThreeConditionsConsistent(t *testing.T) {
 }
 
 func TestSetReadyKeepsOtherConditions(t *testing.T) {
-	list := []metav1.Condition{{Type: configv1alpha1.ConditionConnected, Status: metav1.ConditionTrue, Reason: "Connected"}}
+	list := []metav1.Condition{{Type: configv1beta1.ConditionConnected, Status: metav1.ConditionTrue, Reason: "Connected"}}
 
 	conditions.SetReady(&list, ready(metav1.ConditionFalse, "Invalid"), conditions.Stalled)
 
-	require.NotNil(t, meta.FindStatusCondition(list, configv1alpha1.ConditionConnected))
-	require.True(t, meta.IsStatusConditionTrue(list, configv1alpha1.ConditionStalled))
+	require.NotNil(t, meta.FindStatusCondition(list, configv1beta1.ConditionConnected))
+	require.True(t, meta.IsStatusConditionTrue(list, configv1beta1.ConditionStalled))
 }
 
 func TestSetReadySaysWhetherItChangedAnything(t *testing.T) {
@@ -104,7 +104,7 @@ func TestSetReadySaysWhetherItChangedAnything(t *testing.T) {
 	require.False(t, conditions.SetReady(&list, ready(metav1.ConditionTrue, "Valid"), conditions.Stalled))
 
 	stalled := []metav1.Condition{ready(metav1.ConditionFalse, "Invalid"),
-		{Type: configv1alpha1.ConditionStalled, Status: metav1.ConditionTrue, Reason: "Invalid", Message: "The message of Invalid.",
+		{Type: configv1beta1.ConditionStalled, Status: metav1.ConditionTrue, Reason: "Invalid", Message: "The message of Invalid.",
 			ObservedGeneration: generation}}
 	require.False(t, conditions.SetReady(&stalled, ready(metav1.ConditionFalse, "Invalid"), conditions.Stalled))
 	require.True(t, conditions.SetReady(&stalled, ready(metav1.ConditionFalse, "Other"), conditions.Stalled),

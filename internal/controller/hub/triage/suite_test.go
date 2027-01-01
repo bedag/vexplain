@@ -38,8 +38,9 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
-	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
+	clusterv1beta1 "github.com/bedag/vexplain/api/cluster/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/agent/evidence"
 	"github.com/bedag/vexplain/internal/agent/ledger"
 	"github.com/bedag/vexplain/internal/agent/ledger/api"
@@ -92,7 +93,7 @@ var _ evidence.Reader = (*swappable)(nil)
 
 func (s *swappable) set(f *evidence.Fake) { s.current.Store(f) }
 
-func (s *swappable) Records(ctx context.Context, evidenceType string, subject fleetv1alpha1.ObjectRef) (
+func (s *swappable) Records(ctx context.Context, evidenceType string, subject fleetv1beta1.ObjectRef) (
 	[]evidence.Record, error) {
 	if s.unsynced.Load() {
 		return nil, evidence.ErrNotSynced
@@ -161,8 +162,8 @@ var _ = BeforeSuite(func() {
 
 // hubMapper knows the fleet Results and LedgerEntries, the kinds that the controller reads from the hub API server.
 func hubMapper() meta.RESTMapper {
-	m := meta.NewDefaultRESTMapper([]schema.GroupVersion{fleetv1alpha1.SchemeGroupVersion, clusterv1alpha1.SchemeGroupVersion})
-	m.Add(fleetv1alpha1.SchemeGroupVersion.WithKind("Result"), meta.RESTScopeRoot)
+	m := meta.NewDefaultRESTMapper([]schema.GroupVersion{fleetv1beta1.SchemeGroupVersion, clusterv1beta1.SchemeGroupVersion})
+	m.Add(fleetv1beta1.SchemeGroupVersion.WithKind("Result"), meta.RESTScopeRoot)
 	m.Add(fleetv1alpha1.SchemeGroupVersion.WithKind("LedgerEntry"), meta.RESTScopeRoot)
 	return m
 }

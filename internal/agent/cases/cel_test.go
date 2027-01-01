@@ -21,7 +21,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/rules"
 )
@@ -36,21 +36,21 @@ func designsCase(t *testing.T) cases.Case {
 }
 
 func TestConditionsOfThePlaybookAndTheInvestigationMustAllHold(t *testing.T) {
-	playbooks := []configv1alpha1.MatchCondition{{Name: "only-open", Expression: "case.results.warn > 0"}}
-	this := []configv1alpha1.MatchCondition{
+	playbooks := []configv1beta1.MatchCondition{{Name: "only-open", Expression: "case.results.warn > 0"}}
+	this := []configv1beta1.MatchCondition{
 		{Name: "this-cve", Expression: `case.finding.vulnerabilityID == "` + cve + `"`}}
-	that := []configv1alpha1.MatchCondition{
+	that := []configv1beta1.MatchCondition{
 		{Name: "that-cve", Expression: `case.finding.vulnerabilityID == "CVE-2026-0002"`}}
 
 	for _, tc := range []struct {
-		conds [][]configv1alpha1.MatchCondition
+		conds [][]configv1beta1.MatchCondition
 		match bool
 	}{
 		{nil, true},
-		{[][]configv1alpha1.MatchCondition{playbooks}, true},
-		{[][]configv1alpha1.MatchCondition{playbooks, this}, true},
-		{[][]configv1alpha1.MatchCondition{playbooks, that}, false},
-		{[][]configv1alpha1.MatchCondition{that, playbooks}, false},
+		{[][]configv1beta1.MatchCondition{playbooks}, true},
+		{[][]configv1beta1.MatchCondition{playbooks, this}, true},
+		{[][]configv1beta1.MatchCondition{playbooks, that}, false},
+		{[][]configv1beta1.MatchCondition{that, playbooks}, false},
 	} {
 		conds, err := cases.CompileConditions(tc.conds...)
 		require.NoError(t, err)
@@ -59,16 +59,16 @@ func TestConditionsOfThePlaybookAndTheInvestigationMustAllHold(t *testing.T) {
 		require.Equal(t, tc.match, match, tc.conds)
 	}
 
-	_, err := cases.CompileConditions(playbooks, []configv1alpha1.MatchCondition{{Name: "broken", Expression: "case.("}})
+	_, err := cases.CompileConditions(playbooks, []configv1beta1.MatchCondition{{Name: "broken", Expression: "case.("}})
 	require.ErrorContains(t, err, "broken")
-	_, err = cases.CompileConditions([]configv1alpha1.MatchCondition{{Name: "not-bool", Expression: `"yes"`}})
+	_, err = cases.CompileConditions([]configv1beta1.MatchCondition{{Name: "not-bool", Expression: `"yes"`}})
 	require.ErrorContains(t, err, "not-bool")
-	_, err = cases.CompileConditions([]configv1alpha1.MatchCondition{{Name: "unknown", Expression: "ledger.size() > 0"}})
+	_, err = cases.CompileConditions([]configv1beta1.MatchCondition{{Name: "unknown", Expression: "ledger.size() > 0"}})
 	require.ErrorContains(t, err, "unknown", "a condition sees case alone")
 }
 
 func TestAConditionThatFailsNamesItself(t *testing.T) {
-	conds, err := cases.CompileConditions([]configv1alpha1.MatchCondition{
+	conds, err := cases.CompileConditions([]configv1beta1.MatchCondition{
 		{Name: "only-open", Expression: "case.results.warn > 0"},
 		{Name: "no-such-field", Expression: "case.finding.nope > 1"},
 	})
@@ -77,7 +77,7 @@ func TestAConditionThatFailsNamesItself(t *testing.T) {
 	require.ErrorContains(t, err, "no-such-field")
 	require.False(t, match)
 
-	conds, err = cases.CompileConditions([]configv1alpha1.MatchCondition{{Name: "dyn", Expression: "case.finding.vulnerabilityID"}})
+	conds, err = cases.CompileConditions([]configv1beta1.MatchCondition{{Name: "dyn", Expression: "case.finding.vulnerabilityID"}})
 	require.NoError(t, err, "dyn is checked when it runs")
 	match, err = conds.Match(designsCase(t))
 	require.ErrorContains(t, err, "dyn")
@@ -89,7 +89,7 @@ func TestAConditionThatFailsNamesItself(t *testing.T) {
 func TestAFailureQuotesNothingOfTheCase(t *testing.T) {
 	c := designsCase(t)
 	c.Finding["match"] = "KEPTFROMMODELS"
-	conds, err := cases.CompileConditions([]configv1alpha1.MatchCondition{{Name: "ours", Expression: "ip(case.finding.match).family() == 4"}})
+	conds, err := cases.CompileConditions([]configv1beta1.MatchCondition{{Name: "ours", Expression: "ip(case.finding.match).family() == 4"}})
 	require.NoError(t, err)
 	_, failed := conds.Match(c)
 	key, err := cases.CompileKey("url(case.finding.match).getHost()")
@@ -108,7 +108,7 @@ func TestAConditionPastTheCostLimitIsAnError(t *testing.T) {
 		items[i] = int64(i)
 	}
 	c.Finding["items"] = items
-	conds, err := cases.CompileConditions([]configv1alpha1.MatchCondition{{Name: "costly",
+	conds, err := cases.CompileConditions([]configv1beta1.MatchCondition{{Name: "costly",
 		Expression: "case.finding.items.all(a, case.finding.items.all(b, case.finding.items.all(c, a + b + c >= 0)))"}})
 	require.NoError(t, err)
 	match, err := conds.Match(c)

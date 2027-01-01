@@ -40,6 +40,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/conditions"
 )
 
@@ -89,9 +90,9 @@ func (r *AgentProfileReconciler) Reconcile(ctx context.Context, req ctrl.Request
 
 	_, err := Load(ctx, r.Client, r.OperatorNamespace, &obj)
 	ready := metav1.Condition{
-		Type:               configv1alpha1.ConditionReady,
+		Type:               configv1beta1.ConditionReady,
 		Status:             metav1.ConditionTrue,
-		Reason:             configv1alpha1.ReasonValid,
+		Reason:             configv1beta1.ReasonValid,
 		Message:            "The instructions can be read, and the runner has what it needs to run a case.",
 		ObservedGeneration: obj.Generation,
 	}
@@ -106,7 +107,7 @@ func (r *AgentProfileReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	case err != nil:
 		return ctrl.Result{}, err
 	}
-	wasFailing := meta.IsStatusConditionFalse(obj.Status.Conditions, configv1alpha1.ConditionReady)
+	wasFailing := meta.IsStatusConditionFalse(obj.Status.Conditions, configv1beta1.ConditionReady)
 	conditionChanged := conditions.SetReady(&obj.Status.Conditions, ready, progress)
 	observedChanged := conditions.Observe(&obj.Status.ObservedGeneration, obj.Generation)
 	if !conditionChanged && !observedChanged {

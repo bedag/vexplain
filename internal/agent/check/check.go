@@ -35,8 +35,9 @@ import (
 	k8sjson "k8s.io/apimachinery/pkg/util/json"
 	"k8s.io/utils/ptr"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/ledger"
@@ -68,7 +69,7 @@ type validation struct {
 
 // Compile compiles a playbook's validations over case, proposal and ledger. Its error names the validation that doesn't
 // compile or gives no boolean.
-func Compile(v []configv1alpha1.TriageValidation) (*Validations, error) {
+func Compile(v []configv1beta1.TriageValidation) (*Validations, error) {
 	env, err := cases.Env("proposal", "ledger")
 	if err != nil {
 		return nil, err
@@ -297,7 +298,7 @@ func object(e ledger.Entry) map[string]any {
 }
 
 // ref returns r as a case's subject is: with every field, an absent one as "".
-func ref(r fleetv1alpha1.ObjectRef) map[string]any {
+func ref(r fleetv1beta1.ObjectRef) map[string]any {
 	return map[string]any{
 		"cluster": ptr.Deref(r.Cluster, ""), "group": ptr.Deref(r.Group, ""), "kind": r.Kind,
 		"namespace": ptr.Deref(r.Namespace, ""), "name": r.Name,

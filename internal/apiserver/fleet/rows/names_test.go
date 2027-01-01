@@ -30,6 +30,7 @@ import (
 	"k8s.io/utils/ptr"
 
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	sdkevidence "github.com/bedag/vexplain/sdk/evidence"
 )
 
@@ -75,26 +76,26 @@ func TestEveryRowSaysWhatItsSubjectIsCalled(t *testing.T) {
 	tbl, err := st.(rest.Lister).ConvertToTable(t.Context(), all, nil)
 	require.NoError(t, err)
 	require.Equal(t, shop1+"@"+aa11, tbl.Rows[0].Cells[1])
-	row := fleetv1alpha1.EvidenceRow{Subject: &fleetv1alpha1.ObjectRef{Kind: "Image", Name: "sha256:" +
+	row := fleetv1beta1.EvidenceRow{Subject: &fleetv1beta1.ObjectRef{Kind: "Image", Name: "sha256:" +
 		strings.Repeat("0123456789abcdef", 4)}, SubjectName: ptr.To(shop1)}
-	tbl, err = st.(rest.Lister).ConvertToTable(t.Context(), &fleetv1alpha1.EvidenceRowList{
-		Summary: all.Summary, Items: []fleetv1alpha1.EvidenceRow{row}}, nil)
+	tbl, err = st.(rest.Lister).ConvertToTable(t.Context(), &fleetv1beta1.EvidenceRowList{
+		Summary: all.Summary, Items: []fleetv1beta1.EvidenceRow{row}}, nil)
 	require.NoError(t, err)
 	require.Equal(t, shop1+"@sha256:0123456789ab", tbl.Rows[0].Cells[1])
 
 	// A name with a colon that is no digest stays whole.
-	role := fleetv1alpha1.EvidenceRow{
-		Subject:     &fleetv1alpha1.ObjectRef{Kind: "ClusterRole", Name: "system:aggregate-to-admin"},
+	role := fleetv1beta1.EvidenceRow{
+		Subject:     &fleetv1beta1.ObjectRef{Kind: "ClusterRole", Name: "system:aggregate-to-admin"},
 		SubjectName: ptr.To("system:aggregate-to-admin")}
-	tbl, err = st.(rest.Lister).ConvertToTable(t.Context(), &fleetv1alpha1.EvidenceRowList{
-		Summary: all.Summary, Items: []fleetv1alpha1.EvidenceRow{role}}, nil)
+	tbl, err = st.(rest.Lister).ConvertToTable(t.Context(), &fleetv1beta1.EvidenceRowList{
+		Summary: all.Summary, Items: []fleetv1beta1.EvidenceRow{role}}, nil)
 	require.NoError(t, err)
 	require.NotContains(t, tbl.Rows[0].Cells[1], "@")
 }
 
 // listWithin lists selector's rows, giving up after d.
 func listWithin(t *testing.T, st rest.Storage, selector string,
-	d time.Duration) (*fleetv1alpha1.EvidenceRowList, error) {
+	d time.Duration) (*fleetv1beta1.EvidenceRowList, error) {
 	t.Helper()
 	sel, err := fields.ParseSelector(selector)
 	require.NoError(t, err)
@@ -105,7 +106,7 @@ func listWithin(t *testing.T, st rest.Storage, selector string,
 	if err != nil {
 		return nil, err
 	}
-	return list.(*fleetv1alpha1.EvidenceRowList), nil
+	return list.(*fleetv1beta1.EvidenceRowList), nil
 }
 
 func TestAListWaitsForNames(t *testing.T) {
@@ -191,7 +192,7 @@ func TestAMissingSubjectIsNamedAndALongNameIsNot(t *testing.T) {
 	now := time.Now()
 	records, beats := fixture(t, now)
 	const named, long = "sha256:ff66", "sha256:ff77"
-	presence := func(digest string, refs ...string) fleetv1alpha1.HubEvidence {
+	presence := func(digest string, refs ...string) fleetv1beta1.HubEvidence {
 		return hubRecord(t, clusterA, sdkevidence.TypePresence, workloads, imageRef(digest), sdkevidence.Presence{
 			DigestKind: sdkevidence.DigestKindRepoDigest, References: refs})
 	}

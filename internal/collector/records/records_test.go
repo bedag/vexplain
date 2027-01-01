@@ -27,7 +27,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/runtime"
 
-	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
+	clusterv1beta1 "github.com/bedag/vexplain/api/cluster/v1beta1"
 	"github.com/bedag/vexplain/internal/apiserver/cluster"
 	"github.com/bedag/vexplain/internal/apiserver/fleet"
 	"github.com/bedag/vexplain/internal/apiserver/registry"
@@ -67,7 +67,7 @@ func TestClusterEvidenceIsIdentifiedAndDigested(t *testing.T) {
 	e, err := records.ClusterEvidence(presence(), "workloads")
 	require.NoError(t, err)
 	require.Equal(t, "workloads-57baf0bec82374ae60a943052bc2af00e8cd45f6", e.Name)
-	require.Equal(t, "workloads", e.Labels[clusterv1alpha1.LabelSource])
+	require.Equal(t, "workloads", e.Labels[clusterv1beta1.LabelSource])
 	require.Regexp(t, "^[0-9a-f]{64}$", e.Annotations[records.AnnotationDigest])
 	require.Empty(t, registry.Validate(evidenceKind(t, cluster.Kinds()), e))
 
@@ -105,7 +105,7 @@ func TestDataAboveTheThresholdIsGzipped(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, e.Data.Raw)
 	require.NotEmpty(t, e.BinaryData)
-	require.Equal(t, clusterv1alpha1.DataContentEncodingGzip, *e.DataContentEncoding)
+	require.Equal(t, clusterv1beta1.DataContentEncodingGzip, *e.DataContentEncoding)
 	got, err := records.Data(e.Data, e.BinaryData, string(*e.DataContentEncoding))
 	require.NoError(t, err)
 	require.Equal(t, []byte(r.Data), got)

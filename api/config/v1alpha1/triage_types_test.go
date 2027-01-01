@@ -33,6 +33,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/testenv"
 )
 
@@ -58,6 +59,7 @@ var _ = BeforeSuite(func() {
 	cfg := testenv.StartAPIServer()
 	scheme := runtime.NewScheme()
 	Expect(configv1alpha1.AddToScheme(scheme)).To(Succeed())
+	Expect(configv1beta1.AddToScheme(scheme)).To(Succeed())
 	var err error
 	k8sClient, err = client.New(cfg, client.Options{Scheme: scheme})
 	Expect(err).NotTo(HaveOccurred())
@@ -89,13 +91,13 @@ func refusedWith(parts ...string) types.GomegaMatcher {
 }
 
 // playbook returns a playbook that the schema accepts, with triage as its triage section.
-func playbook(triage *configv1alpha1.PlaybookTriage) *configv1alpha1.Playbook {
-	return &configv1alpha1.Playbook{
+func playbook(triage *configv1beta1.PlaybookTriage) *configv1beta1.Playbook {
+	return &configv1beta1.Playbook{
 		ObjectMeta: metav1.ObjectMeta{Name: apiName("playbook")},
-		Spec: configv1alpha1.PlaybookSpec{
-			Subject: configv1alpha1.GroupKind{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image"},
-			Report:  []configv1alpha1.GroupKind{{Group: ptr.To("apps"), Kind: "Deployment"}},
-			Rules:   []configv1alpha1.PlaybookRule{{Rule: "fix-available"}},
+		Spec: configv1beta1.PlaybookSpec{
+			Subject: configv1beta1.GroupKind{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image"},
+			Report:  []configv1beta1.GroupKind{{Group: ptr.To("apps"), Kind: "Deployment"}},
+			Rules:   []configv1beta1.PlaybookRule{{Rule: "fix-available"}},
 			Triage:  triage,
 		},
 	}
@@ -110,7 +112,7 @@ func builtin() configv1alpha1.AgentRunner {
 // external is a runner that the agent at url serves.
 func external(url string) *configv1alpha1.ExternalRunner {
 	return &configv1alpha1.ExternalRunner{URL: url, Audience: "agent-a",
-		ServiceAccountRef: configv1alpha1.ServiceAccountReference{Namespace: "team-a", Name: "triage"}}
+		ServiceAccountRef: configv1beta1.ServiceAccountReference{Namespace: "team-a", Name: "triage"}}
 }
 
 // agentProfile returns a profile with runner and spec as it is otherwise.
@@ -150,32 +152,32 @@ validations:
 
 var _ = Describe("What an admin sets for the triage plane", func() {
 	It("takes a playbook with a triage section", func() {
-		var triage configv1alpha1.PlaybookTriage
+		var triage configv1beta1.PlaybookTriage
 		Expect(yaml.UnmarshalStrict([]byte(designTriage), &triage)).To(Succeed())
 		obj := playbook(&triage)
 		createObject(obj)
 
-		var got configv1alpha1.Playbook
+		var got configv1beta1.Playbook
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), &got)).To(Succeed())
 		Expect(got.Spec.Triage).To(Equal(&triage))
 	})
 
 	It("refuses instructions that are both inline and from a ConfigMap", func() {
-		obj := playbook(&configv1alpha1.PlaybookTriage{
-			AgentProfileRef: configv1alpha1.AgentProfileReference{Name: defaultName},
-			Instructions: &configv1alpha1.Instructions{Inline: ptr.To("Read the SBOM first."),
-				ConfigMapKeyRef: &configv1alpha1.ConfigMapKeyRef{Name: "instructions", Key: "instructions.md"}},
+		obj := playbook(&configv1beta1.PlaybookTriage{
+			AgentProfileRef: configv1beta1.AgentProfileReference{Name: defaultName},
+			Instructions: &configv1beta1.Instructions{Inline: ptr.To("Read the SBOM first."),
+				ConfigMapKeyRef: &configv1beta1.ConfigMapKeyRef{Name: "instructions", Key: "instructions.md"}},
 		})
 		Expect(k8sClient.Create(ctx, obj)).To(refusedWith("spec.triage.instructions",
 			"instructions are inline or from a ConfigMap, not both"))
 	})
 
 	It("refuses a type under include and onDemand at once", func() {
-		sbom := configv1alpha1.TriageEvidenceType{Type: "ch.bedag.vexplain.sbom.v1"}
-		obj := playbook(&configv1alpha1.PlaybookTriage{
-			AgentProfileRef: configv1alpha1.AgentProfileReference{Name: defaultName},
-			Evidence: &configv1alpha1.TriageEvidence{Include: []configv1alpha1.TriageEvidenceType{sbom},
-				OnDemand: []configv1alpha1.TriageEvidenceType{sbom}},
+		sbom := configv1beta1.TriageEvidenceType{Type: "ch.bedag.vexplain.sbom.v1"}
+		obj := playbook(&configv1beta1.PlaybookTriage{
+			AgentProfileRef: configv1beta1.AgentProfileReference{Name: defaultName},
+			Evidence: &configv1beta1.TriageEvidence{Include: []configv1beta1.TriageEvidenceType{sbom},
+				OnDemand: []configv1beta1.TriageEvidenceType{sbom}},
 		})
 		Expect(k8sClient.Create(ctx, obj)).To(refusedWith("spec.triage.evidence",
 			"a type is named once across include and onDemand"))
@@ -220,7 +222,7 @@ var _ = Describe("What an admin sets for the triage plane", func() {
 				Description: ptr.To("Fetches advisory pages from an allowlist of domains"),
 				URL:         "https://advisories.example/mcp",
 				HeadersFrom: []configv1alpha1.HeaderFrom{{Name: "Authorization", ValueFrom: configv1alpha1.HeaderValueSource{
-					SecretKeyRef: &configv1alpha1.SecretKeyRef{Name: "advisories-token", Key: "token"}}}},
+					SecretKeyRef: &configv1beta1.SecretKeyRef{Name: "advisories-token", Key: "token"}}}},
 				ToolNames:        []string{"fetch"},
 				AddressArguments: []configv1alpha1.AddressArgument{{Tool: "fetch", Argument: "url"}},
 			},

@@ -25,7 +25,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/utils/ptr"
 
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 )
 
 // Fake is a Reader for tests: it holds the records put into it and serves the types it is told to. Its zero value
@@ -57,7 +57,7 @@ func (f *Fake) Serve(evidenceType string, t Type) {
 
 // Records returns the records put of the type about the subject, sorted by cluster, each without the details that
 // Serve said of the type.
-func (f *Fake) Records(_ context.Context, evidenceType string, subject fleetv1alpha1.ObjectRef) ([]Record, error) {
+func (f *Fake) Records(_ context.Context, evidenceType string, subject fleetv1beta1.ObjectRef) ([]Record, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var found []Record

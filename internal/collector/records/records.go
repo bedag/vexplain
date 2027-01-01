@@ -27,8 +27,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 
-	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	clusterv1beta1 "github.com/bedag/vexplain/api/cluster/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
@@ -55,11 +55,11 @@ func malformed(format string, args ...any) error {
 
 // ClusterEvidence returns r from source as a spoke stores it: identified, its data in data up to
 // collector.CompressAbove and gzipped in binaryData above, and the digest annotation.
-func ClusterEvidence(r collector.Record, source string) (*clusterv1alpha1.SpokeEvidence, error) {
+func ClusterEvidence(r collector.Record, source string) (*clusterv1beta1.SpokeEvidence, error) {
 	if r.Subject.Cluster != "" {
 		return nil, malformed("a spoke's record is about its own cluster, and the subject names %q", r.Subject.Cluster)
 	}
-	e := &clusterv1alpha1.SpokeEvidence{
+	e := &clusterv1beta1.SpokeEvidence{
 		Type: r.Type, Source: source, Time: metav1.NewTime(r.Time), CoveragePercent: r.CoveragePercent,
 		Subject: clusterRef(r.Subject),
 	}
@@ -75,7 +75,7 @@ func ClusterEvidence(r collector.Record, source string) (*clusterv1alpha1.SpokeE
 	}
 	e.Data = raw
 	if binary != nil {
-		enc := clusterv1alpha1.DataContentEncodingGzip
+		enc := clusterv1beta1.DataContentEncodingGzip
 		e.BinaryData, e.DataContentEncoding = binary, &enc
 	}
 	e.Identify()
@@ -84,8 +84,8 @@ func ClusterEvidence(r collector.Record, source string) (*clusterv1alpha1.SpokeE
 }
 
 // FleetEvidence returns r as the hub stores it; cluster is "" for what the hub produces.
-func FleetEvidence(r collector.Record, source, cluster string) (*fleetv1alpha1.HubEvidence, error) {
-	e := &fleetv1alpha1.HubEvidence{
+func FleetEvidence(r collector.Record, source, cluster string) (*fleetv1beta1.HubEvidence, error) {
+	e := &fleetv1beta1.HubEvidence{
 		Type: r.Type, Source: source, Time: metav1.NewTime(r.Time), CoveragePercent: r.CoveragePercent,
 		Subject: fleetRef(r.Subject),
 	}
@@ -101,7 +101,7 @@ func FleetEvidence(r collector.Record, source, cluster string) (*fleetv1alpha1.H
 	}
 	e.Data = raw
 	if binary != nil {
-		enc := fleetv1alpha1.DataContentEncodingGzip
+		enc := fleetv1beta1.DataContentEncodingGzip
 		e.BinaryData, e.DataContentEncoding = binary, &enc
 	}
 	e.Identify()
@@ -147,12 +147,12 @@ func ptr(s string) *string {
 	return &s
 }
 
-func clusterRef(r collector.Ref) clusterv1alpha1.ObjectRef {
-	return clusterv1alpha1.ObjectRef{Group: ptr(r.Group), Kind: r.Kind, Namespace: ptr(r.Namespace), Name: r.Name}
+func clusterRef(r collector.Ref) clusterv1beta1.ObjectRef {
+	return clusterv1beta1.ObjectRef{Group: ptr(r.Group), Kind: r.Kind, Namespace: ptr(r.Namespace), Name: r.Name}
 }
 
-func fleetRef(r collector.Ref) fleetv1alpha1.ObjectRef {
-	return fleetv1alpha1.ObjectRef{
+func fleetRef(r collector.Ref) fleetv1beta1.ObjectRef {
+	return fleetv1beta1.ObjectRef{
 		Cluster: ptr(r.Cluster), Group: ptr(r.Group), Kind: r.Kind, Namespace: ptr(r.Namespace), Name: r.Name,
 	}
 }

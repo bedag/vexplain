@@ -46,8 +46,8 @@ import (
 	genericoptions "k8s.io/apiserver/pkg/server/options"
 	"k8s.io/apiserver/pkg/util/compatibility"
 
-	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	clusterv1beta1 "github.com/bedag/vexplain/api/cluster/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/apiserver/cluster"
 	"github.com/bedag/vexplain/internal/apiserver/fleet"
 	"github.com/bedag/vexplain/internal/apiserver/fleet/rows"
@@ -322,10 +322,10 @@ func New(mode Mode, config *genericapiserver.RecommendedConfig, maxListBytes int
 	var evidence schema.GroupResource
 	switch mode {
 	case ModeSpoke:
-		gv, kinds = clusterv1alpha1.SchemeGroupVersion, cluster.Kinds()
+		gv, kinds = clusterv1beta1.SchemeGroupVersion, cluster.Kinds()
 		evidence = schema.GroupResource{Group: gv.Group, Resource: "spokeevidences"}
 	case ModeHub:
-		gv, kinds = fleetv1alpha1.SchemeGroupVersion, fleet.Kinds()
+		gv, kinds = fleetv1beta1.SchemeGroupVersion, fleet.Kinds()
 		evidence = schema.GroupResource{Group: gv.Group, Resource: "hubevidences"}
 	default:
 		return nil, fmt.Errorf("unknown mode %q", mode)
@@ -407,7 +407,7 @@ func refuseEvidenceApply(next http.Handler, evidence schema.GroupResource) http.
 // value is escaped: a search by value is the one place where a person writes a value into a selector, and the parser
 // only says that a character is unescaped. The chain sets the request info before it reaches next's wrapper.
 func explainSelector(next http.Handler) http.Handler {
-	evidenceRows := schema.GroupResource{Group: fleetv1alpha1.SchemeGroupVersion.Group, Resource: "evidencerows"}
+	evidenceRows := schema.GroupResource{Group: fleetv1beta1.SchemeGroupVersion.Group, Resource: "evidencerows"}
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if info, ok := genericapirequest.RequestInfoFrom(req.Context()); ok && info.IsResourceRequest &&
 			req.Method == http.MethodGet && info.APIGroup == evidenceRows.Group && info.Resource == evidenceRows.Resource {

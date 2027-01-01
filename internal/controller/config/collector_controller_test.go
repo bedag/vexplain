@@ -50,7 +50,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/collector/certs"
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/collector/streams"
@@ -85,10 +85,10 @@ var _ = Describe("Checking a collector", func() {
 		serveSDK(name, &helloCollector{})
 
 		By("waiting for its Deployment, without asking the collector anything")
-		expectReady(name, metav1.ConditionUnknown, configv1alpha1.ReasonProgressing)
+		expectReady(name, metav1.ConditionUnknown, configv1beta1.ReasonProgressing)
 
 		makeAvailable(name, runningDigest)
-		got, _ := expectReady(name, metav1.ConditionTrue, configv1alpha1.ReasonHealthy)
+		got, _ := expectReady(name, metav1.ConditionTrue, configv1beta1.ReasonHealthy)
 		Expect(got.Status.Version).To(HaveValue(Equal("1.2.3")))
 		// The deployer reads the pod through the manager's cache, which may see it after the Deployment.
 		Eventually(func(g Gomega) *string {
@@ -105,25 +105,25 @@ var _ = Describe("Checking a collector", func() {
 		serveSDK(name, &scheduledHello{helloCollector{feeds: []collector.Feed{{Name: databaseFeed, Version: "v7", BuiltTime: built}}}})
 		makeAvailable(name, runningDigest)
 
-		got, _ := expectReady(name, metav1.ConditionTrue, configv1alpha1.ReasonHealthy)
-		hello := configv1alpha1.GroupKind{Kind: helloKind}
-		Expect(got.Status.Capabilities).To(Equal(&configv1alpha1.CollectorCapabilities{
-			Roles: []configv1alpha1.CollectorRole{configv1alpha1.CollectorRoleHub, configv1alpha1.CollectorRoleSpoke},
-			Kinds: []configv1alpha1.IntroducedKind{{
-				Kind: helloKind, Key: "the name of the greeting", Scope: configv1alpha1.KindScopeCluster,
+		got, _ := expectReady(name, metav1.ConditionTrue, configv1beta1.ReasonHealthy)
+		hello := configv1beta1.GroupKind{Kind: helloKind}
+		Expect(got.Status.Capabilities).To(Equal(&configv1beta1.CollectorCapabilities{
+			Roles: []configv1beta1.CollectorRole{configv1beta1.CollectorRoleHub, configv1beta1.CollectorRoleSpoke},
+			Kinds: []configv1beta1.IntroducedKind{{
+				Kind: helloKind, Key: "the name of the greeting", Scope: configv1beta1.KindScopeCluster,
 			}},
-			Produces: []configv1alpha1.ProducedType{
-				{Type: greetingType, Subjects: []configv1alpha1.GroupKind{hello}, Schema: ptr.To(`{"type": "object", "required": ["text"]}`)},
-				{Type: helloType, Subjects: []configv1alpha1.GroupKind{hello}, MaxAgeSeconds: ptr.To[int64](3600),
-					Resources: []configv1alpha1.GroupKind{{Group: ptr.To(groupApps), Kind: kindDeployment}}, Schema: ptr.To(`{"type": "object"}`)},
+			Produces: []configv1beta1.ProducedType{
+				{Type: greetingType, Subjects: []configv1beta1.GroupKind{hello}, Schema: ptr.To(`{"type": "object", "required": ["text"]}`)},
+				{Type: helloType, Subjects: []configv1beta1.GroupKind{hello}, MaxAgeSeconds: ptr.To[int64](3600),
+					Resources: []configv1beta1.GroupKind{{Group: ptr.To(groupApps), Kind: kindDeployment}}, Schema: ptr.To(`{"type": "object"}`)},
 			},
-			Watch: configv1alpha1.CollectorWatchSupported,
-			Operations: []configv1alpha1.CollectorOperation{{
-				Name: greet, Subject: hello, Produces: []string{greetingType}, When: configv1alpha1.OperationWhenEverySubject,
-				Consumes:       []configv1alpha1.ConsumedType{{Type: helloType, OnChange: configv1alpha1.OnChangeIgnore}},
+			Watch: configv1beta1.CollectorWatchSupported,
+			Operations: []configv1beta1.CollectorOperation{{
+				Name: greet, Subject: hello, Produces: []string{greetingType}, When: configv1beta1.OperationWhenEverySubject,
+				Consumes:       []configv1beta1.ConsumedType{{Type: helloType, OnChange: configv1beta1.OnChangeIgnore}},
 				TimeoutSeconds: 600,
 			}},
-			Schedules: []configv1alpha1.CollectorSchedule{{Name: scheduleRefresh, Cron: cronEverySixHours}},
+			Schedules: []configv1beta1.CollectorSchedule{{Name: scheduleRefresh, Cron: cronEverySixHours}},
 		}))
 		Expect(got.Status.Feeds).To(ConsistOf(And(
 			HaveField("Name", databaseFeed),
@@ -146,8 +146,8 @@ var _ = Describe("Checking a collector", func() {
 		serveFake(name, f)
 		makeAvailable(name, runningDigest)
 
-		got, _ := expectReady(name, metav1.ConditionTrue, configv1alpha1.ReasonHealthy)
-		Expect(got.Status.Capabilities.Schedules).To(Equal([]configv1alpha1.CollectorSchedule{
+		got, _ := expectReady(name, metav1.ConditionTrue, configv1beta1.ReasonHealthy)
+		Expect(got.Status.Capabilities.Schedules).To(Equal([]configv1beta1.CollectorSchedule{
 			{Name: scheduleCompact, Cron: cronWeekly}, {Name: scheduleRefresh, Cron: cronEverySixHours},
 		}))
 		Expect(got.Status.Feeds).To(ConsistOf(And(
@@ -165,7 +165,7 @@ var _ = Describe("Checking a collector", func() {
 		f.answer(func(info *collectorv1beta1.GetInfoResponse, _ *collectorv1beta1.GetCapabilitiesResponse) {
 			info.Feeds[0].Version = "v8"
 		})
-		Eventually(func(g Gomega) []configv1alpha1.CollectorFeed {
+		Eventually(func(g Gomega) []configv1beta1.CollectorFeed {
 			got, _ := readyOf(name)(g)
 			return got.Status.Feeds
 		}, deployTimeout, deployPoll).Should(ConsistOf(HaveField("Version", "v8")))
@@ -180,7 +180,7 @@ var _ = Describe("Checking a collector", func() {
 		serveFake(name, f)
 		makeAvailable(name, runningDigest)
 
-		got, ready := expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonPackageInvalid)
+		got, ready := expectReady(name, metav1.ConditionFalse, configv1beta1.ReasonPackageInvalid)
 		Expect(ready.Message).To(ContainSubstring(databaseFeed))
 		Expect(got.Status.Feeds).To(BeEmpty())
 	})
@@ -194,9 +194,9 @@ var _ = Describe("Checking a collector", func() {
 		serveFake(name, f)
 		makeAvailable(name, runningDigest)
 
-		got, ready := expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonUnsupportedAPIVersion)
+		got, ready := expectReady(name, metav1.ConditionFalse, configv1beta1.ReasonUnsupportedAPIVersion)
 		Expect(ready.Message).To(And(ContainSubstring(`"v1alpha1"`), ContainSubstring("v1beta1")))
-		Expect(meta.IsStatusConditionTrue(got.Status.Conditions, configv1alpha1.ConditionStalled)).To(BeTrue())
+		Expect(meta.IsStatusConditionTrue(got.Status.Conditions, configv1beta1.ConditionStalled)).To(BeTrue())
 		Expect(got.Status.Capabilities).To(BeNil())
 		Expect(got.Status.Version).To(BeNil())
 		Eventually(unhealthyEvents(name), deployTimeout, deployPoll).Should(HaveLen(1))
@@ -210,10 +210,10 @@ var _ = Describe("Checking a collector", func() {
 		serveFake(name, f)
 		makeAvailable(name, runningDigest)
 
-		got, ready := expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonUnsupportedAPIVersion)
+		got, ready := expectReady(name, metav1.ConditionFalse, configv1beta1.ReasonUnsupportedAPIVersion)
 		Expect(ready.Message).To(And(ContainSubstring("doesn't speak v1beta1 of the collector API"),
 			ContainSubstring("unknown service")))
-		Expect(meta.IsStatusConditionTrue(got.Status.Conditions, configv1alpha1.ConditionStalled)).To(BeTrue())
+		Expect(meta.IsStatusConditionTrue(got.Status.Conditions, configv1beta1.ConditionStalled)).To(BeTrue())
 		Expect(got.Status.Capabilities).To(BeNil())
 	})
 
@@ -226,7 +226,7 @@ var _ = Describe("Checking a collector", func() {
 		serveFake(name, f)
 		makeAvailable(name, runningDigest)
 
-		got, ready := expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonPackageInvalid)
+		got, ready := expectReady(name, metav1.ConditionFalse, configv1beta1.ReasonPackageInvalid)
 		Expect(ready.Message).To(ContainSubstring(`"Hello Type"`))
 		Expect(got.Status.Capabilities).To(BeNil(), "nothing partial is written")
 
@@ -234,10 +234,10 @@ var _ = Describe("Checking a collector", func() {
 		f.answer(func(_ *collectorv1beta1.GetInfoResponse, caps *collectorv1beta1.GetCapabilitiesResponse) {
 			caps.Produces[0].Type = helloType
 		})
-		got, _ = expectReady(name, metav1.ConditionTrue, configv1alpha1.ReasonHealthy)
+		got, _ = expectReady(name, metav1.ConditionTrue, configv1beta1.ReasonHealthy)
 		Expect(got.Status.Capabilities).NotTo(BeNil())
-		Expect(got.Status.Capabilities.Produces).To(Equal([]configv1alpha1.ProducedType{
-			{Type: helloType, Subjects: []configv1alpha1.GroupKind{{Kind: helloKind}}, Schema: ptr.To(`{"type": "object"}`)},
+		Expect(got.Status.Capabilities.Produces).To(Equal([]configv1beta1.ProducedType{
+			{Type: helloType, Subjects: []configv1beta1.GroupKind{{Kind: helloKind}}, Schema: ptr.To(`{"type": "object"}`)},
 		}))
 	})
 
@@ -251,7 +251,7 @@ var _ = Describe("Checking a collector", func() {
 		serveFake(name, f)
 		makeAvailable(name, runningDigest)
 
-		got, _ := expectReady(name, metav1.ConditionTrue, configv1alpha1.ReasonHealthy)
+		got, _ := expectReady(name, metav1.ConditionTrue, configv1beta1.ReasonHealthy)
 		Expect(got.Status.Capabilities.Produces[0].Schema).To(HaveValue(Equal(schemaText)))
 	})
 
@@ -303,7 +303,7 @@ var _ = Describe("Checking a collector", func() {
 		name := newCollector(helloSpec(""))
 		serveFake(name, f)
 		makeAvailable(name, runningDigest)
-		expectReady(name, metav1.ConditionTrue, configv1alpha1.ReasonHealthy)
+		expectReady(name, metav1.ConditionTrue, configv1beta1.ReasonHealthy)
 		Consistently(eventsOf(name, configcontroller.EventReasonNoSchema), 3*time.Second, 500*time.Millisecond).Should(BeEmpty())
 	})
 
@@ -316,7 +316,7 @@ var _ = Describe("Checking a collector", func() {
 		serveFake(name, f)
 		makeAvailable(name, runningDigest)
 
-		got, ready := expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonPackageInvalid)
+		got, ready := expectReady(name, metav1.ConditionFalse, configv1beta1.ReasonPackageInvalid)
 		Expect(ready.Message).To(ContainSubstring(helloType))
 		Expect(ready.Message).To(ContainSubstring("65537 bytes"))
 		Expect(ready.Message).To(ContainSubstring("65536"))
@@ -339,7 +339,7 @@ var _ = Describe("Checking a collector", func() {
 		serveFake(name, f)
 		makeAvailable(name, runningDigest)
 
-		got, ready := expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonPackageInvalid)
+		got, ready := expectReady(name, metav1.ConditionFalse, configv1beta1.ReasonPackageInvalid)
 		Expect(ready.Message).To(ContainSubstring("553293 bytes"))
 		Expect(ready.Message).To(ContainSubstring("524288"))
 		Expect(got.Status.Capabilities).To(BeNil())
@@ -350,19 +350,19 @@ var _ = Describe("Checking a collector", func() {
 		serveSDK(name, &helloCollector{})
 		makeAvailable(name, runningDigest)
 
-		got, ready := expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonSettingsInvalid)
+		got, ready := expectReady(name, metav1.ConditionFalse, configv1beta1.ReasonSettingsInvalid)
 		Expect(ready.Message).To(ContainSubstring("/greeting"))
 		Expect(got.Status.Capabilities).NotTo(BeNil(), "the package itself is fine, so what it declares is recorded")
 
 		Eventually(func() error {
-			var obj configv1alpha1.Collector
+			var obj configv1beta1.Collector
 			if err := k8sClient.Get(ctx, client.ObjectKey{Name: name}, &obj); err != nil {
 				return err
 			}
 			obj.Spec.Settings = &runtime.RawExtension{Raw: []byte(`{"greeting": "hello"}`)}
 			return k8sClient.Update(ctx, &obj)
 		}, deployTimeout, deployPoll).Should(Succeed())
-		expectReady(name, metav1.ConditionTrue, configv1alpha1.ReasonHealthy)
+		expectReady(name, metav1.ConditionTrue, configv1beta1.ReasonHealthy)
 	})
 
 	It("is SettingsInvalid when the collector's own check refuses the settings, and gives its problems", func() {
@@ -372,7 +372,7 @@ var _ = Describe("Checking a collector", func() {
 		}})
 		makeAvailable(name, runningDigest)
 
-		_, ready := expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonSettingsInvalid)
+		_, ready := expectReady(name, metav1.ConditionFalse, configv1beta1.ReasonSettingsInvalid)
 		Expect(ready.Message).To(ContainSubstring("the greeting must be in English"))
 	})
 
@@ -386,17 +386,17 @@ var _ = Describe("Checking a collector", func() {
 		serveFake(name, f)
 		makeAvailable(name, runningDigest)
 
-		got, _ := expectReady(name, metav1.ConditionUnknown, configv1alpha1.ReasonNoData)
+		got, _ := expectReady(name, metav1.ConditionUnknown, configv1beta1.ReasonNoData)
 		Expect(got.Status.Capabilities).NotTo(BeNil(), "the collector answered everything but its health")
 		Consistently(func(g Gomega) string {
 			_, ready := readyOf(name)(g)
 			return ready.Reason
-		}, 3*time.Second, 500*time.Millisecond).Should(Equal(configv1alpha1.ReasonNoData))
+		}, 3*time.Second, 500*time.Millisecond).Should(Equal(configv1beta1.ReasonNoData))
 		Expect(unhealthyEvents(name)(Default)).To(BeEmpty())
 
 		By("failing once the grace is over")
 		clock.advance(3 * time.Minute)
-		_, ready := expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonCollectorFailing)
+		_, ready := expectReady(name, metav1.ConditionFalse, configv1beta1.ReasonCollectorFailing)
 		Expect(ready.Message).To(ContainSubstring("NOT_SERVING"))
 		Eventually(unhealthyEvents(name), deployTimeout, deployPoll).Should(HaveLen(1))
 		event := unhealthyEvents(name)(Default)[0]
@@ -408,7 +408,7 @@ var _ = Describe("Checking a collector", func() {
 
 		By("being Healthy once it answers SERVING again")
 		f.serve(true)
-		got, _ = expectReady(name, metav1.ConditionTrue, configv1alpha1.ReasonHealthy)
+		got, _ = expectReady(name, metav1.ConditionTrue, configv1beta1.ReasonHealthy)
 		Expect(got.Status.LastSuccessTime).NotTo(BeNil())
 		Expect(unhealthyEvents(name)(Default)).To(HaveLen(1), "recovering records no event")
 	})
@@ -419,7 +419,7 @@ var _ = Describe("Checking a collector", func() {
 		name := newCollector(helloSpec(""))
 		serveFake(name, newFakeCollector())
 		makeAvailable(name, runningDigest)
-		expectReady(name, metav1.ConditionTrue, configv1alpha1.ReasonHealthy)
+		expectReady(name, metav1.ConditionTrue, configv1beta1.ReasonHealthy)
 
 		Eventually(func(g Gomega) {
 			var d appsv1.Deployment
@@ -427,11 +427,11 @@ var _ = Describe("Checking a collector", func() {
 			d.Status.AvailableReplicas, d.Status.ReadyReplicas = 0, 0
 			g.Expect(k8sClient.Status().Update(ctx, &d)).To(Succeed())
 		}, deployTimeout, deployPoll).Should(Succeed())
-		expectReady(name, metav1.ConditionUnknown, configv1alpha1.ReasonNoData)
+		expectReady(name, metav1.ConditionUnknown, configv1beta1.ReasonNoData)
 		Expect(unhealthyEvents(name)(Default)).To(BeEmpty(), "within the grace")
 
 		clock.advance(3 * time.Minute)
-		_, ready := expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonCollectorFailing)
+		_, ready := expectReady(name, metav1.ConditionFalse, configv1beta1.ReasonCollectorFailing)
 		Expect(ready.Message).To(ContainSubstring("0 of 1"))
 		Eventually(unhealthyEvents(name), deployTimeout, deployPoll).Should(HaveLen(1))
 		Consistently(unhealthyEvents(name), 3*time.Second, 500*time.Millisecond).Should(HaveLen(1))
@@ -445,7 +445,7 @@ var _ = Describe("Checking a collector", func() {
 		serveFake(name, f)
 		makeAvailable(name, runningDigest)
 
-		_, ready := expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonSettingsInvalid)
+		_, ready := expectReady(name, metav1.ConditionFalse, configv1beta1.ReasonSettingsInvalid)
 		Expect(len(ready.Message)).To(BeNumerically("<=", maxMessageBytes))
 		Expect(utf8.ValidString(ready.Message)).To(BeTrue())
 		Expect(strings.ContainsFunc(ready.Message, func(r rune) bool { return !unicode.IsPrint(r) })).To(BeFalse(), ready.Message)
@@ -461,16 +461,16 @@ var _ = Describe("Checking a collector", func() {
 		name := newCollector(helloSpec(""))
 		secret := client.ObjectKey{Namespace: operatorNamespace, Name: certs.SecretName(name)}
 		Eventually(func(g Gomega) {
-			var obj configv1alpha1.Collector
+			var obj configv1beta1.Collector
 			g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, &obj)).To(Succeed())
 			g.Expect(obj.Finalizers).To(ContainElement(evidenceFinalizer))
 			g.Expect(k8sClient.Get(ctx, secret, &corev1.Secret{})).To(Succeed())
 		}, deployTimeout, deployPoll).Should(Succeed())
 
 		By("deleting the Collector")
-		Expect(k8sClient.Delete(ctx, &configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: name}})).To(Succeed())
+		Expect(k8sClient.Delete(ctx, &configv1beta1.Collector{ObjectMeta: metav1.ObjectMeta{Name: name}})).To(Succeed())
 		Eventually(func() error {
-			return k8sClient.Get(ctx, client.ObjectKey{Name: name}, &configv1alpha1.Collector{})
+			return k8sClient.Get(ctx, client.ObjectKey{Name: name}, &configv1beta1.Collector{})
 		}, deployTimeout, deployPoll).Should(Satisfy(apierrors.IsNotFound), "the finalizer lets it go")
 
 		Expect(k8sClient.Get(ctx, secret, &corev1.Secret{})).
@@ -487,16 +487,16 @@ var _ = Describe("Checking a collector", func() {
 		name := newCollector(helloSpec(""))
 		serveFake(name, f)
 		makeAvailable(name, runningDigest)
-		healthy, _ := expectReady(name, metav1.ConditionTrue, configv1alpha1.ReasonHealthy)
+		healthy, _ := expectReady(name, metav1.ConditionTrue, configv1beta1.ReasonHealthy)
 
-		var got *configv1alpha1.Collector
-		Eventually(func(g Gomega) []configv1alpha1.CollectorStream {
+		var got *configv1beta1.Collector
+		Eventually(func(g Gomega) []configv1beta1.CollectorStream {
 			got, _ = readyOf(name)(g)
 			return got.Status.Streams
 		}, deployTimeout, deployPoll).Should(SatisfyAll(
-			HaveExactElements(HaveField("Role", configv1alpha1.CollectorRoleSpoke)),
+			HaveExactElements(HaveField("Role", configv1beta1.CollectorRoleSpoke)),
 			HaveEach(SatisfyAll(
-				HaveField("State", configv1alpha1.CollectorStreamNone),
+				HaveField("State", configv1beta1.CollectorStreamNone),
 				HaveField("RenewTime.Time", BeTemporally("~", time.Now(), time.Minute)),
 			)),
 		), "an entry for the role that spec.role names, though the package declares both")
@@ -515,13 +515,13 @@ func TestAnAnswerToGetInfoWithoutANameOrAVersionIsPackageInvalid(t *testing.T) {
 		reason string
 		says   string
 	}{
-		"no name":                        {func(i *collectorv1beta1.GetInfoResponse) { i.Name = "" }, configv1alpha1.ReasonPackageInvalid, "no name"},
-		"no version":                     {func(i *collectorv1beta1.GetInfoResponse) { i.Version = "" }, configv1alpha1.ReasonPackageInvalid, "no version"},
-		"a version of 129 characters":    {func(i *collectorv1beta1.GetInfoResponse) { i.Version = strings.Repeat("1", 129) }, configv1alpha1.ReasonPackageInvalid, "128"},
-		"a version that isn't printable": {func(i *collectorv1beta1.GetInfoResponse) { i.Version = "1.0\n" }, configv1alpha1.ReasonPackageInvalid, "printable"},
-		"no version of the API":          {func(i *collectorv1beta1.GetInfoResponse) { i.ApiVersions = nil }, configv1alpha1.ReasonUnsupportedAPIVersion, "v1beta1"},
+		"no name":                        {func(i *collectorv1beta1.GetInfoResponse) { i.Name = "" }, configv1beta1.ReasonPackageInvalid, "no name"},
+		"no version":                     {func(i *collectorv1beta1.GetInfoResponse) { i.Version = "" }, configv1beta1.ReasonPackageInvalid, "no version"},
+		"a version of 129 characters":    {func(i *collectorv1beta1.GetInfoResponse) { i.Version = strings.Repeat("1", 129) }, configv1beta1.ReasonPackageInvalid, "128"},
+		"a version that isn't printable": {func(i *collectorv1beta1.GetInfoResponse) { i.Version = "1.0\n" }, configv1beta1.ReasonPackageInvalid, "printable"},
+		"no version of the API":          {func(i *collectorv1beta1.GetInfoResponse) { i.ApiVersions = nil }, configv1beta1.ReasonUnsupportedAPIVersion, "v1beta1"},
 		"only another version of the API": {func(i *collectorv1beta1.GetInfoResponse) { i.ApiVersions = []string{"v9", "v1alpha2"} },
-			configv1alpha1.ReasonUnsupportedAPIVersion, `"v9", "v1alpha2"`},
+			configv1beta1.ReasonUnsupportedAPIVersion, `"v9", "v1alpha2"`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			info := newFakeCollector().info
@@ -780,26 +780,26 @@ func TestTheCapabilitiesAreRecordedInOrder(t *testing.T) {
 	recorded, err := configcontroller.CapabilitiesOf(answer)
 
 	require.NoError(t, err)
-	image, zone := configv1alpha1.GroupKind{Kind: "Image"}, configv1alpha1.GroupKind{Kind: "Zone"}
-	require.Equal(t, &configv1alpha1.CollectorCapabilities{
-		Roles: []configv1alpha1.CollectorRole{configv1alpha1.CollectorRoleHub, configv1alpha1.CollectorRoleSpoke},
-		Kinds: []configv1alpha1.IntroducedKind{
-			{Kind: "Image", Key: "its digest", Scope: configv1alpha1.KindScopeFleet},
-			{Kind: "Zone", Key: itsName, Scope: configv1alpha1.KindScopeCluster},
+	image, zone := configv1beta1.GroupKind{Kind: "Image"}, configv1beta1.GroupKind{Kind: "Zone"}
+	require.Equal(t, &configv1beta1.CollectorCapabilities{
+		Roles: []configv1beta1.CollectorRole{configv1beta1.CollectorRoleHub, configv1beta1.CollectorRoleSpoke},
+		Kinds: []configv1beta1.IntroducedKind{
+			{Kind: "Image", Key: "its digest", Scope: configv1beta1.KindScopeFleet},
+			{Kind: "Zone", Key: itsName, Scope: configv1beta1.KindScopeCluster},
 		},
-		Produces: []configv1alpha1.ProducedType{
-			{Type: greetingType, Subjects: []configv1alpha1.GroupKind{image}, MaxAgeSeconds: ptr.To[int64](600)},
-			{Type: helloType, Subjects: []configv1alpha1.GroupKind{image, zone}, MaxAgeSeconds: ptr.To[int64](600),
-				Resources: []configv1alpha1.GroupKind{{Group: ptr.To(groupApps), Kind: kindDeployment}, {Group: ptr.To("apps"), Kind: "StatefulSet"}}},
+		Produces: []configv1beta1.ProducedType{
+			{Type: greetingType, Subjects: []configv1beta1.GroupKind{image}, MaxAgeSeconds: ptr.To[int64](600)},
+			{Type: helloType, Subjects: []configv1beta1.GroupKind{image, zone}, MaxAgeSeconds: ptr.To[int64](600),
+				Resources: []configv1beta1.GroupKind{{Group: ptr.To(groupApps), Kind: kindDeployment}, {Group: ptr.To("apps"), Kind: "StatefulSet"}}},
 		},
-		Watch: configv1alpha1.CollectorWatchNotSupported,
-		Operations: []configv1alpha1.CollectorOperation{
-			{Name: greet, Subject: image, When: configv1alpha1.OperationWhenEverySubject, TimeoutSeconds: 600,
-				Consumes: []configv1alpha1.ConsumedType{
-					{Type: greetingType, OnChange: configv1alpha1.OnChangeIgnore},
-					{Type: helloType, OnChange: configv1alpha1.OnChangeAsk},
+		Watch: configv1beta1.CollectorWatchNotSupported,
+		Operations: []configv1beta1.CollectorOperation{
+			{Name: greet, Subject: image, When: configv1beta1.OperationWhenEverySubject, TimeoutSeconds: 600,
+				Consumes: []configv1beta1.ConsumedType{
+					{Type: greetingType, OnChange: configv1beta1.OnChangeIgnore},
+					{Type: helloType, OnChange: configv1beta1.OnChangeAsk},
 				}},
-			{Name: "wave", Subject: image, When: configv1alpha1.OperationWhenOnRequest, TimeoutSeconds: 90,
+			{Name: "wave", Subject: image, When: configv1beta1.OperationWhenOnRequest, TimeoutSeconds: 90,
 				Produces: []string{greetingType, helloType}},
 		},
 	}, recorded)
@@ -838,7 +838,7 @@ func TestAnOverrideOfAMaxAge(t *testing.T) {
 			})
 			obj := e.collectorObject()
 			for _, typ := range tc.overridden {
-				obj.Spec.Produces = append(obj.Spec.Produces, configv1alpha1.ProducedTypeOverride{Type: typ, MaxAgeSeconds: tc.seconds})
+				obj.Spec.Produces = append(obj.Spec.Produces, configv1beta1.ProducedTypeOverride{Type: typ, MaxAgeSeconds: tc.seconds})
 			}
 			require.NoError(t, e.client.Update(t.Context(), obj))
 			r := e.start()
@@ -849,11 +849,11 @@ func TestAnOverrideOfAMaxAge(t *testing.T) {
 			ready := e.reconcile(r)
 
 			if tc.refused == "" {
-				require.Equal(t, configv1alpha1.ReasonHealthy, ready.Reason, ready.Message)
+				require.Equal(t, configv1beta1.ReasonHealthy, ready.Reason, ready.Message)
 				return
 			}
 			require.Equal(t, metav1.ConditionFalse, ready.Status)
-			require.Equal(t, configv1alpha1.ReasonProducesInvalid, ready.Reason, ready.Message)
+			require.Equal(t, configv1beta1.ReasonProducesInvalid, ready.Reason, ready.Message)
 			require.Contains(t, ready.Message, `"`+tc.refused+`"`)
 			require.NotContains(t, ready.Message, helloType)
 			require.NotNil(t, e.collectorObject().Status.Capabilities, "what the package declares is recorded")
@@ -906,7 +906,7 @@ func TestTheFeedsAreRecordedInOrderInWholeSeconds(t *testing.T) {
 	feeds, reason, message := configcontroller.FeedsOf(info)
 
 	require.Empty(t, reason, message)
-	require.Equal(t, []configv1alpha1.CollectorFeed{
+	require.Equal(t, []configv1beta1.CollectorFeed{
 		{Name: advisoriesName, Version: "2026-11-01"},
 		{Name: databaseFeed, Version: "v7", BuiltTime: ptr.To(metav1.NewTime(built.Truncate(time.Second)))},
 	}, feeds)
@@ -936,7 +936,7 @@ func TestMalformedFeedsArePackageInvalid(t *testing.T) {
 
 			feeds, reason, message := configcontroller.FeedsOf(info)
 
-			require.Equal(t, configv1alpha1.ReasonPackageInvalid, reason)
+			require.Equal(t, configv1beta1.ReasonPackageInvalid, reason)
 			require.Contains(t, message, tc.says)
 			require.Nil(t, feeds)
 		})
@@ -1000,11 +1000,11 @@ func newGraceEnv(t *testing.T) *graceEnv {
 	}
 	e.client = fake.NewClientBuilder().
 		WithScheme(scheme).
-		WithObjects(&configv1alpha1.Collector{
+		WithObjects(&configv1beta1.Collector{
 			ObjectMeta: metav1.ObjectMeta{Name: graceCollector, Generation: 1},
-			Spec:       configv1alpha1.CollectorSpec{Package: examplePackage},
+			Spec:       configv1beta1.CollectorSpec{Package: examplePackage},
 		}).
-		WithStatusSubresource(&configv1alpha1.Collector{}).
+		WithStatusSubresource(&configv1beta1.Collector{}).
 		WithInterceptorFuncs(interceptor.Funcs{
 			Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 				if err := answer(verbGetObject, obj); err != nil {
@@ -1076,18 +1076,18 @@ func (e *graceEnv) reconcileFailing(r *configcontroller.CollectorReconciler) (*m
 // collectorReady returns the Collector's Ready condition.
 func (e *graceEnv) collectorReady() *metav1.Condition {
 	e.t.Helper()
-	ready := meta.FindStatusCondition(e.collectorObject().Status.Conditions, configv1alpha1.ConditionReady)
+	ready := meta.FindStatusCondition(e.collectorObject().Status.Conditions, configv1beta1.ConditionReady)
 	require.NotNil(e.t, ready)
 	return ready
 }
 
 // collectorObject reads the Collector, past the test's refusals.
-func (e *graceEnv) collectorObject() *configv1alpha1.Collector {
+func (e *graceEnv) collectorObject() *configv1beta1.Collector {
 	e.t.Helper()
 	refuse := e.refuse
 	e.refuse = nil
 	defer func() { e.refuse = refuse }()
-	var obj configv1alpha1.Collector
+	var obj configv1beta1.Collector
 	require.NoError(e.t, e.client.Get(e.t.Context(), e.request.NamespacedName, &obj))
 	return &obj
 }
@@ -1137,11 +1137,11 @@ func (e *graceEnv) healthy(r *configcontroller.CollectorReconciler) {
 	e.reconcile(r)
 	e.makeAvailable()
 	e.serve()
-	require.Equal(e.t, configv1alpha1.ReasonHealthy, e.reconcile(r).Reason)
+	require.Equal(e.t, configv1beta1.ReasonHealthy, e.reconcile(r).Reason)
 }
 
 // setRole sets spec.role of the Collector.
-func (e *graceEnv) setRole(role configv1alpha1.CollectorRole) {
+func (e *graceEnv) setRole(role configv1beta1.CollectorRole) {
 	e.t.Helper()
 	obj := e.collectorObject()
 	obj.Spec.Role = role
@@ -1190,45 +1190,45 @@ func TestAFailingHealthCheckWithinTheGraceIsNoDataAndAfterItCollectorFailing(t *
 	e := newGraceEnv(t)
 	first := e.start()
 	start := e.now
-	require.Equal(t, configv1alpha1.ReasonProgressing, e.reconcile(first).Reason)
+	require.Equal(t, configv1beta1.ReasonProgressing, e.reconcile(first).Reason)
 	e.makeAvailable()
 	e.serve()
 	e.collector.serve(false)
 
 	// The checks fail within the grace after the start.
 	e.now = start.Add(configcontroller.HealthGrace - time.Second)
-	require.Equal(t, configv1alpha1.ReasonNoData, e.reconcile(first).Reason)
+	require.Equal(t, configv1beta1.ReasonNoData, e.reconcile(first).Reason)
 	require.Empty(t, e.events())
 
 	// They fail after the grace.
 	e.now = start.Add(configcontroller.HealthGrace)
 	ready := e.reconcile(first)
 	require.Equal(t, metav1.ConditionFalse, ready.Status)
-	require.Equal(t, configv1alpha1.ReasonCollectorFailing, ready.Reason)
+	require.Equal(t, configv1beta1.ReasonCollectorFailing, ready.Reason)
 	require.Equal(t, []string{"Warning " + unhealthyReason + " " + ready.Message}, e.events())
-	require.Equal(t, configv1alpha1.ReasonCollectorFailing, e.reconcile(first).Reason)
+	require.Equal(t, configv1beta1.ReasonCollectorFailing, e.reconcile(first).Reason)
 	require.Empty(t, e.events(), "the event comes with the change only")
 
 	// The collector's certificate is issued again, which starts a grace of its own.
 	require.NoError(t, e.client.Delete(t.Context(), &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
 		Namespace: operatorNamespace, Name: certs.SecretName(graceCollector)}}))
 	reissued := e.now
-	require.Equal(t, configv1alpha1.ReasonNoData, e.reconcile(first).Reason)
+	require.Equal(t, configv1beta1.ReasonNoData, e.reconcile(first).Reason)
 	e.now = reissued.Add(configcontroller.HealthGrace - time.Second)
-	require.Equal(t, configv1alpha1.ReasonNoData, e.reconcile(first).Reason)
+	require.Equal(t, configv1beta1.ReasonNoData, e.reconcile(first).Reason)
 	require.Empty(t, e.events(), "leaving False is no failure")
 	e.now = reissued.Add(configcontroller.HealthGrace)
-	require.Equal(t, configv1alpha1.ReasonCollectorFailing, e.reconcile(first).Reason)
+	require.Equal(t, configv1beta1.ReasonCollectorFailing, e.reconcile(first).Reason)
 	require.Len(t, e.events(), 1)
 
 	// The collector serves.
 	e.collector.serve(true)
-	require.Equal(t, configv1alpha1.ReasonHealthy, e.reconcile(first).Reason)
+	require.Equal(t, configv1beta1.ReasonHealthy, e.reconcile(first).Reason)
 
 	// The operator starts again, and loads the authority: the collector's certificate stays, and the collector
 	// takes the new process's client at once.
 	second := e.start()
-	require.Equal(t, configv1alpha1.ReasonHealthy, e.reconcile(second).Reason)
+	require.Equal(t, configv1beta1.ReasonHealthy, e.reconcile(second).Reason)
 	require.Empty(t, e.events())
 
 	// Without the authority's Secret, the operator that starts makes a new authority, which issues the
@@ -1238,16 +1238,16 @@ func TestAFailingHealthCheckWithinTheGraceIsNoDataAndAfterItCollectorFailing(t *
 	third := e.start()
 	restarted := e.now
 	ready = e.reconcile(third)
-	require.Equal(t, configv1alpha1.ReasonNoData, ready.Reason, ready.Message)
+	require.Equal(t, configv1beta1.ReasonNoData, ready.Reason, ready.Message)
 	require.Empty(t, e.events())
 	e.now = restarted.Add(configcontroller.HealthGrace)
-	require.Equal(t, configv1alpha1.ReasonCollectorFailing, e.reconcile(third).Reason)
+	require.Equal(t, configv1beta1.ReasonCollectorFailing, e.reconcile(third).Reason)
 	require.Len(t, e.events(), 1)
 
 	// The collector loads the certificate that the new authority issued. The pool's connection waits a moment
 	// before it connects again, as after any failure.
 	e.serve()
-	require.Eventually(t, func() bool { return e.reconcile(third).Reason == configv1alpha1.ReasonHealthy }, 20*time.Second,
+	require.Eventually(t, func() bool { return e.reconcile(third).Reason == configv1beta1.ReasonHealthy }, 20*time.Second,
 		100*time.Millisecond)
 }
 
@@ -1264,12 +1264,12 @@ func TestADeletedCollectorsSecretGoesAndItsConnectionIsClosed(t *testing.T) {
 	secret.OwnerReferences = nil
 	require.NoError(t, e.client.Update(t.Context(), &secret))
 
-	require.NoError(t, e.client.Delete(t.Context(), &configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: graceCollector}}))
+	require.NoError(t, e.client.Delete(t.Context(), &configv1beta1.Collector{ObjectMeta: metav1.ObjectMeta{Name: graceCollector}}))
 	result, err := r.Reconcile(t.Context(), e.request)
 
 	require.NoError(t, err)
 	require.Zero(t, result.RequeueAfter)
-	require.True(t, apierrors.IsNotFound(e.client.Get(t.Context(), e.request.NamespacedName, &configv1alpha1.Collector{})),
+	require.True(t, apierrors.IsNotFound(e.client.Get(t.Context(), e.request.NamespacedName, &configv1beta1.Collector{})),
 		"the finalizer let it go")
 	require.True(t, apierrors.IsNotFound(e.client.Get(t.Context(),
 		client.ObjectKey{Namespace: operatorNamespace, Name: certs.SecretName(graceCollector)}, &corev1.Secret{})),
@@ -1300,7 +1300,7 @@ func TestACollectorWhoseDeploymentIsNoLongerAvailableIsFailingAfterTheGrace(t *t
 
 			e.setDeploymentStatus(status)
 			ready := e.reconcile(r)
-			require.Equal(t, configv1alpha1.ReasonNoData, ready.Reason, "within the grace")
+			require.Equal(t, configv1beta1.ReasonNoData, ready.Reason, "within the grace")
 			require.Contains(t, ready.Message, configcontroller.HealthGrace.String(), "the message gives the grace")
 			require.Contains(t, ready.Message, "Deployment", "and what the check found")
 			require.NotContains(t, ready.Message, "may not have loaded", "a Deployment's failure is none of the certificate's")
@@ -1309,7 +1309,7 @@ func TestACollectorWhoseDeploymentIsNoLongerAvailableIsFailingAfterTheGrace(t *t
 			ready = e.reconcile(r)
 
 			require.Equal(t, metav1.ConditionFalse, ready.Status)
-			require.Equal(t, configv1alpha1.ReasonCollectorFailing, ready.Reason, ready.Message)
+			require.Equal(t, configv1beta1.ReasonCollectorFailing, ready.Reason, ready.Message)
 			require.Contains(t, ready.Message, "Deployment")
 			require.Equal(t, []string{"Warning " + unhealthyReason + " " + ready.Message}, e.events())
 		})
@@ -1322,7 +1322,7 @@ func TestAPodThatIsStillStartingIsProgressingPastTheGrace(t *testing.T) {
 	e := newGraceEnv(t)
 	r := e.start()
 	start := e.now
-	require.Equal(t, configv1alpha1.ReasonProgressing, e.reconcile(r).Reason)
+	require.Equal(t, configv1beta1.ReasonProgressing, e.reconcile(r).Reason)
 	e.setDeploymentStatus(func(d *appsv1.Deployment) appsv1.DeploymentStatus {
 		return appsv1.DeploymentStatus{ObservedGeneration: d.Generation, Replicas: 1, UpdatedReplicas: 1,
 			Conditions: []appsv1.DeploymentCondition{{Type: appsv1.DeploymentProgressing, Status: corev1.ConditionTrue, Reason: "ReplicaSetUpdated"}}}
@@ -1332,7 +1332,7 @@ func TestAPodThatIsStillStartingIsProgressingPastTheGrace(t *testing.T) {
 	ready := e.reconcile(r)
 
 	require.Equal(t, metav1.ConditionUnknown, ready.Status)
-	require.Equal(t, configv1alpha1.ReasonProgressing, ready.Reason)
+	require.Equal(t, configv1beta1.ReasonProgressing, ready.Reason)
 	require.Empty(t, e.events())
 }
 
@@ -1357,22 +1357,22 @@ func TestATransientErrorThatLastsPastTheGraceIsAFailure(t *testing.T) {
 
 	ready, err := e.reconcileFailing(r)
 	require.True(t, apierrors.IsInternalError(err), err)
-	require.Equal(t, configv1alpha1.ReasonHealthy, ready.Reason, "an error that may pass leaves Ready as it was")
+	require.Equal(t, configv1beta1.ReasonHealthy, ready.Reason, "an error that may pass leaves Ready as it was")
 	e.now = failingSince.Add(configcontroller.HealthGrace - time.Second)
 	ready, _ = e.reconcileFailing(r)
-	require.Equal(t, configv1alpha1.ReasonHealthy, ready.Reason, "within the grace")
+	require.Equal(t, configv1beta1.ReasonHealthy, ready.Reason, "within the grace")
 	require.Empty(t, e.events())
 
 	e.now = failingSince.Add(configcontroller.HealthGrace)
 	ready, err = e.reconcileFailing(r)
 	require.True(t, apierrors.IsInternalError(err), "the error is still returned, for the retry")
 	require.Equal(t, metav1.ConditionFalse, ready.Status)
-	require.Equal(t, configv1alpha1.ReasonCollectorFailing, ready.Reason)
+	require.Equal(t, configv1beta1.ReasonCollectorFailing, ready.Reason)
 	require.Contains(t, ready.Message, "failed calling webhook")
 	require.Len(t, e.events(), 1)
 	e.now = e.now.Add(time.Minute)
 	ready, _ = e.reconcileFailing(r)
-	require.Equal(t, configv1alpha1.ReasonCollectorFailing, ready.Reason)
+	require.Equal(t, configv1beta1.ReasonCollectorFailing, ready.Reason)
 	require.Empty(t, e.events(), "the event comes with the change only")
 
 	// The webhook answers again: the reconcile succeeds, and a later run of errors starts a grace of its own.
@@ -1382,11 +1382,11 @@ func TestATransientErrorThatLastsPastTheGraceIsAFailure(t *testing.T) {
 		return appsv1.DeploymentStatus{ObservedGeneration: d.Generation, Replicas: 1, UpdatedReplicas: 1, AvailableReplicas: 1,
 			Conditions: rolledOut}
 	})
-	require.Equal(t, configv1alpha1.ReasonHealthy, e.reconcile(r).Reason)
+	require.Equal(t, configv1beta1.ReasonHealthy, e.reconcile(r).Reason)
 	e.changePackage("artifacts.example/vexplain/hello:0.3.0")
 	e.refuse = refuseUpdates
 	ready, _ = e.reconcileFailing(r)
-	require.Equal(t, configv1alpha1.ReasonHealthy, ready.Reason)
+	require.Equal(t, configv1beta1.ReasonHealthy, ready.Reason)
 }
 
 // A write of what the runtime config shapes that the API server refuses, as invalid, as a bad request, or as
@@ -1414,7 +1414,7 @@ func TestAWriteThatTheAPIServerRefusesIsRuntimeConfigInvalid(t *testing.T) {
 			ready := e.reconcile(r)
 
 			require.Equal(t, metav1.ConditionFalse, ready.Status)
-			require.Equal(t, configv1alpha1.ReasonRuntimeConfigInvalid, ready.Reason)
+			require.Equal(t, configv1beta1.ReasonRuntimeConfigInvalid, ready.Reason)
 			require.Contains(t, ready.Message, refusal.Error())
 			require.Len(t, e.events(), 1)
 		})
@@ -1425,7 +1425,7 @@ func TestAWriteThatTheAPIServerRefusesIsRuntimeConfigInvalid(t *testing.T) {
 // longer True: the deployer can't say that the collector works. One that trying again may fix, such as a conflict with
 // another write, leaves Ready as it was.
 func TestAnErrorBeforeTheChecksLeavesReadyNotTrueUnlessItMayPass(t *testing.T) {
-	configs := configv1alpha1.GroupVersion.WithResource("collectorruntimeconfigs").GroupResource()
+	configs := configv1beta1.GroupVersion.WithResource("collectorruntimeconfigs").GroupResource()
 	e := newGraceEnv(t)
 	r := e.start()
 	e.healthy(r)
@@ -1441,11 +1441,11 @@ func TestAnErrorBeforeTheChecksLeavesReadyNotTrueUnlessItMayPass(t *testing.T) {
 	}
 	ready, err := e.reconcileFailing(r)
 	require.True(t, apierrors.IsConflict(err), err)
-	require.Equal(t, configv1alpha1.ReasonHealthy, ready.Reason, "a conflict may pass when the deployer tries again")
+	require.Equal(t, configv1beta1.ReasonHealthy, ready.Reason, "a conflict may pass when the deployer tries again")
 	require.Empty(t, e.events())
 
 	e.refuse = func(verb string, obj client.Object) error {
-		if _, ok := obj.(*configv1alpha1.CollectorRuntimeConfig); ok && verb == verbGetObject {
+		if _, ok := obj.(*configv1beta1.CollectorRuntimeConfig); ok && verb == verbGetObject {
 			return apierrors.NewForbidden(configs, "default", errors.New(`User "system:serviceaccount:vexplain-system:controller-manager" cannot get resource "collectorruntimeconfigs"`))
 		}
 		return nil
@@ -1453,7 +1453,7 @@ func TestAnErrorBeforeTheChecksLeavesReadyNotTrueUnlessItMayPass(t *testing.T) {
 	ready, err = e.reconcileFailing(r)
 	require.True(t, apierrors.IsForbidden(err), err)
 	require.NotEqual(t, metav1.ConditionTrue, ready.Status, "the deployer can't say that the collector works")
-	require.Equal(t, configv1alpha1.ReasonCollectorFailing, ready.Reason)
+	require.Equal(t, configv1beta1.ReasonCollectorFailing, ready.Reason)
 	require.Len(t, e.events(), 1)
 }
 
@@ -1486,10 +1486,10 @@ func TestTheLastSuccessTimeIsWrittenOnAChangeAndWhenItIsFiveMinutesOld(t *testin
 	refreshed := e.now
 	e.now = refreshed.Add(configcontroller.HealthGrace)
 	e.collector.serve(false)
-	require.Equal(t, configv1alpha1.ReasonCollectorFailing, e.reconcile(r).Reason)
+	require.Equal(t, configv1beta1.ReasonCollectorFailing, e.reconcile(r).Reason)
 	e.now = e.now.Add(10 * time.Second)
 	e.collector.serve(true)
-	require.Equal(t, configv1alpha1.ReasonHealthy, e.reconcile(r).Reason)
+	require.Equal(t, configv1beta1.ReasonHealthy, e.reconcile(r).Reason)
 	require.True(t, lastSuccess().Equal(e.now))
 }
 
@@ -1516,7 +1516,7 @@ func TestAPodThatReportsABareImageIDGivesNoPackageDigest(t *testing.T) {
 	e.makeAvailableReporting(runningDigest)
 	e.serve()
 
-	require.Equal(t, configv1alpha1.ReasonHealthy, e.reconcile(r).Reason)
+	require.Equal(t, configv1beta1.ReasonHealthy, e.reconcile(r).Reason)
 	require.Nil(t, e.collectorObject().Status.PackageDigest)
 }
 
@@ -1571,9 +1571,9 @@ func TestTheRolloutOfADeployment(t *testing.T) {
 // A Collector whose package doesn't declare the role that spec.role names is WrongRole, and so isn't used.
 func TestACollectorWhosePackageLacksItsRoleIsWrongRole(t *testing.T) {
 	e := newGraceEnv(t)
-	e.setRole(configv1alpha1.CollectorRoleHub)
+	e.setRole(configv1beta1.CollectorRoleHub)
 	r := e.start()
-	r.Role = configv1alpha1.CollectorRoleHub
+	r.Role = configv1beta1.CollectorRoleHub
 	e.collector.answer(func(_ *collectorv1beta1.GetInfoResponse, caps *collectorv1beta1.GetCapabilitiesResponse) {
 		caps.Roles, caps.Operations = []collectorv1beta1.Role{collectorv1beta1.Role_ROLE_SPOKE}, nil
 	})
@@ -1584,14 +1584,14 @@ func TestACollectorWhosePackageLacksItsRoleIsWrongRole(t *testing.T) {
 	ready := e.reconcile(r)
 
 	require.Equal(t, metav1.ConditionFalse, ready.Status)
-	require.Equal(t, configv1alpha1.ReasonWrongRole, ready.Reason, ready.Message)
+	require.Equal(t, configv1beta1.ReasonWrongRole, ready.Reason, ready.Message)
 	require.Equal(t, "The collector's package doesn't declare the role Hub that the Collector names; it declares [Spoke].",
 		ready.Message)
 
 	// A collector that is never used records no success, and its status isn't written at each resync.
 	written := e.collectorObject().ResourceVersion
 	e.now = e.now.Add(30 * time.Second)
-	require.Equal(t, configv1alpha1.ReasonWrongRole, e.reconcile(r).Reason)
+	require.Equal(t, configv1beta1.ReasonWrongRole, e.reconcile(r).Reason)
 	require.Equal(t, written, e.collectorObject().ResourceVersion)
 	require.Nil(t, e.collectorObject().Status.LastSuccessTime)
 }
@@ -1604,28 +1604,28 @@ type recordingRuntime struct {
 	mu        sync.Mutex
 	synced    []*records.Declared
 	synces    int
-	refused   []configv1alpha1.RefusedType
-	streams   []configv1alpha1.CollectorStream
+	refused   []configv1beta1.RefusedType
+	streams   []configv1beta1.CollectorStream
 	forgetErr error
 	forgot    []string
 }
 
 func (r *recordingRuntime) Events() <-chan event.GenericEvent { return nil }
 
-func (r *recordingRuntime) Streams(string) []configv1alpha1.CollectorStream {
+func (r *recordingRuntime) Streams(string) []configv1beta1.CollectorStream {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return slices.Clone(r.streams)
 }
 
 // report sets the streams that the runtime reports.
-func (r *recordingRuntime) report(reported ...configv1alpha1.CollectorStream) {
+func (r *recordingRuntime) report(reported ...configv1beta1.CollectorStream) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.streams = reported
 }
 
-func (r *recordingRuntime) Sync(_ *configv1alpha1.Collector, d *records.Declared) {
+func (r *recordingRuntime) Sync(_ *configv1beta1.Collector, d *records.Declared) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.synced, r.synces = append(r.synced, d), r.synces+1
@@ -1641,7 +1641,7 @@ func (r *recordingRuntime) Forget(_ context.Context, name string) error {
 	return nil
 }
 
-func (r *recordingRuntime) Refused(string) []configv1alpha1.RefusedType {
+func (r *recordingRuntime) Refused(string) []configv1beta1.RefusedType {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return slices.Clone(r.refused)
@@ -1664,7 +1664,7 @@ func TestRuntimesGetTheDeclarationOfAReadyCollector(t *testing.T) {
 	e.makeAvailable()
 	e.serve()
 
-	require.Equal(t, configv1alpha1.ReasonHealthy, e.reconcile(r).Reason)
+	require.Equal(t, configv1beta1.ReasonHealthy, e.reconcile(r).Reason)
 
 	for _, recorded := range []*recordingRuntime{first, second} {
 		d := recorded.last()
@@ -1678,7 +1678,7 @@ func TestRuntimesGetTheDeclarationOfAReadyCollector(t *testing.T) {
 
 	// Settings that fail make the collector not Ready, and the runtimes get nothing.
 	e.collector.refuseSettings("the greeting must be in English")
-	require.Equal(t, configv1alpha1.ReasonSettingsInvalid, e.reconcile(r).Reason)
+	require.Equal(t, configv1beta1.ReasonSettingsInvalid, e.reconcile(r).Reason)
 	require.Nil(t, first.last())
 	require.Nil(t, second.last())
 }
@@ -1689,7 +1689,7 @@ func TestADeletedCollectorWaitsForItsRuntimes(t *testing.T) {
 	r := e.start()
 	r.Runtimes = []configcontroller.CollectorRuntime{forgetting}
 	e.healthy(r)
-	require.NoError(t, e.client.Delete(t.Context(), &configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: graceCollector}}))
+	require.NoError(t, e.client.Delete(t.Context(), &configv1beta1.Collector{ObjectMeta: metav1.ObjectMeta{Name: graceCollector}}))
 
 	_, err := r.Reconcile(t.Context(), e.request)
 
@@ -1702,7 +1702,7 @@ func TestADeletedCollectorWaitsForItsRuntimes(t *testing.T) {
 	_, err = r.Reconcile(t.Context(), e.request)
 
 	require.NoError(t, err)
-	require.True(t, apierrors.IsNotFound(e.client.Get(t.Context(), e.request.NamespacedName, &configv1alpha1.Collector{})))
+	require.True(t, apierrors.IsNotFound(e.client.Get(t.Context(), e.request.NamespacedName, &configv1beta1.Collector{})))
 	require.Equal(t, []string{graceCollector}, forgetting.forgot)
 }
 
@@ -1710,11 +1710,11 @@ func TestRefusalsShowInTheStatus(t *testing.T) {
 	e := newGraceEnv(t)
 	earlier := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
 	later := earlier.Add(time.Hour).Add(500 * time.Millisecond)
-	first := &recordingRuntime{refused: []configv1alpha1.RefusedType{
+	first := &recordingRuntime{refused: []configv1beta1.RefusedType{
 		{Type: greetingType, Count: 2, LastReason: "SchemaViolation", LastMessage: "the data breaks the schema", LastTime: metav1.NewTime(later)},
 		{Type: helloType, Count: 1, LastReason: "Malformed", LastMessage: "no subject", LastTime: metav1.NewTime(earlier)},
 	}}
-	second := &recordingRuntime{refused: []configv1alpha1.RefusedType{
+	second := &recordingRuntime{refused: []configv1beta1.RefusedType{
 		{Type: greetingType, Count: 3, LastReason: "TooLarge", LastMessage: "the record is too large", LastTime: metav1.NewTime(earlier)},
 	}}
 	r := e.start()
@@ -1749,24 +1749,24 @@ func TestAConflictShowsAsConflicted(t *testing.T) {
 	r.Conflicts = func(string) string { return conflict }
 	e.healthy(r)
 
-	conflicted := meta.FindStatusCondition(e.collectorObject().Status.Conditions, configv1alpha1.ConditionConflicted)
+	conflicted := meta.FindStatusCondition(e.collectorObject().Status.Conditions, configv1beta1.ConditionConflicted)
 	require.NotNil(t, conflicted)
 	require.Equal(t, metav1.ConditionTrue, conflicted.Status)
-	require.Equal(t, configv1alpha1.ReasonTypeConflict, conflicted.Reason)
+	require.Equal(t, configv1beta1.ReasonTypeConflict, conflicted.Reason)
 	require.Equal(t, conflict, conflicted.Message)
-	require.Equal(t, configv1alpha1.ReasonHealthy, e.collectorReady().Reason, "a conflicting Collector is still Ready")
+	require.Equal(t, configv1beta1.ReasonHealthy, e.collectorReady().Reason, "a conflicting Collector is still Ready")
 
 	conflict = ""
 	e.reconcile(r)
-	conflicted = meta.FindStatusCondition(e.collectorObject().Status.Conditions, configv1alpha1.ConditionConflicted)
+	conflicted = meta.FindStatusCondition(e.collectorObject().Status.Conditions, configv1beta1.ConditionConflicted)
 	require.NotNil(t, conflicted)
 	require.Equal(t, metav1.ConditionFalse, conflicted.Status)
-	require.Equal(t, configv1alpha1.ReasonNoConflict, conflicted.Reason)
+	require.Equal(t, configv1beta1.ReasonNoConflict, conflicted.Reason)
 
 	// Without a check there is no condition: a deployer that doesn't know the catalog says nothing of it.
 	unchecked := e.start()
 	e.reconcile(unchecked)
-	require.Nil(t, meta.FindStatusCondition(e.collectorObject().Status.Conditions, configv1alpha1.ConditionConflicted))
+	require.Nil(t, meta.FindStatusCondition(e.collectorObject().Status.Conditions, configv1beta1.ConditionConflicted))
 }
 
 // A transient error within the grace records nothing, and the stored status still reads Ready: the runtimes keep their
@@ -1796,15 +1796,15 @@ func TestARuntimeKeepsItsViewThroughATransientError(t *testing.T) {
 
 // liveSpoke returns the entry of a stream of the spoke role that is Live since an hour before renewed, its last
 // renewal.
-func liveSpoke(renewed time.Time) configv1alpha1.CollectorStream {
-	return configv1alpha1.CollectorStream{Role: configv1alpha1.CollectorRoleSpoke,
-		State: configv1alpha1.CollectorStreamLive, Since: metav1.NewTime(renewed.Add(-time.Hour)),
+func liveSpoke(renewed time.Time) configv1beta1.CollectorStream {
+	return configv1beta1.CollectorStream{Role: configv1beta1.CollectorRoleSpoke,
+		State: configv1beta1.CollectorStreamLive, Since: metav1.NewTime(renewed.Add(-time.Hour)),
 		RenewTime: metav1.NewTime(renewed)}
 }
 
 // requireStreams requires the streams that a status holds to be want, with its times in whole seconds, as the API keeps
 // them.
-func requireStreams(t *testing.T, want, got []configv1alpha1.CollectorStream) {
+func requireStreams(t *testing.T, want, got []configv1beta1.CollectorStream) {
 	t.Helper()
 	require.True(t, equality.Semantic.DeepEqual(want, got), "the streams %+v, not %+v", got, want)
 }
@@ -1820,7 +1820,7 @@ func TestDeployerKeepsAnUnreportedRolesEntry(t *testing.T) {
 	first := e.start()
 	first.Runtimes = []configcontroller.CollectorRuntime{reporting}
 	e.healthy(first)
-	requireStreams(t, []configv1alpha1.CollectorStream{liveSpoke(renewed)},
+	requireStreams(t, []configv1beta1.CollectorStream{liveSpoke(renewed)},
 		e.collectorObject().Status.Streams)
 	written := e.collectorObject().ResourceVersion
 	e.reconcile(first)
@@ -1865,7 +1865,7 @@ func TestTransientErrorStillWritesStreams(t *testing.T) {
 
 	require.True(t, apierrors.IsInternalError(err), err)
 	after := e.collectorObject().Status
-	requireStreams(t, []configv1alpha1.CollectorStream{renewed}, after.Streams)
+	requireStreams(t, []configv1beta1.CollectorStream{renewed}, after.Streams)
 	after.Streams = before.Streams
 	require.Equal(t, before, after, "nothing else of the status moves")
 }
@@ -1898,7 +1898,7 @@ func TestAGrantLeftToReviewStillWritesStreams(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, configcontroller.GrantReview, result.RequeueAfter, "the grant changed")
 	after := e.collectorObject().Status
-	requireStreams(t, []configv1alpha1.CollectorStream{renewed}, after.Streams)
+	requireStreams(t, []configv1beta1.CollectorStream{renewed}, after.Streams)
 	after.Streams = before.Streams
 	require.Equal(t, before, after, "nothing else of the status moves")
 }
@@ -1914,8 +1914,8 @@ func TestARenewalReachesTheStatusWithoutWaitingForTheResync(t *testing.T) {
 	streamClock := clocktesting.NewFakeClock(e.now)
 	// The runtime runs the spoke role alone, the one role that it has a store for.
 	rt := streams.New(streams.Options{
-		Stores: map[configv1alpha1.CollectorRole]streams.Store{
-			configv1alpha1.CollectorRoleSpoke: streams.SpokeStore(e.client, e.client),
+		Stores: map[configv1beta1.CollectorRole]streams.Store{
+			configv1beta1.CollectorRoleSpoke: streams.SpokeStore(e.client, e.client),
 		},
 		Clock: streamClock,
 	})
@@ -1929,9 +1929,9 @@ func TestARenewalReachesTheStatusWithoutWaitingForTheResync(t *testing.T) {
 	r := e.start()
 	r.Runtimes = []configcontroller.CollectorRuntime{rt}
 	e.healthy(r)
-	renewal := func(at time.Time) []configv1alpha1.CollectorStream {
-		return []configv1alpha1.CollectorStream{{Role: configv1alpha1.CollectorRoleSpoke,
-			State: configv1alpha1.CollectorStreamNone, Since: metav1.NewTime(e.now), RenewTime: metav1.NewTime(at)}}
+	renewal := func(at time.Time) []configv1beta1.CollectorStream {
+		return []configv1beta1.CollectorStream{{Role: configv1beta1.CollectorRoleSpoke,
+			State: configv1beta1.CollectorStreamNone, Since: metav1.NewTime(e.now), RenewTime: metav1.NewTime(at)}}
 	}
 
 	for minute := range 3 {
@@ -1953,10 +1953,10 @@ func TestARenewalReachesTheStatusWithoutWaitingForTheResync(t *testing.T) {
 // reports more: an entry of another role isn't renewed by this manager and would age into an unavailable stream.
 func TestDeployerListsOnlyTheStreamOfTheCollectorsRole(t *testing.T) {
 	e := newGraceEnv(t)
-	e.setRole(configv1alpha1.CollectorRoleHub)
+	e.setRole(configv1beta1.CollectorRoleHub)
 	spoke := liveSpoke(e.now)
 	hub := liveSpoke(e.now)
-	hub.Role = configv1alpha1.CollectorRoleHub
+	hub.Role = configv1beta1.CollectorRoleHub
 	reporting := &recordingRuntime{}
 	reporting.report(hub, spoke)
 	both := e.start()
@@ -1967,14 +1967,14 @@ func TestDeployerListsOnlyTheStreamOfTheCollectorsRole(t *testing.T) {
 
 	e.healthy(both)
 
-	requireStreams(t, []configv1alpha1.CollectorStream{hub}, e.collectorObject().Status.Streams)
+	requireStreams(t, []configv1beta1.CollectorStream{hub}, e.collectorObject().Status.Streams)
 }
 
 // A manager that doesn't run the role of a Collector touches nothing of it: no finalizer, no status, no Deployment.
 func TestTheDeployerLeavesACollectorOfAnotherRoleAlone(t *testing.T) {
 	e := newGraceEnv(t)
 	r := e.start()
-	r.Role = configv1alpha1.CollectorRoleHub
+	r.Role = configv1beta1.CollectorRoleHub
 	rt := &recordingRuntime{}
 	r.Runtimes = []configcontroller.CollectorRuntime{rt}
 
@@ -2000,7 +2000,7 @@ func TestTheDeployerDoesNotFinalizeACollectorOfAnotherRole(t *testing.T) {
 	require.NoError(t, e.client.Update(t.Context(), obj))
 	require.NoError(t, e.client.Delete(t.Context(), obj))
 	r := e.start()
-	r.Role = configv1alpha1.CollectorRoleHub
+	r.Role = configv1beta1.CollectorRoleHub
 	rt := &recordingRuntime{}
 	r.Runtimes = []configcontroller.CollectorRuntime{rt}
 	before := e.collectorObject()
@@ -2016,37 +2016,37 @@ func TestTheDeployerDoesNotFinalizeACollectorOfAnotherRole(t *testing.T) {
 
 func TestTheDeployerTakesOnlyTheCollectorsOfTheRolesItRuns(t *testing.T) {
 	hubOnly := &configcontroller.CollectorReconciler{
-		Role: configv1alpha1.CollectorRoleHub}
-	of := func(role configv1alpha1.CollectorRole) *configv1alpha1.Collector {
-		return &configv1alpha1.Collector{Spec: configv1alpha1.CollectorSpec{Role: role}}
+		Role: configv1beta1.CollectorRoleHub}
+	of := func(role configv1beta1.CollectorRole) *configv1beta1.Collector {
+		return &configv1beta1.Collector{Spec: configv1beta1.CollectorSpec{Role: role}}
 	}
 	taken := configcontroller.OfRoleRun(hubOnly)
 
-	require.True(t, taken.Create(event.CreateEvent{Object: of(configv1alpha1.CollectorRoleHub)}))
-	require.False(t, taken.Create(event.CreateEvent{Object: of(configv1alpha1.CollectorRoleSpoke)}))
+	require.True(t, taken.Create(event.CreateEvent{Object: of(configv1beta1.CollectorRoleHub)}))
+	require.False(t, taken.Create(event.CreateEvent{Object: of(configv1beta1.CollectorRoleSpoke)}))
 	require.False(t, taken.Create(event.CreateEvent{Object: of("")}), "no role is the spoke role")
-	require.False(t, taken.Update(event.UpdateEvent{ObjectOld: of(""), ObjectNew: of(configv1alpha1.CollectorRoleSpoke)}))
+	require.False(t, taken.Update(event.UpdateEvent{ObjectOld: of(""), ObjectNew: of(configv1beta1.CollectorRoleSpoke)}))
 }
 
 func TestTheNoSchemaNoteNamesWhyAndStaysWithinWhatKubernetesTakes(t *testing.T) {
 	const tableSchema = `{"type": "object", "properties": {"text": {"type": "string"}}}`
-	produced := func(typ string, schema *string) configv1alpha1.ProducedType {
-		return configv1alpha1.ProducedType{Type: typ, Schema: schema}
+	produced := func(typ string, schema *string) configv1beta1.ProducedType {
+		return configv1beta1.ProducedType{Type: typ, Schema: schema}
 	}
 	require.Equal(t, "The hub can't show the data of these types as tables. com.example.backups.v1alpha1: it declares no "+
-		"schema. com.example.tapes.v1alpha1: its schema isn't valid JSON.", configcontroller.NoTableNote(&configv1alpha1.CollectorCapabilities{
-		Produces: []configv1alpha1.ProducedType{
+		"schema. com.example.tapes.v1alpha1: its schema isn't valid JSON.", configcontroller.NoTableNote(&configv1beta1.CollectorCapabilities{
+		Produces: []configv1beta1.ProducedType{
 			produced("com.example.backups.v1alpha1", nil), produced("com.example.tapes.v1alpha1", ptr.To("{")),
 			produced(helloType, ptr.To(tableSchema)),
 		}}))
-	require.Empty(t, configcontroller.NoTableNote(&configv1alpha1.CollectorCapabilities{
-		Produces: []configv1alpha1.ProducedType{produced(helloType, ptr.To(tableSchema))}}))
+	require.Empty(t, configcontroller.NoTableNote(&configv1beta1.CollectorCapabilities{
+		Produces: []configv1beta1.ProducedType{produced(helloType, ptr.To(tableSchema))}}))
 
-	many := make([]configv1alpha1.ProducedType, 0, 20)
+	many := make([]configv1beta1.ProducedType, 0, 20)
 	for i := range 20 {
 		many = append(many, produced(fmt.Sprintf("com.example.%s%02d.v1alpha1", strings.Repeat("a", 40), i), nil))
 	}
-	note := configcontroller.NoTableNote(&configv1alpha1.CollectorCapabilities{Produces: many})
+	note := configcontroller.NoTableNote(&configv1beta1.CollectorCapabilities{Produces: many})
 	require.LessOrEqual(t, len(note), 1024)
 	require.Regexp(t, ` And \d+ more\.$`, note)
 }

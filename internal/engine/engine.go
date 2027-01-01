@@ -29,7 +29,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/playbook"
 )
 
@@ -73,7 +73,7 @@ type Results interface {
 	// property missingEvidence, made at now; nothing of a kept resource is deleted. A kept result that the server
 	// refuses as Invalid does not keep the others from being written or deleted: Replace returns the refusals last, as a
 	// *RefusedError when nothing else failed.
-	Replace(ctx context.Context, name string, subject playbook.Ref, results []fleetv1alpha1.Result, keep []Kept,
+	Replace(ctx context.Context, name string, subject playbook.Ref, results []fleetv1beta1.Result, keep []Kept,
 		now time.Time) error
 }
 

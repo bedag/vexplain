@@ -30,21 +30,21 @@ import (
 	"k8s.io/kube-openapi/pkg/validation/spec"
 	"k8s.io/utils/ptr"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/rules"
 )
 
 // The inputs of the rules below. The package never reads an input's type.
 var (
-	role     = configv1alpha1.RuleInput{Name: "role", Type: "example.grants.v1alpha1"}
-	exposure = configv1alpha1.RuleInput{Name: "exposure", Type: "example.exposure.v1alpha1"}
-	contents = configv1alpha1.RuleInput{Name: "contents", Type: "example.image-contents.v1alpha1"}
-	hosts    = configv1alpha1.RuleInput{Name: "hosts", Type: "example.hosts.v1alpha1"}
+	role     = configv1beta1.RuleInput{Name: "role", Type: "example.grants.v1alpha1"}
+	exposure = configv1beta1.RuleInput{Name: "exposure", Type: "example.exposure.v1alpha1"}
+	contents = configv1beta1.RuleInput{Name: "contents", Type: "example.image-contents.v1alpha1"}
+	hosts    = configv1beta1.RuleInput{Name: "hosts", Type: "example.hosts.v1alpha1"}
 )
 
 // answers is an input about host names, which takes key or keys.
-func answers(key, keys *string) configv1alpha1.RuleInput {
-	return configv1alpha1.RuleInput{Name: "answers", Type: "example.host-answers.v1alpha1", Key: key, Keys: keys}
+func answers(key, keys *string) configv1beta1.RuleInput {
+	return configv1beta1.RuleInput{Name: "answers", Type: "example.host-answers.v1alpha1", Key: key, Keys: keys}
 }
 
 // always is a condition that holds.
@@ -58,10 +58,10 @@ const (
 
 // The rules that the design of the data plane shows, with its CEL and neutral evidence types.
 
-func packageRemoved() configv1alpha1.RuleSpec {
-	return configv1alpha1.RuleSpec{
+func packageRemoved() configv1beta1.RuleSpec {
+	return configv1beta1.RuleSpec{
 		Description:          ptr.To("The vulnerable package is removed in a later layer of the image."),
-		Inputs:               []configv1alpha1.RuleInput{contents},
+		Inputs:               []configv1beta1.RuleInput{contents},
 		Condition:            "contents.removedPackages.exists(p, p == finding.packageName)",
 		OutcomeExpression:    ptr.To("'Pass'"),
 		MessageExpression:    ptr.To("'the vulnerable package ' + finding.packageName + ' is removed in a later layer'"),
@@ -69,17 +69,17 @@ func packageRemoved() configv1alpha1.RuleSpec {
 	}
 }
 
-func urgencyNotExposed() configv1alpha1.RuleSpec {
-	return configv1alpha1.RuleSpec{
-		Inputs:            []configv1alpha1.RuleInput{exposure},
+func urgencyNotExposed() configv1beta1.RuleSpec {
+	return configv1beta1.RuleSpec{
+		Inputs:            []configv1beta1.RuleInput{exposure},
 		Condition:         "!exposure.external.exposed",
 		UrgencyExpression: ptr.To("finding.knownExploited ? 'OutOfCycle' : 'Scheduled'"),
 	}
 }
 
-func readOnly() configv1alpha1.RuleSpec {
-	return configv1alpha1.RuleSpec{
-		Inputs:            []configv1alpha1.RuleInput{role},
+func readOnly() configv1beta1.RuleSpec {
+	return configv1beta1.RuleSpec{
+		Inputs:            []configv1beta1.RuleInput{role},
 		Condition:         "role.rules.all(r, r.verbs.all(v, v in ['get', 'list', 'watch']))",
 		OutcomeExpression: ptr.To("'Pass'"),
 		MessageExpression: ptr.To("'only get, list and watch'"),
@@ -99,7 +99,7 @@ func sourced(source string) map[string]any {
 	return map[string]any{"source": source}
 }
 
-func mustCompile(t *testing.T, rule configv1alpha1.RuleSpec, decls rules.Declarations) *rules.Rule {
+func mustCompile(t *testing.T, rule configv1beta1.RuleSpec, decls rules.Declarations) *rules.Rule {
 	t.Helper()
 	r, err := rules.Compile(rule, decls)
 	require.NoError(t, err)
@@ -111,68 +111,68 @@ func TestCompileRefusesWhatCannotRun(t *testing.T) {
 		*new(spec.Schema).Typed("object", "").SetProperty("exposed", *spec.BooleanProperty()))}
 	tests := []struct {
 		name   string
-		change func(*configv1alpha1.RuleSpec, *rules.Declarations)
+		change func(*configv1beta1.RuleSpec, *rules.Declarations)
 		field  string   // the error starts with it
 		holds  []string // and holds these
 	}{
 		{"a condition that names nothing declared",
-			func(r *configv1alpha1.RuleSpec, _ *rules.Declarations) { r.Condition = "missing == 1" },
+			func(r *configv1beta1.RuleSpec, _ *rules.Declarations) { r.Condition = "missing == 1" },
 			conditionField, []string{"undeclared reference to 'missing'"}},
 		{"a condition that gives a string",
-			func(r *configv1alpha1.RuleSpec, _ *rules.Declarations) { r.Condition = "'yes'" },
+			func(r *configv1beta1.RuleSpec, _ *rules.Declarations) { r.Condition = "'yes'" },
 			conditionField, []string{"spec.condition: gives string, not bool"}},
 		{"a message that gives an int",
-			func(r *configv1alpha1.RuleSpec, _ *rules.Declarations) { r.MessageExpression = ptr.To("1") },
+			func(r *configv1beta1.RuleSpec, _ *rules.Declarations) { r.MessageExpression = ptr.To("1") },
 			"spec.messageExpression", []string{"spec.messageExpression: gives int, not string"}},
 		{"properties that give a bool",
-			func(r *configv1alpha1.RuleSpec, _ *rules.Declarations) { r.PropertiesExpression = ptr.To("true") },
+			func(r *configv1beta1.RuleSpec, _ *rules.Declarations) { r.PropertiesExpression = ptr.To("true") },
 			"spec.propertiesExpression",
 			[]string{"spec.propertiesExpression: gives bool, not map(string, string)"}},
 		{"a variable that reads one listed after it",
-			func(r *configv1alpha1.RuleSpec, _ *rules.Declarations) {
-				r.Variables = []configv1alpha1.RuleVariable{{Name: "a", Expression: "variables.b"}, {Name: "b", Expression: "1"}}
+			func(r *configv1beta1.RuleSpec, _ *rules.Declarations) {
+				r.Variables = []configv1beta1.RuleVariable{{Name: "a", Expression: "variables.b"}, {Name: "b", Expression: "1"}}
 			},
 			"spec.variables[a].expression", []string{"undefined field 'b'"}},
 		{"keys that read an input listed after their own",
-			func(r *configv1alpha1.RuleSpec, _ *rules.Declarations) {
+			func(r *configv1beta1.RuleSpec, _ *rules.Declarations) {
 				r.Inputs = append(r.Inputs, answers(nil, ptr.To("hosts.items")), hosts)
 			},
 			"spec.inputs[answers].keys", []string{"undeclared reference to 'hosts'"}},
 		{"a key that reads the finding without one",
-			func(r *configv1alpha1.RuleSpec, d *rules.Declarations) {
+			func(r *configv1beta1.RuleSpec, d *rules.Declarations) {
 				r.Inputs, d.Finding = append(r.Inputs, answers(ptr.To("finding.id"), nil)), false
 			},
 			keyField, []string{"undeclared reference to 'finding'"}},
 		{"a key that reads a variable",
-			func(r *configv1alpha1.RuleSpec, _ *rules.Declarations) {
+			func(r *configv1beta1.RuleSpec, _ *rules.Declarations) {
 				r.Inputs = append(r.Inputs, answers(ptr.To("variables.host"), nil))
 			},
 			keyField, []string{"undeclared reference to 'variables'"}},
 		{"a key that gives an int",
-			func(r *configv1alpha1.RuleSpec, _ *rules.Declarations) {
+			func(r *configv1beta1.RuleSpec, _ *rules.Declarations) {
 				r.Inputs = append(r.Inputs, answers(ptr.To("1"), nil))
 			},
 			keyField, []string{"spec.inputs[answers].key: gives int, not string"}},
 		{"keys that give a string",
-			func(r *configv1alpha1.RuleSpec, _ *rules.Declarations) {
+			func(r *configv1beta1.RuleSpec, _ *rules.Declarations) {
 				r.Inputs = append(r.Inputs, answers(nil, ptr.To("'a'")))
 			},
 			"spec.inputs[answers].keys", []string{"spec.inputs[answers].keys: gives string, not list(string)"}},
 		{"a condition that reads the finding without one",
-			func(r *configv1alpha1.RuleSpec, d *rules.Declarations) {
+			func(r *configv1beta1.RuleSpec, d *rules.Declarations) {
 				r.Condition, d.Finding = "finding.id == 'x'", false
 			},
 			conditionField, []string{"undeclared reference to 'finding'"}},
 		{"a misspelt field of a typed input",
-			func(r *configv1alpha1.RuleSpec, d *rules.Declarations) {
+			func(r *configv1beta1.RuleSpec, d *rules.Declarations) {
 				r.Condition, d.Schemas = "exposure.external.exposd", map[string]common.Schema{exposure.Name: typedExposure}
 			},
 			conditionField, []string{"undefined field 'exposd'"}},
 		{"a misspelt field of meta",
-			func(r *configv1alpha1.RuleSpec, _ *rules.Declarations) { r.Condition = "meta.exposure.sourc == 'x'" },
+			func(r *configv1beta1.RuleSpec, _ *rules.Declarations) { r.Condition = "meta.exposure.sourc == 'x'" },
 			conditionField, []string{"undefined field 'sourc'"}},
 		{"a function of vexplain's own",
-			func(r *configv1alpha1.RuleSpec, _ *rules.Declarations) { r.Condition = "vexplain.compare('1', '2')" },
+			func(r *configv1beta1.RuleSpec, _ *rules.Declarations) { r.Condition = "vexplain.compare('1', '2')" },
 			conditionField, []string{"undeclared reference"}},
 	}
 	for _, tc := range tests {
@@ -202,7 +202,7 @@ func TestTheKubernetesLibrariesAreThere(t *testing.T) {
 		"'a,b'.split(',').size() == 2",
 	} {
 		t.Run(condition, func(t *testing.T) {
-			got, err := mustCompile(t, configv1alpha1.RuleSpec{Condition: condition}, rules.Declarations{}).Evaluate(t.Context(), nil, nil)
+			got, err := mustCompile(t, configv1beta1.RuleSpec{Condition: condition}, rules.Declarations{}).Evaluate(t.Context(), nil, nil)
 			require.NoError(t, err)
 			require.True(t, got.Held)
 		})
@@ -225,7 +225,7 @@ func TestEvaluate(t *testing.T) {
 }
 
 func TestARecordWithoutTheFieldFailsTheRule(t *testing.T) {
-	rule := configv1alpha1.RuleSpec{Inputs: []configv1alpha1.RuleInput{role}, Condition: "role.noSuchField == 'x'"}
+	rule := configv1beta1.RuleSpec{Inputs: []configv1beta1.RuleInput{role}, Condition: "role.noSuchField == 'x'"}
 	got, err := mustCompile(t, rule, rules.Declarations{}).
 		Evaluate(t.Context(), nil, map[string]rules.Value{role.Name: {Data: decoded(t, `{"rules": []}`)}})
 	require.ErrorContains(t, err, "spec.condition: no such key: noSuchField")
@@ -233,9 +233,9 @@ func TestARecordWithoutTheFieldFailsTheRule(t *testing.T) {
 }
 
 func TestVariablesAreEvaluatedOnlyWhenRead(t *testing.T) {
-	rule := configv1alpha1.RuleSpec{
-		Inputs:    []configv1alpha1.RuleInput{role},
-		Variables: []configv1alpha1.RuleVariable{{Name: "broken", Expression: "role.noSuchField"}},
+	rule := configv1beta1.RuleSpec{
+		Inputs:    []configv1beta1.RuleInput{role},
+		Variables: []configv1beta1.RuleVariable{{Name: "broken", Expression: "role.noSuchField"}},
 		Condition: always,
 	}
 	bound := map[string]rules.Value{role.Name: {Data: decoded(t, `{"rules": []}`)}}
@@ -253,19 +253,19 @@ func TestVariablesAreEvaluatedOnlyWhenRead(t *testing.T) {
 func TestAVariableReadsOnlyTheVariablesBeforeIt(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
-		variables []configv1alpha1.RuleVariable
+		variables []configv1beta1.RuleVariable
 		condition string
 		want      string
 	}{
 		{"one listed after it",
-			[]configv1alpha1.RuleVariable{{Name: "a", Expression: "dyn(variables).b"}, {Name: "b", Expression: "'later'"}},
+			[]configv1beta1.RuleVariable{{Name: "a", Expression: "dyn(variables).b"}, {Name: "b", Expression: "'later'"}},
 			"variables.a == 'later'", "spec.variables[a].expression: no such key: b"},
 		{"itself",
-			[]configv1alpha1.RuleVariable{{Name: "a", Expression: "dyn(variables).a"}},
+			[]configv1beta1.RuleVariable{{Name: "a", Expression: "dyn(variables).a"}},
 			"variables.a == 1", "spec.variables[a].expression: no such key: a"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rule := configv1alpha1.RuleSpec{Variables: tc.variables, Condition: tc.condition}
+			rule := configv1beta1.RuleSpec{Variables: tc.variables, Condition: tc.condition}
 			_, err := mustCompile(t, rule, rules.Declarations{}).Evaluate(t.Context(), nil, nil)
 			require.ErrorContains(t, err, tc.want)
 		})
@@ -285,7 +285,7 @@ func bigRole() map[string]rules.Value {
 }
 
 func TestTheCostLimitStopsAnExpression(t *testing.T) {
-	rule := configv1alpha1.RuleSpec{Inputs: []configv1alpha1.RuleInput{role}, Condition: costly}
+	rule := configv1beta1.RuleSpec{Inputs: []configv1beta1.RuleInput{role}, Condition: costly}
 	_, err := mustCompile(t, rule, rules.Declarations{}).Evaluate(t.Context(), nil, bigRole())
 	require.ErrorIs(t, err, rules.ErrCostLimit)
 }
@@ -295,9 +295,9 @@ func TestTheCostLimitStopsAnExpression(t *testing.T) {
 func TestTheCostLimitStopsTheRuleInAVariable(t *testing.T) {
 	for _, condition := range []string{"variables.big || role.yes", "variables.big && role.no"} {
 		t.Run(condition, func(t *testing.T) {
-			rule := configv1alpha1.RuleSpec{
-				Inputs:    []configv1alpha1.RuleInput{role},
-				Variables: []configv1alpha1.RuleVariable{{Name: "big", Expression: costly}},
+			rule := configv1beta1.RuleSpec{
+				Inputs:    []configv1beta1.RuleInput{role},
+				Variables: []configv1beta1.RuleVariable{{Name: "big", Expression: costly}},
 				Condition: condition,
 			}
 			_, err := mustCompile(t, rule, rules.Declarations{}).Evaluate(t.Context(), nil, bigRole())
@@ -311,11 +311,11 @@ func TestTheCostLimitStopsTheRuleInAVariable(t *testing.T) {
 func TestACancelledContextStopsTheRule(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	for name, rule := range map[string]configv1alpha1.RuleSpec{
-		"inline": {Inputs: []configv1alpha1.RuleInput{role}, Condition: "role.items.all(i, i >= 0) || role.yes"},
+	for name, rule := range map[string]configv1beta1.RuleSpec{
+		"inline": {Inputs: []configv1beta1.RuleInput{role}, Condition: "role.items.all(i, i >= 0) || role.yes"},
 		"in a variable": {
-			Inputs:    []configv1alpha1.RuleInput{role},
-			Variables: []configv1alpha1.RuleVariable{{Name: "nonNegative", Expression: "role.items.all(i, i >= 0)"}},
+			Inputs:    []configv1beta1.RuleInput{role},
+			Variables: []configv1beta1.RuleVariable{{Name: "nonNegative", Expression: "role.items.all(i, i >= 0)"}},
 			Condition: "variables.nonNegative || role.yes",
 		},
 	} {
@@ -330,14 +330,14 @@ func TestKeysReadTheFindingAndTheInputsBefore(t *testing.T) {
 	bound := map[string]rules.Value{exposure.Name: {Data: decoded(t, `{"hosts": ["a.example", "b.example"]}`)}}
 	for _, tc := range []struct {
 		name    string
-		answers configv1alpha1.RuleInput
+		answers configv1beta1.RuleInput
 		want    []string
 	}{
 		{"keys", answers(nil, ptr.To("exposure.hosts")), []string{"a.example", "b.example"}},
 		{"a key", answers(ptr.To("exposure.hosts[0]"), nil), []string{"a.example"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rule := configv1alpha1.RuleSpec{Inputs: []configv1alpha1.RuleInput{exposure, tc.answers}, Condition: always}
+			rule := configv1beta1.RuleSpec{Inputs: []configv1beta1.RuleInput{exposure, tc.answers}, Condition: always}
 			got, err := mustCompile(t, rule, rules.Declarations{}).Keys(t.Context(), "answers", nil, bound)
 			require.NoError(t, err)
 			require.Equal(t, tc.want, got)
@@ -345,8 +345,8 @@ func TestKeysReadTheFindingAndTheInputsBefore(t *testing.T) {
 	}
 
 	t.Run("the finding", func(t *testing.T) {
-		rule := configv1alpha1.RuleSpec{
-			Inputs: []configv1alpha1.RuleInput{{
+		rule := configv1beta1.RuleSpec{
+			Inputs: []configv1beta1.RuleInput{{
 				Name: "exploitation", Type: "example.known-exploited.v1alpha1", Key: ptr.To("finding.vulnerabilityID"),
 			}},
 			Condition: "exploitation.exploited",
@@ -360,8 +360,8 @@ func TestKeysReadTheFindingAndTheInputsBefore(t *testing.T) {
 
 // dyn passes the check, so only the evaluation keeps a key from the meta of an input after its own.
 func TestAKeySeesNoInputAfterItsOwn(t *testing.T) {
-	rule := configv1alpha1.RuleSpec{
-		Inputs:    []configv1alpha1.RuleInput{answers(ptr.To("dyn(meta).hosts.source"), nil), hosts},
+	rule := configv1beta1.RuleSpec{
+		Inputs:    []configv1beta1.RuleInput{answers(ptr.To("dyn(meta).hosts.source"), nil), hosts},
 		Condition: always,
 	}
 	_, err := mustCompile(t, rule, rules.Declarations{}).Keys(t.Context(), "answers", nil,
@@ -373,13 +373,13 @@ func TestAKeySeesNoInputAfterItsOwn(t *testing.T) {
 func TestAnInputThatIsNotBoundIsRefused(t *testing.T) {
 	bound := map[string]rules.Value{exposure.Name: {Data: map[string]any{}}}
 	t.Run("by Evaluate", func(t *testing.T) {
-		rule := configv1alpha1.RuleSpec{Inputs: []configv1alpha1.RuleInput{exposure, role}, Condition: "role.yes || true"}
+		rule := configv1beta1.RuleSpec{Inputs: []configv1beta1.RuleInput{exposure, role}, Condition: "role.yes || true"}
 		_, err := mustCompile(t, rule, rules.Declarations{}).Evaluate(t.Context(), nil, bound)
 		require.ErrorContains(t, err, "spec.inputs[role]: is not bound")
 	})
 	t.Run("by Keys, before the key's own", func(t *testing.T) {
-		rule := configv1alpha1.RuleSpec{
-			Inputs:    []configv1alpha1.RuleInput{role, exposure, answers(ptr.To("'a.example'"), nil)},
+		rule := configv1beta1.RuleSpec{
+			Inputs:    []configv1beta1.RuleInput{role, exposure, answers(ptr.To("'a.example'"), nil)},
 			Condition: always,
 		}
 		_, err := mustCompile(t, rule, rules.Declarations{}).Keys(t.Context(), "answers", nil, bound)
@@ -391,13 +391,13 @@ func TestAnInputThatIsNotBoundIsRefused(t *testing.T) {
 func TestAFindingThatIsNotBoundIsRefused(t *testing.T) {
 	declared := rules.Declarations{Finding: true}
 	t.Run("by Evaluate", func(t *testing.T) {
-		rule := configv1alpha1.RuleSpec{Condition: "finding.vulnerabilityID == 'CVE-2026-1111' || true"}
+		rule := configv1beta1.RuleSpec{Condition: "finding.vulnerabilityID == 'CVE-2026-1111' || true"}
 		_, err := mustCompile(t, rule, declared).Evaluate(t.Context(), nil, nil)
 		require.ErrorContains(t, err, "finding: is not bound")
 	})
 	t.Run("by Keys", func(t *testing.T) {
-		rule := configv1alpha1.RuleSpec{
-			Inputs: []configv1alpha1.RuleInput{{
+		rule := configv1beta1.RuleSpec{
+			Inputs: []configv1beta1.RuleInput{{
 				Name: "exploitation", Type: "example.known-exploited.v1alpha1", Key: ptr.To("finding.vulnerabilityID"),
 			}},
 			Condition: always,
@@ -417,8 +417,8 @@ func TestMetaHoldsTheEnvelope(t *testing.T) {
 		},
 	}
 	bound := map[string]rules.Value{role.Name: {Data: decoded(t, `{"rules": []}`), Meta: envelope}}
-	rule := configv1alpha1.RuleSpec{
-		Inputs: []configv1alpha1.RuleInput{role},
+	rule := configv1beta1.RuleSpec{
+		Inputs: []configv1beta1.RuleInput{role},
 		Condition: "meta.role.source == 'grants' && meta.role.coveragePercent == 100 && meta.role.subject.kind == 'Role' && " +
 			"meta.role.time < timestamp('2027-01-01T00:00:00Z')",
 	}
@@ -440,8 +440,8 @@ func TestAKeysInputIsAList(t *testing.T) {
 	bound := map[string]rules.Value{"answers": {List: []rules.Value{answer(false, "proxy-a"), answer(true, "proxy-b")}}}
 	for _, condition := range []string{"answers.exists(a, a.internet)", "meta.answers[1].source == 'proxy-b'"} {
 		t.Run(condition, func(t *testing.T) {
-			rule := configv1alpha1.RuleSpec{
-				Inputs:    []configv1alpha1.RuleInput{answers(nil, ptr.To("['a.example', 'b.example']"))},
+			rule := configv1beta1.RuleSpec{
+				Inputs:    []configv1beta1.RuleInput{answers(nil, ptr.To("['a.example', 'b.example']"))},
 				Condition: condition,
 			}
 			got, err := mustCompile(t, rule, rules.Declarations{}).Evaluate(t.Context(), nil, bound)
@@ -458,7 +458,7 @@ func TestFindingIsTheEntry(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, rules.Evaluation{
 		Held:    true,
-		Outcome: configv1alpha1.RuleOutcomePass,
+		Outcome: configv1beta1.RuleOutcomePass,
 		Message: "the vulnerable package openssl is removed in a later layer",
 		Properties: map[string]string{
 			"vex.status":        "not_affected",
@@ -475,30 +475,30 @@ const (
 
 func TestAConstantOutcomeIsKnownBeforeTheRuleRuns(t *testing.T) {
 	for expression, want := range map[string]struct {
-		outcome  configv1alpha1.RuleOutcome
+		outcome  configv1beta1.RuleOutcome
 		constant bool
 	}{"'Fail'": {"Fail", true}, "variables.mine[0].outcome": {"", false}, "'Fa' + 'il'": {"", false}} {
-		got, constant := rules.ConstantOutcome(configv1alpha1.RuleSpec{OutcomeExpression: ptr.To(expression)})
+		got, constant := rules.ConstantOutcome(configv1beta1.RuleSpec{OutcomeExpression: ptr.To(expression)})
 		require.Equal(t, want.outcome, got, expression)
 		require.Equal(t, want.constant, constant, expression)
 	}
-	got, constant := rules.ConstantOutcome(configv1alpha1.RuleSpec{})
-	require.Equal(t, configv1alpha1.RuleOutcome(""), got)
+	got, constant := rules.ConstantOutcome(configv1beta1.RuleSpec{})
+	require.Equal(t, configv1beta1.RuleOutcome(""), got)
 	require.True(t, constant)
 }
 
 func TestAConstantOutcomeThatIsNoOutcomeDoesntCompile(t *testing.T) {
-	_, err := rules.Compile(configv1alpha1.RuleSpec{Condition: always, OutcomeExpression: ptr.To("'Affected'")},
+	_, err := rules.Compile(configv1beta1.RuleSpec{Condition: always, OutcomeExpression: ptr.To("'Affected'")},
 		rules.Declarations{})
 	require.ErrorContains(t, err, "spec.outcomeExpression")
 }
 
 func TestAnOutcomeFromEvidenceIsEvaluated(t *testing.T) {
-	triage := configv1alpha1.RuleInput{Name: triageName, Type: "ch.bedag.vexplain.triage.v1alpha1"}
-	rule := mustCompile(t, configv1alpha1.RuleSpec{
-		Inputs: []configv1alpha1.RuleInput{triage}, Condition: always, OutcomeExpression: ptr.To("triage.outcome"),
+	triage := configv1beta1.RuleInput{Name: triageName, Type: "ch.bedag.vexplain.triage.v1alpha1"}
+	rule := mustCompile(t, configv1beta1.RuleSpec{
+		Inputs: []configv1beta1.RuleInput{triage}, Condition: always, OutcomeExpression: ptr.To("triage.outcome"),
 	}, rules.Declarations{})
-	for _, outcome := range []configv1alpha1.RuleOutcome{"Skip", ""} {
+	for _, outcome := range []configv1beta1.RuleOutcome{"Skip", ""} {
 		got, err := rule.Evaluate(t.Context(), nil, map[string]rules.Value{
 			triageName: {Data: map[string]any{"outcome": string(outcome)}},
 		})
@@ -508,9 +508,9 @@ func TestAnOutcomeFromEvidenceIsEvaluated(t *testing.T) {
 }
 
 func TestAnUnknownOutcomeFromEvidenceFails(t *testing.T) {
-	triage := configv1alpha1.RuleInput{Name: triageName, Type: "ch.bedag.vexplain.triage.v1alpha1"}
-	rule := mustCompile(t, configv1alpha1.RuleSpec{
-		Inputs: []configv1alpha1.RuleInput{triage}, Condition: always, OutcomeExpression: ptr.To("triage.outcome"),
+	triage := configv1beta1.RuleInput{Name: triageName, Type: "ch.bedag.vexplain.triage.v1alpha1"}
+	rule := mustCompile(t, configv1beta1.RuleSpec{
+		Inputs: []configv1beta1.RuleInput{triage}, Condition: always, OutcomeExpression: ptr.To("triage.outcome"),
 	}, rules.Declarations{})
 	_, err := rule.Evaluate(t.Context(), nil,
 		map[string]rules.Value{triageName: {Data: map[string]any{"outcome": "Accepted"}}})
@@ -519,19 +519,19 @@ func TestAnUnknownOutcomeFromEvidenceFails(t *testing.T) {
 }
 
 func TestPropertiesComeFromOneMap(t *testing.T) {
-	in := configv1alpha1.RuleInput{Name: inputName, Type: testType}
+	in := configv1beta1.RuleInput{Name: inputName, Type: testType}
 	// Kubernetes' CEL wants the entries of a map literal to share a type, so the input's v is typed as a string.
 	typed := &openapi.Schema{Schema: new(spec.Schema).Typed("object", "").SetProperty("v", *spec.StringProperty())}
-	rule := mustCompile(t, configv1alpha1.RuleSpec{
-		Inputs: []configv1alpha1.RuleInput{in}, Condition: always,
+	rule := mustCompile(t, configv1beta1.RuleSpec{
+		Inputs: []configv1beta1.RuleInput{in}, Condition: always,
 		PropertiesExpression: ptr.To("{'vex.status': 'affected', 'k': input.v}"),
 	}, rules.Declarations{Schemas: map[string]common.Schema{inputName: typed}})
 	got, err := rule.Evaluate(t.Context(), nil, map[string]rules.Value{inputName: {Data: map[string]any{"v": "x"}}})
 	require.NoError(t, err)
 	require.Equal(t, map[string]string{"vex.status": "affected", "k": "x"}, got.Properties)
 
-	fromEvidence := mustCompile(t, configv1alpha1.RuleSpec{
-		Inputs: []configv1alpha1.RuleInput{in}, Condition: always, PropertiesExpression: ptr.To("input.v"),
+	fromEvidence := mustCompile(t, configv1beta1.RuleSpec{
+		Inputs: []configv1beta1.RuleInput{in}, Condition: always, PropertiesExpression: ptr.To("input.v"),
 	}, rules.Declarations{})
 	eval := func(v any) (rules.Evaluation, error) {
 		return fromEvidence.Evaluate(t.Context(), nil, map[string]rules.Value{inputName: {Data: map[string]any{"v": v}}})
@@ -572,25 +572,25 @@ func TestPropertiesComeFromOneMap(t *testing.T) {
 }
 
 func TestTheOldFieldsAreRefused(t *testing.T) {
-	_, err := rules.Compile(configv1alpha1.RuleSpec{Condition: always, Outcome: ptr.To(configv1alpha1.RuleOutcomePass)},
+	_, err := rules.Compile(configv1beta1.RuleSpec{Condition: always, Outcome: ptr.To(configv1beta1.RuleOutcomePass)},
 		rules.Declarations{})
 	require.ErrorContains(t, err, "spec.outcome is replaced by spec.outcomeExpression: remove spec.outcome")
-	_, err = rules.Compile(configv1alpha1.RuleSpec{Condition: always,
-		Properties: []configv1alpha1.RuleProperty{{Key: "k", ValueExpression: "'v'"}}}, rules.Declarations{})
+	_, err = rules.Compile(configv1beta1.RuleSpec{Condition: always,
+		Properties: []configv1beta1.RuleProperty{{Key: "k", ValueExpression: "'v'"}}}, rules.Declarations{})
 	require.ErrorContains(t, err, "spec.properties is replaced by spec.propertiesExpression: remove spec.properties")
 }
 
 // The four steps of SSVC's set ssvc:DSOI:1.0.0, and an empty one for a rule that can't say, whether the rule writes one as it is
 // or takes it from evidence.
 func TestARuleGivesAnUrgency(t *testing.T) {
-	in := configv1alpha1.RuleInput{Name: inputName, Type: testType}
-	for _, step := range []configv1alpha1.RuleUrgency{
-		configv1alpha1.RuleUrgencyImmediate, configv1alpha1.RuleUrgencyOutOfCycle, configv1alpha1.RuleUrgencyScheduled,
-		configv1alpha1.RuleUrgencyDefer, "",
+	in := configv1beta1.RuleInput{Name: inputName, Type: testType}
+	for _, step := range []configv1beta1.RuleUrgency{
+		configv1beta1.RuleUrgencyImmediate, configv1beta1.RuleUrgencyOutOfCycle, configv1beta1.RuleUrgencyScheduled,
+		configv1beta1.RuleUrgencyDefer, "",
 	} {
 		for _, expression := range []string{"'" + string(step) + "'", "input.step"} {
-			rule := mustCompile(t, configv1alpha1.RuleSpec{
-				Inputs: []configv1alpha1.RuleInput{in}, Condition: always, UrgencyExpression: ptr.To(expression),
+			rule := mustCompile(t, configv1beta1.RuleSpec{
+				Inputs: []configv1beta1.RuleInput{in}, Condition: always, UrgencyExpression: ptr.To(expression),
 			}, rules.Declarations{})
 			got, err := rule.Evaluate(t.Context(), nil, map[string]rules.Value{
 				inputName: {Data: map[string]any{"step": string(step)}},
@@ -603,10 +603,10 @@ func TestARuleGivesAnUrgency(t *testing.T) {
 
 func TestAnUrgencyThatIsNoStepIsRefused(t *testing.T) {
 	const field, detail = "spec.urgencyExpression", "not one of Immediate, OutOfCycle, Scheduled, Defer or ''"
-	in := configv1alpha1.RuleInput{Name: inputName, Type: testType}
+	in := configv1beta1.RuleInput{Name: inputName, Type: testType}
 	compile := func(expression string) (*rules.Rule, error) {
-		return rules.Compile(configv1alpha1.RuleSpec{
-			Inputs: []configv1alpha1.RuleInput{in}, Condition: always, UrgencyExpression: ptr.To(expression),
+		return rules.Compile(configv1beta1.RuleSpec{
+			Inputs: []configv1beta1.RuleInput{in}, Condition: always, UrgencyExpression: ptr.To(expression),
 		}, rules.Declarations{})
 	}
 	for _, literal := range []string{"'high'", "'immediate'", "'Out-of-Cycle'"} {

@@ -27,8 +27,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"k8s.io/utils/ptr"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/agent/evidence"
 )
 
@@ -42,10 +42,10 @@ const (
 )
 
 var (
-	findings = configv1alpha1.PlaybookFindings{
+	findings = configv1beta1.PlaybookFindings{
 		Type: vulnerablePackages, Each: "vulnerabilities", Key: []string{vulnerabilityID, packageID},
 	}
-	image = fleetv1alpha1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"}
+	image = fleetv1beta1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"}
 	key   = map[string]string{vulnerabilityID: "CVE-2026-0001", packageID: "pkg:deb/debian/libbrotli1@1.0.9"}
 )
 

@@ -29,7 +29,8 @@ import (
 	"k8s.io/utils/ptr"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/evidence"
 	"github.com/bedag/vexplain/internal/agent/mcpserver/mcpservertest"
@@ -45,12 +46,12 @@ var vulnerability = schema.GroupKind{Group: "vexplain.bedag.ch", Kind: "Vulnerab
 // vulnerability's into the hub.
 func withAdvisories(c *mcpservertest.Setup) {
 	c.Playbook.Spec.Triage.Evidence.OnDemand = append(c.Playbook.Spec.Triage.Evidence.OnDemand,
-		configv1alpha1.TriageEvidenceType{Type: advisoryType, Key: ptr.To("case.finding.vulnerabilityID")})
+		configv1beta1.TriageEvidenceType{Type: advisoryType, Key: ptr.To("case.finding.vulnerabilityID")})
 	c.Types[advisoryType] = evidence.Type{Subjects: []schema.GroupKind{vulnerability}}
 	for _, id := range []string{"CVE-2026-0001", otherVulnerability} {
 		c.Records = append(c.Records, evidence.Record{
 			Name: id, Type: advisoryType, Source: "advisories", Time: mcpservertest.Start,
-			Subject: fleetv1alpha1.ObjectRef{Group: ptr.To(vulnerability.Group), Kind: vulnerability.Kind, Name: id},
+			Subject: fleetv1beta1.ObjectRef{Group: ptr.To(vulnerability.Group), Kind: vulnerability.Kind, Name: id},
 			Data:    json.RawMessage(`{"id":"` + id + `"}`),
 		})
 	}
@@ -158,7 +159,7 @@ func TestAKeyedQueryForACaseWithoutAResultInTheHubIsRefused(t *testing.T) {
 	s := mcpservertest.Serve(t, withAdvisories)
 	session := s.Session(t, mcpservertest.BuiltinRunner)
 	readCase(t, s, session)
-	var results fleetv1alpha1.ResultList
+	var results fleetv1beta1.ResultList
 	require.NoError(t, s.Client.List(t.Context(), &results))
 	for i := range results.Items {
 		require.NoError(t, s.Client.Delete(t.Context(), &results.Items[i]))

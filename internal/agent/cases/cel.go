@@ -27,7 +27,7 @@ import (
 	celconfig "k8s.io/apiserver/pkg/apis/cel"
 	"k8s.io/apiserver/pkg/cel/environment"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/rules"
 )
 
@@ -111,7 +111,7 @@ type Conditions struct{ expressions []expression }
 
 // CompileConditions compiles the conditions of each list in turn: the playbook's and the Investigation's. Its error
 // names the condition.
-func CompileConditions(conds ...[]configv1alpha1.MatchCondition) (*Conditions, error) {
+func CompileConditions(conds ...[]configv1beta1.MatchCondition) (*Conditions, error) {
 	env, err := Env()
 	if err != nil {
 		return nil, err

@@ -30,7 +30,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/agent/evidence"
 	"github.com/bedag/vexplain/internal/agent/gateway"
 	"github.com/bedag/vexplain/internal/agent/mcpserver"
@@ -173,8 +173,8 @@ func TestACallCountsByWhatBecameOfIt(t *testing.T) {
 			}}},
 		"instructions that are missing": {tool: getCase, outcome: metrics.OutcomeError,
 			prepare: []func(*mcpservertest.Setup){func(c *mcpservertest.Setup) {
-				c.Playbook.Spec.Triage.Instructions = &configv1alpha1.Instructions{
-					ConfigMapKeyRef: &configv1alpha1.ConfigMapKeyRef{Name: "gone", Key: instructionsKey}}
+				c.Playbook.Spec.Triage.Instructions = &configv1beta1.Instructions{
+					ConfigMapKeyRef: &configv1beta1.ConfigMapKeyRef{Name: "gone", Key: instructionsKey}}
 			}}},
 		"an included type that nothing serves": {tool: getCase, outcome: metrics.OutcomeError,
 			prepare: []func(*mcpservertest.Setup){func(c *mcpservertest.Setup) { delete(c.Types, mcpservertest.SBOMType) }}},

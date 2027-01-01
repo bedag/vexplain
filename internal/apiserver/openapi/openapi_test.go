@@ -26,8 +26,9 @@ import (
 	"k8s.io/kube-openapi/pkg/common"
 	"k8s.io/kube-openapi/pkg/validation/spec"
 
-	clusterv1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
+	clusterv1beta1 "github.com/bedag/vexplain/api/cluster/v1beta1"
 	fleetv1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/apiserver/openapi"
 	"github.com/bedag/vexplain/sdk/evidence"
 )
@@ -130,8 +131,9 @@ func TestEveryStringListAndMapOfTheGroupsHasABound(t *testing.T) {
 // The server's definition namer looks definitions up by the scheme's model name, so each kind must resolve through it.
 func TestTheServersNamerFindsEveryKind(t *testing.T) {
 	scheme := runtime.NewScheme()
-	require.NoError(t, clusterv1.AddToScheme(scheme))
+	require.NoError(t, clusterv1beta1.AddToScheme(scheme))
 	require.NoError(t, fleetv1.AddToScheme(scheme))
+	require.NoError(t, fleetv1beta1.AddToScheme(scheme))
 	defs := definitions()
 	namer := openapinamer.NewDefinitionNamer(scheme)
 	for gvk := range scheme.AllKnownTypes() {

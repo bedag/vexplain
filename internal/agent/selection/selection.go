@@ -32,8 +32,8 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/evidence"
@@ -70,10 +70,10 @@ func (e SelectorError) Unwrap() error { return e.error }
 // shortcut: one list per picked case, with no cap; any broad selector, such as a cluster's label or a NotIn or
 // DoesNotExist, picks many cases and so makes many lists; past a cap, read the playbook's results once and keep the
 // picked cases' names.
-func Select(ctx context.Context, hub client.Reader, reader evidence.Reader, pb *configv1alpha1.Playbook,
+func Select(ctx context.Context, hub client.Reader, reader evidence.Reader, pb *configv1beta1.Playbook,
 	inv *triagev1alpha1.Investigation) (Selection, error) {
 	groups := cases.NewGroups(pb.Name)
-	ofPlaybook := labels.Set{fleetv1alpha1.LabelPlaybook: pb.Name}
+	ofPlaybook := labels.Set{fleetv1beta1.LabelPlaybook: pb.Name}
 	if inv.Spec.ResultSelector == nil {
 		if err := fleetclient.ListResults(ctx, hub, groups.Add, client.MatchingLabels(ofPlaybook)); err != nil {
 			return Selection{}, fmt.Errorf("list the results of the playbook %s: %w", pb.Name, err)
@@ -107,15 +107,15 @@ func ReadCase(ctx context.Context, hub client.Reader, groups *cases.Groups, c ca
 // ReadResults passes every result of the case to add, a page at a time. It reads them by the labels of the case's
 // playbook, subject and finding, so that no other subject's or finding's results are read, and leaves out those of a
 // finding that shares the labels, by a field that makes no label key.
-func ReadResults(ctx context.Context, hub client.Reader, c cases.Case, add func([]fleetv1alpha1.Result)) error {
-	byCase := fleetv1alpha1.FindingLabels(c.FindingKey)
+func ReadResults(ctx context.Context, hub client.Reader, c cases.Case, add func([]fleetv1beta1.Result)) error {
+	byCase := fleetv1beta1.FindingLabels(c.FindingKey)
 	if len(c.FindingKey) == 0 {
-		byCase[fleetv1alpha1.LabelFinding] = fleetv1alpha1.FindingNone
+		byCase[fleetv1beta1.LabelFinding] = fleetv1beta1.FindingNone
 	}
-	byCase[fleetv1alpha1.LabelPlaybook] = c.Playbook
-	byCase[fleetv1alpha1.LabelSubject] = cases.Ref(c.Subject).LabelValue()
-	kept := func(results []fleetv1alpha1.Result) {
-		add(slices.DeleteFunc(results, func(r fleetv1alpha1.Result) bool {
+	byCase[fleetv1beta1.LabelPlaybook] = c.Playbook
+	byCase[fleetv1beta1.LabelSubject] = cases.Ref(c.Subject).LabelValue()
+	kept := func(results []fleetv1beta1.Result) {
+		add(slices.DeleteFunc(results, func(r fleetv1beta1.Result) bool {
 			return !maps.Equal(r.Finding, c.FindingKey)
 		}))
 	}
@@ -135,7 +135,7 @@ func ReadResults(ctx context.Context, hub client.Reader, c cases.Case, add func(
 // back, the rules settle them, or they open. A condition that can't be evaluated for such a case counts it as well,
 // rather than stall every case of the Investigation, since a warn held open lacks the properties that the rule that
 // couldn't run would have set.
-func selectCases(ctx context.Context, reader evidence.Reader, pb *configv1alpha1.Playbook,
+func selectCases(ctx context.Context, reader evidence.Reader, pb *configv1beta1.Playbook,
 	inv *triagev1alpha1.Investigation, groups *cases.Groups) (Selection, error) {
 	if pb.Spec.Triage == nil {
 		return Selection{}, ConditionError{fmt.Errorf("the playbook %s has no triage section", pb.Name)}
@@ -184,7 +184,7 @@ func selectCases(ctx context.Context, reader evidence.Reader, pb *configv1alpha1
 // shortcut: a text search, which reads a finding that an expression names only in a string as well; it costs a read of
 // the finding's record where none is needed, and is exact where it matters, since no expression reads the finding
 // without naming it.
-func readsFinding(conditions []configv1alpha1.MatchCondition) bool {
+func readsFinding(conditions []configv1beta1.MatchCondition) bool {
 	for _, c := range conditions {
 		if strings.Contains(c.Expression, "finding") {
 			return true
@@ -196,7 +196,7 @@ func readsFinding(conditions []configv1alpha1.MatchCondition) bool {
 // WithFinding sets the case's finding from the findings record that the hub holds, and says whether it found it: a case
 // whose type nothing serves, or whose record holds no fresh entry for its key, has none. It reads as vexplain-mcp does
 // when it hands the case over.
-func WithFinding(ctx context.Context, reader evidence.Reader, findings *configv1alpha1.PlaybookFindings, c *cases.Case) (
+func WithFinding(ctx context.Context, reader evidence.Reader, findings *configv1beta1.PlaybookFindings, c *cases.Case) (
 	bool, error) {
 	if c.Finding != nil {
 		return true, nil

@@ -29,7 +29,7 @@ import (
 	"k8s.io/apiserver/pkg/cel/common"
 	"k8s.io/utils/ptr"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/evidenceschema"
 	"github.com/bedag/vexplain/internal/rules"
 )
@@ -44,8 +44,8 @@ type Plan struct {
 	owner             metav1.OwnerReference
 	subject           schema.GroupKind
 	report            map[schema.GroupKind]bool
-	findings          *configv1alpha1.PlaybookFindings // nil: the subject is its one finding
-	steps             []step                           // the rules, in the order they run
+	findings          *configv1beta1.PlaybookFindings // nil: the subject is its one finding
+	steps             []step                          // the rules, in the order they run
 	reads             []string
 	matchesClusters   bool
 	matchesNamespaces bool
@@ -59,11 +59,11 @@ type Plan struct {
 // step is a rule as the plan runs it.
 type step struct {
 	name    string
-	rule    *rules.Rule                // nil when the Rule doesn't exist or doesn't compile
-	outcome configv1alpha1.RuleOutcome // a constant one; "" for a note and for one that reads evidence
-	dynamic bool                       // the outcome reads evidence, so only an evaluation tells it
-	rates   bool                       // it can give an urgency: it has an urgencyExpression, and no constant Pass or Skip
-	inputs  []binding                  // in list order
+	rule    *rules.Rule               // nil when the Rule doesn't exist or doesn't compile
+	outcome configv1beta1.RuleOutcome // a constant one; "" for a note and for one that reads evidence
+	dynamic bool                      // the outcome reads evidence, so only an evaluation tells it
+	rates   bool                      // it can give an urgency: it has an urgencyExpression, and no constant Pass or Skip
+	inputs  []binding                 // in list order
 	// once is true when every input binds the subject's records: the rule then runs once per finding, and its outcome
 	// holds for every resource.
 	once bool
@@ -91,12 +91,12 @@ const (
 // Compile compiles pb with the rules it names, found in byName, and catalog as it answers at catalogGeneration: a
 // number that moves with each change of the catalog that can change a plan. Its error is only Kinds', such as one that
 // wraps ErrUnread, but for one that wraps ErrNoCluster, which makes a plan that isn't Ready.
-func Compile(pb *configv1alpha1.Playbook, byName map[string]*configv1alpha1.Rule, catalog Catalog,
+func Compile(pb *configv1beta1.Playbook, byName map[string]*configv1beta1.Rule, catalog Catalog,
 	catalogGeneration uint64, kinds Kinds) (*Plan, error) {
 	p := &Plan{
 		name: pb.Name,
 		owner: metav1.OwnerReference{
-			APIVersion: configv1alpha1.GroupVersion.String(), Kind: "Playbook", Name: pb.Name, UID: pb.UID,
+			APIVersion: configv1beta1.GroupVersion.String(), Kind: "Playbook", Name: pb.Name, UID: pb.UID,
 		},
 		subject:           groupKind(pb.Spec.Subject),
 		report:            make(map[schema.GroupKind]bool, len(pb.Spec.Report)),
@@ -139,14 +139,14 @@ func Compile(pb *configv1alpha1.Playbook, byName map[string]*configv1alpha1.Rule
 	slices.Sort(unfedRules)
 
 	p.readiness = Readiness{
-		Ready: true, Reason: configv1alpha1.ReasonValid, Message: "The playbook is ready to run.", Unfed: unfedRules,
+		Ready: true, Reason: configv1beta1.ReasonValid, Message: "The playbook is ready to run.", Unfed: unfedRules,
 	}
 	for _, why := range []struct{ reason, message string }{
-		{configv1alpha1.ReasonKindNotFound, kindNotFound},
-		{configv1alpha1.ReasonInvalid, invalid},
-		{configv1alpha1.ReasonRuleNotFound, ruleNotFound},
-		{configv1alpha1.ReasonRuleInvalid, ruleInvalid},
-		{configv1alpha1.ReasonFindingsNotProduced, notProduced},
+		{configv1beta1.ReasonKindNotFound, kindNotFound},
+		{configv1beta1.ReasonInvalid, invalid},
+		{configv1beta1.ReasonRuleNotFound, ruleNotFound},
+		{configv1beta1.ReasonRuleInvalid, ruleInvalid},
+		{configv1beta1.ReasonFindingsNotProduced, notProduced},
 	} {
 		if why.message != "" {
 			p.readiness = Readiness{Reason: why.reason, Message: why.message, Unfed: unfedRules}
@@ -166,7 +166,7 @@ func Compile(pb *configv1alpha1.Playbook, byName map[string]*configv1alpha1.Rule
 
 // TypesOf returns the evidence types that pb reads: its findings type and the types of the inputs of every rule that
 // it names and byName holds, sorted and each once.
-func TypesOf(pb *configv1alpha1.Playbook, byName map[string]*configv1alpha1.Rule) []string {
+func TypesOf(pb *configv1beta1.Playbook, byName map[string]*configv1beta1.Rule) []string {
 	var types []string
 	for _, entry := range pb.Spec.Rules {
 		if rule, ok := byName[entry.Rule]; ok {
@@ -185,7 +185,7 @@ func TypesOf(pb *configv1alpha1.Playbook, byName map[string]*configv1alpha1.Rule
 // kindNotFound returns why a kind that the playbook names doesn't exist: a subject kind is a Kubernetes kind or one
 // that a collector introduces, and a report kind a Kubernetes kind, since reports go into the clusters. While the hub
 // has no Spoke, no Kubernetes kind exists.
-func (p *Plan) kindNotFound(report []configv1alpha1.GroupKind, catalog Catalog, kinds Kinds) (string, error) {
+func (p *Plan) kindNotFound(report []configv1beta1.GroupKind, catalog Catalog, kinds Kinds) (string, error) {
 	if !catalog.Introduced(p.subject) {
 		switch ok, err := kinds.Kubernetes(p.subject); {
 		case errors.Is(err, ErrNoCluster):
@@ -217,7 +217,7 @@ func noCluster(role string, gk schema.GroupKind) string {
 }
 
 // setMatch sets the selectors of m, and returns why one doesn't parse.
-func (p *Plan) setMatch(m *configv1alpha1.PlaybookMatch) string {
+func (p *Plan) setMatch(m *configv1beta1.PlaybookMatch) string {
 	if m == nil {
 		return ""
 	}
@@ -292,7 +292,7 @@ func withheldOf(catalog Catalog, evidenceType string) []string {
 }
 
 // keyWithheld returns why the findings key holds a field that its type, which marks withheld, keeps from models.
-func keyWithheld(f *configv1alpha1.PlaybookFindings, withheld []string) string {
+func keyWithheld(f *configv1beta1.PlaybookFindings, withheld []string) string {
 	pointers := evidenceschema.InEntries(withheld, f.Each)
 	for _, key := range f.Key {
 		if slices.ContainsFunc(pointers, func(p string) bool {
@@ -317,7 +317,7 @@ func field(s common.Schema, name string) common.Schema {
 
 // compileRule binds the inputs of a rule by the subject kinds of their types, and compiles its expressions with the
 // types' schemas. Its error is why the rule can't run in this playbook, such as an input of a type in conflict.
-func (p *Plan) compileRule(name string, spec configv1alpha1.RuleSpec, catalog Catalog, findingSchema common.Schema) (step, error) {
+func (p *Plan) compileRule(name string, spec configv1beta1.RuleSpec, catalog Catalog, findingSchema common.Schema) (step, error) {
 	outcome, constant := rules.ConstantOutcome(spec)
 	s := step{name: name, outcome: outcome, dynamic: !constant, once: true,
 		rates: spec.UrgencyExpression != nil && (outcome == "" || caution(outcome) > 0)}
@@ -352,7 +352,7 @@ func (p *Plan) compileRule(name string, spec configv1alpha1.RuleSpec, catalog Ca
 // subject when the subject kind is among the type's, else those of the resource when a report kind is, else those of
 // the resource's namespace when Namespace is; the records of any other kind need a key, which names a record of the
 // type's one subject kind, since a name could be one of each of two kinds. A type in conflict has no input.
-func (p *Plan) bind(in configv1alpha1.RuleInput, t Type) (binding, error) {
+func (p *Plan) bind(in configv1beta1.RuleInput, t Type) (binding, error) {
 	b := binding{name: in.Name, evidenceType: in.Type, from: byKey, list: in.Keys != nil}
 	if t.Conflict != "" {
 		return b, fmt.Errorf("spec.inputs[%s]: its type %s is %s", in.Name, in.Type, t.Conflict)
@@ -388,16 +388,16 @@ func (p *Plan) bind(in configv1alpha1.RuleInput, t Type) (binding, error) {
 
 // Ordered returns the entries by priority, the higher first; equal priorities keep their list order: the order in which
 // the playbook's rules judge a finding.
-func Ordered(entries []configv1alpha1.PlaybookRule) []configv1alpha1.PlaybookRule {
+func Ordered(entries []configv1beta1.PlaybookRule) []configv1beta1.PlaybookRule {
 	out := slices.Clone(entries)
-	slices.SortStableFunc(out, func(a, b configv1alpha1.PlaybookRule) int {
+	slices.SortStableFunc(out, func(a, b configv1beta1.PlaybookRule) int {
 		return cmp.Compare(ptr.Deref(b.Priority, 0), ptr.Deref(a.Priority, 0))
 	})
 	return out
 }
 
 // groupKind returns kind as the API machinery names it.
-func groupKind(kind configv1alpha1.GroupKind) schema.GroupKind {
+func groupKind(kind configv1beta1.GroupKind) schema.GroupKind {
 	return schema.GroupKind{Group: ptr.Deref(kind.Group, ""), Kind: kind.Kind}
 }
 

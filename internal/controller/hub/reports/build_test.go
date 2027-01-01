@@ -30,8 +30,8 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/utils/ptr"
 
-	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	clusterv1beta1 "github.com/bedag/vexplain/api/cluster/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 )
 
 const (
@@ -39,20 +39,20 @@ const (
 	clusterA         = "cluster-a"
 	cve1, cve2       = "CVE-2026-1111", "CVE-2026-2222"
 	openssl          = "pkg:deb/debian/openssl@3.0.13"
-	pass, fail       = fleetv1alpha1.OutcomePass, fleetv1alpha1.OutcomeFail
-	warn, skip       = fleetv1alpha1.OutcomeWarn, fleetv1alpha1.OutcomeSkip
+	pass, fail       = fleetv1beta1.OutcomePass, fleetv1beta1.OutcomeFail
+	warn, skip       = fleetv1beta1.OutcomeWarn, fleetv1beta1.OutcomeSkip
 )
 
 // The steps of a result's urgency, the most urgent first.
 const immediate, outOfCycle, scheduled, deferred = "Immediate", "OutOfCycle", "Scheduled", "Defer"
 
 var (
-	image      = fleetv1alpha1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"}
-	otherImage = fleetv1alpha1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:bb22"}
-	shop       = fleetv1alpha1.ObjectRef{
+	image      = fleetv1beta1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"}
+	otherImage = fleetv1beta1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:bb22"}
+	shop       = fleetv1beta1.ObjectRef{
 		Cluster: ptr.To(clusterA), Group: ptr.To("apps"), Kind: "Deployment", Namespace: ptr.To("team-a"), Name: "shop",
 	}
-	admin = fleetv1alpha1.ObjectRef{
+	admin = fleetv1beta1.ObjectRef{
 		Cluster: ptr.To(clusterA), Group: ptr.To("rbac.authorization.k8s.io"), Kind: "ClusterRole", Name: "admin",
 	}
 	made = time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC) // when the fixtures were made
@@ -80,7 +80,7 @@ func TestNameIsStableAndKeepsGroupsApart(t *testing.T) {
 }
 
 func TestSubjectIsKindGroupNamespaceAndName(t *testing.T) {
-	for want, r := range map[string]fleetv1alpha1.ObjectRef{
+	for want, r := range map[string]fleetv1beta1.ObjectRef{
 		"Image.vexplain.bedag.ch/sha256:aa11": image,
 		"Role.rbac.authorization.k8s.io/team-a/viewer": {
 			Cluster: ptr.To(clusterA), Group: ptr.To("rbac.authorization.k8s.io"), Kind: "Role", Namespace: ptr.To("team-a"),
@@ -93,17 +93,17 @@ func TestSubjectIsKindGroupNamespaceAndName(t *testing.T) {
 }
 
 func TestARowIsItsResult(t *testing.T) {
-	require.Equal(t, []clusterv1alpha1.ReportResult{{
-		Source: "vexplain", Policy: cves, Rule: ptr.To("mitigated-by-config"), Result: clusterv1alpha1.ResultPass,
+	require.Equal(t, []clusterv1beta1.ReportResult{{
+		Source: "vexplain", Policy: cves, Rule: ptr.To("mitigated-by-config"), Result: clusterv1beta1.ResultPass,
 		Message: ptr.To("the vulnerable feature is turned off"),
 		Properties: map[string]string{
 			"subject": "Image.vexplain.bedag.ch/sha256:aa11", "vulnerabilityID": cve1, "packageID": openssl,
 			"vex.status": "not_affected", "urgency": "high",
 		},
 		Timestamp: &metav1.Timestamp{Seconds: 1795867200},
-	}}, Build(shop, "apps/v1", []fleetv1alpha1.Result{mitigated()}).Results)
+	}}, Build(shop, "apps/v1", []fleetv1beta1.Result{mitigated()}).Results)
 
-	bare := Build(shop, "apps/v1", []fleetv1alpha1.Result{result(cves, image, "", pass)}).Results
+	bare := Build(shop, "apps/v1", []fleetv1beta1.Result{result(cves, image, "", pass)}).Results
 	require.Len(t, bare, 1)
 	require.Nil(t, bare[0].Rule)
 	require.Nil(t, bare[0].Message)
@@ -117,19 +117,19 @@ func TestARulesPropertyGivesWayToTheFindingAndTheSubject(t *testing.T) {
 	ruled.Properties["packageID"], ruled.Properties["subject"] = "x", "y"
 	found.Finding["subject"] = "z"
 	own := maps.Clone(ruled.Properties)
-	want := Build(shop, "apps/v1", []fleetv1alpha1.Result{mitigated()}).Results
-	require.Equal(t, want, Build(shop, "apps/v1", []fleetv1alpha1.Result{ruled}).Results)
-	require.Equal(t, want, Build(shop, "apps/v1", []fleetv1alpha1.Result{found}).Results)
+	want := Build(shop, "apps/v1", []fleetv1beta1.Result{mitigated()}).Results
+	require.Equal(t, want, Build(shop, "apps/v1", []fleetv1beta1.Result{ruled}).Results)
+	require.Equal(t, want, Build(shop, "apps/v1", []fleetv1beta1.Result{found}).Results)
 	require.Equal(t, own, ruled.Properties, "the result's own properties are left as they were")
 }
 
 func TestRowsAreSortedAndTheSummaryCountsThem(t *testing.T) {
-	ordered := []fleetv1alpha1.Result{
+	ordered := []fleetv1beta1.Result{
 		result(cves, image, "", pass),
 		result(cves, image, cve1, fail),
 		result(cves, image, cve2, warn),
 		result(cves, otherImage, "", pass),
-		result(cves, otherImage, cve1, fleetv1alpha1.OutcomeError),
+		result(cves, otherImage, cve1, fleetv1beta1.OutcomeError),
 		result(roleReview, image, "", pass),
 		result(roleReview, otherImage, "", warn),
 	}
@@ -147,10 +147,10 @@ func TestRowsAreSortedAndTheSummaryCountsThem(t *testing.T) {
 		"role-review Image.vexplain.bedag.ch/sha256:bb22",
 	}, names(c.Results))
 	require.Equal(t, summary(3, 1, 2, 1, 0), c.Summary)
-	require.Equal(t, clusterv1alpha1.ReportScope{
+	require.Equal(t, clusterv1beta1.ReportScope{
 		APIVersion: "apps/v1", Kind: "Deployment", Namespace: ptr.To("team-a"), Name: "shop",
 	}, c.Scope)
-	require.Equal(t, clusterv1alpha1.ReportScope{APIVersion: "rbac.authorization.k8s.io/v1", Kind: "ClusterRole", Name: "admin"},
+	require.Equal(t, clusterv1beta1.ReportScope{APIVersion: "rbac.authorization.k8s.io/v1", Kind: "ClusterRole", Name: "admin"},
 		Build(admin, "rbac.authorization.k8s.io/v1", ordered).Scope)
 }
 
@@ -160,7 +160,7 @@ func TestRowsAreSortedAndTheSummaryCountsThem(t *testing.T) {
 func TestTheSameResultsInAnyOrderGiveTheSameReport(t *testing.T) {
 	clustered := image
 	clustered.Cluster = ptr.To(clusterA)
-	results := []fleetv1alpha1.Result{result(cves, image, cve1, pass), result(cves, clustered, cve1, fail)}
+	results := []fleetv1beta1.Result{result(cves, image, cve1, pass), result(cves, clustered, cve1, fail)}
 	reversed := slices.Clone(results)
 	slices.Reverse(reversed)
 	require.Equal(t, Build(shop, "apps/v1", results), Build(shop, "apps/v1", reversed))
@@ -170,7 +170,7 @@ func TestTheSameResultsInAnyOrderGiveTheSameReport(t *testing.T) {
 // results'.
 func TestAReportSharesNoPointerWithItsResults(t *testing.T) {
 	r, resource := mitigated(), *shop.DeepCopy()
-	c := Build(resource, "apps/v1", []fleetv1alpha1.Result{r})
+	c := Build(resource, "apps/v1", []fleetv1beta1.Result{r})
 	require.NoError(t, json.Unmarshal([]byte(`{"rule": "edited", "message": "edited"}`), &c.Results[0]))
 	require.NoError(t, json.Unmarshal([]byte(`{"namespace": "edited"}`), &c.Scope))
 	require.Equal(t, mitigated(), r)
@@ -180,9 +180,9 @@ func TestAReportSharesNoPointerWithItsResults(t *testing.T) {
 // An outcome that a row has no word for is an error row, and the summary counts it as the row says, so that the report
 // adds up to its rows rather than to zeros.
 func TestAnUnknownOutcomeIsAnErrorRowAndTheSummaryCountsIt(t *testing.T) {
-	c := Build(shop, "apps/v1", []fleetv1alpha1.Result{result(cves, image, cve1, "bogus")})
+	c := Build(shop, "apps/v1", []fleetv1beta1.Result{result(cves, image, cve1, "bogus")})
 	require.Len(t, c.Results, 1)
-	require.Equal(t, clusterv1alpha1.ResultError, c.Results[0].Result)
+	require.Equal(t, clusterv1beta1.ResultError, c.Results[0].Result)
 	require.Equal(t, summary(0, 0, 0, 1, 0), c.Summary)
 }
 
@@ -190,12 +190,12 @@ func TestAnUnknownOutcomeIsAnErrorRowAndTheSummaryCountsIt(t *testing.T) {
 // the whole report. It keeps the most cautious rows that fit, and its summary still counts every result.
 func TestAReportPastItsLimitsKeepsTheMostCautiousRows(t *testing.T) {
 	t.Run("more rows than a report holds", func(t *testing.T) {
-		results := make([]fleetv1alpha1.Result, 0, MaxResults+4)
+		results := make([]fleetv1beta1.Result, 0, MaxResults+4)
 		for i := range MaxResults {
 			results = append(results, result(cves, image, vulnerability(i), pass))
 		}
 		// The others come last in row order, where a report cut in row order would lose them.
-		for i, outcome := range []fleetv1alpha1.Outcome{fail, warn, fleetv1alpha1.OutcomeError, skip} {
+		for i, outcome := range []fleetv1beta1.Outcome{fail, warn, fleetv1beta1.OutcomeError, skip} {
 			results = append(results, result(cves, image, vulnerability(99996+i), outcome))
 		}
 		c := Build(shop, "apps/v1", results)
@@ -230,26 +230,26 @@ func TestAReportPastItsLimitsKeepsTheMostCautiousRows(t *testing.T) {
 // row is.
 func TestAReportsUrgencyIsTheMostUrgentStepOfItsResultsThatNeitherPassNorSkip(t *testing.T) {
 	for name, tc := range map[string]struct {
-		results []fleetv1alpha1.Result
+		results []fleetv1beta1.Result
 		want    string
 	}{
-		"no step": {[]fleetv1alpha1.Result{result(cves, image, cve1, fail)}, ""},
-		"the most urgent of a fail, a warn and an error": {[]fleetv1alpha1.Result{
+		"no step": {[]fleetv1beta1.Result{result(cves, image, cve1, fail)}, ""},
+		"the most urgent of a fail, a warn and an error": {[]fleetv1beta1.Result{
 			urgent(result(cves, image, cve1, fail), deferred), urgent(result(cves, image, cve2, warn), outOfCycle),
-			urgent(result(cves, otherImage, cve1, fleetv1alpha1.OutcomeError), scheduled),
+			urgent(result(cves, otherImage, cve1, fleetv1beta1.OutcomeError), scheduled),
 		}, outOfCycle},
-		"a pass and a skip count for none": {[]fleetv1alpha1.Result{
+		"a pass and a skip count for none": {[]fleetv1beta1.Result{
 			urgent(result(cves, image, "", pass), immediate), urgent(result(cves, image, cve1, skip), immediate),
 			urgent(result(cves, image, cve2, fail), scheduled),
 		}, scheduled},
-		"a pass alone": {[]fleetv1alpha1.Result{urgent(result(cves, image, "", pass), immediate)}, ""},
-		"an unknown step counts as none": {[]fleetv1alpha1.Result{
+		"a pass alone": {[]fleetv1beta1.Result{urgent(result(cves, image, "", pass), immediate)}, ""},
+		"an unknown step counts as none": {[]fleetv1beta1.Result{
 			urgent(result(cves, image, cve1, fail), "high"), urgent(result(cves, image, cve2, warn), "immediate"),
 		}, ""},
-		"an unknown step beside a known one": {[]fleetv1alpha1.Result{
+		"an unknown step beside a known one": {[]fleetv1beta1.Result{
 			urgent(result(cves, image, cve1, fail), "high"), urgent(result(cves, image, cve2, warn), deferred),
 		}, deferred},
-		"an unknown outcome is an error row": {[]fleetv1alpha1.Result{
+		"an unknown outcome is an error row": {[]fleetv1beta1.Result{
 			urgent(result(cves, image, cve1, "bogus"), immediate),
 		}, immediate},
 	} {
@@ -262,11 +262,11 @@ func TestAReportsUrgencyIsTheMostUrgentStepOfItsResultsThatNeitherPassNorSkip(t 
 func TestAReportsUrgencyIsTheResultsOwnAndNotAFindingsField(t *testing.T) {
 	found := result(cves, image, cve1, fail)
 	found.Finding["urgency"] = immediate
-	c := Build(shop, "apps/v1", []fleetv1alpha1.Result{found})
+	c := Build(shop, "apps/v1", []fleetv1beta1.Result{found})
 	require.Equal(t, immediate, c.Results[0].Properties["urgency"])
 	require.Empty(t, c.Urgency)
 
-	c = Build(shop, "apps/v1", []fleetv1alpha1.Result{urgent(found, deferred)})
+	c = Build(shop, "apps/v1", []fleetv1beta1.Result{urgent(found, deferred)})
 	require.Equal(t, immediate, c.Results[0].Properties["urgency"])
 	require.Equal(t, deferred, c.Urgency)
 }
@@ -274,7 +274,7 @@ func TestAReportsUrgencyIsTheResultsOwnAndNotAFindingsField(t *testing.T) {
 // The urgency counts every result, as the summary does: a report past its limits whose one Immediate row is left out
 // still says Immediate.
 func TestAReportsUrgencyCountsTheRowsThatItsLimitsLeaveOut(t *testing.T) {
-	results := make([]fleetv1alpha1.Result, 0, MaxResults+1)
+	results := make([]fleetv1beta1.Result, 0, MaxResults+1)
 	for i := range MaxResults {
 		results = append(results, urgent(result(cves, image, vulnerability(i), fail), scheduled))
 	}
@@ -288,8 +288,8 @@ func TestAReportsUrgencyCountsTheRowsThatItsLimitsLeaveOut(t *testing.T) {
 
 // result is a result of policy about subject on shop, made at made: the subject's own result when vulnerabilityID is
 // empty, else the finding of that vulnerability.
-func result(policy string, subject fleetv1alpha1.ObjectRef, vulnerabilityID string, outcome fleetv1alpha1.Outcome) fleetv1alpha1.Result {
-	r := fleetv1alpha1.Result{Playbook: policy, Subject: subject, Resource: shop, Outcome: outcome, Time: metav1.NewTime(made)}
+func result(policy string, subject fleetv1beta1.ObjectRef, vulnerabilityID string, outcome fleetv1beta1.Outcome) fleetv1beta1.Result {
+	r := fleetv1beta1.Result{Playbook: policy, Subject: subject, Resource: shop, Outcome: outcome, Time: metav1.NewTime(made)}
 	if vulnerabilityID != "" {
 		r.Finding = map[string]string{"vulnerabilityID": vulnerabilityID}
 	}
@@ -297,13 +297,13 @@ func result(policy string, subject fleetv1alpha1.ObjectRef, vulnerabilityID stri
 }
 
 // urgent returns r, which holds no properties, with step as its own urgency, as the engine writes it.
-func urgent(r fleetv1alpha1.Result, step string) fleetv1alpha1.Result {
-	r.Properties = map[string]string{fleetv1alpha1.PropertyUrgency: step}
+func urgent(r fleetv1beta1.Result, step string) fleetv1beta1.Result {
+	r.Properties = map[string]string{fleetv1beta1.PropertyUrgency: step}
 	return r
 }
 
 // mitigated is the result of cves about the image's CVE-2026-1111 in openssl, which mitigated-by-config passed.
-func mitigated() fleetv1alpha1.Result {
+func mitigated() fleetv1beta1.Result {
 	r := result(cves, image, cve1, pass)
 	r.Finding["packageID"] = openssl
 	r.Rule, r.Message = ptr.To("mitigated-by-config"), ptr.To("the vulnerable feature is turned off")
@@ -313,14 +313,14 @@ func mitigated() fleetv1alpha1.Result {
 
 // bulky returns results about the image, each with 512 properties of 1024 characters, of which 15 rows fit
 // MaxResultBytes: 4 passes, and then 8 fails, 8 warns and 4 errors, mixed, so that the cut falls among the warns.
-func bulky() []fleetv1alpha1.Result {
+func bulky() []fleetv1beta1.Result {
 	properties := make(map[string]string, 512)
 	for i := range 512 {
 		properties[fmt.Sprintf("p%03d", i)] = strings.Repeat("x", 1024)
 	}
-	outcomes := slices.Concat(slices.Repeat([]fleetv1alpha1.Outcome{pass}, 4),
-		slices.Repeat([]fleetv1alpha1.Outcome{fail, warn, fail, warn, fleetv1alpha1.OutcomeError}, 4))
-	results := make([]fleetv1alpha1.Result, 0, len(outcomes))
+	outcomes := slices.Concat(slices.Repeat([]fleetv1beta1.Outcome{pass}, 4),
+		slices.Repeat([]fleetv1beta1.Outcome{fail, warn, fail, warn, fleetv1beta1.OutcomeError}, 4))
+	results := make([]fleetv1beta1.Result, 0, len(outcomes))
 	for i, outcome := range outcomes {
 		r := result(cves, image, vulnerability(i), outcome)
 		r.Properties = properties
@@ -335,7 +335,7 @@ func vulnerability(i int) string {
 }
 
 // vulnerabilities returns the vulnerability ID of each row.
-func vulnerabilities(rows []clusterv1alpha1.ReportResult) []string {
+func vulnerabilities(rows []clusterv1beta1.ReportResult) []string {
 	ids := make([]string, 0, len(rows))
 	for _, r := range rows {
 		ids = append(ids, r.Properties["vulnerabilityID"])
@@ -344,7 +344,7 @@ func vulnerabilities(rows []clusterv1alpha1.ReportResult) []string {
 }
 
 // names names each row by its policy, its subject and, for a finding, its vulnerability ID.
-func names(rows []clusterv1alpha1.ReportResult) []string {
+func names(rows []clusterv1beta1.ReportResult) []string {
 	named := make([]string, 0, len(rows))
 	for _, r := range rows {
 		named = append(named, strings.TrimSpace(r.Policy+" "+r.Properties["subject"]+" "+r.Properties["vulnerabilityID"]))
@@ -352,18 +352,18 @@ func names(rows []clusterv1alpha1.ReportResult) []string {
 	return named
 }
 
-func summary(passed, failed, warned, errored, skipped int32) clusterv1alpha1.ReportSummary {
-	return clusterv1alpha1.ReportSummary{Pass: &passed, Fail: &failed, Warn: &warned, Error: &errored, Skip: &skipped}
+func summary(passed, failed, warned, errored, skipped int32) clusterv1beta1.ReportSummary {
+	return clusterv1beta1.ReportSummary{Pass: &passed, Fail: &failed, Warn: &warned, Error: &errored, Skip: &skipped}
 }
 
 func TestReportResultMapsEachWordAndAnUnknownOneToError(t *testing.T) {
-	for in, want := range map[fleetv1alpha1.Outcome]clusterv1alpha1.Result{
-		fleetv1alpha1.OutcomePass:  clusterv1alpha1.ResultPass,
-		fleetv1alpha1.OutcomeFail:  clusterv1alpha1.ResultFail,
-		fleetv1alpha1.OutcomeWarn:  clusterv1alpha1.ResultWarn,
-		fleetv1alpha1.OutcomeError: clusterv1alpha1.ResultError,
-		fleetv1alpha1.OutcomeSkip:  clusterv1alpha1.ResultSkip,
-		"bogus":                    clusterv1alpha1.ResultError,
+	for in, want := range map[fleetv1beta1.Outcome]clusterv1beta1.Result{
+		fleetv1beta1.OutcomePass:  clusterv1beta1.ResultPass,
+		fleetv1beta1.OutcomeFail:  clusterv1beta1.ResultFail,
+		fleetv1beta1.OutcomeWarn:  clusterv1beta1.ResultWarn,
+		fleetv1beta1.OutcomeError: clusterv1beta1.ResultError,
+		fleetv1beta1.OutcomeSkip:  clusterv1beta1.ResultSkip,
+		"bogus":                   clusterv1beta1.ResultError,
 	} {
 		require.Equal(t, want, reportResult(in), string(in))
 	}

@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package v1alpha1
+package v1beta1
 
 import (
 	"crypto/sha256"
@@ -24,7 +24,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 )
 
 // The labels of every Result, by which a reader lists the results of a playbook, a subject, a resource, a cluster or a
@@ -122,8 +122,8 @@ const (
 // NeedsAction says whether a result of this outcome and urgency needs somebody ahead of the next regular update. An
 // error does too, so that a rule that fails on a finding never hides it.
 func NeedsAction(outcome Outcome, urgency string) bool {
-	switch configv1alpha1.RuleUrgency(urgency) {
-	case configv1alpha1.RuleUrgencyImmediate, configv1alpha1.RuleUrgencyOutOfCycle:
+	switch configv1beta1.RuleUrgency(urgency) {
+	case configv1beta1.RuleUrgencyImmediate, configv1beta1.RuleUrgencyOutOfCycle:
 		return outcome != OutcomePass && outcome != OutcomeSkip
 	}
 	return false

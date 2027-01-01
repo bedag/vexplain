@@ -26,8 +26,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"k8s.io/utils/ptr"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/evidence"
 )
@@ -42,7 +42,7 @@ func sbomOf(cluster, data string) evidence.Record {
 	return evidence.Record{
 		Name: "sbom-" + cluster, Type: sbom, Source: "syft", Cluster: ptr.To(cluster), Subject: image,
 		Time: start, CoveragePercent: ptr.To[int32](95), Data: json.RawMessage(data),
-		Resources: []fleetv1alpha1.ObjectRef{{Kind: kindPod, Namespace: ptr.To("team-a"), Name: "shop-1"}},
+		Resources: []fleetv1beta1.ObjectRef{{Kind: kindPod, Namespace: ptr.To("team-a"), Name: "shop-1"}},
 	}
 }
 
@@ -58,7 +58,7 @@ func TestTheHashIgnoresTimeAndResources(t *testing.T) {
 	before := sbomOf("cluster-a", `{"packages": ["libbrotli1"]}`)
 	again := before
 	again.Name, again.Time = "sbom-again", start.Add(time.Hour)
-	again.Resources = append(again.Resources, fleetv1alpha1.ObjectRef{Kind: kindPod, Namespace: ptr.To("team-b"), Name: "shop-2"})
+	again.Resources = append(again.Resources, fleetv1beta1.ObjectRef{Kind: kindPod, Namespace: ptr.To("team-b"), Name: "shop-2"})
 	require.Equal(t,
 		hash(t, key, map[string][]evidence.Record{sbom: {before}}),
 		hash(t, key, map[string][]evidence.Record{sbom: {again}}))
@@ -90,7 +90,7 @@ func TestTheHashFollowsDataCoverageAndSource(t *testing.T) {
 func TestTheHashIgnoresAChangeInsideADetail(t *testing.T) {
 	const was = `{"packages": ["libbrotli1"], "platforms": [{"platform": "linux/amd64", "document": {"content": 1}}]}`
 	hashOf := func(data string) string {
-		include, err := cases.Included(t.Context(), detailed(data), []configv1alpha1.TriageEvidenceType{{Type: sbom}},
+		include, err := cases.Included(t.Context(), detailed(data), []configv1beta1.TriageEvidenceType{{Type: sbom}},
 			caseOfImage())
 		require.NoError(t, err)
 		return hash(t, key, include)

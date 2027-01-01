@@ -19,6 +19,8 @@ package v1alpha1
 import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 )
 
 // HeaderValueSource says where a header's value comes from. It names a source, and more kinds of source may follow, as
@@ -28,7 +30,7 @@ type HeaderValueSource struct {
 	// secretKeyRef names the Secret in the operator's namespace, and the key of its data, that hold the value. The
 	// Secret must carry the label vexplain.bedag.ch/mcp-headers: "true".
 	// +optional
-	SecretKeyRef *SecretKeyRef `json:"secretKeyRef,omitempty"`
+	SecretKeyRef *configv1beta1.SecretKeyRef `json:"secretKeyRef,omitempty"`
 }
 
 // HeaderFrom is a header that every request to the MCP server carries.
