@@ -66,10 +66,17 @@ var oneContainer = corev1.PodTemplateSpec{Spec: corev1.PodSpec{
 // newCronJob creates the CronJob nightly in the namespace, and returns it once the cache holds it.
 func newCronJob(t *testing.T, namespace string) *batchv1.CronJob {
 	t.Helper()
+	return newCronJobNamed(t, namespace, nightly, false)
+}
+
+// newCronJobNamed is newCronJob for a CronJob of another name, which may be suspended.
+func newCronJobNamed(t *testing.T, namespace, name string, suspended bool) *batchv1.CronJob {
+	t.Helper()
 	c, _ := startAPI(t)
 	cronJob := &batchv1.CronJob{
-		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: nightly},
+		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name},
 		Spec: batchv1.CronJobSpec{
+			Suspend:  &suspended,
 			Schedule: "0 2 * * *", JobTemplate: batchv1.JobTemplateSpec{Spec: batchv1.JobSpec{Template: oneContainer}},
 		},
 	}

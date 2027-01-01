@@ -71,8 +71,8 @@ func run() int {
 
 // serve serves the collector until ctx ends. It reads the cluster of cfg through a cache of informers of its own, which
 // its Watches share, keeps the last pods of the CronJobs in the file at lastPods, and serves
-// vexplain_containers_without_digest with the server's metrics. A cache that fails stops the collector: nothing that it
-// reported would stay current.
+// vexplain_containers_without_digest and vexplain_cronjobs_without_image with the server's metrics. A cache that fails
+// stops the collector: nothing that it reported would stay current.
 func serve(ctx context.Context, cfg *rest.Config, opts collector.Options, lastPods string) error {
 	informers, err := cache.New(cfg, presence.CacheOptions())
 	if err != nil {
@@ -81,7 +81,7 @@ func serve(ctx context.Context, cfg *rest.Config, opts collector.Options, lastPo
 	withoutDigest := presence.NewWithoutDigest()
 	registry := prometheus.NewRegistry()
 	if err := registry.Register(withoutDigest); err != nil {
-		return fmt.Errorf("register the gauge of containers without a digest: %w", err)
+		return fmt.Errorf("register the gauges of the presence: %w", err)
 	}
 	opts.Registry = registry
 

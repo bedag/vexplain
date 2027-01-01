@@ -122,7 +122,8 @@ const maxResources = 4096
 // state is what a build finds: the presence of each digest that a pod in scope runs, by digest, the workloads that
 // name it as the resources of its record, how many
 // containers in scope without a digest, by why, and the pods that run more containers of one image than a record names,
-// as namespace/name, sorted.
+// as namespace/name, sorted. It also finds the CronJobs of which no run is known whose images all have an ID, in the
+// namespaces in scope, as namespace/name, sorted.
 type state struct {
 	images map[string]evidence.Presence
 	// resources are the resources of each image's record: its workloads of the kinds in evidence.WorkloadKinds, and the
@@ -132,6 +133,8 @@ type state struct {
 	running       map[string]int
 	withoutDigest map[string]int
 	truncated     []string
+
+	cronJobsWithoutImage []string
 }
 
 // build reads the pods, the CronJobs, the namespaces and the nodes of the cluster through r, and returns the presence
@@ -167,7 +170,7 @@ func build(ctx context.Context, r client.Reader, rl rules, last *LastPods) (stat
 			platforms[nodes[i].Name] = platform
 		}
 	}
-	pods, _, err := last.count(ctx, r, platforms)
+	pods, without, err := last.count(ctx, r, platforms)
 	if err != nil {
 		return state{}, err
 	}
@@ -187,7 +190,15 @@ func build(ctx context.Context, r client.Reader, rl rules, last *LastPods) (stat
 			return state{}, err
 		}
 	}
-	return b.state(), nil
+	found := b.state()
+	// A CronJob whose namespace r doesn't hold yet waits for it, as a pod does.
+	for _, cronJob := range without {
+		if namespace, known := b.namespaces[cronJob.Namespace]; known && rl.scope.MatchesNamespace(namespace.Labels) {
+			found.cronJobsWithoutImage = append(found.cronJobsWithoutImage, cronJob.String())
+		}
+	}
+	slices.Sort(found.cronJobsWithoutImage)
+	return found, nil
 }
 
 // listMetadata lists the objects of a kind through r, as metadata only.

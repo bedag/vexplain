@@ -581,6 +581,52 @@ vexplain_containers_without_digest{cluster="cluster-a",reason="Unparsable"} 1
 	require.NoError(t, client.IgnoreNotFound(c.Delete(context.Background(), tagged)))
 }
 
+// vexplain_cronjobs_without_image counts the CronJobs in the scope of which no run is known whose images all have an
+// ID: they have no findings, which would read as clean. The log names each once.
+func TestACronJobWithoutACompletePodIsCounted(t *testing.T) {
+	ns, c := ownScope(t)
+	newCronJobNamed(t, ns, "never-ran", false)
+	newCronJobNamed(t, ns, "suspended", true)
+	half := newCronJobNamed(t, ns, "half", false)
+	job := newJob(t, ns, "half-00000001", controlledBy(half, batchVersion, cronJobKind.Kind))
+	incomplete := pod{namespace: ns, name: job.Name + "-x2k4p", node: nodeAMD64,
+		owner: controlledBy(job, batchVersion, jobKind.Kind), sidecar: repository + "-proxy:1.0"}.create(t)
+	known, kept := newDigest(), newDigest()
+	report(t, incomplete, corev1.PodPending, known, "")
+	cronJobPod(t, newCronJob(t, ns), 1, kept, corev1.PodSucceeded)
+	newCronJob(t, newNamespace(t, nil, nil).Name)
+	withoutImage := NewWithoutDigest()
+	registry := prometheus.NewRegistry()
+	require.NoError(t, registry.Register(withoutImage))
+	logs := recordLogs(t)
+	expect := func() {
+		t.Helper()
+		require.NoError(t, testutil.GatherAndCompare(registry, strings.NewReader(`
+# HELP vexplain_cronjobs_without_image The CronJobs in the namespaces in scope of which no run is known whose images all have an ID, by the cluster that its context names. They have no findings.
+# TYPE vexplain_cronjobs_without_image gauge
+vexplain_cronjobs_without_image{cluster="cluster-a"} 3
+`), "vexplain_cronjobs_without_image"))
+	}
+
+	sink, stop := startWatch(t, newWatcher(t, withoutImage), c)
+
+	expect()
+	require.Contains(t, sink.latest(), known, "what the pod says counts while it exists")
+	require.Contains(t, sink.latest(), kept)
+	deletePod(t, incomplete)
+	require.Eventually(t, func() bool { _, ok := sink.latest()[known]; return !ok }, wait, tick)
+	expect()
+
+	stop()
+	count, err := testutil.GatherAndCount(registry, "vexplain_cronjobs_without_image")
+	require.NoError(t, err)
+	require.Zero(t, count, "no series once the Watch has ended")
+	require.Equal(t, 3, strings.Count(logs.String(), "so it has no findings"), "each is named once: %s", logs)
+	for _, name := range []string{"never-ran", "suspended", "half"} {
+		require.Contains(t, logs.String(), "cronjob="+ns+"/"+name)
+	}
+}
+
 // gaugeValue returns the value of vexplain_containers_without_digest for the cluster of the tests and the reason, or -1
 // when the registry has no such series.
 func gaugeValue(t *testing.T, registry *prometheus.Registry, reason string) float64 {

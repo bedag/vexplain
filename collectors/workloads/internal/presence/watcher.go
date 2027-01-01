@@ -253,8 +253,8 @@ func (w *Watcher) Watch(ctx context.Context, req collector.WatchRequest, sink co
 	defer w.opts.WithoutDigest.forget(watch)
 	// What the informers held before this build is in it.
 	drain(changes)
-	// logged holds the pods that a build logged as running too many containers of one image, so that a pod is logged
-	// once, and again if it comes back after it stopped.
+	// logged holds what a build logged: the pods that run too many containers of one image, and the CronJobs whose image
+	// isn't known. So each is logged once, and again if it comes back after it stopped.
 	logged := map[string]bool{}
 	sent, err := w.build(ctx, watch, req.Context.Cluster, rl, logged)
 	if err != nil {
@@ -316,8 +316,9 @@ type built struct {
 }
 
 // build builds the presence of every digest in scope, encoded as the data of its record, and counts the containers
-// without a digest for the gauge. It logs each pod that runs more containers of one image than a record names, unless
-// logged holds it, and then makes logged the pods of this build.
+// without a digest and the CronJobs without a known image for the gauges. It logs each pod that runs more containers of
+// one image than a record names, and each such CronJob, unless logged holds it, and then makes logged those of this
+// build.
 func (w *Watcher) build(ctx context.Context, watch uint64, cluster string, rl rules, logged map[string]bool) (
 	map[string]built, error) {
 	w.builds.Add(1)
@@ -325,16 +326,26 @@ func (w *Watcher) build(ctx context.Context, watch uint64, cluster string, rl ru
 	if err != nil {
 		return nil, err
 	}
-	w.opts.WithoutDigest.set(watch, cluster, state.withoutDigest)
+	w.opts.WithoutDigest.set(watch, cluster, state.withoutDigest, len(state.cronJobsWithoutImage))
 	for _, pod := range state.truncated {
 		if !logged[pod] {
 			slog.Warn("A pod runs more containers of one image than presence names; the others are left out of its list",
 				"pod", pod, "limit", maxContainersPerPod)
 		}
 	}
+	// The space keeps a CronJob apart from a pod of the same name, since no name holds one.
+	const cronJobKey = "cronjob "
+	for _, cronJob := range state.cronJobsWithoutImage {
+		if !logged[cronJobKey+cronJob] {
+			slog.Warn("A CronJob has no run whose images all have an ID, so it has no findings", "cronjob", cronJob)
+		}
+	}
 	clear(logged)
 	for _, pod := range state.truncated {
 		logged[pod] = true
+	}
+	for _, cronJob := range state.cronJobsWithoutImage {
+		logged[cronJobKey+cronJob] = true
 	}
 	encoded := make(map[string]built, len(state.images))
 	for digest, presence := range state.images {
@@ -559,8 +570,11 @@ func metadataOf(old, updated any) (*metav1.PartialObjectMetadata, *metav1.Partia
 // Reference image, which nothing can scan, so an alert on the gauge shows that running images go unanalysed. It has a
 // value for each cluster while a Watch for it runs, from the last build of the newest such Watch, and none for a
 // cluster that no Watch runs for: then the collector knows nothing about its containers.
+//
+// It serves vexplain_cronjobs_without_image the same way, which counts the CronJobs in the namespaces in scope of which
+// no run is known whose images all have an ID. They have no findings, which would read as clean.
 type WithoutDigest struct {
-	desc *prometheus.Desc
+	desc, cronJobs *prometheus.Desc
 
 	mu sync.Mutex
 	// counts holds the counts of each Watch that runs, by its number, which grows with each Watch.
@@ -571,6 +585,8 @@ type WithoutDigest struct {
 type withoutDigestIn struct {
 	cluster string
 	by      map[string]int
+	// cronJobs is how many CronJobs have no known image.
+	cronJobs int
 }
 
 // NewWithoutDigest returns the gauge, which a registry serves once it is registered.
@@ -581,18 +597,22 @@ func NewWithoutDigest() *WithoutDigest {
 				"cluster that its context names and by why: Unparsable for an image ID that isn't a digest, Pending for a "+
 				"container that has no image ID yet.",
 			[]string{"cluster", "reason"}, nil),
+		cronJobs: prometheus.NewDesc("vexplain_cronjobs_without_image",
+			"The CronJobs in the namespaces in scope of which no run is known whose images all have an ID, by the cluster "+
+				"that its context names. They have no findings.",
+			[]string{"cluster"}, nil),
 		counts: map[uint64]withoutDigestIn{},
 	}
 }
 
 // set records what the Watch numbered watch counted in its last build.
-func (s *WithoutDigest) set(watch uint64, cluster string, by map[string]int) {
+func (s *WithoutDigest) set(watch uint64, cluster string, by map[string]int, cronJobs int) {
 	if s == nil {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.counts[watch] = withoutDigestIn{cluster: cluster, by: by}
+	s.counts[watch] = withoutDigestIn{cluster: cluster, by: by, cronJobs: cronJobs}
 }
 
 // forget drops what the Watch numbered watch counted, once it has ended.
@@ -605,12 +625,13 @@ func (s *WithoutDigest) forget(watch uint64) {
 	delete(s.counts, watch)
 }
 
-// Describe describes the gauge to a registry.
+// Describe describes the gauges to a registry.
 func (s *WithoutDigest) Describe(ch chan<- *prometheus.Desc) {
 	ch <- s.desc
+	ch <- s.cronJobs
 }
 
-// Collect gives the value of the gauge for each cluster that a Watch runs for, and each reason, from the newest Watch
+// Collect gives the values of the gauges for each cluster that a Watch runs for, and of the first for each reason, from the newest Watch
 // for the cluster. A cluster that can't be a label's value, which isn't UTF-8, gives none, where a panic would stop
 // every scrape.
 func (s *WithoutDigest) Collect(ch chan<- prometheus.Metric) {
@@ -621,18 +642,22 @@ func (s *WithoutDigest) Collect(ch chan<- prometheus.Metric) {
 			newest[counted.cluster] = watch
 		}
 	}
-	values := make(map[string]map[string]int, len(newest))
+	values := make(map[string]withoutDigestIn, len(newest))
 	for cluster, watch := range newest {
-		values[cluster] = s.counts[watch].by
+		values[cluster] = s.counts[watch]
 	}
 	s.mu.Unlock()
 	for _, cluster := range slices.Sorted(maps.Keys(values)) {
 		for _, reason := range reasons {
-			metric, err := prometheus.NewConstMetric(s.desc, prometheus.GaugeValue, float64(values[cluster][reason]),
+			metric, err := prometheus.NewConstMetric(s.desc, prometheus.GaugeValue, float64(values[cluster].by[reason]),
 				cluster, reason)
 			if err == nil {
 				ch <- metric
 			}
+		}
+		metric, err := prometheus.NewConstMetric(s.cronJobs, prometheus.GaugeValue, float64(values[cluster].cronJobs), cluster)
+		if err == nil {
+			ch <- metric
 		}
 	}
 }
