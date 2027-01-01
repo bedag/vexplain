@@ -138,7 +138,8 @@ kubectl logs -n vexplain-hub deployment/vexplain-hub-controller-manager | grep "
 
   The component `triage` tells the hub's manager where the servers are, and lets it write their certificates there. To
   run a hub without the agent, leave out the part and that component, both of them, and the ServiceMonitor
-  `vexplain-hub-triage` if you switched the metrics on. Investigations are then created, and no case is handed out.
+  `vexplain-hub-triage` if you switched the metrics on. Otherwise Prometheus sends its token to matching pods in a
+  namespace called `vexplain-triage`, whoever owns it. Investigations are then created, and no case is handed out.
 - **A hub that doesn't watch its own cluster:** `config/hub` installs the hub's part and the agent's servers, with no
   `Spoke`. Nothing writes the status of its `OperatorConfig default` there, since that controller runs in the spoke's
   manager; both managers read the cluster's OperatorConfig. The hub reads it for the cluster of its Hub-role heartbeats,

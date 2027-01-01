@@ -2,7 +2,8 @@
 
 - **Status:** Accepted on 2026-11-27, from the owner's design session; the hub reads the spokes' Collectors since
   2026-12-10 ([0022](0022-collector-status-and-hub-heartbeats.md)); the two Deployments, their namespaces and the hub's
-  own cluster as a Spoke rewritten on 2026-12-11, from the owner's remote-spokes design session.
+  own cluster as a Spoke rewritten on 2026-12-11, from the owner's remote-spokes design session; a third namespace, for
+  the agent's servers, since 2026-12-30 ([0055](../decisions/0055-the-agents-servers-have-a-namespace-of-their-own.md)).
 - **Design:** [architecture](../design/architecture.md), sections 5 and 11.
 
 ## Decision

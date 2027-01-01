@@ -93,8 +93,8 @@ deploys the cluster's Collectors of the role `Spoke`, and the spoke API server. 
 for each cluster, named after it, and reaches the cluster only through its kube-apiserver, with the token of the
 ServiceAccount `vexplain-hub` there, which the hub renews itself. For each Ready Spoke it runs a set of workers, which
 copy the cluster's records into the hub, keep its collectors' heartbeats, read its namespaces and write its reports.
-The default install puts both managers on one cluster, the hub in `vexplain-hub` and the spoke in `vexplain-system`,
-with the Spoke `local` of that cluster:
+The default install puts both managers on one cluster, the hub in `vexplain-hub`, the agent's servers in
+`vexplain-triage` and the spoke in `vexplain-system`, with the Spoke `local` of that cluster:
 
 ```sh
 kubectl get spokes
@@ -116,8 +116,9 @@ kubectl get verdicts
 ```
 
 The triage plane runs on the hub, in the default and the hub install: `vexplain-mcp`, `vexplain-agent`, which drives a
-model that speaks the OpenAI API, and an advisories server. It needs a `ModelConfig` and the API key in a Secret, and
-spends tokens only for an Investigation. [Running the triage plane](docs/triage.md) walks through it.
+model that speaks the OpenAI API, and an advisories server. It needs a `ModelConfig` and the API key in a Secret in
+`vexplain-triage`, and spends tokens only for an Investigation. [Running the triage plane](docs/triage.md) walks through
+it.
 
 What the triage plane decides reaches the reports as evidence: the triage collector delivers the cases about each
 subject, and a playbook's triage rule reads them, as the sample playbook `container-cves` does. A report then shows
@@ -160,7 +161,7 @@ a person's name with a limited right to act for them; both come with 1.36
 or later, as before.
 
 **Monitoring.** A release also carries `monitoring.yaml`: the ServiceMonitors, the scraper's account and token, and the
-alerts, for both parts. Apply it after `install.yaml`, once the Prometheus Operator's CRDs are in the cluster, since
+alerts, for every part. Apply it after `install.yaml`, once the Prometheus Operator's CRDs are in the cluster, since
 `install.yaml` has to work without them. The namespace of your Prometheus needs the label `metrics=enabled`, or the pods
 refuse its scrapes ([metrics](docs/metrics.md)):
 
@@ -237,6 +238,7 @@ with `-b`. Run `make help` for every target.
 - [The versions of the APIs](docs/design/api-versions.md): what you may rely on
 - [How to write a collector](docs/collectors.md), on the [collector API](docs/design/collector-api.md)
 - [Running the triage plane](docs/triage.md), on its [design](docs/design/triage-plane.md)
+- [Who can read which Secrets](docs/design/secrets.md)
 - [Remote spokes](docs/remote-spokes.md), for admins who add clusters, on its [design](docs/design/remote-spokes.md)
 - [Moving to a newer release](docs/upgrading.md), for the admins of an install
 - [Metrics](docs/metrics.md), for admins who scrape vexplain, on its [design](docs/design/metrics.md)

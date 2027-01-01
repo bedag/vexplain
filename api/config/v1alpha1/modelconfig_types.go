@@ -56,7 +56,7 @@ type ModelConfigSpec struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	Model string `json:"model,omitempty"`
-	// apiKeySecretRef names a Secret in the operator namespace that carries the label
+	// apiKeySecretRef names a Secret in the namespace of vexplain-agent that carries the label
 	// vexplain.bedag.ch/llm-api-key: "true", and the key of the Secret that holds the API key.
 	// Unlabelled Secrets are treated as missing.
 	// +required

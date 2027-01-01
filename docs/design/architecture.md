@@ -126,6 +126,12 @@ flowchart TB
     subgraph hubns[vexplain-hub]
       HC[Hub manager: engine, workers per Spoke] --> HA[(Hub API server)]
     end
+    subgraph triagens[vexplain-triage]
+      AG[vexplain-agent]
+      MC[vexplain-mcp]
+      AD[Advisories server]
+    end
+    HC -->|cases| AG
     K0[kube-apiserver]
     subgraph spokens0[vexplain-system]
       SC0[Spoke manager] --> SA0[(Spoke API server)]
@@ -156,9 +162,10 @@ flowchart TB
   spoke's API server and `internal/controller/config`, and keep what every mode runs from importing the hub's
   controllers. The versioned API of the spoke's group, and the status of its Collectors, are the only contract between
   them.
-- **Each install has a namespace that its admin chooses,** `vexplain-hub` and `vexplain-system` by default, so that
-  `vexplain-system` looks the same on every cluster and the spoke's manager can't read the hub's Secrets. One name
-  for both puts them together, at that cost.
+- **Each part has a namespace that its admin chooses,** `vexplain-hub`, `vexplain-triage` and `vexplain-system` by
+  default, so that the programs that handle text from outside can't read the hub's Secrets, and `vexplain-system` looks
+  the same on every cluster. One name for all puts them together, at that cost
+  ([0055](../decisions/0055-the-agents-servers-have-a-namespace-of-their-own.md)).
 - **The hub's controllers have a package tree and a role of their own.** Rule, Playbook, Spoke, the engine, the
   workers of each Spoke and the triage controller live apart, with the role `manager-hub`. The spoke's manager runs
   the OperatorConfig controller and the Collector deployer under `manager-role`, and holds no hub rights. Each
@@ -291,9 +298,10 @@ SQLite embedded first, PostgreSQL later through the same SQL, tested on both fro
   label is the platform's own.
 - **Three installs** ([0012](../decisions/0012-hub-and-spoke.md)): `config/default` on the hub's cluster, with both
   managers and the Spoke of the hub's own cluster, under the cluster's name, which an admin who changes it patches in
-  the OperatorConfig and the Spoke alike; `config/spoke` on
-  every other cluster; `config/hub` alone for a hub that doesn't watch its own cluster. Each install's namespace is its
-  admin's to choose. Uninstalling deletes the Spokes before the managers, since a Spoke's finalizer needs the hub's.
+  the OperatorConfig and the Spoke alike; `config/spoke` on every other cluster; `config/hub` alone for a hub that
+  doesn't watch its own cluster. Each install's namespace is its admin's to choose. `config/default` and `config/hub`
+  have the agent's servers. Uninstalling deletes the Spokes before the managers, since a Spoke's finalizer needs the
+  hub's.
 - **Until version 1 no install is upgraded:** it is removed and the newer release is installed, the same one on every
   cluster ([the versions of the APIs](api-versions.md), section 9). From then on an upgrade has to work, and section 10
   there says how one goes.
