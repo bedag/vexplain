@@ -34,8 +34,7 @@ version of each kind, and no upgrade before version 1.
   build: the tests of every module and the linter pass. The tests on PostgreSQL, the e2e suite and the trial of task 6
   haven't run yet. Whoever builds it gets the trial's script and its two patches. They save the typing, and the reviews
   go by this plan all the same.
-- **bedag/vexplain#96 isn't needed any more.** It repairs the hand-over between a type's two names, which goes here. If
-  it's merged first, what it adds goes too.
+- **bedag/vexplain#96 was closed for this.** It repaired the hand-over between a type's two names, which goes here.
 
 ## What goes
 
@@ -56,7 +55,7 @@ would be code that no install runs.
 
 | What goes | When it's needed again | What it costs then |
 |---|---|---|
-| A kind in two versions, served over the same objects | Once a beta kind gets its `v1` | 45 lines in four files of the API servers, tried on 2027-01-01 with a `v1` beside `v1beta1` on the end state of this plan: the three tests that `main` has on it pass. Each API server needs one more APIService. For the CRDs it gets easier: the generator writes both versions from two packages, where `main` copies one with a patch. Where the fields differ, a conversion comes on top, which `main` doesn't have either |
+| A kind in two versions, served over the same objects | Once a beta kind gets its `v1` | 45 lines in four files of the API servers, tried on 2027-01-01 with a `v1` beside `v1beta1` on the end state of this plan: the three tests that `main` has on it pass, and of the servers' other tests only those fail that hold one version. Each API server needs one more APIService. For the CRDs it gets easier: the generator writes both versions from two packages, where `main` copies one with a patch. Where the fields differ, a conversion comes on top, which `main` doesn't have either |
 | The second name of the collector API in the SDK | Once the contract gets its next version | 44 lines and their test. They serve a newer collector under an older vexplain. The promise needs the other way round, and `main` doesn't have that either |
 | The translation of the types' names, and the copier's hand-over | Not by the design: the next version of a type is a type of its own, which a collector gives beside the older one | About 180 lines and 700 of tests, from the history. The fix of bedag/vexplain#96 (2dfc39af) belongs to them |
 | The e2e suite's upgrade of a cluster | For the first upgrade from one release candidate to the next, before version 1 | The 48 lines that build and install an earlier checkout, from c2b77ea6. The rest looks at the change of names. The new test looks at the hub's own upgrade and at what people made |
