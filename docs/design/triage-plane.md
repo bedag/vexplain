@@ -294,6 +294,9 @@ What this costs:
   results stay as the rules judged them.
 - **Each edit of the Playbook holds its cases for a moment,** whatever was edited. An agent that submits just then has
   to submit again.
+- **`vexplain-mcp` and the triage controller now depend on the Playbook's controller.** While the hub's manager is down,
+  nobody can take a case of a playbook that was just edited, and no proposal for it is accepted. Playbooks that weren't
+  edited keep their condition, and nothing changes for them.
 - **After an upgrade that makes the check stricter,** the old condition counts until the new manager has looked at the
   Playbook, soon after its start.
 
@@ -856,7 +859,8 @@ that a standing Verdict confirms without anyone reading them.
    - `case` (section 7);
    - `evidence.<name>`: the run's records of each type under `include` (section 12.1);
    - `proposal`: what was submitted, and `cited`, the entries that its claims cite. Each has `id`, `kind`, `tool`, `ok`
-     and `stale`, and for a record its `name`, its envelope and its `data`.
+     and `stale`, for a record its envelope and its `data`, and a `name`. The name is `""` on an entry that is no record
+     of a type under `evidence`, such as a tool's result or the entry of the case's finding.
 
    An expression that is false, fails or runs past its cost limit rejects the proposal, with the validation's message.
 3. **One repair.** A rejected proposal comes back to the agent with everything it missed. The agent may submit once
@@ -883,6 +887,8 @@ validations:
   message: The image runs in the namespace shop, so a pass or a skip can't be proposed.
 ```
 
+- **Only validations read `evidence.<name>`.** The `matchConditions` and each `key` read `case` alone, since they are
+  asked before the run has any record.
 - **`evidence.<name>` is a list,** since a type has a record for each cluster or source that delivers one. Each record
   has the fields of a cited entry.
 - **A name that isn't under `include` doesn't compile,** and `TriageValid` says which (section 6.1). That holds for a
@@ -904,8 +910,8 @@ validations:
 
 ### 12.2 Where a wrong pass can still get through
 
-Two ways of writing a validation still let a pass through that it was meant to hold back. **The owner decides whether to
-accept them.** The recommendation is to accept both as limits, each with a sentence in the guide:
+Three ways of writing a validation still let a pass through that it was meant to hold back. **The owner decides whether
+to accept them.** The recommendation is to accept all three as limits, each with a sentence in the guide:
 
 1. **`!proposal.cited.exists(…)`, for something that a record says.** The agent chooses what it cites, so it can read
    the record and not cite it. The guide says: ask `evidence.<name>` for what must not be. The other way is to refuse
@@ -921,6 +927,17 @@ accept them.** The recommendation is to accept both as limits, each with a sente
    leaves optional, and look at it again when you change the type's version. Rules have the same limit
    ([collectors](../collectors.md)). The other way is to check each field against the type's schema. `TriageValid`
    would then depend on the collectors, and it wouldn't catch an optional field.
+3. **Asking for one record that is fine,** when none may say what must not be:
+
+   ```
+   evidence.presence.exists(r, !r.data.workloads.exists(w, w.namespace == "shop"))
+   ```
+
+   An image has a presence record for each cluster that runs it. When one cluster's record says `web` and another's says
+   `shop`, this is true, and the pass gets through. Reading only the first record, `!evidence.presence[0]…`, does the
+   same. `!evidence.presence.exists(r, …)` and `evidence.presence.all(r, !…)` refuse the pass. The guide says so today
+   and keeps the sentence: don't ask for one record that is fine. No check can refuse the form, since "one SBOM covers
+   90% of the image" is a fair question of the same form.
 
 No check can catch these:
 

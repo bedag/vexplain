@@ -28,8 +28,10 @@ reading it.
 - One wrong expression in the section stops every case of its playbook. The rules keep judging.
 - A type that a validation reads is in every case, which then waits while the record is missing or stale.
 - Each edit of a Playbook holds its cases until the controller has checked it.
-- A wrong pass can still get through where a validation wants something absent of `proposal.cited`, or wraps it in
-  `has(…)`. The design's section 12.2 puts both to the owner.
+- While the hub's manager is down, no case of a playbook that was just edited can be taken, and no proposal for it is
+  accepted.
+- A wrong pass can still get through where a validation wants something absent of `proposal.cited`, wraps it in `has(…)`,
+  or asks for one record that is fine. The design's section 12.2 puts all three to the owner.
 
 **Considered:** one fixed form for reading the ledger, checked in the code; the names inside the ledger's entries; the
 guide alone; the same check in each place that relies on the Playbook; a list for the results of tools.
