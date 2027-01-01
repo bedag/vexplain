@@ -441,7 +441,7 @@ func TestAFindingsCollectorGoingStaleHoldsItsFindingsOpen(t *testing.T) {
 		}
 	}()
 
-	listed := "2 findings; the findings source covers 100% of the subject"
+	listed := "Checked: 100%, required: 90%. 2 findings."
 	affected := func(pkg string) verdict { return verdict{fail, playbooktest.Affected, "the image holds " + pkg} }
 	judged := map[[2]string]verdict{
 		{"", shop.Name}: {pass, "", listed}, {"", cart.Name}: {pass, "", listed},

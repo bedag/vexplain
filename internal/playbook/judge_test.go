@@ -727,7 +727,7 @@ func TestAKeyLiteralThatLeavesOutAFieldMatchesNoCase(t *testing.T) {
 		findingsOf(t, scanner, ptr.To[int32](100), vulnerabilities(`{"a": "1", "b": "2"}`)))
 	ev.Set(triageType, record(t, image, "triage", `{"cases": [{"playbook": "p", "findingKey": {"a": "1", "b": "2"}, `+
 		`"outcome": "Pass", "message": "decided by a person"}]}`))
-	own := ownResult(shop, pass, "1 finding; the findings source covers 100% of the subject", listedProps("1", "100"))
+	own := ownResult(shop, pass, "Checked: 100%, required: 90%. 1 finding.", listedProps("1", "100"))
 	finding := map[string]string{"a": "1", "b": "2"}
 	for _, tc := range []struct {
 		name, key string

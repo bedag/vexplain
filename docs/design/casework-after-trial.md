@@ -505,7 +505,7 @@ covered at all, and different causes that share a long start read alike.
     "means": "The findings of these subjects are judged; what can't be said is that a subject holds no others.",
     "coveragePercent": {"min": 40, "max": 72}, "minCoveragePercent": 90,
     "messages": [{
-      "message": {"quoted": "the findings source covers 61% of the subject, below the playbook's minimum of 90%"},
+      "message": {"quoted": "Checked: 61%, required: 90%. 3 findings."},
       "subjects": 3
     }],
     "messagesLeft": 7

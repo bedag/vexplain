@@ -201,22 +201,35 @@ func (j *judgement) listedInFull(findings int, coverage int32, known bool, stale
 		own.Outcome, own.Message = fleetv1alpha1.OutcomeWarn, j.staleness(stale.Source, stale)
 		markMissing(own.Properties, j.plan.findings.Type)
 		own.Properties[fleetv1alpha1.PropertyReason] = fleetv1alpha1.ReasonSourceStale
-	case coverage < minimum && !known:
-		own.Outcome, own.Message = fleetv1alpha1.OutcomeWarn, "the findings source doesn't say how much of the subject it covers"
-		own.Properties[fleetv1alpha1.PropertyReason] = fleetv1alpha1.ReasonCoverageUnknown
 	case coverage < minimum:
-		own.Outcome, own.Message = fleetv1alpha1.OutcomeWarn, fmt.Sprintf(
-			"the findings source covers %d%% of the subject, below the playbook's minimum of %d%%", coverage, minimum)
+		own.Outcome, own.Message = fleetv1alpha1.OutcomeWarn, checked(coverage, known, minimum, findings)
 		own.Properties[fleetv1alpha1.PropertyReason] = fleetv1alpha1.ReasonCoverageBelowMinimum
-	default:
-		counted := "findings"
-		if findings == 1 {
-			counted = "finding"
+		if !known {
+			own.Properties[fleetv1alpha1.PropertyReason] = fleetv1alpha1.ReasonCoverageUnknown
 		}
-		own.Outcome, own.Message = fleetv1alpha1.OutcomePass, fmt.Sprintf(
-			"%d %s; the findings source covers %d%% of the subject", findings, counted, coverage)
+	default:
+		own.Outcome, own.Message = fleetv1alpha1.OutcomePass, checked(coverage, known, minimum, findings)
 	}
 	return own
+}
+
+// checked is the message of the subject's own result whose findings source isn't stale: first how much of the subject
+// was checked, and how much the playbook asks for unless it asks for nothing, then what was found.
+func checked(coverage int32, known bool, minimum int32, findings int) string {
+	message := "Checked: unknown"
+	if known {
+		message = fmt.Sprintf("Checked: %d%%", coverage)
+	}
+	if minimum > 0 {
+		message += fmt.Sprintf(", required: %d%%", minimum)
+	}
+	switch findings {
+	case 0:
+		return message + ". No findings."
+	case 1:
+		return message + ". 1 finding."
+	}
+	return fmt.Sprintf("%s. %d findings.", message, findings)
 }
 
 // staleness says that the findings source named is stale, by r, its newest record: the record is dated ahead of the

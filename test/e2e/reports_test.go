@@ -109,7 +109,7 @@ var _ = Describe("Phase 5: reports", Label("storage"), Ordered, func() {
 	scannedIn := func(ns string) reportsView {
 		return reportsOnStatefulSet(ns, "scanned", reportsSummary{Pass: 1, Fail: 1},
 			reportsOwnRow("sha256:ee55", clusterv1alpha1.ResultPass,
-				"1 finding; the findings source covers 100% of the subject", reportsListed(1, 100)),
+				"Checked: 100%, required: 100%. 1 finding.", reportsListed(1, 100)),
 			reportsRow{Source: reports.Source, Policy: reportsImages, Rule: reportsAffected,
 				Result: clusterv1alpha1.ResultFail, Message: "the image holds " + finding[reportsPackageID],
 				Properties: reportsProperties("Image.vexplain.bedag.ch/sha256:ee55", finding)})
@@ -120,7 +120,7 @@ var _ = Describe("Phase 5: reports", Label("storage"), Ordered, func() {
 		listed[fleetv1alpha1.PropertyReason] = fleetv1alpha1.ReasonCoverageBelowMinimum
 		return reportsOnStatefulSet("team-a", "partial", reportsSummary{Warn: 1},
 			reportsOwnRow("sha256:dd44", clusterv1alpha1.ResultWarn, fmt.Sprintf(
-				"the findings source covers %d%% of the subject, below the playbook's minimum of 100%%", coverage),
+				"Checked: %d%%, required: 100%%. No findings.", coverage),
 				listed))
 	}
 
@@ -519,7 +519,7 @@ var _ = Describe("Phase 5: reports", Label("storage"), Ordered, func() {
 		}
 		cleanIn := func(ns, name string) reportsView {
 			return reportsOnStatefulSet(ns, name, reportsSummary{Pass: 1}, reportsOwnRow("sha256:ff66",
-				clusterv1alpha1.ResultPass, "0 findings; the findings source covers 100% of the subject",
+				clusterv1alpha1.ResultPass, "Checked: 100%, required: 100%. No findings.",
 				reportsListed(0, 100)))
 		}
 

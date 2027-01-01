@@ -649,6 +649,8 @@ A Rule states what it concludes as CEL: `outcomeExpression` gives `Pass`, `Fail`
   both. At an upgrade
   from a version without `reason`, these results and their reports are written once more, with a new time: their
   reports' timestamps, and how long they have been open, start again.
+- **The row without a vulnerability is about the check itself:** `pass` means that enough of the image was checked. What
+  was found is in the other rows.
 
 ### Giving an urgency
 
