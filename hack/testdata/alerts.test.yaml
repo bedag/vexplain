@@ -64,6 +64,55 @@ tests:
     eval_time: 1h
     exp_samples:
     - {labels: 'ALERTS{alertname="VexplainNotReady", alertstate="firing", cluster="cluster-b", kind="Spoke", name="cluster-b", severity="warning"}', value: 1}
+- name: a cluster whose checks fail now and then alerts for what is out of date
+  interval: 1m
+  input_series:
+  - {series: 'vexplain_up_to_date_timestamp_seconds{part="evidence", cluster="cluster-b", pod="hub-1"}', values: '0+60x5 300x34'}
+  - {series: 'vexplain_ready{kind="Spoke", name="cluster-b", cluster="cluster-b", pod="hub-1"}', values: '1 1 1 0 1 1 1 0 1 1 1 0 1 1 1 0 1 1 1 0 1 1 1 0 1 1 1 0 1 1 1 0 1 1 1 0 1 1 1 0'}
+  promql_expr_test:
+  - expr: 'ALERTS{alertstate="firing", alertname=~"VexplainNotReady|VexplainOutOfDate"}'
+    eval_time: 20m
+  - expr: 'ALERTS{alertstate="firing", alertname=~"VexplainNotReady|VexplainOutOfDate"}'
+    eval_time: 22m
+    exp_samples:
+    - {labels: 'ALERTS{alertname="VexplainOutOfDate", alertstate="firing", cluster="cluster-b", severity="warning"}', value: 1}
+  - expr: 'ALERTS{alertstate="firing", alertname=~"VexplainNotReady|VexplainOutOfDate"}'
+    eval_time: 39m
+    exp_samples:
+    - {labels: 'ALERTS{alertname="VexplainOutOfDate", alertstate="firing", cluster="cluster-b", severity="warning"}', value: 1}
+- name: a cluster that answers every eighth check alerts for what is out of date
+  interval: 1m
+  input_series:
+  - {series: 'vexplain_up_to_date_timestamp_seconds{part="evidence", cluster="cluster-b", pod="hub-1"}', values: '0+60x5 300x34'}
+  - {series: 'vexplain_ready{kind="Spoke", name="cluster-b", cluster="cluster-b", pod="hub-1"}', values: '1x7 0x6 1 0x6 1 0x6 1 0x6 1'}
+  promql_expr_test:
+  - expr: 'ALERTS{alertstate="firing", alertname=~"VexplainNotReady|VexplainOutOfDate"}'
+    eval_time: 20m
+  - expr: 'ALERTS{alertstate="firing", alertname=~"VexplainNotReady|VexplainOutOfDate"}'
+    eval_time: 22m
+    exp_samples:
+    - {labels: 'ALERTS{alertname="VexplainOutOfDate", alertstate="firing", cluster="cluster-b", severity="warning"}', value: 1}
+  - expr: 'ALERTS{alertstate="firing", alertname=~"VexplainNotReady|VexplainOutOfDate"}'
+    eval_time: 39m
+    exp_samples:
+    - {labels: 'ALERTS{alertname="VexplainOutOfDate", alertstate="firing", cluster="cluster-b", severity="warning"}', value: 1}
+- name: a collector that crashes again and again alerts for its silence
+  interval: 1m
+  input_series:
+  - {series: 'vexplain_up_to_date_timestamp_seconds{part="collector", cluster="cluster-b", name="workloads", pod="hub-1"}', values: '0+60x5 300x34'}
+  - {series: 'vexplain_ready{kind="Collector", name="workloads", cluster="cluster-b", pod="hub-1"}', values: '1x5 0x4 1 0x4 1 0x4 1 0x4 1 0x4 1 0x3'}
+  - {series: 'vexplain_ready{kind="Spoke", name="cluster-b", cluster="cluster-b", pod="hub-1"}', values: '1x39'}
+  promql_expr_test:
+  - expr: 'ALERTS{alertstate="firing", alertname=~"VexplainNotReady|VexplainOutOfDate"}'
+    eval_time: 20m
+  - expr: 'ALERTS{alertstate="firing", alertname=~"VexplainNotReady|VexplainOutOfDate"}'
+    eval_time: 22m
+    exp_samples:
+    - {labels: 'ALERTS{alertname="VexplainOutOfDate", alertstate="firing", cluster="cluster-b", severity="warning"}', value: 1}
+  - expr: 'ALERTS{alertstate="firing", alertname=~"VexplainNotReady|VexplainOutOfDate"}'
+    eval_time: 39m
+    exp_samples:
+    - {labels: 'ALERTS{alertname="VexplainOutOfDate", alertstate="firing", cluster="cluster-b", severity="warning"}', value: 1}
 - name: the rows are behind
   interval: 1m
   input_series:
