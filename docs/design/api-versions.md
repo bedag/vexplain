@@ -172,8 +172,8 @@ A description is what vexplain promises, so these get corrected before the promi
 ## 9. A newer release before version 1
 
 - **The same way for every cluster:** vexplain is removed, and the newer release is installed, on the hub and on the
-  other clusters. All of them run the same release. Nothing else is tested, and where a version's name stays the same,
-  nothing tells an admin who applies a release over an older one that a field is gone.
+  other clusters. All of them run the same release. No other way is supported, and where a version's name stays the
+  same, nothing tells an admin who applies a release over an older one that a field is gone.
 - **Evidence, results and reports come back by themselves.** The scanner looks at every image again, which takes hours
   where there are hundreds. How long a finding has been there starts over.
 - **Rules, playbooks, Investigations and every other object that people made come back from their files,** with the
@@ -184,13 +184,14 @@ A description is what vexplain promises, so these get corrected before the promi
 ## 10. An upgrade from version 1 on
 
 None of this is built. It says how an upgrade will go, so that nothing that is built before version 1 stands in its way.
+Before version 1, one from a release candidate to the next is shown on kind, and nobody relies on it yet.
 
 | Part | How it will go | What is missing |
 |---|---|---|
-| **The order** | The hub first, then the clusters, one by one. A hub works with clusters of an earlier release, as a Kubernetes control plane does with its nodes | How many releases apart they may be, and a test of it on kind |
-| **The APIs** | A newer version of a kind, of the collector API or of an evidence type comes beside the older one, for as long as [section 4](#4-what-vexplain-promises) says | A kind in two versions, with a conversion where their fields differ. A vexplain that asks an older collector under the older name |
-| **The stored objects** | What people made stays. The first release with a newer version still stores the older one, so that the release before can read it, as [Kubernetes' rule 4b](https://kubernetes.io/docs/reference/using-api/deprecation-policy/) asks. Before the older one goes, everything is written again in the newer one, as [for any CRD](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definition-versioning/). Evidence, results and reports may be made anew | The step that writes the ledger again. For the CRDs Kubernetes has one, on by default since 1.37. Whether a decision still counts: it stands for the exact content of its records, so one more field in a record ends it |
-| **The hub's database** | The server changes its tables when it opens the file, in one transaction, as it already adds a table that is missing | The file doesn't say which layout it has, so an older server that opens a newer file wouldn't notice |
+| **The order** | The hub first, then the clusters, one by one. A hub works with clusters of an earlier release, as a Kubernetes control plane does with its nodes | How many releases apart they may be, and a test of the hub's own upgrade. The e2e suite has one of a cluster's, after the hub |
+| **The APIs** | A newer version of a kind, of the collector API or of an evidence type comes beside the older one, for as long as [section 4](#4-what-vexplain-promises) says. vexplain's own programs ask for the older one as long as a cluster may run a release that doesn't serve the newer, or a newer hub would find nothing there | A kind in two versions, with a conversion where their fields differ. A vexplain that asks an older collector under the older name |
+| **The stored objects** | What people made stays. The first release with a newer version still stores the older one, so that the release before can read it, as [Kubernetes' rule 4b](https://kubernetes.io/docs/reference/using-api/deprecation-policy/) asks. Before the older one goes, everything is written again in the newer one, as [for any CRD](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definition-versioning/). Evidence, results and reports may be made anew | A step that writes the ledger again, as Kubernetes has one for the CRDs, on by default since 1.37. A step that drops what is made anew: as long as an object is there in a version that is gone, each list of its kind fails, and the hub judges nothing. Whether a decision still counts: it stands for the exact content of its records, so one more field in a record ends it |
+| **The hub's database** | The server changes its tables when it opens the file, in one transaction, as it already adds a table that is missing. Whoever goes back restores the backup from before the upgrade | The file doesn't say which layout it has, so an older server that opens a newer file wouldn't notice. Only the older server can refuse it, so a check of that would have to come in version 1 itself |
 
 How the install's own manifests get to a newer release comes with the Helm chart.
 
@@ -217,3 +218,5 @@ How the install's own manifests get to a newer release comes with the Helm chart
   they store. `v1beta1` comes first in `fleet`.
 - **A rule that relies on a field's type** goes on compiling while clusters declare different schemas of it.
 - **On kind,** both clusters get an install, lose it, and get it again.
+- **For later,** the e2e suite keeps its upgrade of a cluster after the hub. It runs when it is given an earlier
+  checkout.

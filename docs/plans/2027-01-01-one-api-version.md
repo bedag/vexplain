@@ -8,7 +8,7 @@ and knows no former one.
 
 **Architecture:** the former names go first, with the code that translates them. Then the Go types of the beta kinds
 move to packages of their own, `api/<group>/v1beta1`. The generators write `v1beta1` from them, and the API servers, the
-install and every program follow. No kind, field, check, right or setting changes.
+install and every program follow. No kind, field, check or setting changes.
 
 **Tech stack:** Go, controller-gen, openapi-gen, buf, kustomize, testify with envtest, and the e2e suite with Ginkgo on
 two kind clusters. No new dependency.
@@ -23,8 +23,8 @@ version of each kind, and no upgrade before version 1.
 | # | Branch | What it brings | Size in the trial |
 |---|---|---|---|
 | 1 | `docs/one-api-version` | The design, both decisions and this plan | Documents alone |
-| 2 | `feat/one-type-name` | The former names of the evidence types and of the collector API go. The page on upgrading says how to install anew | 37 files, 120 lines more and 1570 fewer |
-| 3 | `feat/one-api-version` | The beta kinds as `v1beta1` alone | 301 files by a script, 48 by hand |
+| 2 | `feat/one-type-name` | The former names of the evidence types and of the collector API go. The page on upgrading says how to install anew | 36 files, 119 lines more and 1407 fewer |
+| 3 | `feat/one-api-version` | The beta kinds as `v1beta1` alone | 301 files by a script, 49 by hand |
 
 - **They start from the `main` that has the CronJobs,** once the coordinator has said so. Nothing else is built
   meanwhile, since PR 3 changes the imports of most packages. Each is branched from the one before. The owner merges.
@@ -43,7 +43,7 @@ version of each kind, and no upgrade before version 1.
 | The former names of the six evidence types, and their translation in the copier, the heartbeats, the ledger's view, the hash of a case and a playbook's message | 1 |
 | The copier's hand-over from a record's former name to its new one | 1 |
 | The collector API's former name, `v1alpha2`, which the SDK serves beside `v1beta1` | 2 |
-| The steps of an upgrade and of the way back, the guides' passages on earlier releases, the tests on both, and the e2e suite's upgrade of a cluster | 3 |
+| The steps of an upgrade and of the way back, and the guides' passages on earlier releases | 3 |
 | `v1alpha1` of Rule, Playbook, Collector, CollectorRuntimeConfig, OperatorConfig, Spoke, SpokeEvidence, ResourceReport, ClusterResourceReport, HubEvidence, Result and EvidenceRow | 4 |
 
 ### What a later change of version needs again
@@ -55,10 +55,9 @@ would be code that no install runs.
 
 | What goes | When it's needed again | What it costs then |
 |---|---|---|
-| A kind in two versions, served over the same objects | Once a beta kind gets its `v1` | 45 lines in four files of the API servers, tried on 2027-01-01 with a `v1` beside `v1beta1` on the end state of this plan: the three tests that `main` has on it pass, and of the servers' other tests only those fail that hold one version. Each API server needs one more APIService. For the CRDs it gets easier: the generator writes both versions from two packages, where `main` copies one with a patch. Where the fields differ, a conversion comes on top, which `main` doesn't have either |
+| A kind in two versions, served over the same objects | Once a beta kind gets its `v1` | 45 lines in four files of the API servers, tried on 2027-01-01 with a `v1` beside `v1beta1` on the end state of this plan: three of `main`'s four tests on it pass, and of the servers' other tests only those fail that hold one version. The fourth wants the newer version first, and in the release that brings `v1` the older one has to stay first in `SetVersionPriority`, which also decides what is stored. Each API server needs one more APIService. For the CRDs it gets easier: the generator writes both versions from two packages, where `main` copies one with a patch. Where the fields differ, a conversion comes on top, which `main` doesn't have either |
 | The second name of the collector API in the SDK | Once the contract gets its next version | 44 lines and their test. They serve a newer collector under an older vexplain. The promise needs the other way round, and `main` doesn't have that either |
-| The translation of the types' names, and the copier's hand-over | Not by the design: the next version of a type is a type of its own, which a collector gives beside the older one | About 180 lines and 700 of tests, from the history. The fix of bedag/vexplain#96 (2dfc39af) belongs to them |
-| The e2e suite's upgrade of a cluster | For the first upgrade from one release candidate to the next, before version 1 | The 48 lines that build and install an earlier checkout, from c2b77ea6. The rest looks at the change of names. The new test looks at the hub's own upgrade and at what people made |
+| The translation of the types' names, and the copier's hand-over | Not by the design: the next version of a type is a type of its own, which a collector gives beside the older one. The hub then holds such a record twice for a while, as an SBOM | About 180 lines and 700 of tests, from the history. The fix of bedag/vexplain#96 (2dfc39af) belongs to them |
 | The steps of an upgrade in `docs/upgrading.md` | With version 1 | Written anew, for the Helm chart |
 
 **Nothing of the hub's database goes.** When a server opens a file, it still adds the tables that are missing and fills
@@ -80,6 +79,10 @@ them (`fill` in `internal/apiserver/sqlstore/sqlstore.go`).
   Without the two fields in the schema, the API server would drop them without a word, and another rule could pass a
   finding that the old one was meant to hold.
 - **The reason `UnsupportedAPIVersion`,** for a collector that is built with another version of the contract.
+- **The e2e suite's upgrade of a cluster after the hub** (c2b77ea6), without the types' names. With
+  `E2E_SPOKE_CHECKOUT` it installs an earlier checkout on the remote cluster, upgrades it, and wants the same copies and
+  results for 11 minutes. The first upgrade from one release candidate to the next needs it. It takes a checkout from PR
+  3 on.
 - **Two small things that read what an earlier build stored:** a kept result gets the labels that it lacks
   (`internal/controller/hub/results.go`), and one without a reason is shown by its message (`cannottell.go` in
   `internal/agent/mcpserver`). They are a few lines, and not part of this change.
@@ -88,7 +91,8 @@ them (`fill` in `internal/apiserver/sqlstore/sqlstore.go`).
 
 | Claim | Shown by |
 |---|---|
-| No field, check or description of a CRD changed, and no right | `make generate manifests` changes six lines in `config/crd/bases`, `name: v1alpha1` to `name: v1beta1`, and takes one out of `config/rbac/role.yaml` |
+| No field, check or description of a CRD changed | `make generate manifests` changes six lines in `config/crd/bases`, `name: v1alpha1` to `name: v1beta1` |
+| No right changed, but for the one on an APIService that goes | It takes one line out of `config/rbac/role.yaml`, `v1alpha1.cluster.vexplain.bedag.ch` |
 | The same for the kinds of the API servers | The 88 definitions of `zz_generated.openapi.go` are the same but for the version in their names, as the trial compared them |
 | Each kind is there once, in its version | `TestEachKindHasOneVersion` for the CRDs; `discovery_test.go` and `TestEachGroupPrefersItsBeta` for the API servers; `TestEachKindIsStoredInItsVersion` for what they store |
 | Nothing still asks for the old version | The search of task 4, every suite, and the e2e suite |
@@ -152,14 +156,20 @@ What could go wrong without anybody seeing it, most likely first, and what holds
 `internal/controller/hub/copier/copier.go` with `copier_test.go` and `lost_test.go`,
 `internal/controller/hub/heartbeats/heartbeats.go`, `internal/controller/hub/operations/upkeep.go` with
 `upkeep_test.go` and `runtime_test.go`, `internal/agent/cases/hash.go` with its test, `shown.go` and `evidence_tools.go`
-in `internal/agent/mcpserver`, `internal/playbook/compile.go` with its test, and `AGENTS.md`.
+in `internal/agent/mcpserver`, `internal/playbook/compile.go` with its test, `hack/guide_test.go`,
+`test/e2e/remote_test.go` and `AGENTS.md`.
 
 - [ ] **Step 1: change the tests.** What goes with the code: the four test files above,
   `TestTheHashOutlivesATypesFormerName`, `TestAHandOverWhoseReplyIsLost`,
   `TestAFormerRecordThatIsWrittenLateWithoutAReply` and the former name in `TestReadiness`. The helpers `says` and
   `settled` move to `lost_test.go`, and the spies of `copier_test.go` lose what only the hand-over used.
   `TestAFormerAnswerKeepsNoAnswer` becomes `TestAnAnswerOfADroppedTypeKeepsNoAnswer`, with the type
-  `com.example.dropped.v1`.
+  `com.example.dropped.v1`. Two more read the names:
+  - In `hack/guide_test.go`, the three tests on the page go with their helpers:
+    `TestTheUpgradeNotesNameTheFormerAnswers`, `TestTheUpgradeNotesNameTheRenamedTypes` and
+    `TestTheUpgradeNotesFindTheFormerNames`.
+  - In `test/e2e/remote_test.go`, the spec "keeps a cluster's evidence when the cluster is upgraded after the hub"
+    compares the types as they are, and waits for the collectors' new version alone.
 - [ ] **Step 2: take out the code:**
   - `CurrentType` and `FormerType`. A record, a declaration, a case's hash and a ledger entry carry their type's name as
     it is.
@@ -167,7 +177,8 @@ in `internal/agent/mcpserver`, `internal/playbook/compile.go` with its test, and
     once, and `drop` deletes without reading first. `note`, `held`, `doubt` and the sweep stay as they are.
   - In `compile.go`, the words ", which is now …".
   - In `upkeep.go`, only the comments change: they give a collector's new version as the reason.
-- [ ] **Step 3:** `git grep -nE '[cC]urrentType|FormerType|otherRecord|hubMetadata' -- '*.go'` finds nothing.
+- [ ] **Step 3:** `git grep -nE '[cC]urrentType|FormerType|otherRecord|hubMetadata' -- '*.go'` finds nothing, and
+  `go vet -tags=e2e ./test/e2e` passes.
 - [ ] **Step 4:** in `AGENTS.md`, `internal/evidenceschema` holds what a schema marks and no names, and `cases` no
   longer imports it.
 - [ ] **Step 5:** every check of the global constraints, then **commit** `feat!: know one name of each evidence type`.
@@ -191,20 +202,18 @@ in `internal/agent/mcpserver`, `internal/playbook/compile.go` with its test, and
 ### Task 3: an install is made anew
 
 **Files:** modify `docs/upgrading.md`, `README.md`, `docs/remote-spokes.md`, `docs/collectors.md`, `docs/triage.md`, the
-first comment in `config/crd/kustomization.yaml`, `hack/guide_test.go`, `test/e2e/remote_test.go`, `Makefile` and
-`AGENTS.md`.
+first comment in `config/crd/kustomization.yaml`, and `AGENTS.md`.
 
 - [ ] **Step 1: write the page anew,** as "Moving to a newer release", in about 60 lines. It keeps its file name, for
   its links:
   - Until version 1 vexplain isn't upgraded: remove it, and install the newer release on every cluster. Nobody should
     apply a release over an older one, and why.
-  - Remove it with the files and by the guide of the release that runs. An APIService that stays behind, since the newer
-    guide doesn't name it, keeps every namespace of the cluster from being deleted.
+  - Remove it by the guide of the release that runs, without a link, since a link leads to this release's. An APIService
+    that stays behind, since the newer guide doesn't name it, keeps every namespace of the cluster from being deleted.
   - What comes back: evidence, results and reports by themselves, with the time that the scans take; what people made
     from their files; Assessments, Verdicts and the ledger not at all.
-  - The steps: read the notes and back up, pause a GitOps tool, remove
-    ([uninstalling](../remote-spokes.md#uninstalling)), change the files, install, apply the files, import the
-    dashboards, look at what can't be judged.
+  - The steps: read the notes, pause a GitOps tool, back up and remove, change the files, install, apply the files,
+    import the dashboards, look at what can't be judged.
   - In an overlay, take the version out of each `target` and `select`.
   - The command under "What can't be judged" stays as it is.
 - [ ] **Step 2: correct the guides:**
@@ -214,16 +223,13 @@ first comment in `config/crd/kustomization.yaml`, `hack/guide_test.go`, `test/e2
     before phase 6" goes.
   - `docs/collectors.md`: the point on the six new names, the sentence that starts with "At an upgrade", and the
     passage "Upgrade. None of this fails" go. The point "Upgrade: a Rule that still sets `outcome`" says that both
-    fields are refused.
+    fields are refused. "The API is beta" says that its promise starts with version 1.
   - `docs/triage.md`: the paragraph "At an upgrade from a version without reasons" goes.
   - `config/crd/kustomization.yaml`: the e2e suite applies the folder alone, and no longer an upgrade.
-- [ ] **Step 3:** in `hack/guide_test.go`, the three tests on the page go, `TestTheUpgradeNotesNameTheFormerAnswers`,
-  `TestTheUpgradeNotesNameTheRenamedTypes` and `TestTheUpgradeNotesFindTheFormerNames`, with their helpers.
-- [ ] **Step 4:** `git revert --no-commit -m 1 c2b77ea6` takes the upgrade of a cluster out of the e2e suite, with
-  `E2E_SPOKE_CHECKOUT` in the `Makefile` and in `AGENTS.md`.
-- [ ] **Step 5:** `grep -niE 'upgrad' README.md docs/*.md` finds the links to the page, and what the guides say of one
-  part: a collector's package, a role that an upgrade puts back, and the dashboards after the hub. Every check, and
-  `go vet -tags=e2e ./test/e2e`. **Commit** `docs: install a newer release anew until version 1`.
+  - `AGENTS.md`: its pointer to the versions of the APIs says "from when" in place of what an upgrade may ask for.
+- [ ] **Step 3:** `grep -niE 'upgrad' README.md docs/*.md` finds the links to the page, and what the guides say of one
+  part: a collector's package, a role that an upgrade puts back, and the dashboards after the hub. Every check, then
+  **commit** `docs: install a newer release anew until version 1`.
 
 ---
 
@@ -250,8 +256,8 @@ first comment in `config/crd/kustomization.yaml`, `hack/guide_test.go`, `test/e2
   `refactor: move the beta kinds to packages of their own`. The script of the trial does it:
   - Each `*_types.go` of a beta kind, and all of `cluster`, goes to `v1beta1`. `ConfigMapKeyRef` and
     `ServiceAccountReference` go to `common_types.go` first.
-  - Every importer names each type, constant and function in the package where it now is. Where a scheme holds `config`
-    or `fleet`, it registers both versions.
+  - Every importer names each type, constant and function in the package where it now is. Where a program's scheme holds
+    `config` or `fleet`, it registers both versions. Four other schemes are left for step 3.
   - No comment and no text in quotes changes. The review runs the script again and compares.
 - [ ] **Step 3: change by hand:**
   - **The API servers:** the registry as above, `kinds.go` of `fleet` and `cluster`, `discovery_test.go`, and
@@ -261,9 +267,13 @@ first comment in `config/crd/kustomization.yaml`, `hack/guide_test.go`, `test/e2
     `config/apiserver/spoke/apiservice.yaml`, in `internal/setup/apiservers.go` with the RBAC marker there, and in
     `make undeploy`. `make generate` gives openapi-gen the four packages that there now are. `PROJECT` names each
     kind's package and version.
+  - **The four schemes** that now register a package that their file no longer uses: the one in
+    `internal/fleetclient/fleetclient.go` needs both versions of `fleet`, or the client loses the heartbeats and the
+    ledger. Those in `internal/remote/clients.go`, `hack/seed/main.go` and `internal/collectorclient/main_test.go` need
+    `v1beta1` alone.
   - **Versions as text:** `collectors/triage/internal/server/server.go` with its tests, `internal/apitest/scale.go`,
-    `internal/playbook/types.go` (a comment), `hack/seed/main.go`, `cmd/mcp/main_test.go`,
-    `test/e2e/apiservers_test.go`, and the fixtures of `internal/engine`, `internal/playbook`, `internal/setup`,
+    `internal/playbook/types.go` (a comment), `hack/seed/main.go`, `cmd/mcp/main_test.go`, `apiservers_test.go` and
+    `remote_test.go` in `test/e2e`, and the fixtures of `internal/engine`, `internal/playbook`, `internal/setup`,
     `internal/collector`, `internal/controller/hub` and `internal/apiserver`.
   - **Helpers that take the kind as a variable:** `rawObject` in `internal/controller/config/api_helpers_test.go` and
     `hubMapper` in `internal/controller/hub/workers/suite_test.go` give each kind its own version.
@@ -317,9 +327,5 @@ playbooks, and one image with findings. Nothing of it is committed but correctio
   is left.
 - [ ] **Step 4: install again** by the page "Moving to a newer release", with the files of step 2. The findings, the
   reports and the names are those of step 2.
-- [ ] **Step 5: one release over another.** On one cluster, install `main` from before PR 2, and apply PR 3 over it.
-  Kubernetes refuses the six CRDs, the hub's lists fail, and no finding passes that was open. Then apply `main` again
-  and remove it by its guide. If that leaves nothing behind, the page names it as the way out, in one sentence. If not,
-  it says what does.
-- [ ] **Step 6:** report what was seen on the pull request, without names of real clusters. The coordinator asks the
+- [ ] **Step 5:** report what was seen on the pull request, without names of real clusters. The coordinator asks the
   owner to merge 2 and 3.

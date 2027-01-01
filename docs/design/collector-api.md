@@ -493,9 +493,9 @@ open finding or an error, never as a false pass.
 - **The conformance kit** drives a collector over gRPC and checks it against this contract, as CSI's `csi-sanity`
   does for storage drivers, as today. It also ships as a command, so that a collector in any language can run it
   against its own build **[call]**.
-- **`v1beta1` is beta:** within it no field goes or changes its meaning, and an enum may get more values
-  ([the versions of the APIs, section 4](api-versions.md#4-what-vexplain-promises)). The SDK has version numbers of its
-  own, and the promise doesn't cover its Go code.
+- **`v1beta1` is beta:** from version 1 on no field goes or changes its meaning within it, and an enum may get more
+  values ([the versions of the APIs, section 4](api-versions.md#4-what-vexplain-promises)). The SDK has version numbers
+  of its own, and the promise doesn't cover its Go code.
 
 ## 15. With kubectl
 
