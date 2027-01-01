@@ -9,6 +9,7 @@ spec:
   - {group: apps, kind: Deployment}
   - {group: apps, kind: StatefulSet}
   - {group: apps, kind: DaemonSet}
+  - {group: batch, kind: CronJob}
   findings:                                             # each vulnerable package is a finding
     type: ch.bedag.vexplain.vulnerable-packages.v1
     each: vulnerabilities

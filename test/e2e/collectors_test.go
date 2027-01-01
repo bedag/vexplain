@@ -35,7 +35,9 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
@@ -68,7 +70,9 @@ const (
 	vulnerabilities = "vulnerabilities"
 	configSecrets   = "config-secrets"
 	// The label that the suite's Deployments select their pods by, and the vulnerability its findings are about.
-	labelApp         = "app"
+	labelApp = "app"
+	// sleep is the program that keeps a container of the planted image running.
+	sleep            = "sleep"
 	exploitedCVE     = "CVE-2026-1111"
 	exploitedPackage = "pkg:deb/debian/openssl@3.0.13"
 	// The use case of the config-secrets collector, which ships beside it: its playbook, named as the collector, the
@@ -228,6 +232,123 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 				Rule: collectedAffected, Result: clusterv1alpha1.ResultFail, Message: fail.Message,
 				Properties: reportsProperties("Image.vexplain.bedag.ch/"+linkedDigest, fail.Finding)}))
 		}).WithTimeout(collectTimeout).Should(Succeed())
+	})
+
+	It("keeps the results of a CronJob between its runs", func() {
+		ctx := context.Background()
+		const (
+			cronJobAffected = "cronjob-affected"
+			cronJobCVEs     = "cronjob-cves"
+			nightly         = "nightly"
+			manualJob       = "nightly-now"
+		)
+		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", "rules.config.vexplain.bedag.ch", cronJobAffected)
+		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", "playbooks.config.vexplain.bedag.ch", cronJobCVEs)
+		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", "cronjobs.batch", nightly, "-n", teamC)
+		Expect(k8s.Create(ctx, &configv1alpha1.Rule{ObjectMeta: metav1.ObjectMeta{Name: cronJobAffected},
+			Spec: ruleSpec(nil, "true", configv1alpha1.RuleOutcomeFail, "'the image holds ' + finding.packageID")})).
+			To(Succeed())
+		Expect(k8s.Create(ctx, &configv1alpha1.Playbook{
+			ObjectMeta: metav1.ObjectMeta{Name: cronJobCVEs},
+			Spec: configv1alpha1.PlaybookSpec{
+				Subject: groupKind(evidence.KindImage.Group, evidence.KindImage.Kind),
+				Report:  []configv1alpha1.GroupKind{groupKind("batch", "CronJob")},
+				Findings: &configv1alpha1.PlaybookFindings{
+					Type: evidence.TypeVulnerablePackages, Each: reportsEach, Key: []string{reportsVulnerabilityID, reportsPackageID},
+				},
+				Rules: entries(cronJobAffected),
+			},
+		})).To(Succeed())
+
+		By("running a Job of the suspended CronJob nightly, which goes with its pod as soon as it ends")
+		Expect(k8s.Create(ctx, &batchv1.CronJob{
+			ObjectMeta: metav1.ObjectMeta{Namespace: teamC, Name: nightly},
+			Spec: batchv1.CronJobSpec{
+				Schedule: "0 0 1 1 *", Suspend: ptr.To(true),
+				JobTemplate: batchv1.JobTemplateSpec{Spec: batchv1.JobSpec{
+					TTLSecondsAfterFinished: ptr.To[int32](0),
+					Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
+						RestartPolicy: corev1.RestartPolicyNever,
+						Containers: []corev1.Container{{
+							Name: nightly, Image: registry + "/linked@" + linkedDigest, Command: []string{sleep, "10"},
+						}},
+					}},
+				}},
+			},
+		})).To(Succeed())
+		out, err := kubectl("", "create", "job", "--from=cronjob/"+nightly, manualJob, "-n", teamC)
+		Expect(err).NotTo(HaveOccurred(), out)
+
+		By("waiting for the CronJob's fail by " + cronJobAffected + ", and its report")
+		cronJob := fleetv1alpha1.ObjectRef{Cluster: ptr.To(hubCluster), Group: ptr.To("batch"), Kind: "CronJob",
+			Namespace: ptr.To(teamC), Name: nightly}
+		Eventually(func(g Gomega) {
+			g.Expect(verdicts(resultsOf(g, cronJobCVEs))).To(ContainElement(And(HaveField("Resource", cronJob),
+				HaveField("Outcome", fleetv1alpha1.OutcomeFail), HaveField("Rule", cronJobAffected))))
+		}).WithTimeout(collectTimeout).Should(Succeed())
+		// The report is written once the results have been unchanged for some seconds, so they are all there then.
+		Eventually(func(g Gomega) {
+			_, view := reportsRead(g, client.ObjectKey{Namespace: teamC, Name: reports.Name("batch", "CronJob", nightly)})
+			g.Expect(view.Rows).To(ContainElement(And(HaveField("Policy", cronJobCVEs), HaveField("Rule", cronJobAffected),
+				HaveField("Result", clusterv1alpha1.ResultFail))))
+		}).WithTimeout(collectTimeout).Should(Succeed())
+		resultTimes := func(g Gomega) map[string]time.Time {
+			times := map[string]time.Time{}
+			for _, r := range resultsOf(g, cronJobCVEs) {
+				times[r.Name] = r.Time.Time
+			}
+			return times
+		}
+		noted := resultTimes(Default)
+		Expect(noted).NotTo(BeEmpty())
+
+		By("waiting for the Job and its pod to be gone")
+		Eventually(func(g Gomega) {
+			err := k8s.Get(ctx, client.ObjectKey{Namespace: teamC, Name: manualJob}, &batchv1.Job{})
+			g.Expect(apierrors.IsNotFound(err)).To(BeTrue(), "the Job is still there: %v", err)
+			var pods corev1.PodList
+			g.Expect(k8s.List(ctx, &pods, client.InNamespace(teamC), client.MatchingLabels{"job-name": manualJob})).
+				To(Succeed())
+			g.Expect(pods.Items).To(BeEmpty())
+		}).Should(Succeed())
+
+		By("deleting the pod of the collector workloads, and waiting for the stream of its new one")
+		inWorkloads := []client.ListOption{client.InNamespace(spokeNamespace),
+			client.MatchingLabels{configcontroller.CollectorLabel: workloads}}
+		var old corev1.PodList
+		Expect(k8s.List(ctx, &old, inWorkloads...)).To(Succeed())
+		Expect(old.Items).To(HaveLen(1))
+		// kubectl delete returns once the pod is gone.
+		out, err = kubectl("", "delete", "pod", old.Items[0].Name, "-n", spokeNamespace)
+		Expect(err).NotTo(HaveOccurred(), out)
+		var started metav1.Time
+		Eventually(func(g Gomega) {
+			var pods corev1.PodList
+			g.Expect(k8s.List(ctx, &pods, inWorkloads...)).To(Succeed())
+			g.Expect(pods.Items).To(HaveLen(1))
+			g.Expect(pods.Items[0].UID).NotTo(Equal(old.Items[0].UID))
+			g.Expect(pods.Items[0].Status.Conditions).To(ContainElement(And(
+				HaveField("Type", corev1.PodReady), HaveField("Status", corev1.ConditionTrue))))
+			started = pods.Items[0].CreationTimestamp
+		}).WithTimeout(collectTimeout).Should(Succeed())
+		// A stream that became Live after the new pod's creation, and was renewed since, is the new pod's: it has sent
+		// all its records, and vexplain has deleted what it left out.
+		Eventually(func(g Gomega) {
+			var beat fleetv1alpha1.CollectorHeartbeat
+			g.Expect(k8s.Get(ctx, client.ObjectKey{Name: fleetv1alpha1.HeartbeatName(hubCluster, workloads)}, &beat)).
+				To(Succeed())
+			g.Expect(beat.Streams).To(HaveLen(1))
+			stream := beat.Streams[0]
+			g.Expect(stream.State).To(Equal(configv1alpha1.CollectorStreamLive))
+			g.Expect(stream.Since.Before(&started)).To(BeFalse(), "Live since %s, before the new pod", stream.Since)
+			g.Expect(stream.RenewTime.Before(&started)).To(BeFalse(), "renewed at %s, before the new pod", stream.RenewTime)
+		}).WithTimeout(collectTimeout).Should(Succeed())
+
+		By("finding the same results for 60 seconds, and the CronJob's exposure")
+		Consistently(func(g Gomega) {
+			g.Expect(resultTimes(g)).To(Equal(noted))
+			hubRecordOf(g, evidence.TypeExposure, cronJob, "network-reach", ptr.To(hubCluster))
+		}).WithTimeout(time.Minute).WithPolling(5 * time.Second).Should(Succeed())
 	})
 
 	It("counts for each evidence type how many subjects are current", func() {
@@ -503,7 +624,7 @@ func linkedDeployment(name string, envFrom ...corev1.EnvFromSource) *appsv1.Depl
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{Labels: labels},
 				Spec: corev1.PodSpec{Containers: []corev1.Container{{
-					Name: "main", Image: registry + "/linked@" + linkedDigest, Command: []string{"sleep", "86400"},
+					Name: "main", Image: registry + "/linked@" + linkedDigest, Command: []string{sleep, "86400"},
 					EnvFrom: envFrom,
 				}}},
 			},

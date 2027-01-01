@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -306,9 +307,9 @@ func nodeAddresses() []string {
 }
 
 // cached waits until the cache holds obj as the API server last returned it, in the form that the collector reads
-// it in: whole for a pod, a node, a Service, an EndpointSlice, an Ingress and a NetworkPolicy, as metadata for a
-// namespace, a ReplicaSet and a Job, and unstructured for a kind of the Gateway API. The informer of the form is the
-// one that the collector's Watches share. An object of a kind that the collector doesn't read, such as an
+// it in: typed for a pod, a CronJob, a node, a Service, an EndpointSlice, an Ingress and a NetworkPolicy, as metadata
+// for a namespace, a ReplicaSet and a Job, and unstructured for a kind of the Gateway API. The informer of the form is
+// the one that the collector's Watches share. An object of a kind that the collector doesn't read, such as an
 // IngressClass, it holds whole.
 func cached(t *testing.T, obj client.Object) {
 	t.Helper()
@@ -339,7 +340,7 @@ func cached(t *testing.T, obj client.Object) {
 	}, wait, tick, "the cache holds %T %s", obj, client.ObjectKeyFromObject(obj))
 }
 
-// remove deletes obj, a pod or a Service, at once, and waits until the cache no longer holds it.
+// remove deletes obj, a pod, a CronJob or a Service, at once, and waits until the cache no longer holds it.
 func remove(t *testing.T, obj client.Object) {
 	t.Helper()
 	c, informers := startAPI(t)
@@ -407,6 +408,63 @@ func deploymentOf(t *testing.T, namespace, name string, changes ...func(*corev1.
 	}
 	return collector.Ref{Group: appsGroup, Kind: deploymentKind, Namespace: namespace, Name: name}
 }
+
+// cronJobOf returns a CronJob of the name in namespace, whose pod template is labelled app: name, without creating it.
+func cronJobOf(namespace, name string) *batchv1.CronJob {
+	return &batchv1.CronJob{
+		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name},
+		Spec: batchv1.CronJobSpec{Schedule: "0 3 * * *", JobTemplate: batchv1.JobTemplateSpec{
+			Spec: batchv1.JobSpec{Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{appLabel: name}},
+				Spec: corev1.PodSpec{
+					RestartPolicy: corev1.RestartPolicyNever,
+					Containers:    []corev1.Container{{Name: name, Image: image}},
+				},
+			}},
+		}},
+	}
+}
+
+// cronJob creates the CronJob of cronJobOf, its pod template as change makes it, and no Job and no pod of it. It
+// returns the subject of the CronJob.
+func cronJob(t *testing.T, namespace, name string, change func(*corev1.PodTemplateSpec)) collector.Ref {
+	t.Helper()
+	cj := cronJobOf(namespace, name)
+	change(&cj.Spec.JobTemplate.Spec.Template)
+	create(t, cj)
+	return cronJobSubject(namespace, name)
+}
+
+// cronJobSubject is the subject of a CronJob.
+func cronJobSubject(namespace, name string) collector.Ref {
+	return collector.Ref{Group: batchv1.GroupName, Kind: "CronJob", Namespace: namespace, Name: name}
+}
+
+// jobOf returns the Job of a run of the CronJob, without creating it.
+func jobOf(cj *batchv1.CronJob) *batchv1.Job {
+	return &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{Namespace: cj.Namespace, Name: cj.Name + "-29000000",
+			OwnerReferences: []metav1.OwnerReference{controlledBy(cj, "batch/v1", "CronJob")}},
+		Spec: cj.Spec.JobTemplate.Spec,
+	}
+}
+
+// runOf creates the Job of jobOf and its pod, with the labels of the template and the label job-name, which the Job
+// controller adds, and returns the pod.
+func runOf(t *testing.T, cj *batchv1.CronJob) *corev1.Pod {
+	t.Helper()
+	job := jobOf(cj)
+	create(t, job)
+	labels := map[string]string{batchv1.JobNameLabel: job.Name}
+	maps.Copy(labels, cj.Spec.JobTemplate.Spec.Template.Labels)
+	pod := podOf(cj.Namespace, job.Name+"-x2k4p", labels)
+	pod.OwnerReferences = []metav1.OwnerReference{controlledBy(job, "batch/v1", "Job")}
+	create(t, pod)
+	return pod
+}
+
+// asItIs leaves the pod template of a CronJob as cronJob makes it.
+func asItIs(*corev1.PodTemplateSpec) {}
 
 // controlledBy is the owner reference of an object that obj controls.
 func controlledBy(obj client.Object, apiVersion, kind string) metav1.OwnerReference {

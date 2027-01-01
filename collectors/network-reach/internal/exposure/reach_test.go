@@ -18,13 +18,18 @@ package exposure
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/rand"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
 	"github.com/bedag/vexplain/sdk/collector"
 	"github.com/bedag/vexplain/sdk/evidence"
@@ -230,6 +235,73 @@ func TestABackendThatAHostPortFrontendReachesIsIndirect(t *testing.T) {
 
 	require.True(t, sink.inSnapshot(t, podSubject(ns, frontend)).External.Exposed)
 	require.True(t, sink.inSnapshot(t, back).Indirect)
+}
+
+// The policies select a CronJob by its pod template while no pod of it exists: a NetworkPolicy by the template's label,
+// and a Cilium policy by the service account default, which Kubernetes gives each pod of a template that names none.
+func TestAPolicySelectsACronJobByItsTemplate(t *testing.T) {
+	own := startOwnAPI(t)
+	_, err := envtest.InstallCRDs(own.env.Config,
+		envtest.CRDInstallOptions{Paths: []string{ciliumCRDs}, ErrorIfPathMissing: true})
+	require.NoError(t, err)
+	peer := networkingv1.NetworkPolicyPeer{PodSelector: &metav1.LabelSelector{}}
+	byLabel, byAccount := "team-"+rand.String(6), "team-"+rand.String(6)
+	for _, ns := range []string{byLabel, byAccount} {
+		namespace := &metav1.PartialObjectMetadata{}
+		namespace.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind("Namespace"))
+		own.createIn(t, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}, namespace)
+		for _, name := range []string{web, backend} {
+			own.createIn(t, cronJobOf(ns, name), &batchv1.CronJob{})
+		}
+	}
+	own.createIn(t, &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: byLabel, Name: web},
+		Spec: ingressFrom(web, peer)}, &networkingv1.NetworkPolicy{})
+	policy := decode(t, fmt.Sprintf(`apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {namespace: %s, name: default-account}
+spec:
+  endpointSelector:
+    matchLabels: {%s: default}
+  ingress:
+  - fromEndpoints:
+    - matchLabels: {app: client}
+`, byAccount, serviceAccountKey))
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		served, err := discover(own.discovery)
+		assert.NoError(c, err)
+		assert.Contains(c, served, ciliumKind)
+	}, wait, tick)
+	require.NoError(t, own.client.Create(t.Context(), policy))
+
+	sink := watch(t, NewWatcher(own.informers, own.discovery, Options{Version: version, Settle: settle}), "")
+
+	for about, want := range map[collector.Ref]string{
+		cronJobSubject(byLabel, web):     reachNamespace,
+		cronJobSubject(byLabel, backend): reachCluster,
+		cronJobSubject(byAccount, web):   reachNamespace,
+	} {
+		require.Equal(t, want, sink.inSnapshot(t, about).InternalReach, "%v", about)
+	}
+}
+
+// An exposed CronJob is a way to other workloads between its runs too: those that let it in are indirectly exposed
+// while it has no pod, one that lets everything in and one that lets in its own namespace alone. Once nothing exposes
+// the CronJob any more, the second isn't.
+func TestWhatAnExposedCronJobReachesIsIndirect(t *testing.T) {
+	ns := newNamespace(t, nil).Name
+	cronJob(t, ns, frontend, asItIs)
+	exposing := service(t, ns, frontend, corev1.ServiceTypeNodePort, frontend, nil, true)
+	open, back := bare(t, ns, "open"), bare(t, ns, backend)
+	createPolicy(t, ns, backend, ingressFrom(backend, networkingv1.NetworkPolicyPeer{
+		PodSelector: &metav1.LabelSelector{},
+	}))
+
+	sink := watch(t, newWatcher(t), "")
+
+	require.True(t, sink.inSnapshot(t, open).Indirect)
+	require.True(t, sink.inSnapshot(t, back).Indirect)
+	remove(t, exposing)
+	require.False(t, dataOf(t, sink.nextChange(t, back, 0)).Indirect)
 }
 
 // trusting returns the settings that trust every pod of the namespaces of the names.

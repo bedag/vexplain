@@ -51,10 +51,10 @@ import (
 //  1. Routing, read whole at every build: the namespaces, the nodes' addresses, what exposes each Service, with its
 //     entry points, which pods the EndpointSlices name, and Cilium's policies of the whole cluster. This step matches
 //     no selector against a pod. It costs one pass over those objects.
-//  2. The workloads of each namespace that a change touched: their pods, what exposes them, and what the policies
-//     that select their pods let in and let them reach. This is where the selectors of Services and policies meet the
-//     pods, one namespace at a time. A change of the namespaces, of the nodes' addresses, or of a policy of the whole
-//     cluster, touches every namespace.
+//  2. The workloads of each namespace that a change touched: their pods, the pod template of a CronJob as one more,
+//     what exposes them, and what the policies that select their pods let in and let them reach. This is where the
+//     selectors of Services and policies meet the pods, one namespace at a time. A change of the namespaces, of the
+//     nodes' addresses, or of a policy of the whole cluster, touches every namespace.
 //  3. Indirect exposure, of the workloads of the namespaces of step 2, or of every workload when step 2 changed which
 //     workloads are exposed, or the pods of one, or what one may reach. Each workload looks for exposed workloads only
 //     in the namespaces that its ingress lets in.
@@ -75,8 +75,8 @@ func (k workloadKey) ref() collector.Ref {
 // workload is what a build found of a workload.
 type workload struct {
 	key workloadKey
-	// inScope says that a pod of the workload is in the scope of the Watch's context: only such a workload gets an
-	// event. Every workload counts for the indirect exposure of the others.
+	// inScope says that a pod of the workload, or a CronJob's template as one, is in the scope of the Watch's context:
+	// only such a workload gets an event. Every workload counts for the indirect exposure of the others.
 	inScope bool
 	// pods are the distinct views of the workload's pods: what a peer of a policy can select them by.
 	pods     []podView
@@ -125,8 +125,8 @@ func (wl *workload) exposed() bool { return len(wl.via) > 0 }
 
 // onNode adds the ways in to a pod of the workload on its node's address. A pod on its node's network may listen on
 // any port, declared or not, so no source can be asked about it: HostNetwork. Each host port of another pod is reached
-// on the addresses of its node, which a pod that no node runs yet lacks, as does one on a node without an address:
-// NoAddress.
+// on the addresses of its node, which a pod that no node runs yet lacks, as do a CronJob's template and a pod on a node
+// without an address: NoAddress.
 func (wl *workload) onNode(pod *corev1.Pod, nodes map[string][]string) {
 	if pod.Spec.HostNetwork {
 		wl.unchecked = append(wl.unchecked, evidence.UncheckedHostNetwork)
@@ -379,6 +379,7 @@ var (
 	policyKind        = networkingv1.SchemeGroupVersion.WithKind("NetworkPolicy")
 	replicaSetKind    = appsv1.SchemeGroupVersion.WithKind("ReplicaSet")
 	jobKind           = batchv1.SchemeGroupVersion.WithKind("Job")
+	cronJobKind       = batchv1.SchemeGroupVersion.WithKind("CronJob")
 )
 
 // The optional kinds, by group and kind: the cluster serves them in a version that the Watch finds out.
@@ -558,8 +559,9 @@ func (b *builder) readRoutes(ctx context.Context, available map[schema.GroupKind
 
 // namespace computes step 2 of a build for the namespace ns: its workloads, each with its pods, what exposes it, what
 // the policies let in to its pods and let them reach, what set its reach, and what the collector couldn't evaluate of
-// it. vexplain's own pods belong to no workload. The pods of a namespace that the cache doesn't hold yet wait for it:
-// the namespace's event builds again.
+// it. The pod template of a CronJob counts as one more pod of it, beside those that exist, so that its reach is known
+// while it has none. vexplain's own pods belong to no workload. The pods of a namespace that the cache doesn't hold yet
+// wait for it: the namespace's event builds again.
 func (b *builder) namespace(ctx context.Context, ns string, available map[schema.GroupKind]schema.GroupVersionKind) (
 	map[workloadKey]*workload, error) {
 	rt := b.routing
@@ -570,6 +572,13 @@ func (b *builder) namespace(ctx context.Context, ns string, available map[schema
 	var pods corev1.PodList
 	if err := b.r.List(ctx, &pods, client.InNamespace(ns), client.UnsafeDisableDeepCopy); err != nil {
 		return nil, fmt.Errorf("list the pods of %s: %w", ns, err)
+	}
+	var cronJobs batchv1.CronJobList
+	if err := b.r.List(ctx, &cronJobs, client.InNamespace(ns), client.UnsafeDisableDeepCopy); err != nil {
+		return nil, fmt.Errorf("list the CronJobs of %s: %w", ns, err)
+	}
+	for i := range cronJobs.Items {
+		pods.Items = append(pods.Items, *templatePod(&cronJobs.Items[i]))
 	}
 	if len(pods.Items) == 0 {
 		return nil, nil
@@ -649,6 +658,24 @@ func (b *builder) namespace(ctx context.Context, ns string, available map[schema
 		wl.unseen = slices.Compact(wl.unseen)
 	}
 	return found, nil
+}
+
+// templatePod returns the pod template of a CronJob as a pod that the CronJob controls: what the collector reads of a
+// pod, without a name or a node, which only a pod that exists has. A template that names no service account gives its
+// pods the account default, which Kubernetes writes into each of them.
+func templatePod(cj *batchv1.CronJob) *corev1.Pod {
+	template := &cj.Spec.JobTemplate.Spec.Template
+	return &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: cj.Namespace, Labels: template.Labels,
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(cj, cronJobKind)},
+		},
+		Spec: corev1.PodSpec{
+			ServiceAccountName: cmp.Or(template.Spec.ServiceAccountName, "default"),
+			HostNetwork:        template.Spec.HostNetwork,
+			InitContainers:     template.Spec.InitContainers, Containers: template.Spec.Containers,
+		},
+	}
 }
 
 // policiesOf returns the policies that can select pods of the namespace ns: its NetworkPolicies, its Cilium policies
