@@ -30,8 +30,10 @@ using them. Until version 1, whoever runs vexplain is trying it, and every insta
   change no role, since RBAC names groups and not versions.
 - Whoever moves to a newer release before version 1 applies their own objects again, and loses the Assessments, the
   Verdicts and the ledger. Evidence, results and reports come back by themselves.
-- Nobody may count on a release that is applied over an older one. Over an install that stored the beta kinds as
-  `v1alpha1` it fails and says so, and passes nothing.
+- From version 1 on an upgrade has to work, so nothing that is built before may stand in its way. Section 10 of the
+  design says how one goes and what is still missing.
+- Nobody may count on a release that is applied over an older one until then. Over an install that stored the beta
+  kinds as `v1alpha1` it fails and says so, and passes nothing.
 - Whatever a check should refuse has to be refused before the promise starts, so three checks get stricter now.
 - The first change after version 1 that would break a beta kind brings a second version of it beside the first.
 

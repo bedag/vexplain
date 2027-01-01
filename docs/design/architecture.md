@@ -294,7 +294,8 @@ SQLite embedded first, PostgreSQL later through the same SQL, tested on both fro
   every other cluster; `config/hub` alone for a hub that doesn't watch its own cluster. Each install's namespace is its
   admin's to choose. Uninstalling deletes the Spokes before the managers, since a Spoke's finalizer needs the hub's.
 - **Until version 1 no install is upgraded:** it is removed and the newer release is installed, the same one on every
-  cluster ([the versions of the APIs](api-versions.md), section 9).
+  cluster ([the versions of the APIs](api-versions.md), section 9). From then on an upgrade has to work, and section 10
+  there says how one goes.
 - **Every sample rule and playbook turns Ready on a plain install:** they read only evidence that the built-in
   collectors make. The other samples, such as a Spoke or a ModelConfig, are examples to fill in with an admin's own
   endpoints and keys.

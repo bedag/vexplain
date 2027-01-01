@@ -47,6 +47,24 @@ version of each kind, and no upgrade before version 1.
 | The steps of an upgrade and of the way back, the guides' passages on earlier releases, the tests on both, and the e2e suite's upgrade of a cluster | 3 |
 | `v1alpha1` of Rule, Playbook, Collector, CollectorRuntimeConfig, OperatorConfig, Spoke, SpokeEvidence, ResourceReport, ClusterResourceReport, HubEvidence, Result and EvidenceRow | 4 |
 
+### What a later change of version needs again
+
+From version 1 on an install is upgraded, as
+[section 10 of the design](../design/api-versions.md#10-an-upgrade-from-version-1-on) says. Some of what goes here is
+needed again then. **The owner decides on this table with the plan.** Recommended is that all of it goes: until then it
+would be code that no install runs.
+
+| What goes | When it's needed again | What it costs then |
+|---|---|---|
+| A kind in two versions, served over the same objects | Once a beta kind gets its `v1` | 45 lines in four files of the API servers, tried on 2027-01-01 with a `v1` beside `v1beta1` on the end state of this plan: the three tests that `main` has on it pass. Each API server needs one more APIService. For the CRDs it gets easier: the generator writes both versions from two packages, where `main` copies one with a patch. Where the fields differ, a conversion comes on top, which `main` doesn't have either |
+| The second name of the collector API in the SDK | Once the contract gets its next version | 44 lines and their test. They serve a newer collector under an older vexplain. The promise needs the other way round, and `main` doesn't have that either |
+| The translation of the types' names, and the copier's hand-over | Not by the design: the next version of a type is a type of its own, which a collector gives beside the older one | About 180 lines and 700 of tests, from the history. The fix of bedag/vexplain#96 (2dfc39af) belongs to them |
+| The e2e suite's upgrade of a cluster | For the first upgrade from one release candidate to the next, before version 1 | The 48 lines that build and install an earlier checkout, from c2b77ea6. The rest looks at the change of names. The new test looks at the hub's own upgrade and at what people made |
+| The steps of an upgrade in `docs/upgrading.md` | With version 1 | Written anew, for the Helm chart |
+
+**Nothing of the hub's database goes.** When a server opens a file, it still adds the tables that are missing and fills
+them (`fill` in `internal/apiserver/sqlstore/sqlstore.go`).
+
 ## What stays
 
 - **The preview in `v1alpha1`:** AgentProfile, ModelConfig, MCPServer, Investigation, Assessment, Verdict, LedgerEntry

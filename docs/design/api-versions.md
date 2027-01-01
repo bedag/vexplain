@@ -6,7 +6,7 @@
 - **Part of:** the [architecture](architecture.md), section 8. It changes what the [data plane](data-plane.md) serves,
   the [collector API](collector-api.md), and the names of the built-in evidence types.
 - **Covers:** which kinds people may rely on and what vexplain promises for them; the names of the evidence types; what
-  changes before the promise starts; and how a cluster gets a newer release until then.
+  changes before the promise starts; and how a cluster gets a newer release, until then and afterwards.
 - **Decisions:** [0049](../decisions/0049-beta-is-what-works-without-the-agent.md) and
   [0050](../decisions/0050-a-types-version-counts-its-schemas.md).
 
@@ -31,6 +31,7 @@ labels become its own, since the promise wouldn't allow either later.
 **Non-goals**
 
 - **No upgrade before version 1.** Every install can be removed and made again.
+  [Section 10](#10-an-upgrade-from-version-1-on) says how an upgrade goes afterwards.
 - **No `v1` of a kind yet.** It comes once others have built on the beta. Version 1 of vexplain may still serve
   `v1beta1`.
 - **No promise for the preview,** also where a beta kind holds a part of it.
@@ -180,7 +181,20 @@ A description is what vexplain promises, so these get corrected before the promi
 - **Assessments, Verdicts and the ledger are gone.** Whoever needs them as a record saves them before.
 - [`docs/upgrading.md`](../upgrading.md) has the steps.
 
-## 10. Approaches
+## 10. An upgrade from version 1 on
+
+None of this is built. It says how an upgrade will go, so that nothing that is built before version 1 stands in its way.
+
+| Part | How it will go | What is missing |
+|---|---|---|
+| **The order** | The hub first, then the clusters, one by one. A hub works with clusters of an earlier release, as a Kubernetes control plane does with its nodes | How many releases apart they may be, and a test of it on kind |
+| **The APIs** | A newer version of a kind, of the collector API or of an evidence type comes beside the older one, for as long as [section 4](#4-what-vexplain-promises) says | A kind in two versions, with a conversion where their fields differ. A vexplain that asks an older collector under the older name |
+| **The stored objects** | What people made stays. It is written again in the newer version before the older one goes, as Kubernetes asks for a CRD. Evidence, results and reports may be made anew | The step that writes it again. Whether a decision still counts: it stands for the exact content of its records, so one more field in a record ends it |
+| **The hub's database** | The server changes its tables when it opens the file, in one transaction, as it already adds a table that is missing | The file doesn't say which layout it has, so an older server that opens a newer file wouldn't notice |
+
+How the install's own manifests get to a newer release comes with the Helm chart.
+
+## 11. Approaches
 
 | Approach | Trade-off | |
 |---|---|---|
@@ -197,7 +211,7 @@ A description is what vexplain promises, so these get corrected before the promi
 | New names, now | Rules, playbooks and roles change before anybody else has written one | **chosen** |
 | The names stay | Every rule says alpha for good, with a sentence that it doesn't count | |
 
-## 11. Testing
+## 12. Testing
 
 - **Each kind has one version:** in the CRDs of an install, in its APIServices, in what the API servers list and in what
   they store. `v1beta1` comes first in `fleet`.
