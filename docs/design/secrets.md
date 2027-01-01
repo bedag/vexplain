@@ -223,6 +223,11 @@ APIs](api-versions.md#4-what-vexplain-promises)). Teams' pull secrets are the de
   `CollectorFailing`, and `VexplainNotReady` reports it after 15 minutes.
 - **Right after a repair, an old record can still count for a moment,** if vexplain asks while the first answer to the
   collector's watch is still coming in.
+- **In one rare case it can count for up to a minute after the repair.** For that, the collector's connections have to
+  be refused, not dropped, for longer than its grace, while the API server goes on for others. The collector then asks
+  for its old watch again. If that is too old to go on, the API server answers with success first and sends the error
+  after it, so the check takes the watch for one that runs. Some 20 lines could close this, but only by a guess from how
+  soon a watch ends.
 - **A collector's health now depends on its cluster's API server.** When that restarts, all collectors there can become
   `CollectorFailing` at once, and they send all their records again afterwards. Within the grace, no result changes.
 - **Whoever may write a `Collector` or a `CollectorRuntimeConfig` can run an image of their own with a collector's
@@ -339,6 +344,10 @@ A collector that can't read its cluster any more:
   yet. Now it does, and in the same trial the result went from held open straight to the right warning.
   `config-secrets` was healthy again after 76 seconds. Against an API server alone it took 20 seconds once its
   permission was back, and one second once its network was. Both times its first stream held the new record.
+- **Two hundred simulated repairs for each kind of failure,** with client-go's own informer, after seven minutes each:
+  without the wait, old records came back in almost half of them, for up to 48 seconds. With it they came back in none,
+  but for the rare case of section 8. A repaired collector was healthy again after some 28 seconds in the median and 83
+  at most, where it had been some 15 and 30.
 - **Against an API server alone:** a token that is refused, and a collector that never had its permission, fail the
   check too. Connections that break every few seconds don't.
 - **A collector that sends everything again:** 10,000 unchanged records of 1 KB took the manager half a second, and it
