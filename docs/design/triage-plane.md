@@ -254,8 +254,9 @@ spec:
 
 ### 6.1 Only the Playbook checks its triage section
 
-The Playbook's own controller checks the section and writes what it found. Everything else relies on that condition, and
-checks nothing in the Playbook itself, as the owner decided on 2027-01-01. An AgentProfile works the same way.
+The Playbook's own controller checks the section and writes what it found. Everything else relies on that condition and
+doesn't check the section again, as the owner decided on 2027-01-01. `submit_proposal` still compiles the validations,
+and an Investigation the `matchConditions`, but only to run them. An AgentProfile works the same way.
 
 ```yaml
 status:
@@ -916,17 +917,19 @@ to accept them.** The recommendation is to accept all three as limits, each with
 1. **`!proposal.cited.exists(…)`, for something that a record says.** The agent chooses what it cites, so it can read
    the record and not cite it. The guide says: ask `evidence.<name>` for what must not be. The other way is to refuse
    every expression with `!proposal.cited`, which also refuses fair ones, such as "the pass cites nothing stale".
-2. **`has(…)` in something that must not be:**
+2. **Asking whether a field is there, in something that must not be:**
 
    ```
    !evidence.presence.exists(r, has(r.data.workloads) && r.data.workloads.exists(w, w.namespace == "shop"))
    ```
 
-   When a new version of the type has the field under another name, this is true, and the pass gets through. Without
-   `has(…)`, it fails and the pass is refused. The guide says: use `has(…)` only for a field that the type's schema
-   leaves optional, and look at it again when you change the type's version. Rules have the same limit
-   ([collectors](../collectors.md)). The other way is to check each field against the type's schema. `TriageValid`
-   would then depend on the collectors, and it wouldn't catch an optional field.
+   When the field's name is misspelled, or a new version of the type has the field under another name, this is true, and
+   the pass gets through. Without `has(…)`, both fail and the pass is refused. CEL's other ways to ask do the same as
+   `has(…)`: `r.data.?workloads.orValue([])`, `r.data.?workloads.hasValue()` and `"workloads" in r.data`. The guide says:
+   ask whether a field is there only where the type's schema leaves it optional, check the spelling of its name, and look
+   at it again when you change the type's version. Rules have the same limit ([collectors](../collectors.md)). The other
+   way is to check each field against the type's schema. That would catch a misspelled field, and not an optional one that
+   a record leaves out. `TriageValid` would then depend on the collectors.
 3. **Asking for one record that is fine,** when none may say what must not be:
 
    ```
