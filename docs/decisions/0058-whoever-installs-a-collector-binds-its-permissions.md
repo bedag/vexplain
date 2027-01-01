@@ -22,7 +22,8 @@ that rested on them stood.
   its binding in one file.
 - **A collector's health check fails while it can't read its source.** For a collector that watches Kubernetes objects,
   the SDK reads one object of each kind at every check. The author adds one line for it. vexplain checks every 30
-  seconds, uses nothing of a collector whose check fails, and counts its records as stale once its grace is over.
+  seconds. While the check fails, it opens no stream from the collector and asks it for nothing, and the collector's
+  records are stale once its grace is over.
 
 ## Consequences
 
@@ -34,6 +35,8 @@ that rested on them stood.
 - Deleting a `Collector` leaves its role and its binding.
 - vexplain doesn't notice when an author leaves the health check out. The old records of such a collector go on counting
   while it can't read.
+- A collector's health depends on its cluster's API server, and the SDK's check on the way in which client-go's
+  informers ask. Nobody promises that way, so a test guards it.
 
 **Considered:** vexplain goes on granting, without the deny list; vexplain binds roles that the install brings; the
 manager compares what a collector declares with what its account holds; a check at the collector's start alone. The

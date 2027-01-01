@@ -158,7 +158,9 @@ reason. vexplain asks each collector every 30 seconds whether it is healthy, as 
 object of each kind that the collector watches before it answers, and leaves out what the object holds.
 
 - **An author adds one line** that gives the SDK the collector's access to its cluster. The SDK sees in the collector's
-  own requests what it watches. So there is no list to write, and none to keep up to date.
+  own requests what it watches. So there is no list to write, and none to keep up to date. It knows these requests by
+  the way in which client-go's informers ask. Nobody promises that way, so a test fails if a new version of client-go
+  asks in another.
 - **If a read fails, the collector is `CollectorFailing`,** with the API server's message. vexplain closes its stream,
   and its records count as stale once its grace is over, 300 seconds by default. The findings that rest on them are then
   held open, so no old pass stands.
@@ -219,6 +221,8 @@ APIs](api-versions.md#4-what-vexplain-promises)). Teams' pull secrets are the de
   `CollectorFailing`, and `VexplainNotReady` reports it after 15 minutes.
 - **When a collector can read again, an old record can count for up to a minute more,** until its watches have caught
   up.
+- **A collector's health now depends on its cluster's API server.** When that restarts, all collectors there can become
+  `CollectorFailing` at once, and they send all their records again afterwards. Within the grace, no result changes.
 - **Whoever may write a `Collector` or a `CollectorRuntimeConfig` can run an image of their own with a collector's
   permissions,** as today. Both are only for people who are trusted with vexplain's namespaces.
 - **The scanner looks at 16 pods of an image at most,** as today. Bound in single namespaces, it can miss the one whose
@@ -327,6 +331,8 @@ A collector that can't read its cluster any more:
 - **The four others that ran** stayed healthy all the while. Those that watch had the check too.
 - **Against an API server alone:** a token that is refused, and a collector that never had its permission, fail the
   check too. Connections that break every few seconds don't.
+- **A collector that sends everything again:** 10,000 unchanged records of 1 KB took the manager half a second, and it
+  wrote none of them. That was in one process, with the records in memory.
 
 **Not tried:** the end-to-end suite, a second cluster, the `vulnerabilities` collector, one namespace or other names
 together with the collectors' permissions, the collectors' own check on a large cluster, where a collector sends all its
@@ -350,9 +356,10 @@ collectors that watch.
   permissions, the health check and the scanner. `docs/metrics.md` and `README.md`, the namespace. `AGENTS.md` and
   the collector template's `README.md`, who gives a collector its permissions.
 - **Designs:** [the architecture](architecture.md), sections 5, 11 and 12; [the triage plane](triage-plane.md),
-  sections 15, 16 and 21; [remote spokes](remote-spokes.md), sections 3 and 10; [the collector API](collector-api.md),
-  section 5, which loses the declared permissions; [CronJobs](cronjobs.md), sections 6 and 7; decision
-  [0012](../decisions/0012-hub-and-spoke.md), its status line.
+  sections 15, 16 and 21; [remote spokes](remote-spokes.md), sections 3 and 10; [CronJobs](cronjobs.md), sections 6
+  and 7; decision [0012](../decisions/0012-hub-and-spoke.md), its status line.
+- **The collector API:** [its design](collector-api.md), section 5, which loses the declared permissions, and section 7,
+  which says when a collector is healthy. The `.proto` file says it too, since authors in other languages see only that.
 - **The Helm chart, when it comes:** a value for the namespace's name and one for not creating it, one switch for the
   whole part, and a value that leaves the scanner's binding out. Each built-in collector comes with its account, its
   role and its binding, and one that is switched off takes them along. An uninstall keeps the namespace, since an
