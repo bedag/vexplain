@@ -317,3 +317,4 @@ SQLite embedded first, PostgreSQL later through the same SQL, tested on both fro
 | [The versions of the APIs](api-versions.md) | Which kinds are beta and what vexplain promises for them, how two versions are served side by side, the names of the evidence types, and the order of an upgrade |
 | [The view for namespace users](namespace-view.md) | How a team finds what needs action in its reports with kubectl, the label and the columns that say how urgent a report is, and the namespace label on results that the SOC's dashboards narrow by |
 | [A finding that vanishes](vanished-findings.md) | The line in the hub's log when a finding goes although its image still runs |
+| [Who can read which Secrets](secrets.md) | The namespace of `vexplain-mcp`, `vexplain-agent` and the advisories server, and who may read the Secrets of other namespaces |

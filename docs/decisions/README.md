@@ -60,3 +60,5 @@ One short file per decision, numbered in order.
 | [0050](0050-a-types-version-counts-its-schemas.md) | The number in an evidence type's name counts its schemas |
 | [0053](0053-a-collector-may-keep-a-file.md) | A collector may keep a small file, and makes its records from the cluster and that file |
 | [0054](0054-a-vanished-finding-is-logged.md) | A finding that vanishes leaves a line in the hub's log |
+| [0055](0055-the-agents-servers-have-a-namespace-of-their-own.md) | The agent's servers have a namespace of their own, with their Secrets |
+| [0056](0056-only-the-scanner-reads-secrets-of-other-namespaces.md) | Only the scanner reads Secrets of other namespaces |
