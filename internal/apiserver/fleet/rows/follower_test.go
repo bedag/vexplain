@@ -40,8 +40,8 @@ import (
 	"k8s.io/component-base/metrics/legacyregistry"
 	"k8s.io/utils/ptr"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/apiserver/sqlstore"
 	"github.com/bedag/vexplain/internal/apiserver/store"
 	"github.com/bedag/vexplain/internal/playbook"
@@ -187,13 +187,13 @@ func follow(t *testing.T, s store.Store, path string) *follower {
 
 // evidenceOf returns the HubEvidence of the n-th image, used by resources deployments, with data that the rows step
 // over.
-func evidenceOf(n, resources int) *fleetv1alpha1.HubEvidence {
-	e := &fleetv1alpha1.HubEvidence{Cluster: ptr.To(clusterA), Type: sbomType, Source: scanner,
+func evidenceOf(n, resources int) *fleetv1beta1.HubEvidence {
+	e := &fleetv1beta1.HubEvidence{Cluster: ptr.To(clusterA), Type: sbomType, Source: scanner,
 		Time: metav1.NewTime(time.Date(2026, 12, 18, 10, 0, n, 0, time.UTC)), CoveragePercent: ptr.To[int32](50),
-		Subject: fleetv1alpha1.ObjectRef{Cluster: ptr.To(clusterA), Group: ptr.To(imageGK.Group), Kind: imageGK.Kind,
+		Subject: fleetv1beta1.ObjectRef{Cluster: ptr.To(clusterA), Group: ptr.To(imageGK.Group), Kind: imageGK.Kind,
 			Name: fmt.Sprintf("sha256:%064d", n)}}
 	for i := range resources {
-		e.Resources = append(e.Resources, fleetv1alpha1.ObjectRef{Cluster: ptr.To(clusterA),
+		e.Resources = append(e.Resources, fleetv1beta1.ObjectRef{Cluster: ptr.To(clusterA),
 			Group: ptr.To(deploymentGK.Group), Kind: deploymentGK.Kind, Namespace: ptr.To("team-a"),
 			Name: fmt.Sprintf("shop-%d-%d", n, i)})
 	}
@@ -202,7 +202,7 @@ func evidenceOf(n, resources int) *fleetv1alpha1.HubEvidence {
 	return e
 }
 
-func objectOf(t *testing.T, e *fleetv1alpha1.HubEvidence) store.Object {
+func objectOf(t *testing.T, e *fleetv1beta1.HubEvidence) store.Object {
 	t.Helper()
 	data, err := json.Marshal(e)
 	require.NoError(t, err)
@@ -337,7 +337,7 @@ func TestAListHoldsWhatWasWrittenBeforeIt(t *testing.T) {
 func TestAStartMakesOnlyWhatDiffers(t *testing.T) {
 	eachStore(t, storeOptions, func(t *testing.T, s store.Store) {
 		path := filepath.Join(t.TempDir(), rowsFile)
-		setBeat(t, s, beat(clusterA, scanner, time.Now(), []configv1alpha1.ProducedType{withSchema(
+		setBeat(t, s, beat(clusterA, scanner, time.Now(), []configv1beta1.ProducedType{withSchema(
 			produced(sbomType, 0, imageKind), packagesSchema)}))
 		for n := range 10 {
 			write(t, s, n, 1)
@@ -695,7 +695,7 @@ func TestAHeartbeatIsDeclaredBeforeAWait(t *testing.T) {
 		requireEqual(t, f, s)
 		require.Empty(t, f.decl.types())
 
-		h := beat(clusterA, scanner, time.Now(), []configv1alpha1.ProducedType{produced(sbomType, 0, imageKind)})
+		h := beat(clusterA, scanner, time.Now(), []configv1beta1.ProducedType{produced(sbomType, 0, imageKind)})
 		data, err := json.Marshal(h)
 		require.NoError(t, err)
 		key := store.Key{Resource: heartbeats, Name: h.Name}
@@ -725,7 +725,7 @@ func (b *beatingStore) List(ctx context.Context, resource schema.GroupResource, 
 		for range 3 {
 			n := b.beats.Add(1)
 			h := beat(clusterA, scanner, time.Now(),
-				[]configv1alpha1.ProducedType{produced(fmt.Sprintf("type-%d", n), 0, imageKind)})
+				[]configv1beta1.ProducedType{produced(fmt.Sprintf("type-%d", n), 0, imageKind)})
 			data, err := json.Marshal(h)
 			if err != nil {
 				return store.ListResult{}, err
@@ -787,7 +787,7 @@ func notGzip(t *testing.T, s store.Store) {
 		broken := sbomOf(t, ff66, 100)
 		broken.Data.Raw = nil
 		broken.BinaryData = []byte(`{"packages": []}`)
-		broken.DataContentEncoding = ptr.To(fleetv1alpha1.DataContentEncodingGzip)
+		broken.DataContentEncoding = ptr.To(fleetv1beta1.DataContentEncodingGzip)
 		records = append(records, presenceOf(t, clusterA, ff66, deploymentRef(clusterA, "team-c", "batch")), broken)
 		for i := range records {
 			_, err := s.Create(t.Context(), objectOf(t, &records[i]))
@@ -810,7 +810,7 @@ func notGzip(t *testing.T, s store.Store) {
 		require.NoError(t, err)
 		i := slices.IndexFunc(r.records, func(s standing) bool { return s.name == broken.Name })
 		require.GreaterOrEqual(t, i, 0)
-		require.Equal(t, fleetv1alpha1.EvidencePartial, r.records[i].state, "whatever its coverage")
+		require.Equal(t, fleetv1beta1.EvidencePartial, r.records[i].state, "whatever its coverage")
 		missing, _ := f.behind()
 		require.Zero(t, missing)
 	}

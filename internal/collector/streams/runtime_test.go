@@ -51,8 +51,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
-	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	clusterv1beta1 "github.com/bedag/vexplain/api/cluster/v1beta1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/apiserver/server"
 	"github.com/bedag/vexplain/internal/apiserver/server/servertest"
 	"github.com/bedag/vexplain/internal/apiserver/store"
@@ -101,7 +101,7 @@ func spokeAPI(t *testing.T) client.WithWatch {
 	t.Helper()
 	config := servertest.Start(t, server.ModeSpoke, store.NewMemory(store.Options{History: 100, Buffer: 100}))
 	scheme := runtime.NewScheme()
-	require.NoError(t, clusterv1alpha1.AddToScheme(scheme))
+	require.NoError(t, clusterv1beta1.AddToScheme(scheme))
 	c, err := client.NewWithWatch(config, client.Options{Scheme: scheme})
 	require.NoError(t, err)
 	return c
@@ -149,8 +149,8 @@ func newEnvWith(t *testing.T, pool streams.Watcher) *env {
 	e.runtime = streams.New(streams.Options{
 		Pool: pool,
 		// The hub's role has a store as well, to show that a Collector of the spoke role doesn't run a stream of it.
-		Stores: map[configv1alpha1.CollectorRole]streams.Store{
-			configv1alpha1.CollectorRoleSpoke: e.store, configv1alpha1.CollectorRoleHub: e.store},
+		Stores: map[configv1beta1.CollectorRole]streams.Store{
+			configv1beta1.CollectorRoleSpoke: e.store, configv1beta1.CollectorRoleHub: e.store},
 		Context: func(context.Context) (*collectorv1beta1.Context, error) {
 			e.contexts.Add(1)
 			return e.cluster.Load(), nil
@@ -292,9 +292,9 @@ func waitDone(t *testing.T, ctx context.Context) {
 }
 
 // collectorNamed returns the Collector of the name, without settings.
-func collectorNamed(name string) *configv1alpha1.Collector {
-	return &configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: name},
-		Spec: configv1alpha1.CollectorSpec{Package: "artifacts.example/collectors/" + name + ":1.0.0"}}
+func collectorNamed(name string) *configv1beta1.Collector {
+	return &configv1beta1.Collector{ObjectMeta: metav1.ObjectMeta{Name: name},
+		Spec: configv1beta1.CollectorSpec{Package: "artifacts.example/collectors/" + name + ":1.0.0"}}
 }
 
 // declared returns what a collector of the spoke role declares: keysType about ConfigMaps, and whether it watches.
@@ -384,11 +384,11 @@ func feedChanged(feed collector.Feed, subjects ...collector.Ref) *collectorv1bet
 func (e *env) nameOf(r collector.Record) string { return e.store.Name(scan, r.Type, r.Subject) }
 
 // evidenceOf returns the records of source that the spoke API server holds, by name.
-func (e *env) evidenceOf(source string) map[string]clusterv1alpha1.SpokeEvidence {
+func (e *env) evidenceOf(source string) map[string]clusterv1beta1.SpokeEvidence {
 	e.t.Helper()
-	var list clusterv1alpha1.SpokeEvidenceList
-	require.NoError(e.t, e.api.List(e.t.Context(), &list, client.MatchingLabels{clusterv1alpha1.LabelSource: source}))
-	held := map[string]clusterv1alpha1.SpokeEvidence{}
+	var list clusterv1beta1.SpokeEvidenceList
+	require.NoError(e.t, e.api.List(e.t.Context(), &list, client.MatchingLabels{clusterv1beta1.LabelSource: source}))
+	held := map[string]clusterv1beta1.SpokeEvidence{}
 	for _, item := range list.Items {
 		held[item.Name] = item
 	}
@@ -423,12 +423,12 @@ func (e *env) versions() map[string]string {
 
 // waitStream waits until the runtime reports the collector's stream of the spoke role in the state, since the time
 // since, and renewed last at the time at.
-func (e *env) waitStream(name string, state configv1alpha1.CollectorStreamState, since, at time.Time) {
+func (e *env) waitStream(name string, state configv1beta1.CollectorStreamState, since, at time.Time) {
 	e.t.Helper()
 	require.EventuallyWithT(e.t, func(c *assert.CollectT) {
 		reported := e.runtime.Streams(name)
 		require.Len(c, reported, 1)
-		assert.Equal(c, configv1alpha1.CollectorRoleSpoke, reported[0].Role)
+		assert.Equal(c, configv1beta1.CollectorRoleSpoke, reported[0].Role)
 		assert.Equal(c, state, reported[0].State)
 		assert.True(c, reported[0].Since.Time.Equal(since), "since %s, not %s", reported[0].Since.Time, since)
 		assert.True(c, reported[0].RenewTime.Time.Equal(at), "renewed %s, not %s", reported[0].RenewTime.Time, at)
@@ -473,7 +473,7 @@ func (e *env) waitAsked() string {
 
 // requireStream requires the runtime to report the collector's stream of the spoke role in the state, since the time
 // since, and renewed last at the time at, as it is now.
-func (e *env) requireStream(name string, state configv1alpha1.CollectorStreamState, since, at time.Time) {
+func (e *env) requireStream(name string, state configv1beta1.CollectorStreamState, since, at time.Time) {
 	e.t.Helper()
 	reported := e.runtime.Streams(name)
 	require.Len(e.t, reported, 1)
@@ -523,13 +523,13 @@ func TestACollectorRunsNoStreamOfARoleItDoesntName(t *testing.T) {
 	require.Never(t, func() bool { return len(e.runtime.Streams(scan)) > 1 }, 200*time.Millisecond, poll)
 
 	hub := collectorNamed(scan + "-hub")
-	hub.Spec.Role = configv1alpha1.CollectorRoleHub
+	hub.Spec.Role = configv1beta1.CollectorRoleHub
 	e.runtime.Sync(hub, both)
 	e.watcher.stream(t, 1).send(t, synced())
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
 		reported := e.runtime.Streams(scan + "-hub")
 		require.Len(c, reported, 1)
-		assert.Equal(c, configv1alpha1.CollectorRoleHub, reported[0].Role)
+		assert.Equal(c, configv1beta1.CollectorRoleHub, reported[0].Role)
 	}, wait, poll)
 }
 
@@ -1026,15 +1026,15 @@ func (s unlisted) Held(context.Context, string) (map[string]string, error) { ret
 // and Forget lets the collector go. One whose discovery failed, as of an API server that restarts, may hold records:
 // Forget fails, and is tried again.
 func TestForgetPassesAStoreWhoseAPIIsntServed(t *testing.T) {
-	evidenceKind := schema.GroupKind{Group: clusterv1alpha1.SchemeGroupVersion.Group, Kind: "SpokeEvidence"}
-	notServed := &meta.NoKindMatchError{GroupKind: evidenceKind, SearchedVersions: []string{"v1alpha1"}}
+	evidenceKind := schema.GroupKind{Group: clusterv1beta1.SchemeGroupVersion.Group, Kind: "SpokeEvidence"}
+	notServed := &meta.NoKindMatchError{GroupKind: evidenceKind, SearchedVersions: []string{"v1beta1"}}
 	failed := &apiutil.ErrResourceDiscoveryFailed{
-		clusterv1alpha1.SchemeGroupVersion: &meta.NoResourceMatchError{
-			PartialResource: clusterv1alpha1.SchemeGroupVersion.WithResource("spokeevidences")},
+		clusterv1beta1.SchemeGroupVersion: &meta.NoResourceMatchError{
+			PartialResource: clusterv1beta1.SchemeGroupVersion.WithResource("spokeevidences")},
 	}
 	for err, forgets := range map[error]bool{notServed: true, failed: false} {
 		rt := streams.New(streams.Options{
-			Stores: map[configv1alpha1.CollectorRole]streams.Store{configv1alpha1.CollectorRoleSpoke: unlisted{err: err}},
+			Stores: map[configv1beta1.CollectorRole]streams.Store{configv1beta1.CollectorRoleSpoke: unlisted{err: err}},
 		})
 		require.Equal(t, forgets, rt.Forget(t.Context(), scan) == nil, "%v", err)
 	}

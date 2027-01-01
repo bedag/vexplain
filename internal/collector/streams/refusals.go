@@ -25,7 +25,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/text"
 	"github.com/bedag/vexplain/sdk/collector"
 )
@@ -47,7 +47,7 @@ const (
 // Refusals holds none.
 type Refusals struct {
 	mu     sync.Mutex
-	byName map[string]map[string]configv1alpha1.RefusedType // by collector and type
+	byName map[string]map[string]configv1beta1.RefusedType // by collector and type
 }
 
 // Add counts a record of evidenceType that the runtime refused of the collector name, for refusal, at the time at. The
@@ -58,18 +58,18 @@ func (r *Refusals) Add(name, evidenceType string, refusal *collector.Refusal, at
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.byName == nil {
-		r.byName = map[string]map[string]configv1alpha1.RefusedType{}
+		r.byName = map[string]map[string]configv1beta1.RefusedType{}
 	}
 	byType := r.byName[name]
 	if byType == nil {
-		byType = map[string]configv1alpha1.RefusedType{}
+		byType = map[string]configv1beta1.RefusedType{}
 		r.byName[name] = byType
 	}
 	counted, ok := byType[evidenceType]
 	if !ok && len(byType) == MaxRefusedTypes {
 		return
 	}
-	byType[evidenceType] = configv1alpha1.RefusedType{
+	byType[evidenceType] = configv1beta1.RefusedType{
 		Type:        evidenceType,
 		Count:       counted.Count + 1,
 		LastReason:  text.Required(refusal.Reason, maxReasonLength),
@@ -79,11 +79,11 @@ func (r *Refusals) Add(name, evidenceType string, refusal *collector.Refusal, at
 }
 
 // List lists by type what was refused of the collector name, each with a count of one or more, sorted by type.
-func (r *Refusals) List(name string) []configv1alpha1.RefusedType {
+func (r *Refusals) List(name string) []configv1beta1.RefusedType {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	refused := slices.Collect(maps.Values(r.byName[name]))
-	slices.SortFunc(refused, func(a, b configv1alpha1.RefusedType) int { return strings.Compare(a.Type, b.Type) })
+	slices.SortFunc(refused, func(a, b configv1beta1.RefusedType) int { return strings.Compare(a.Type, b.Type) })
 	return refused
 }
 

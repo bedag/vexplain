@@ -26,7 +26,7 @@ import (
 	"k8s.io/apimachinery/pkg/selection"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/collector/streams"
 	"github.com/bedag/vexplain/sdk/collector"
@@ -38,10 +38,10 @@ import (
 // withoutCluster selects the hub's records that name no cluster: those that the hub produces, and not the records of a
 // cluster, which the hub copies from it.
 var withoutCluster = func() labels.Requirement {
-	r, err := labels.NewRequirement(fleetv1alpha1.LabelCluster, selection.DoesNotExist, nil)
+	r, err := labels.NewRequirement(fleetv1beta1.LabelCluster, selection.DoesNotExist, nil)
 	if err != nil {
 		// The label is a constant, which is a valid label key.
-		panic(fmt.Sprintf("the requirement of the label %s: %v", fleetv1alpha1.LabelCluster, err))
+		panic(fmt.Sprintf("the requirement of the label %s: %v", fleetv1beta1.LabelCluster, err))
 	}
 	return *r
 }()
@@ -63,8 +63,8 @@ func (hubStore) Name(source, evidenceType string, subject collector.Ref) string 
 }
 
 func (s hubStore) Held(ctx context.Context, source string) (map[string]string, error) {
-	selector := labels.SelectorFromSet(labels.Set{fleetv1alpha1.LabelSource: source}).Add(withoutCluster)
-	return streams.ListDigests(ctx, s.reader, fleetv1alpha1.SchemeGroupVersion.WithKind("HubEvidenceList"),
+	selector := labels.SelectorFromSet(labels.Set{fleetv1beta1.LabelSource: source}).Add(withoutCluster)
+	return streams.ListDigests(ctx, s.reader, fleetv1beta1.SchemeGroupVersion.WithKind("HubEvidenceList"),
 		client.MatchingLabelsSelector{Selector: selector})
 }
 
@@ -86,7 +86,7 @@ func (s hubStore) Put(ctx context.Context, source string, r collector.Record, he
 }
 
 func (s hubStore) Delete(ctx context.Context, name string) error {
-	return client.IgnoreNotFound(s.c.Delete(ctx, &fleetv1alpha1.HubEvidence{ObjectMeta: metav1.ObjectMeta{Name: name}}))
+	return client.IgnoreNotFound(s.c.Delete(ctx, &fleetv1beta1.HubEvidence{ObjectMeta: metav1.ObjectMeta{Name: name}}))
 }
 
 func (hubStore) Limit() int { return collector.RecordLimit(collector.RoleHub) }

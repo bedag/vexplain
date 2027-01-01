@@ -28,8 +28,6 @@ VULNERABILITIES_DB ?= false
 # a working tree with changes builds as that commit with -dirty, whatever the changes. Where git names no commit, as
 # without git or outside a checkout that git reads, it is empty, and docker-build stops until it is set.
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null)
-# YEAR defines the year value used for substituting the YEAR placeholder in the boilerplate header.
-YEAR ?= $(shell date +%Y)
 
 # Get the currently used golang install path (in GOPATH/bin, unless GOBIN is set)
 ifeq (,$(shell go env GOBIN))
@@ -113,12 +111,12 @@ manifests: controller-gen ## Generate WebhookConfiguration, ClusterRole and Cust
 
 .PHONY: generate
 generate: controller-gen openapi-gen ## Generate the DeepCopy methods and the OpenAPI definitions of the API groups.
-	"$(CONTROLLER_GEN)" object:headerFile="hack/boilerplate.go.txt",year=$(YEAR) paths="./..."
+	"$(CONTROLLER_GEN)" object:headerFile="hack/boilerplate.go.txt" paths="./..."
 	"$(OPENAPI_GEN)" --output-dir internal/apiserver/openapi --output-pkg $(ROOT_MODULE)/internal/apiserver/openapi \
 		--output-file zz_generated.openapi.go --output-model-name-file zz_generated.model_name.go \
 		--readonly-pkg k8s.io/apimachinery/pkg/apis/meta/v1 --readonly-pkg k8s.io/apimachinery/pkg/runtime --readonly-pkg k8s.io/apimachinery/pkg/version --go-header-file hack/boilerplate.go.txt --report-filename /dev/null \
 		k8s.io/apimachinery/pkg/apis/meta/v1 k8s.io/apimachinery/pkg/runtime k8s.io/apimachinery/pkg/version \
-		$(ROOT_MODULE)/api/cluster/v1alpha1 $(ROOT_MODULE)/api/config/v1alpha1 $(ROOT_MODULE)/api/fleet/v1alpha1
+		$(ROOT_MODULE)/api/cluster/v1beta1 $(ROOT_MODULE)/api/config/v1beta1 $(ROOT_MODULE)/api/fleet/v1alpha1 $(ROOT_MODULE)/api/fleet/v1beta1
 
 .PHONY: fmt
 fmt: ## Run go fmt against the code of every module.
@@ -484,7 +482,7 @@ undeploy: kustomize ## Undeploy the controller from the K8s cluster specified in
 	-"$(KUBECTL)" delete assessments.triage.vexplain.bedag.ch --all --ignore-not-found --timeout=2m
 	-"$(KUBECTL)" delete spokes.config.vexplain.bedag.ch --all --ignore-not-found --timeout=2m
 	-"$(KUBECTL)" delete collectors.config.vexplain.bedag.ch --all --ignore-not-found --timeout=2m
-	-"$(KUBECTL)" delete apiservices.apiregistration.k8s.io v1alpha1.cluster.vexplain.bedag.ch v1beta1.cluster.vexplain.bedag.ch v1alpha1.fleet.vexplain.bedag.ch v1beta1.fleet.vexplain.bedag.ch --ignore-not-found
+	-"$(KUBECTL)" delete apiservices.apiregistration.k8s.io v1beta1.cluster.vexplain.bedag.ch v1alpha1.fleet.vexplain.bedag.ch v1beta1.fleet.vexplain.bedag.ch --ignore-not-found
 	"$(KUSTOMIZE)" build $(DEPLOY_CONFIG) | "$(KUBECTL)" delete --ignore-not-found=$(ignore-not-found) -f -
 
 ##@ Dependencies

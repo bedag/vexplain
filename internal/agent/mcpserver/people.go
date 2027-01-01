@@ -31,7 +31,7 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/evidence"
@@ -408,9 +408,9 @@ func (s *Server) listAssessments(ctx context.Context, args listArgs) (any, error
 func (s *Server) stateOf(ctx context.Context, a *triagev1alpha1.Assessment) cases.State {
 	spec := a.Spec
 	groups := cases.NewGroups(spec.PlaybookRef.Name)
-	match := client.MatchingLabels(fleetv1alpha1.FindingLabels(spec.FindingKey))
-	match[fleetv1alpha1.LabelPlaybook] = spec.PlaybookRef.Name
-	match[fleetv1alpha1.LabelSubject] = cases.Ref(spec.Subject).LabelValue()
+	match := client.MatchingLabels(fleetv1beta1.FindingLabels(spec.FindingKey))
+	match[fleetv1beta1.LabelPlaybook] = spec.PlaybookRef.Name
+	match[fleetv1beta1.LabelSubject] = cases.Ref(spec.Subject).LabelValue()
 	if err := fleetclient.ListResults(ctx, s.o.Hub, groups.Add, match); err != nil {
 		return ""
 	}
@@ -537,9 +537,9 @@ func (s *Server) getLedger(ctx context.Context, args ledgerArgs) (any, error) {
 
 // evidenceArgs are the arguments of the people's get_evidence.
 type evidenceArgs struct {
-	Type    string                  `json:"type"`
-	Subject fleetv1alpha1.ObjectRef `json:"subject"`
-	Search  string                  `json:"search,omitempty"`
+	Type    string                 `json:"type"`
+	Subject fleetv1beta1.ObjectRef `json:"subject"`
+	Search  string                 `json:"search,omitempty"`
 }
 
 // withheldNote tells a reader of get_evidence where to find what a type keeps from it.

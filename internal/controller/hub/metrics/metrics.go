@@ -33,7 +33,8 @@ import (
 	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/controller/hub"
 	"github.com/bedag/vexplain/internal/controller/hub/clusters"
@@ -102,7 +103,7 @@ func New(o Options) *Metrics { return &Metrics{o: o} }
 // SetupWithManager asks the manager's cache for the informer of each kind, so that the manager has synced them before
 // it starts m, and adds m.
 func (m *Metrics) SetupWithManager(mgr ctrl.Manager) error {
-	for _, obj := range []client.Object{&configv1alpha1.Spoke{}, &configv1alpha1.Rule{}, &configv1alpha1.Playbook{},
+	for _, obj := range []client.Object{&configv1beta1.Spoke{}, &configv1beta1.Rule{}, &configv1beta1.Playbook{},
 		&configv1alpha1.ModelConfig{}, &configv1alpha1.MCPServer{}, &triagev1alpha1.Assessment{}} {
 		if _, err := mgr.GetCache().GetInformer(context.Background(), obj); err != nil {
 			return fmt.Errorf("watch %T for the metrics: %w", obj, err)
@@ -172,19 +173,19 @@ func (m *Metrics) ready(ctx context.Context, ch chan<- prometheus.Metric) {
 		}
 		ch <- prometheus.MustNewConstMetric(readyDesc, prometheus.GaugeValue, v, kind, name, cluster)
 	}
-	if l := (&configv1alpha1.SpokeList{}); m.list(ctx, l) == nil {
+	if l := (&configv1beta1.SpokeList{}); m.list(ctx, l) == nil {
 		for i := range l.Items {
 			o := &l.Items[i]
 			emit("Spoke", o.Name, o.Name, o, o.Status.ObservedGeneration, o.Status.Conditions)
 		}
 	}
-	if l := (&configv1alpha1.RuleList{}); m.list(ctx, l) == nil {
+	if l := (&configv1beta1.RuleList{}); m.list(ctx, l) == nil {
 		for i := range l.Items {
 			o := &l.Items[i]
 			emit("Rule", o.Name, "", o, o.Status.ObservedGeneration, o.Status.Conditions)
 		}
 	}
-	if l := (&configv1alpha1.PlaybookList{}); m.list(ctx, l) == nil {
+	if l := (&configv1beta1.PlaybookList{}); m.list(ctx, l) == nil {
 		for i := range l.Items {
 			o := &l.Items[i]
 			emit("Playbook", o.Name, "", o, o.Status.ObservedGeneration, o.Status.Conditions)
@@ -295,7 +296,7 @@ func (m *Metrics) answers(ch chan<- prometheus.Metric) {
 	}
 	built := m.o.Built()
 	for _, b := range m.o.Beats() {
-		if t, ok := built[b.Collector]; ok && b.Role == configv1alpha1.CollectorRoleHub {
+		if t, ok := built[b.Collector]; ok && b.Role == configv1beta1.CollectorRoleHub {
 			ch <- prometheus.MustNewConstMetric(upToDateDesc, prometheus.GaugeValue, float64(t.Unix()), "answers",
 				b.Cluster, b.Collector)
 		}
@@ -303,17 +304,17 @@ func (m *Metrics) answers(ch chan<- prometheus.Metric) {
 }
 
 // outcomes are every outcome that a result has, each told at 0 where no result has it without a rule.
-var outcomes = []fleetv1alpha1.Outcome{fleetv1alpha1.OutcomePass, fleetv1alpha1.OutcomeFail, fleetv1alpha1.OutcomeWarn,
-	fleetv1alpha1.OutcomeError, fleetv1alpha1.OutcomeSkip}
+var outcomes = []fleetv1beta1.Outcome{fleetv1beta1.OutcomePass, fleetv1beta1.OutcomeFail, fleetv1beta1.OutcomeWarn,
+	fleetv1beta1.OutcomeError, fleetv1beta1.OutcomeSkip}
 
 // urgencies are the values of the label that marks a result as in need of action, each told at 0 where none has it.
-var urgencies = []string{string(configv1alpha1.RuleUrgencyImmediate), string(configv1alpha1.RuleUrgencyOutOfCycle)}
+var urgencies = []string{string(configv1beta1.RuleUrgencyImmediate), string(configv1beta1.RuleUrgencyOutOfCycle)}
 
 // results tells the results of every playbook that the hub has read whole, for the clusters of the Spokes and for any
 // cluster that a result names. What needs action is told only for a Ready Spoke whose results have all been judged
 // with what its collectors say now: while a cluster is out of reach, findings count as open that somebody passed.
 func (m *Metrics) results(ctx context.Context, ch chan<- prometheus.Metric) {
-	l := &configv1alpha1.SpokeList{}
+	l := &configv1beta1.SpokeList{}
 	if m.o.Counts == nil || m.list(ctx, l) != nil {
 		return
 	}
@@ -327,7 +328,7 @@ func (m *Metrics) results(ctx context.Context, ch chan<- prometheus.Metric) {
 	}
 	type key struct {
 		cluster string
-		outcome fleetv1alpha1.Outcome
+		outcome fleetv1beta1.Outcome
 		rule    string
 	}
 	for _, p := range m.o.Counts(spokes) {

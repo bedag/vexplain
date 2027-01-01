@@ -33,6 +33,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/mcpserver"
@@ -271,7 +272,7 @@ func TestACallForACaseThatIsBeingDeletedIsRefused(t *testing.T) {
 
 func TestACallForACaseWhosePlaybookLostItsTriageIsRefused(t *testing.T) {
 	s := mcpservertest.Serve(t)
-	playbook := &configv1alpha1.Playbook{}
+	playbook := &configv1beta1.Playbook{}
 	require.NoError(t, s.Client.Get(t.Context(), client.ObjectKey{Name: mcpservertest.Playbook}, playbook))
 	playbook.Spec.Triage = nil
 	require.NoError(t, s.Client.Update(t.Context(), playbook))
@@ -347,14 +348,14 @@ func TestRunOverRecognisesEveryRefusalOfTheGate(t *testing.T) {
 			s.Clock.SetTime(mcpservertest.Start.Add(901 * time.Second))
 		}},
 		"a playbook without triage": {change: func(s *mcpservertest.Served) {
-			playbook := &configv1alpha1.Playbook{}
+			playbook := &configv1beta1.Playbook{}
 			require.NoError(t, s.Client.Get(t.Context(), client.ObjectKey{Name: mcpservertest.Playbook}, playbook))
 			playbook.Spec.Triage = nil
 			require.NoError(t, s.Client.Update(t.Context(), playbook))
 		}},
 		"a playbook that is gone": {change: func(s *mcpservertest.Served) {
 			require.NoError(t, s.Client.Delete(t.Context(),
-				&configv1alpha1.Playbook{ObjectMeta: metav1.ObjectMeta{Name: mcpservertest.Playbook}}))
+				&configv1beta1.Playbook{ObjectMeta: metav1.ObjectMeta{Name: mcpservertest.Playbook}}))
 		}},
 		"the run ended": {ended: true, change: func(s *mcpservertest.Served) {
 			_, isError := call(t, s.Session(t, mcpservertest.BuiltinRunner), submitNoVerdict, arguments(s.Handle)[submitNoVerdict])

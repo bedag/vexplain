@@ -47,6 +47,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/source"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/conditions"
 	"github.com/bedag/vexplain/internal/llm"
 	"github.com/bedag/vexplain/internal/metrics"
@@ -153,13 +154,13 @@ func (r *ModelConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	}
 	found.ready.LastTransitionTime = metav1.NewTime(now)
 
-	wasFailing := meta.IsStatusConditionFalse(obj.Status.Conditions, configv1alpha1.ConditionReady)
+	wasFailing := meta.IsStatusConditionFalse(obj.Status.Conditions, configv1beta1.ConditionReady)
 	// Write only a change. Every probe moves lastProbeTime, but a requeue that finds the Secret
 	// still missing changes nothing.
 	if ptr.Deref(obj.Status.ObservedGeneration, 0) != obj.Generation {
 		// A new generation is a new try. SetReady keeps the time of a Reconciling condition that stays as it is,
 		// and failingSince reads the grace from it, so the condition goes first to start the grace again.
-		meta.RemoveStatusCondition(&obj.Status.Conditions, configv1alpha1.ConditionReconciling)
+		meta.RemoveStatusCondition(&obj.Status.Conditions, configv1beta1.ConditionReconciling)
 	}
 	conditionChanged := conditions.SetReady(&obj.Status.Conditions, found.ready, found.progress)
 	observedChanged := conditions.Observe(&obj.Status.ObservedGeneration, obj.Generation)
@@ -196,16 +197,16 @@ func (r *ModelConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 // starts now. No field of its own holds the time: the conditions already do, and keep it across a
 // restart of the operator.
 func failingSince(obj *configv1alpha1.ModelConfig, ready metav1.Condition, now time.Time) time.Time {
-	before := meta.FindStatusCondition(obj.Status.Conditions, configv1alpha1.ConditionReady)
+	before := meta.FindStatusCondition(obj.Status.Conditions, configv1beta1.ConditionReady)
 	if before == nil || before.Status != ready.Status || before.Reason != ready.Reason ||
 		before.ObservedGeneration != obj.Generation {
 		return now
 	}
-	if stalled := meta.FindStatusCondition(obj.Status.Conditions, configv1alpha1.ConditionStalled); stalled != nil &&
+	if stalled := meta.FindStatusCondition(obj.Status.Conditions, configv1beta1.ConditionStalled); stalled != nil &&
 		stalled.Reason == ready.Reason {
 		return time.Time{}
 	}
-	if reconciling := meta.FindStatusCondition(obj.Status.Conditions, configv1alpha1.ConditionReconciling); reconciling != nil {
+	if reconciling := meta.FindStatusCondition(obj.Status.Conditions, configv1beta1.ConditionReconciling); reconciling != nil {
 		return reconciling.LastTransitionTime.Time
 	}
 	return before.LastTransitionTime.Time
@@ -257,7 +258,7 @@ func (p probeResult) retried(reason string, err error) probeResult {
 // NotFound, and when ctx is cancelled. Neither says anything about the model.
 func (r *ModelConfigReconciler) check(ctx context.Context, obj *configv1alpha1.ModelConfig) (probeResult, error) {
 	result := probeResult{ready: metav1.Condition{
-		Type:               configv1alpha1.ConditionReady,
+		Type:               configv1beta1.ConditionReady,
 		ObservedGeneration: obj.Generation,
 	}}
 
@@ -269,11 +270,11 @@ func (r *ModelConfigReconciler) check(ctx context.Context, obj *configv1alpha1.M
 	)
 	switch {
 	case errors.As(err, &unknown):
-		return result.failure(configv1alpha1.ReasonUnknownValue, err), nil
+		return result.failure(configv1beta1.ReasonUnknownValue, err), nil
 	case errors.As(err, &invalid):
-		return result.failure(configv1alpha1.ReasonInvalid, err), nil
+		return result.failure(configv1beta1.ReasonInvalid, err), nil
 	case errors.As(err, &unusable):
-		return result.failure(configv1alpha1.ReasonSecretNotFound, err), nil
+		return result.failure(configv1beta1.ReasonSecretNotFound, err), nil
 	case err != nil:
 		return probeResult{}, err
 	}
@@ -296,17 +297,17 @@ func (r *ModelConfigReconciler) check(ctx context.Context, obj *configv1alpha1.M
 	switch {
 	case err == nil:
 		result.ready.Status = metav1.ConditionTrue
-		result.ready.Reason = configv1alpha1.ReasonAvailable
+		result.ready.Reason = configv1beta1.ReasonAvailable
 		result.ready.Message = "The last probe of the endpoint succeeded."
 		result.latencyMilliseconds = ptr.To(latency.Milliseconds())
 		return result, nil
 	case errors.Is(err, llm.ErrUnauthorized):
-		return result.failure(configv1alpha1.ReasonUnauthorized, err), nil
+		return result.failure(configv1beta1.ReasonUnauthorized, err), nil
 	case errors.Is(err, llm.ErrModelNotFound):
-		return result.failure(configv1alpha1.ReasonModelNotFound, err), nil
+		return result.failure(configv1beta1.ReasonModelNotFound, err), nil
 	default:
 		// llm.ErrUnreachable, and any other failure of a probe: no usable answer came.
-		return result.retried(configv1alpha1.ReasonEndpointUnreachable, err), nil
+		return result.retried(configv1beta1.ReasonEndpointUnreachable, err), nil
 	}
 }
 
@@ -376,7 +377,7 @@ func (r *ModelConfigReconciler) clientConfig(ctx context.Context, obj *configv1a
 // one look the same, and the error names both causes: a read past the cache to tell them apart
 // would load Secrets that no ModelConfig may use. The label is checked here too, so that the rule
 // holds even if the cache options change.
-func (r *ModelConfigReconciler) apiKey(ctx context.Context, ref configv1alpha1.SecretKeyRef) (llm.Secret, error) {
+func (r *ModelConfigReconciler) apiKey(ctx context.Context, ref configv1beta1.SecretKeyRef) (llm.Secret, error) {
 	key := client.ObjectKey{Namespace: r.OperatorNamespace, Name: ref.Name}
 	var secret corev1.Secret
 	if err := r.Get(ctx, key, &secret); err != nil {

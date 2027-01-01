@@ -29,7 +29,7 @@ import (
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/utils/ptr"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/catalog"
 	"github.com/bedag/vexplain/internal/evidenceschema"
 	"github.com/bedag/vexplain/internal/playbook"
@@ -66,11 +66,11 @@ func documents[T any](t *testing.T, path string) []*T {
 // type, about ConfigMaps, with its schema.
 func configSecretsPlan(t *testing.T) (*playbook.Plan, *playbooktest.Catalog) {
 	t.Helper()
-	rules := map[string]*configv1alpha1.Rule{}
-	for _, rule := range documents[configv1alpha1.Rule](t, filepath.Join(configSecretsDir, "use-case", "rules.yaml")) {
+	rules := map[string]*configv1beta1.Rule{}
+	for _, rule := range documents[configv1beta1.Rule](t, filepath.Join(configSecretsDir, "use-case", "rules.yaml")) {
 		rules[rule.Name] = rule
 	}
-	playbooks := documents[configv1alpha1.Playbook](t, filepath.Join(configSecretsDir, "use-case", "playbook.yaml"))
+	playbooks := documents[configv1beta1.Playbook](t, filepath.Join(configSecretsDir, "use-case", "playbook.yaml"))
 	require.Len(t, playbooks, 1)
 	raw, err := os.ReadFile(filepath.Join(configSecretsDir, "internal", "secrets", "schema", configSecretsType+".json"))
 	require.NoError(t, err)
@@ -82,7 +82,7 @@ func configSecretsPlan(t *testing.T) (*playbook.Plan, *playbooktest.Catalog) {
 		Withheld: evidenceschema.MarksIn(raw).Withheld})
 	// The playbook reports on the ConfigMap, and on every kind of workload that the built-in collectors name but pods.
 	kinds := playbooktest.Kinds{configMaps: true}
-	report := []configv1alpha1.GroupKind{playbooktest.APIKind(configMaps)}
+	report := []configv1beta1.GroupKind{playbooktest.APIKind(configMaps)}
 	for _, kind := range evidence.WorkloadKinds {
 		if kind.Kind != "Pod" {
 			kinds[kind] = true

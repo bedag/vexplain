@@ -28,7 +28,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/collector/records"
 	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
@@ -71,7 +71,7 @@ type worker struct {
 	opened *collectorv1beta1.Context
 	// report is the role's stream as the worker's last beat left it, with the time of its last renewal; nil until the
 	// worker first renews it.
-	report *configv1alpha1.CollectorStream
+	report *configv1beta1.CollectorStream
 }
 
 func newWorker(r *Runtime, name string, role collector.Role, s Store) *worker {
@@ -81,7 +81,7 @@ func newWorker(r *Runtime, name string, role collector.Role, s Store) *worker {
 
 // set takes the Collector c and what it declared, d. The first, and a change of the collector's version, capabilities
 // or settings, start a new generation of its stream, and wake the worker.
-func (w *worker) set(c *configv1alpha1.Collector, d *records.Declared) {
+func (w *worker) set(c *configv1beta1.Collector, d *records.Declared) {
 	settings := []byte("{}")
 	if c.Spec.Settings != nil && len(c.Spec.Settings.Raw) > 0 {
 		settings = c.Spec.Settings.Raw
@@ -176,8 +176,8 @@ func (w *worker) beat(renew bool) {
 	if at.IsZero() {
 		return
 	}
-	report := &configv1alpha1.CollectorStream{Role: roles[w.role],
-		State: configv1alpha1.CollectorStreamState(w.state.State), Since: metav1.NewTime(w.state.Since),
+	report := &configv1beta1.CollectorStream{Role: roles[w.role],
+		State: configv1beta1.CollectorStreamState(w.state.State), Since: metav1.NewTime(w.state.Since),
 		RenewTime: metav1.NewTime(at)}
 	changed := w.report == nil || !equality.Semantic.DeepEqual(*w.report, *report)
 	w.report = report

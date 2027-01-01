@@ -31,7 +31,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/utils/ptr"
 
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/evidenceschema"
 )
 
@@ -41,7 +41,7 @@ import (
 // limit rows after pos, whole where there is no limit. A list that doesn't fit b without a limit is an error, and so is
 // one whose rows before pos hold other values than they did.
 func counted(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now time.Time, limit int64, pos position,
-	b bounds) (*fleetv1alpha1.EvidenceRowList, error) {
+	b bounds) (*fleetv1beta1.EvidenceRowList, error) {
 	size := b.rows
 	if limit > 0 {
 		size = int(min(limit, int64(b.rows)))
@@ -86,7 +86,7 @@ func counted(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now tim
 			"--chunk-size=10000")
 	}
 	p := &asking{size: size, bytes: b.bytes, last: pos,
-		list: &fleetv1alpha1.EvidenceRowList{Items: []fleetv1alpha1.EvidenceRow{}, Summary: &r.summary}}
+		list: &fleetv1beta1.EvidenceRowList{Items: []fleetv1beta1.EvidenceRow{}, Summary: &r.summary}}
 	for rows.Next() && !p.full() {
 		subjects, cells, counts, err := scanValues(c, others, rows)
 		if err != nil {
@@ -191,8 +191,8 @@ func textsOf(cells []sql.NullString) []string {
 
 // valueRow is the row of what scanValues read, whose values have the hash digest.
 func (tr *tableReader) valueRow(c choice, others []wanted, subjects int32, cells []sql.NullString, counts []int32,
-	digest uint64) (fleetv1alpha1.EvidenceRow, error) {
-	row := fleetv1alpha1.EvidenceRow{Type: c.evidenceType, SubjectCount: &subjects}
+	digest uint64) (fleetv1beta1.EvidenceRow, error) {
+	row := fleetv1beta1.EvidenceRow{Type: c.evidenceType, SubjectCount: &subjects}
 	if c.each != "" {
 		row.Each = ptr.To(c.each)
 	}

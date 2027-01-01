@@ -114,6 +114,8 @@ The six types of the data plane are `ch.bedag.vexplain.config-secrets.v1`, `ch.b
   that writes one of its values into a property could stop compiling, with its whole playbook.
 - **Rules, playbooks, roles and conditions name a type in full.** A playbook whose findings have a name that nothing
   produces turns not Ready and shows errors, and a rule that reads one holds its findings open. Neither passes anything.
+  vexplain can't see a name inside a condition or a validation: a validation that wants no record of a type is true for
+  a name that is gone. An agent's pass then waits for a person, or counts at once where a Verdict already selects it.
 
 ## 7. What changes before the promise starts
 
@@ -189,7 +191,7 @@ Before version 1, one from a release candidate to the next is shown on kind, and
 | Part | How it will go | What is missing |
 |---|---|---|
 | **The order** | The hub first, then the clusters, one by one. A hub works with clusters of an earlier release, as a Kubernetes control plane does with its nodes | How many releases apart they may be, and a test of the hub's own upgrade. The e2e suite has one of a cluster's, after the hub |
-| **The APIs** | A newer version of a kind, of the collector API or of an evidence type comes beside the older one, for as long as [section 4](#4-what-vexplain-promises) says. vexplain's own programs ask for the older one as long as a cluster may run a release that doesn't serve the newer, or a newer hub would find nothing there | A kind in two versions, with a conversion where their fields differ. A vexplain that asks an older collector under the older name |
+| **The APIs** | A newer version of a kind, of the collector API or of an evidence type comes beside the older one, for as long as [section 4](#4-what-vexplain-promises) says. vexplain's own programs ask for the older one as long as a cluster may run a release that doesn't serve the newer, or a newer hub would find nothing there | A kind in two versions, with a conversion where their fields differ. A vexplain that asks an older collector under the older name. A step that deletes what the hub holds of an evidence type that is gone. It isn't used any more, and stays, such as an SBOM for each image |
 | **The stored objects** | What people made stays. The first release with a newer version still stores the older one, so that the release before can read it, as [Kubernetes' rule 4b](https://kubernetes.io/docs/reference/using-api/deprecation-policy/) asks. Before the older one goes, everything is written again in the newer one, as [for any CRD](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definition-versioning/). Evidence, results and reports may be made anew | A step that writes the ledger again, as Kubernetes has one for the CRDs, on by default since 1.37. A step that drops what is made anew: as long as an object is there in a version that is gone, each list of its kind fails, and the hub judges nothing. Whether a decision still counts: it stands for the exact content of its records, so one more field in a record ends it |
 | **The hub's database** | The server changes its tables when it opens the file, in one transaction, as it already adds a table that is missing. Whoever goes back restores the backup from before the upgrade | The file doesn't say which layout it has, so an older server that opens a newer file wouldn't notice. Only the older server can refuse it, so a check of that would have to come in version 1 itself |
 

@@ -47,7 +47,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/source"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/collector/certs"
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/collector/streams"
@@ -107,14 +107,14 @@ type CollectorRuntime interface {
 	// Sync tells the runtime of the Collector as the reconcile left it. d is what the collector declared while it is
 	// Ready, and nil while it isn't. It isn't called for a reconcile that learnt nothing: one that left the review of a
 	// grant to the next, or failed with an error that may pass within the grace. The runtime keeps what it has.
-	Sync(c *configv1alpha1.Collector, d *records.Declared)
+	Sync(c *configv1beta1.Collector, d *records.Declared)
 	// Forget deletes what the runtime wrote for the collector. An error is tried again.
 	Forget(ctx context.Context, collector string) error
 	// Refused lists the types of records that the runtime refused from the collector, each with its tally.
-	Refused(collector string) []configv1alpha1.RefusedType
+	Refused(collector string) []configv1beta1.RefusedType
 	// Streams reports the collector's streams that the runtime runs, one for each role whose worker has renewed it at
 	// least once, sorted by role.
-	Streams(collector string) []configv1alpha1.CollectorStream
+	Streams(collector string) []configv1beta1.CollectorStream
 	// Events asks for a reconcile of each Collector whose streams, as Streams reports them, changed; nil for a runtime
 	// that reports none.
 	Events() <-chan event.GenericEvent
@@ -177,7 +177,7 @@ type CollectorReconciler struct {
 	// Role is the role that the manager runs. It touches only the Collectors whose spec.role it is: no finalizer,
 	// Deployment, grant, status or stream for the others, which the manager of their role deploys. A Collector whose
 	// package doesn't declare the role that it names is WrongRole. Empty means that every role runs.
-	Role configv1alpha1.CollectorRole
+	Role configv1beta1.CollectorRole
 	// Runtimes run the collectors' work besides their Deployments, such as their streams and operations.
 	Runtimes []CollectorRuntime
 	// Conflicts says what of a collector's declaration conflicts with another Collector's in the catalog, as a
@@ -207,7 +207,7 @@ type CollectorReconciler struct {
 // operator grants the collector writes nothing of what it found, and asks to be called again after grantReview, unless
 // the check before it did so too (deferReview).
 func (r *CollectorReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	var obj configv1alpha1.Collector
+	var obj configv1beta1.Collector
 	if err := r.Get(ctx, req.NamespacedName, &obj); err != nil {
 		if apierrors.IsNotFound(err) {
 			r.Scheduler.Forget(req.Name)
@@ -242,8 +242,8 @@ func (r *CollectorReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 			return
 		}
 		var declared *records.Declared
-		if ready := meta.FindStatusCondition(obj.Status.Conditions, configv1alpha1.ConditionReady); ready != nil &&
-			ready.Status == metav1.ConditionTrue && ready.Reason == configv1alpha1.ReasonHealthy {
+		if ready := meta.FindStatusCondition(obj.Status.Conditions, configv1beta1.ConditionReady); ready != nil &&
+			ready.Status == metav1.ConditionTrue && ready.Reason == configv1beta1.ReasonHealthy {
 			declared = found.declared
 		}
 		for _, rt := range r.Runtimes {
@@ -315,7 +315,7 @@ type finding struct {
 	progress     conditions.Progress
 	digest       *string
 	version      *string
-	capabilities *configv1alpha1.CollectorCapabilities
+	capabilities *configv1beta1.CollectorCapabilities
 	// feeds are what GetInfo reported. They are recorded when feedsKnown, even when there are none.
 	feeds      []sdkcollector.Feed
 	feedsKnown bool
@@ -323,7 +323,7 @@ type finding struct {
 	declared *records.Declared
 	// schedules are the schedules that run: those that the collector declares, with the cron expressions of
 	// spec.triggers. They are recorded when schedulesKnown, even when there are none.
-	schedules      []configv1alpha1.CollectorSchedule
+	schedules      []configv1beta1.CollectorSchedule
 	schedulesKnown bool
 	succeeded      *time.Time
 	// reviewSoon says that the check changed what the operator grants the collector, and left the review to the next
@@ -351,7 +351,7 @@ func (r *refusal) of(found finding) finding {
 // returns an error for what the deployer couldn't do, such as a write that the API server failed, with what it found
 // until then; Reconcile decides whether the error says that the collector can't be reached. A write that the API
 // server refuses is no error: it is RuntimeConfigInvalid.
-func (r *CollectorReconciler) check(ctx context.Context, obj *configv1alpha1.Collector) (finding, error) {
+func (r *CollectorReconciler) check(ctx context.Context, obj *configv1beta1.Collector) (finding, error) {
 	// The certificate comes first, whatever else fails: a running collector needs one that the authority kept in the
 	// Secret vexplain-collector-ca issued, and one renewed in time.
 	renewed, err := r.Authority.EnsureServer(ctx, obj.Name)
@@ -394,7 +394,7 @@ func (r *CollectorReconciler) check(ctx context.Context, obj *configv1alpha1.Col
 	case failure != nil:
 		return r.unreachable(obj.Name, failure), nil
 	case inProgress:
-		return finding{status: metav1.ConditionUnknown, reason: configv1alpha1.ReasonProgressing,
+		return finding{status: metav1.ConditionUnknown, reason: configv1beta1.ReasonProgressing,
 			message: "The Deployment of the collector is rolling out.", progress: conditions.Reconciling}, nil
 	}
 	digest, err := r.runningDigest(ctx, obj)
@@ -422,11 +422,11 @@ func refusalOf(refused *refusal) finding {
 // the runtime config shapes that the API server refuses, as invalid, as a bad request, or as forbidden, such as by an
 // admission webhook or a quota, is RuntimeConfigInvalid, with the API server's message, which says why: trying again
 // changes nothing until the runtime config, the package or what refuses it changes.
-func (r *CollectorReconciler) deploy(ctx context.Context, obj *configv1alpha1.Collector, shaped *shape) (
+func (r *CollectorReconciler) deploy(ctx context.Context, obj *configv1beta1.Collector, shaped *shape) (
 	*appsv1.Deployment, *refusal, error) {
 	refusedWrite := func(err error) (*appsv1.Deployment, *refusal, error) {
 		if apierrors.IsInvalid(err) || apierrors.IsBadRequest(err) || apierrors.IsForbidden(err) {
-			return nil, refuse(configv1alpha1.ReasonRuntimeConfigInvalid,
+			return nil, refuse(configv1beta1.ReasonRuntimeConfigInvalid,
 				"The API server refuses to write what the runtime config shapes: %v", err), nil
 		}
 		return nil, nil, err
@@ -450,7 +450,7 @@ func (r *CollectorReconciler) deploy(ctx context.Context, obj *configv1alpha1.Co
 // the collector from being used makes the finding. A grant that changes ends the check, to be reviewed by the next. A
 // call that fails is the collector failing, or nothing yet within the grace, but for Unimplemented from GetInfo, which
 // is a refusal.
-func (r *CollectorReconciler) ask(ctx context.Context, obj *configv1alpha1.Collector, account string,
+func (r *CollectorReconciler) ask(ctx context.Context, obj *configv1beta1.Collector, account string,
 	policy permissionPolicy) (finding, error) {
 	name := obj.Name
 	info, err := ctrlutil.Within(ctx, func(ctx context.Context) (*collectorv1beta1.GetInfoResponse, error) {
@@ -459,7 +459,7 @@ func (r *CollectorReconciler) ask(ctx context.Context, obj *configv1alpha1.Colle
 	// gRPC finds a service by its full name, which holds the version, so a collector that knows only another version's
 	// name has no GetInfo to answer with. It did answer, so the grace has nothing to wait for.
 	if status.Code(err) == codes.Unimplemented {
-		return refuse(configv1alpha1.ReasonUnsupportedAPIVersion,
+		return refuse(configv1beta1.ReasonUnsupportedAPIVersion,
 			"The collector doesn't speak %s of the collector API, which this operator speaks. "+
 				"Build it with an SDK of that version. Its answer: %v", sdkcollector.APIVersion, err).of(finding{}), nil
 	}
@@ -482,7 +482,7 @@ func (r *CollectorReconciler) ask(ctx context.Context, obj *configv1alpha1.Colle
 	}
 	declared, capabilities, declares, err := capabilitiesOf(answer, r.OperatorNamespace)
 	if err != nil {
-		return refuse(configv1alpha1.ReasonPackageInvalid, "The collector's answer to GetCapabilities is malformed: %v.", err).
+		return refuse(configv1beta1.ReasonPackageInvalid, "The collector's answer to GetCapabilities is malformed: %v.", err).
 			of(finding{}), nil
 	}
 
@@ -502,7 +502,7 @@ func (r *CollectorReconciler) ask(ctx context.Context, obj *configv1alpha1.Colle
 		return found.with(r.unreachable(name, err)), nil
 	}
 	if len(problems) > 0 {
-		return refuse(configv1alpha1.ReasonSettingsInvalid, "The settings are not valid: %s.", firstOf(problems)).of(found), nil
+		return refuse(configv1beta1.ReasonSettingsInvalid, "The settings are not valid: %s.", firstOf(problems)).of(found), nil
 	}
 	changed, refused, err := r.permit(ctx, obj, account, answer.GetPermissions(), policy)
 	if err != nil {
@@ -520,7 +520,7 @@ func (r *CollectorReconciler) ask(ctx context.Context, obj *configv1alpha1.Colle
 		return found, err
 	}
 	if len(missing) > 0 {
-		return refuse(configv1alpha1.ReasonMissingPermissions,
+		return refuse(configv1beta1.ReasonMissingPermissions,
 			"The service account %s lacks permissions that the collector declares: %s.", account, strings.Join(missing, "; ")).
 			of(found), nil
 	}
@@ -530,7 +530,7 @@ func (r *CollectorReconciler) ask(ctx context.Context, obj *configv1alpha1.Colle
 		return found.with(r.unreachable(name, err)), nil
 	}
 	now := r.now()
-	found.status, found.reason, found.succeeded = metav1.ConditionTrue, configv1alpha1.ReasonHealthy, &now
+	found.status, found.reason, found.succeeded = metav1.ConditionTrue, configv1beta1.ReasonHealthy, &now
 	found.message = "The collector answers its health check with SERVING."
 	return found, nil
 }
@@ -561,24 +561,24 @@ func firstOf(problems []string) string {
 // text, as the message of the status that it answered with.
 func (r *CollectorReconciler) unreachable(collector string, err error) finding {
 	if r.inGrace(collector) {
-		return finding{status: metav1.ConditionUnknown, reason: configv1alpha1.ReasonNoData, message: fmt.Sprintf(
+		return finding{status: metav1.ConditionUnknown, reason: configv1beta1.ReasonNoData, message: fmt.Sprintf(
 			"The operator started, or issued the collector's certificate, less than %s ago, and a check that fails "+
 				"within that grace says nothing about the collector yet. The last check: %v", healthGrace, err),
 			progress: conditions.Reconciling}
 	}
-	return finding{status: metav1.ConditionFalse, reason: configv1alpha1.ReasonCollectorFailing, message: err.Error(),
+	return finding{status: metav1.ConditionFalse, reason: configv1beta1.ReasonCollectorFailing, message: err.Error(),
 		progress: conditions.Stalled}
 }
 
 // takes says whether the role is the manager's.
-func (r *CollectorReconciler) takes(role configv1alpha1.CollectorRole) bool {
+func (r *CollectorReconciler) takes(role configv1beta1.CollectorRole) bool {
 	return r.Role == "" || r.Role == role
 }
 
 // wrongRole returns found with Ready False and WrongRole, when the capabilities that the status holds, or that found
 // records now, don't name the role that spec.role of obj names: whatever else a check found, nothing here can use the
 // collector. Without capabilities, nothing says yet.
-func (r *CollectorReconciler) wrongRole(obj *configv1alpha1.Collector, found finding) finding {
+func (r *CollectorReconciler) wrongRole(obj *configv1beta1.Collector, found finding) finding {
 	caps := found.capabilities
 	if caps == nil {
 		caps = obj.Status.Capabilities
@@ -588,25 +588,25 @@ func (r *CollectorReconciler) wrongRole(obj *configv1alpha1.Collector, found fin
 	}
 	// A collector that is never used has no success to record: one would move at each resync.
 	found.succeeded = nil
-	return found.with(finding{status: metav1.ConditionFalse, reason: configv1alpha1.ReasonWrongRole, message: fmt.Sprintf(
+	return found.with(finding{status: metav1.ConditionFalse, reason: configv1beta1.ReasonWrongRole, message: fmt.Sprintf(
 		"The collector's package doesn't declare the role %s that the Collector names; it declares %v.",
 		obj.Role(), caps.Roles), progress: conditions.Stalled})
 }
 
 // record writes what found says, and what the scheduler recorded of the collector's fires, into the status of obj,
 // when it changes it, and records the CollectorUnhealthy event when Ready turns False.
-func (r *CollectorReconciler) record(ctx context.Context, obj *configv1alpha1.Collector, found finding) error {
+func (r *CollectorReconciler) record(ctx context.Context, obj *configv1beta1.Collector, found finding) error {
 	found = r.wrongRole(obj, found)
 	ready := metav1.Condition{
-		Type:               configv1alpha1.ConditionReady,
+		Type:               configv1beta1.ConditionReady,
 		Status:             found.status,
 		Reason:             found.reason,
 		Message:            text.TruncateBytes(text.Printable(found.message)),
 		ObservedGeneration: obj.Generation,
 	}
 	before := obj.Status.DeepCopy()
-	wasFalse := meta.IsStatusConditionFalse(obj.Status.Conditions, configv1alpha1.ConditionReady)
-	wasTrue := meta.IsStatusConditionTrue(obj.Status.Conditions, configv1alpha1.ConditionReady)
+	wasFalse := meta.IsStatusConditionFalse(obj.Status.Conditions, configv1beta1.ConditionReady)
+	wasTrue := meta.IsStatusConditionTrue(obj.Status.Conditions, configv1beta1.ConditionReady)
 	conditionChanged := conditions.SetReady(&obj.Status.Conditions, ready, found.progress)
 	conditions.Observe(&obj.Status.ObservedGeneration, obj.Generation)
 	if found.digest != nil {
@@ -662,7 +662,7 @@ func (r *CollectorReconciler) record(ctx context.Context, obj *configv1alpha1.Co
 // merges events that differ by their note alone, so one event for each type would keep the first and lose the rest.
 // It is empty when every type has a table, and ends with how many types it leaves out when it would pass
 // maxEventNote.
-func noTableNote(caps *configv1alpha1.CollectorCapabilities) string {
+func noTableNote(caps *configv1beta1.CollectorCapabilities) string {
 	if caps == nil {
 		return ""
 	}
@@ -694,8 +694,8 @@ func noTableNote(caps *configv1alpha1.CollectorCapabilities) string {
 // refusals returns what the runtimes refused from the collector, merged by type: the counts add up, and the latest
 // reason, message and time stand. It is sorted by type, and the times are whole seconds, as the API keeps them, so that
 // a tally that doesn't change leaves the status as it is.
-func (r *CollectorReconciler) refusals(collector string) []configv1alpha1.RefusedType {
-	merged := map[string]configv1alpha1.RefusedType{}
+func (r *CollectorReconciler) refusals(collector string) []configv1beta1.RefusedType {
+	merged := map[string]configv1beta1.RefusedType{}
 	for _, rt := range r.Runtimes {
 		for _, refused := range rt.Refused(collector) {
 			refused.LastTime = metav1.NewTime(refused.LastTime.Truncate(time.Second))
@@ -712,11 +712,11 @@ func (r *CollectorReconciler) refusals(collector string) []configv1alpha1.Refuse
 			}
 		}
 	}
-	list := make([]configv1alpha1.RefusedType, 0, len(merged))
+	list := make([]configv1beta1.RefusedType, 0, len(merged))
 	for _, refused := range merged {
 		list = append(list, refused)
 	}
-	slices.SortFunc(list, func(a, b configv1alpha1.RefusedType) int { return strings.Compare(a.Type, b.Type) })
+	slices.SortFunc(list, func(a, b configv1beta1.RefusedType) int { return strings.Compare(a.Type, b.Type) })
 	return list[:min(len(list), streams.MaxRefusedTypes)]
 }
 
@@ -725,11 +725,11 @@ func (r *CollectorReconciler) refusals(collector string) []configv1alpha1.Refuse
 // keeps the last renewal until its worker renews again. An entry of another role goes: nothing here renews it, and it
 // would age into an unavailable stream. The times are whole seconds, as the API keeps them, so that a report that
 // doesn't change leaves the status as it is.
-func (r *CollectorReconciler) streams(obj *configv1alpha1.Collector) []configv1alpha1.CollectorStream {
+func (r *CollectorReconciler) streams(obj *configv1beta1.Collector) []configv1beta1.CollectorStream {
 	if obj.Status.Capabilities == nil {
 		return nil
 	}
-	byRole := map[configv1alpha1.CollectorRole]configv1alpha1.CollectorStream{}
+	byRole := map[configv1beta1.CollectorRole]configv1beta1.CollectorStream{}
 	for _, held := range obj.Status.Streams {
 		byRole[held.Role] = held
 	}
@@ -740,7 +740,7 @@ func (r *CollectorReconciler) streams(obj *configv1alpha1.Collector) []configv1a
 			byRole[reported.Role] = reported
 		}
 	}
-	var list []configv1alpha1.CollectorStream
+	var list []configv1beta1.CollectorStream
 	for _, role := range obj.Status.Capabilities.Roles {
 		if s, ok := byRole[role]; ok && role == obj.Role() {
 			list = append(list, s)
@@ -751,7 +751,7 @@ func (r *CollectorReconciler) streams(obj *configv1alpha1.Collector) []configv1a
 
 // recordStreams writes the streams of the collector of obj into its status, when they changed, and nothing else: it is
 // for a reconcile that records nothing else. A write that fails waits for the next reconcile.
-func (r *CollectorReconciler) recordStreams(ctx context.Context, obj *configv1alpha1.Collector) {
+func (r *CollectorReconciler) recordStreams(ctx context.Context, obj *configv1beta1.Collector) {
 	list := r.streams(obj)
 	if equality.Semantic.DeepEqual(list, obj.Status.Streams) {
 		return
@@ -763,16 +763,16 @@ func (r *CollectorReconciler) recordStreams(ctx context.Context, obj *configv1al
 }
 
 // recordConflict sets the Conflicted condition from what the catalog says, or removes it where nothing checks.
-func (r *CollectorReconciler) recordConflict(obj *configv1alpha1.Collector) {
+func (r *CollectorReconciler) recordConflict(obj *configv1beta1.Collector) {
 	if r.Conflicts == nil {
-		meta.RemoveStatusCondition(&obj.Status.Conditions, configv1alpha1.ConditionConflicted)
+		meta.RemoveStatusCondition(&obj.Status.Conditions, configv1beta1.ConditionConflicted)
 		return
 	}
-	conflicted := metav1.Condition{Type: configv1alpha1.ConditionConflicted, Status: metav1.ConditionFalse,
-		Reason: configv1alpha1.ReasonNoConflict, Message: "No type that the collector declares is declared by another Collector.",
+	conflicted := metav1.Condition{Type: configv1beta1.ConditionConflicted, Status: metav1.ConditionFalse,
+		Reason: configv1beta1.ReasonNoConflict, Message: "No type that the collector declares is declared by another Collector.",
 		ObservedGeneration: obj.Generation}
 	if message := r.Conflicts(obj.Name); message != "" {
-		conflicted.Status, conflicted.Reason, conflicted.Message = metav1.ConditionTrue, configv1alpha1.ReasonTypeConflict,
+		conflicted.Status, conflicted.Reason, conflicted.Message = metav1.ConditionTrue, configv1beta1.ReasonTypeConflict,
 			text.TruncateBytes(text.Printable(message))
 	}
 	meta.SetStatusCondition(&obj.Status.Conditions, conflicted)
@@ -782,7 +782,7 @@ func (r *CollectorReconciler) recordConflict(obj *configv1alpha1.Collector) {
 // Secret never got the Collector as its owner. It closes the pool's connection to the collector, has every runtime
 // forget it, and then lets the Collector go. The rest of what the deployer made for the collector goes by garbage collection, since the Collector
 // owns it. A step that fails is returned, and the whole is tried again: each step does nothing the second time.
-func (r *CollectorReconciler) finalize(ctx context.Context, obj *configv1alpha1.Collector) error {
+func (r *CollectorReconciler) finalize(ctx context.Context, obj *configv1beta1.Collector) error {
 	if !controllerutil.ContainsFinalizer(obj, evidenceFinalizer) {
 		return nil
 	}
@@ -921,7 +921,7 @@ func (r *CollectorReconciler) inGrace(collector string) bool {
 // Collector's events are the same manager's throughout.
 func (r *CollectorReconciler) ofRoleRun() predicate.Predicate {
 	return predicate.NewPredicateFuncs(func(o client.Object) bool {
-		c, ok := o.(*configv1alpha1.Collector)
+		c, ok := o.(*configv1beta1.Collector)
 		return ok && r.takes(c.Role())
 	})
 }
@@ -931,8 +931,8 @@ func (r *CollectorReconciler) ofRoleRun() predicate.Predicate {
 // writes of the status and of its finalizer change neither, and start no reconcile.
 var collectorChanged = predicate.Or[client.Object](predicate.GenerationChangedPredicate{}, predicate.Funcs{
 	UpdateFunc: func(e event.UpdateEvent) bool {
-		return e.ObjectOld.GetAnnotations()[configv1alpha1.AnnotationRunNow] !=
-			e.ObjectNew.GetAnnotations()[configv1alpha1.AnnotationRunNow]
+		return e.ObjectOld.GetAnnotations()[configv1beta1.AnnotationRunNow] !=
+			e.ObjectNew.GetAnnotations()[configv1beta1.AnnotationRunNow]
 	},
 })
 
@@ -948,14 +948,14 @@ func (r *CollectorReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	}
 	b := ctrl.NewControllerManagedBy(mgr).
 		// A change of health starts no reconcile: the resync follows it.
-		For(&configv1alpha1.Collector{}, builder.WithPredicates(collectorChanged, r.ofRoleRun())).
+		For(&configv1beta1.Collector{}, builder.WithPredicates(collectorChanged, r.ofRoleRun())).
 		// A Deployment that becomes available, and anything that someone deletes, start one. What the deployer grants
 		// starts none: its own write would start a check before the API server's authorizer has learnt of the grant,
 		// which the check after grantReview reviews, and the resync restores a grant that someone deleted.
 		Owns(&appsv1.Deployment{}).
 		Owns(&corev1.Service{}).
 		Owns(&corev1.ServiceAccount{}).
-		Watches(&configv1alpha1.CollectorRuntimeConfig{}, handler.EnqueueRequestsFromMapFunc(r.collectorsShapedBy),
+		Watches(&configv1beta1.CollectorRuntimeConfig{}, handler.EnqueueRequestsFromMapFunc(r.collectorsShapedBy),
 			builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		// The scheduler asks for a reconcile after a fire, so that the status records it.
 		WatchesRawSource(source.Channel(r.Scheduler.Events(), &handler.EnqueueRequestForObject{}))

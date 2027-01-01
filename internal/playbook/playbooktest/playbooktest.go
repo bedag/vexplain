@@ -29,7 +29,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/utils/ptr"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/playbook"
 )
 
@@ -76,8 +76,8 @@ const (
 )
 
 // APIKind returns gk as a Playbook names a kind.
-func APIKind(gk schema.GroupKind) configv1alpha1.GroupKind {
-	kind := configv1alpha1.GroupKind{Kind: gk.Kind}
+func APIKind(gk schema.GroupKind) configv1beta1.GroupKind {
+	kind := configv1beta1.GroupKind{Kind: gk.Kind}
 	if gk.Group != "" {
 		kind.Group = ptr.To(gk.Group)
 	}
@@ -85,59 +85,59 @@ func APIKind(gk schema.GroupKind) configv1alpha1.GroupKind {
 }
 
 // RoleReview returns the design's role review: a Role is its own one finding, reported on itself.
-func RoleReview() *configv1alpha1.Playbook {
-	return &configv1alpha1.Playbook{
+func RoleReview() *configv1beta1.Playbook {
+	return &configv1beta1.Playbook{
 		ObjectMeta: metav1.ObjectMeta{Name: "role-review", UID: "role-review-uid"},
-		Spec: configv1alpha1.PlaybookSpec{
+		Spec: configv1beta1.PlaybookSpec{
 			Subject: APIKind(Role),
-			Report:  []configv1alpha1.GroupKind{APIKind(Role)},
-			Rules:   []configv1alpha1.PlaybookRule{{Rule: PlatformDefault}, {Rule: ReadOnly}},
+			Report:  []configv1beta1.GroupKind{APIKind(Role)},
+			Rules:   []configv1beta1.PlaybookRule{{Rule: PlatformDefault}, {Rule: ReadOnly}},
 		},
 	}
 }
 
 // CVEs returns a playbook of an image's vulnerable packages, with the design's findings line, reported on the
 // Deployments that run the image: a mitigation in one workload passes there, and the others are affected.
-func CVEs() *configv1alpha1.Playbook {
-	return &configv1alpha1.Playbook{
+func CVEs() *configv1beta1.Playbook {
+	return &configv1beta1.Playbook{
 		ObjectMeta: metav1.ObjectMeta{Name: "cves", UID: "cves-uid"},
-		Spec: configv1alpha1.PlaybookSpec{
+		Spec: configv1beta1.PlaybookSpec{
 			Subject: APIKind(Image),
-			Report:  []configv1alpha1.GroupKind{APIKind(Deployment)},
-			Findings: &configv1alpha1.PlaybookFindings{
+			Report:  []configv1beta1.GroupKind{APIKind(Deployment)},
+			Findings: &configv1beta1.PlaybookFindings{
 				Type:               VulnerablePackages,
 				Each:               "vulnerabilities",
 				Key:                []string{"vulnerabilityID", "packageID"},
 				MinCoveragePercent: ptr.To[int32](90),
 			},
-			Rules: []configv1alpha1.PlaybookRule{{Rule: MitigatedByConfig}, {Rule: Affected}},
+			Rules: []configv1beta1.PlaybookRule{{Rule: MitigatedByConfig}, {Rule: Affected}},
 		},
 	}
 }
 
 // Rules returns the Rules that RoleReview and CVEs name, by name.
-func Rules() map[string]*configv1alpha1.Rule {
-	role := configv1alpha1.RuleInput{Name: "role", Type: Grants}
-	return map[string]*configv1alpha1.Rule{
-		PlatformDefault: rule(PlatformDefault, configv1alpha1.RuleSpec{
-			Inputs:            []configv1alpha1.RuleInput{role},
+func Rules() map[string]*configv1beta1.Rule {
+	role := configv1beta1.RuleInput{Name: "role", Type: Grants}
+	return map[string]*configv1beta1.Rule{
+		PlatformDefault: rule(PlatformDefault, configv1beta1.RuleSpec{
+			Inputs:            []configv1beta1.RuleInput{role},
 			Condition:         "role.platformDefault",
 			OutcomeExpression: ptr.To("'Skip'"),
 			MessageExpression: ptr.To("'a role that the platform puts into every namespace'"),
 		}),
-		ReadOnly: rule(ReadOnly, configv1alpha1.RuleSpec{
-			Inputs:            []configv1alpha1.RuleInput{role},
+		ReadOnly: rule(ReadOnly, configv1beta1.RuleSpec{
+			Inputs:            []configv1beta1.RuleInput{role},
 			Condition:         "role.rules.all(r, r.verbs.all(v, v in ['get', 'list', 'watch']))",
 			OutcomeExpression: ptr.To("'Pass'"),
 			MessageExpression: ptr.To("'only get, list and watch'"),
 		}),
-		MitigatedByConfig: rule(MitigatedByConfig, configv1alpha1.RuleSpec{
-			Inputs:            []configv1alpha1.RuleInput{{Name: "config", Type: WorkloadConfig}},
+		MitigatedByConfig: rule(MitigatedByConfig, configv1beta1.RuleSpec{
+			Inputs:            []configv1beta1.RuleInput{{Name: "config", Type: WorkloadConfig}},
 			Condition:         "config.featureDisabled",
 			OutcomeExpression: ptr.To("'Pass'"),
 			MessageExpression: ptr.To("'the vulnerable feature is turned off in this workload'"),
 		}),
-		Affected: rule(Affected, configv1alpha1.RuleSpec{
+		Affected: rule(Affected, configv1beta1.RuleSpec{
 			Condition:         "true",
 			OutcomeExpression: ptr.To("'Fail'"),
 			MessageExpression: ptr.To("'the image holds ' + finding.packageID"),
@@ -145,8 +145,8 @@ func Rules() map[string]*configv1alpha1.Rule {
 	}
 }
 
-func rule(name string, spec configv1alpha1.RuleSpec) *configv1alpha1.Rule {
-	return &configv1alpha1.Rule{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: spec}
+func rule(name string, spec configv1beta1.RuleSpec) *configv1beta1.Rule {
+	return &configv1beta1.Rule{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: spec}
 }
 
 // introduced are the kinds of the fixtures that collectors introduce.

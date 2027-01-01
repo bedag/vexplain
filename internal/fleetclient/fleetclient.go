@@ -22,6 +22,7 @@ package fleetclient
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"time"
 
@@ -35,15 +36,16 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 )
 
 // New returns an uncached client of the API at config, with mapper as its RESTMapper, whose scheme holds the kinds of
-// the fleet group at v1alpha1 alone: the report builder and the copier read and write the Results, the reports and the
-// heartbeats through it, and vexplain-mcp reads the evidence, the heartbeats and the ledger. The API server's own
-// scheme also holds the internal version, from which a typed client can't tell an object's version.
+// the fleet group alone, each at its own version: the report builder and the copier read and write the Results, the
+// reports and the heartbeats through it, and vexplain-mcp reads the evidence, the heartbeats and the ledger. The API
+// server's own scheme also holds the internal version, from which a typed client can't tell an object's version.
 func New(config *rest.Config, mapper meta.RESTMapper) (client.WithWatch, error) {
 	scheme := runtime.NewScheme()
-	if err := fleetv1alpha1.AddToScheme(scheme); err != nil {
+	if err := errors.Join(fleetv1alpha1.AddToScheme(scheme), fleetv1beta1.AddToScheme(scheme)); err != nil {
 		return nil, err
 	}
 	return client.NewWithWatch(config, client.Options{Scheme: scheme, Mapper: mapper})
@@ -55,14 +57,14 @@ const PageSize = 500
 // ListResults lists the hub's Results that opts select, in pages, and hands each page to f as it comes. The hub API
 // server answers a list without a limit only when it fits in one page of its own, so that a playbook's results on a
 // fleet are read only in pages, and folded into what the caller keeps of them.
-func ListResults(ctx context.Context, r client.Reader, f func([]fleetv1alpha1.Result), opts ...client.ListOption) error {
+func ListResults(ctx context.Context, r client.Reader, f func([]fleetv1beta1.Result), opts ...client.ListOption) error {
 	_, err := ListResultsUpTo(ctx, r, f, 0, opts...)
 	return err
 }
 
 // ListResultsUpTo is ListResults that reads at most most results, none meaning no cap. It says cut when the hub holds
 // more than it read: a list that ends on the cap with a next page counts as cut, though that page may turn out empty.
-func ListResultsUpTo(ctx context.Context, r client.Reader, f func([]fleetv1alpha1.Result), most int,
+func ListResultsUpTo(ctx context.Context, r client.Reader, f func([]fleetv1beta1.Result), most int,
 	opts ...client.ListOption) (cut bool, err error) {
 	var next string
 	for read := 0; ; {
@@ -70,7 +72,7 @@ func ListResultsUpTo(ctx context.Context, r client.Reader, f func([]fleetv1alpha
 		if most > 0 {
 			limit = min(limit, int64(most-read))
 		}
-		var page fleetv1alpha1.ResultList
+		var page fleetv1beta1.ResultList
 		if err := r.List(ctx, &page, append(slices.Clip(opts), client.Limit(limit), client.Continue(next))...); err != nil {
 			return false, err
 		}

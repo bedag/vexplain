@@ -19,8 +19,8 @@ package playbook
 import (
 	"slices"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 )
 
 // writeUrgency writes the urgency into the properties, whatever a rule set for its keys. Only a finding that needs
@@ -28,12 +28,12 @@ import (
 // nearly every finding of its cluster, and each change is a write.
 func (v *Verdict) writeUrgency() {
 	u := v.urgency
-	if !fleetv1alpha1.NeedsAction(v.Outcome, string(u.step)) {
+	if !fleetv1beta1.NeedsAction(v.Outcome, string(u.step)) {
 		u.rule, u.missing = "", ""
 	}
 	for key, value := range map[string]string{
-		fleetv1alpha1.PropertyUrgency: string(u.step), fleetv1alpha1.PropertyUrgencyRule: u.rule,
-		fleetv1alpha1.PropertyUrgencyMissingEvidence: u.missing,
+		fleetv1beta1.PropertyUrgency: string(u.step), fleetv1beta1.PropertyUrgencyRule: u.rule,
+		fleetv1beta1.PropertyUrgencyMissingEvidence: u.missing,
 	} {
 		delete(v.Properties, key)
 		if value != "" {
@@ -44,7 +44,7 @@ func (v *Verdict) writeUrgency() {
 
 // urgency is how soon somebody has to act on a finding; the zero one: no rule said.
 type urgency struct {
-	step    configv1alpha1.RuleUrgency
+	step    configv1beta1.RuleUrgency
 	rule    string // the rule that gave it
 	missing string // the type of evidence that a rule before it lacked, with which that rule could have given another
 }
@@ -62,9 +62,9 @@ func (u *urgency) rate(s step, r result) {
 }
 
 // urgencies lists the steps from the most urgent, and last none.
-var urgencies = []configv1alpha1.RuleUrgency{
-	configv1alpha1.RuleUrgencyImmediate, configv1alpha1.RuleUrgencyOutOfCycle, configv1alpha1.RuleUrgencyScheduled,
-	configv1alpha1.RuleUrgencyDefer, "",
+var urgencies = []configv1beta1.RuleUrgency{
+	configv1beta1.RuleUrgencyImmediate, configv1beta1.RuleUrgencyOutOfCycle, configv1beta1.RuleUrgencyScheduled,
+	configv1beta1.RuleUrgencyDefer, "",
 }
 
 // or returns the more urgent of u and other, u on a tie.
@@ -76,8 +76,8 @@ func (u urgency) or(other urgency) urgency {
 }
 
 // moreUrgent returns the more urgent of two steps. A step that isn't known counts as none, the least urgent.
-func moreUrgent(a, b configv1alpha1.RuleUrgency) configv1alpha1.RuleUrgency {
-	rank := func(s configv1alpha1.RuleUrgency) int {
+func moreUrgent(a, b configv1beta1.RuleUrgency) configv1beta1.RuleUrgency {
+	rank := func(s configv1beta1.RuleUrgency) int {
 		if i := slices.Index(urgencies, s); i >= 0 {
 			return i
 		}

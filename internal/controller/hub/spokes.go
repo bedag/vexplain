@@ -22,7 +22,7 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/controller/hub/clusters"
 	"github.com/bedag/vexplain/internal/playbook"
 )
@@ -41,7 +41,7 @@ func newSpokes(reader client.Reader, registry *clusters.Registry) playbook.Place
 // ClusterLabels returns the labels of the Spoke named cluster; false for a cluster without a Spoke, and for a Spoke that
 // can't be read, so that the cluster's resources wait.
 func (s spokes) ClusterLabels(cluster string) (labels.Set, bool) {
-	var spoke configv1alpha1.Spoke
+	var spoke configv1beta1.Spoke
 	if err := s.reader.Get(context.Background(), client.ObjectKey{Name: cluster}, &spoke); err != nil {
 		return nil, false
 	}

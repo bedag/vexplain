@@ -44,6 +44,7 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/evidence"
 	"github.com/bedag/vexplain/internal/agent/gateway"
@@ -65,6 +66,7 @@ func init() {
 	// hub's client, which is another.
 	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
 	utilruntime.Must(configv1alpha1.AddToScheme(scheme))
+	utilruntime.Must(configv1beta1.AddToScheme(scheme))
 	utilruntime.Must(triagev1alpha1.AddToScheme(scheme))
 }
 
@@ -137,7 +139,7 @@ func cacheOptions(operatorNamespace string) cache.Options {
 	return cache.Options{NewInformer: fleetclient.NewInformer, ByObject: map[client.Object]cache.ByObject{
 		&corev1.ConfigMap{}: {Namespaces: inOperatorNamespace},
 		&corev1.Secret{}: {Namespaces: inOperatorNamespace,
-			Label: labels.SelectorFromSet(labels.Set{configv1alpha1.LabelMCPHeaders: "true"})},
+			Label: labels.SelectorFromSet(labels.Set{configv1beta1.LabelMCPHeaders: "true"})},
 	}}
 }
 
@@ -162,8 +164,8 @@ func cacheOptions(operatorNamespace string) cache.Options {
 // cached are the kinds that the server reads through the manager's cache. Their informers start, and sync, before
 // anything is served: a call must not be the first to find that a kind can't be listed.
 var cached = []client.Object{
-	&configv1alpha1.AgentProfile{}, &configv1alpha1.Playbook{}, &configv1alpha1.MCPServer{},
-	&configv1alpha1.OperatorConfig{}, &configv1alpha1.Rule{}, &configv1alpha1.Spoke{}, &triagev1alpha1.Investigation{},
+	&configv1alpha1.AgentProfile{}, &configv1beta1.Playbook{}, &configv1alpha1.MCPServer{},
+	&configv1beta1.OperatorConfig{}, &configv1beta1.Rule{}, &configv1beta1.Spoke{}, &triagev1alpha1.Investigation{},
 	&corev1.ConfigMap{}, &corev1.Secret{},
 }
 

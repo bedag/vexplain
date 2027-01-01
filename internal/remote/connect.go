@@ -43,7 +43,7 @@ import (
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 )
 
 // The keys of the admin's Secret of a spoke, which the Spoke's credentialsSecretRef names: the https URL of the
@@ -78,7 +78,7 @@ func TokenSecretName(spoke string) string {
 // Spoke whose spec names credentialsSecretRef, and InClusterConfig's, with the config that local gives, for one whose
 // spec names inCluster. It calls local only then, so that a hub that runs outside a cluster still reaches its remote
 // spokes. A Spoke that names neither gives no config.
-func SpokeConfig(ctx context.Context, c client.Reader, namespace string, spoke *configv1alpha1.Spoke,
+func SpokeConfig(ctx context.Context, c client.Reader, namespace string, spoke *configv1beta1.Spoke,
 	local func() (*rest.Config, error)) (*rest.Config, error) {
 	switch {
 	case spoke.Spec.CredentialsSecretRef.Name != "":
@@ -100,7 +100,7 @@ func SpokeConfig(ctx context.Context, c client.Reader, namespace string, spoke *
 // never go into the config. It refuses a Spoke that names another account than owntoken.Account before it reads
 // anything, whatever the hub's own Secret holds, and a Secret of that name that the Spoke doesn't own, as Config does.
 // It reads the Secret quietly.
-func InClusterConfig(ctx context.Context, c client.Reader, namespace string, spoke *configv1alpha1.Spoke,
+func InClusterConfig(ctx context.Context, c client.Reader, namespace string, spoke *configv1beta1.Spoke,
 	local *rest.Config) (*rest.Config, error) {
 	if _, err := hubAccount(spoke); err != nil {
 		return nil, err
@@ -157,21 +157,21 @@ func caOf(local *rest.Config) ([]byte, error) {
 //
 // It refuses an admin's Secret that has the name of the hub's own, and a Secret of that name that the Spoke doesn't
 // own, since the hub writes its own Secret, and must never write another. Its errors hold no value of either Secret.
-func Config(ctx context.Context, c client.Reader, namespace string, spoke *configv1alpha1.Spoke) (*rest.Config, error) {
+func Config(ctx context.Context, c client.Reader, namespace string, spoke *configv1beta1.Spoke) (*rest.Config, error) {
 	return config(ctx, c, namespace, spoke, true)
 }
 
 // AdminConfig returns the config that Config returns, with the admin's token whatever the hub's own Secret holds. A
 // spoke can refuse the hub's own token before it expires, as when its ServiceAccount was made anew, which no claim
 // tells: a token that the spoke refuses is no valid one, and the hub tries the admin's.
-func AdminConfig(ctx context.Context, c client.Reader, namespace string, spoke *configv1alpha1.Spoke) (*rest.Config,
+func AdminConfig(ctx context.Context, c client.Reader, namespace string, spoke *configv1beta1.Spoke) (*rest.Config,
 	error) {
 	return config(ctx, c, namespace, spoke, false)
 }
 
 // config is Config, with the hub's own token while it is valid when useOwn says so, and with the admin's otherwise. It
 // reads the Secrets quietly: client-go logs their bodies from V(8) on.
-func config(ctx context.Context, c client.Reader, namespace string, spoke *configv1alpha1.Spoke, useOwn bool) (
+func config(ctx context.Context, c client.Reader, namespace string, spoke *configv1beta1.Spoke, useOwn bool) (
 	*rest.Config, error) {
 	ctx = Quiet(ctx)
 	name := spoke.Spec.CredentialsSecretRef.Name
@@ -208,7 +208,7 @@ func config(ctx context.Context, c client.Reader, namespace string, spoke *confi
 // tokenFor returns the token of the hub for spoke, which cfg reaches: its own, from its own Secret, while it is valid
 // and was issued for cfg's server and CA bundle, when useOwn says so, and the admin's, from admin, otherwise. It checks
 // the hub's own Secret either way, since the hub renews into it.
-func tokenFor(ctx context.Context, c client.Reader, namespace string, spoke *configv1alpha1.Spoke,
+func tokenFor(ctx context.Context, c client.Reader, namespace string, spoke *configv1beta1.Spoke,
 	admin *corev1.Secret, cfg *rest.Config, useOwn bool) (string, error) {
 	own, err := ownToken(ctx, c, namespace, spoke, cfg)
 	if err != nil {
@@ -232,7 +232,7 @@ func tokenFor(ctx context.Context, c client.Reader, namespace string, spoke *con
 // ownToken returns the hub's own token for spoke, from its own Secret, while it is valid and was issued for cfg's
 // server and CA bundle, and "" otherwise. A Secret of that name that the Spoke doesn't own is an error: the hub writes
 // its own Secret, and must never write another.
-func ownToken(ctx context.Context, c client.Reader, namespace string, spoke *configv1alpha1.Spoke, cfg *rest.Config) (
+func ownToken(ctx context.Context, c client.Reader, namespace string, spoke *configv1beta1.Spoke, cfg *rest.Config) (
 	string, error) {
 	var own corev1.Secret
 	key := client.ObjectKey{Namespace: namespace, Name: TokenSecretName(spoke.Name)}
@@ -291,7 +291,7 @@ func normalServer(server string) string {
 // in its own Secret, where they are. The spoke issued both, so its text can echo either. The Spoke of the hub's own
 // cluster names no admin's Secret, so the hub's own is all there is. It reads quietly, and leaves out a Secret that it
 // can't read, whose error it returns.
-func Tokens(ctx context.Context, c client.Reader, namespace string, spoke *configv1alpha1.Spoke) ([]string, error) {
+func Tokens(ctx context.Context, c client.Reader, namespace string, spoke *configv1beta1.Spoke) ([]string, error) {
 	ctx = Quiet(ctx)
 	var tokens []string
 	var errs []error

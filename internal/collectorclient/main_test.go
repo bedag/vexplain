@@ -42,7 +42,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/collector/certs"
 	"github.com/bedag/vexplain/internal/collectorclient"
 	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
@@ -103,7 +103,7 @@ func apiServer(t *testing.T) client.Client {
 			cluster.err = err
 			return
 		}
-		if err := configv1alpha1.AddToScheme(scheme); err != nil {
+		if err := configv1beta1.AddToScheme(scheme); err != nil {
 			cluster.err = err
 			return
 		}

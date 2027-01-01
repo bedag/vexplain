@@ -22,7 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 	rbacv1 "k8s.io/api/rbac/v1"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	configcontroller "github.com/bedag/vexplain/internal/controller/config"
 	"github.com/bedag/vexplain/internal/settings"
 	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
@@ -102,7 +102,7 @@ func TestARuleOfTheCollectorsNamespaceIsRefusedByTheNamespacedCeiling(t *testing
 // A rule of the deny list refuses a declared rule that shares an API group, a resource and a verb with it, a star
 // standing for any, whatever the ceiling covers: deny wins, as an explicit deny does in AWS IAM.
 func TestADenyOverlapWinsOverTheCeiling(t *testing.T) {
-	denied := []configv1alpha1.PermissionRule{
+	denied := []configv1beta1.PermissionRule{
 		{APIGroups: []string{""}, Resources: []string{resourceSecrets}, Verbs: []string{verbWatch}},
 		{APIGroups: []string{"*"}, Resources: []string{"*"}, Verbs: []string{"deletecollection"}},
 		{APIGroups: []string{""}, Resources: []string{"*/exec"}, Verbs: []string{verbCreate}},
@@ -144,7 +144,7 @@ func TestADenyOverlapWinsOverTheCeiling(t *testing.T) {
 
 // The deny list is named when it refuses a rule that the ceiling doesn't cover either: deny wins there too.
 func TestTheDenyListIsNamedBeforeTheCeiling(t *testing.T) {
-	denied := []configv1alpha1.PermissionRule{{APIGroups: []string{""}, Resources: []string{resourceSecrets}, Verbs: []string{verbList}}}
+	denied := []configv1beta1.PermissionRule{{APIGroups: []string{""}, Resources: []string{resourceSecrets}, Verbs: []string{verbList}}}
 
 	ok, guard := configcontroller.Covered(nil, denied, declared([]string{""}, []string{resourceSecrets}, []string{verbList}))
 
@@ -169,7 +169,7 @@ func TestTheDefaultDenyListRefusesListingSecretsAndAllowsGettingThem(t *testing.
 
 // An empty deny list denies nothing.
 func TestAnEmptyDenyListDeniesNothing(t *testing.T) {
-	ok, _ := configcontroller.Covered(everything, []configv1alpha1.PermissionRule{},
+	ok, _ := configcontroller.Covered(everything, []configv1beta1.PermissionRule{},
 		declared([]string{""}, []string{resourceSecrets}, []string{verbList}))
 
 	require.True(t, ok)

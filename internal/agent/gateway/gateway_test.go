@@ -34,6 +34,7 @@ import (
 	"k8s.io/utils/ptr"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/gateway"
@@ -426,13 +427,13 @@ func TestASecretWithoutTheLabelIsNotRead(t *testing.T) {
 
 	_, err := g.Call(t.Context(), "advisories__echo", json.RawMessage(`{}`), nowhere)
 	require.ErrorContains(t, err, namespace+"/"+headerSecret)
-	require.ErrorContains(t, err, configv1alpha1.LabelMCPHeaders)
+	require.ErrorContains(t, err, configv1beta1.LabelMCPHeaders)
 	require.NotContains(t, err.Error(), secret)
 	ctx, log := logged(t)
 	tools, err := g.Tools(ctx, allowing(configv1alpha1.AgentMCPServer{Name: advisories}))
 	require.NoError(t, err)
 	require.Empty(t, tools)
-	require.Contains(t, log(), configv1alpha1.LabelMCPHeaders)
+	require.Contains(t, log(), configv1beta1.LabelMCPHeaders)
 	require.Zero(t, up.requests.Load(), "the server was asked nothing")
 
 	// A Secret that holds nothing under the key sends no empty header.

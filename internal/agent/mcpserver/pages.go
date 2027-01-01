@@ -31,8 +31,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/gateway"
 	"github.com/bedag/vexplain/internal/agent/identity"
@@ -62,12 +62,12 @@ const (
 // the last case that the page before it shows, if there is one. It gives no right: a page asks for the caller's as a
 // lookup does.
 type cursor struct {
-	Version  int                      `json:"v"`
-	Value    string                   `json:"value"`
-	Playbook string                   `json:"playbook"`
-	Group    standing                 `json:"group"`
-	Subject  *fleetv1alpha1.ObjectRef `json:"subject,omitempty"`
-	Case     string                   `json:"case,omitempty"`
+	Version  int                     `json:"v"`
+	Value    string                  `json:"value"`
+	Playbook string                  `json:"playbook"`
+	Group    standing                `json:"group"`
+	Subject  *fleetv1beta1.ObjectRef `json:"subject,omitempty"`
+	Case     string                  `json:"case,omitempty"`
 }
 
 // String returns the cursor as a client gets it, to hand back unread.
@@ -77,7 +77,7 @@ func (c cursor) String() string {
 }
 
 // after returns the cursor of the page after the case of that name on the subject.
-func (c cursor) after(subject fleetv1alpha1.ObjectRef, name string) cursor {
+func (c cursor) after(subject fleetv1beta1.ObjectRef, name string) cursor {
 	c.Subject, c.Case = &subject, name
 	return c
 }
@@ -107,12 +107,12 @@ type casesPage struct {
 // pageSubject is a subject of a page: what people call it, how much of it the record of its finding covers, the
 // workloads of its cases in the group, and those of its cases that the page shows.
 type pageSubject struct {
-	Subject         fleetv1alpha1.ObjectRef `json:"subject"`
-	Name            *quoted                 `json:"name,omitempty"`
-	CoveragePercent *int32                  `json:"coveragePercent,omitempty"`
-	Resources       []string                `json:"resources"`
-	ResourcesLeft   int                     `json:"resourcesLeft,omitempty"`
-	Cases           []pageCase              `json:"cases"`
+	Subject         fleetv1beta1.ObjectRef `json:"subject"`
+	Name            *quoted                `json:"name,omitempty"`
+	CoveragePercent *int32                 `json:"coveragePercent,omitempty"`
+	Resources       []string               `json:"resources"`
+	ResourcesLeft   int                    `json:"resourcesLeft,omitempty"`
+	Cases           []pageCase             `json:"cases"`
 }
 
 // pageCase is one case of a page: its Assessment, if it has one, and its finding, which is its key alone where TooLarge
@@ -131,7 +131,7 @@ func (s *Server) page(ctx context.Context, text string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	var p configv1alpha1.Playbook
+	var p configv1beta1.Playbook
 	switch err := s.o.Client.Get(ctx, client.ObjectKey{Name: at.Playbook}, &p); {
 	case apierrors.IsNotFound(err), err == nil && p.Spec.Findings == nil:
 		return nil, gateway.Refuse("the cursor's Playbook isn't there with a findings line: start the lookup again")
@@ -238,7 +238,7 @@ func sizeOf(v any) int {
 
 // headOf returns a subject of a page without its cases yet. Of are all its cases in the group, whichever page shows
 // them, and row is the row of its first case on the page.
-func headOf(subject fleetv1alpha1.ObjectRef, row fleetv1alpha1.EvidenceRow, groups *cases.Groups, of []cases.Case,
+func headOf(subject fleetv1beta1.ObjectRef, row fleetv1beta1.EvidenceRow, groups *cases.Groups, of []cases.Case,
 	sides map[string]*aside) *pageSubject {
 	head := &pageSubject{Subject: subject, CoveragePercent: row.CoveragePercent, Resources: []string{}, Cases: []pageCase{}}
 	if row.SubjectName != nil {
@@ -258,7 +258,7 @@ func headOf(subject fleetv1alpha1.ObjectRef, row fleetv1alpha1.EvidenceRow, grou
 }
 
 // compareSubjects orders subjects by cluster, group, kind, namespace and name.
-func compareSubjects(a, b fleetv1alpha1.ObjectRef) int {
+func compareSubjects(a, b fleetv1beta1.ObjectRef) int {
 	return cmp.Or(cmp.Compare(ptr.Deref(a.Cluster, ""), ptr.Deref(b.Cluster, "")),
 		cmp.Compare(ptr.Deref(a.Group, ""), ptr.Deref(b.Group, "")), cmp.Compare(a.Kind, b.Kind),
 		cmp.Compare(ptr.Deref(a.Namespace, ""), ptr.Deref(b.Namespace, "")), cmp.Compare(a.Name, b.Name))
@@ -266,7 +266,7 @@ func compareSubjects(a, b fleetv1alpha1.ObjectRef) int {
 
 // findingRow is a row of the fleet view that holds a finding, with the finding's own fields.
 type findingRow struct {
-	fleetv1alpha1.EvidenceRow
+	fleetv1beta1.EvidenceRow
 	entry any
 }
 
@@ -276,13 +276,13 @@ type findingRow struct {
 
 // rowsOf returns the rows of the playbook's findings that hold the value in one of the fields of the key, by the name of
 // their case. Where several records hold one finding, it is the row of the freshest.
-func (s *Server) rowsOf(ctx context.Context, p *configv1alpha1.Playbook, value string, in []string) (
+func (s *Server) rowsOf(ctx context.Context, p *configv1beta1.Playbook, value string, in []string) (
 	map[string]findingRow, error) {
 	rows, f := map[string]findingRow{}, p.Spec.Findings
 	// shortcut: all rows of the value are held at once, about 3.5 KiB each; fold them page by page, keeping the group's
 	// cases alone, once a value has tens of thousands of rows.
 	for _, field := range in {
-		var list fleetv1alpha1.EvidenceRowList
+		var list fleetv1beta1.EvidenceRowList
 		selector := fields.AndSelectors(fields.OneTermEqualSelector("type", f.Type),
 			fields.OneTermEqualSelector("each", f.Each), fields.OneTermEqualSelector("data."+f.Each+"."+field, value))
 		switch err := fleetclient.List(ctx, s.o.Hub, &list, client.MatchingFieldsSelector{Selector: selector}); {
@@ -302,7 +302,7 @@ func (s *Server) rowsOf(ctx context.Context, p *configv1alpha1.Playbook, value s
 			if lacking != "" {
 				continue
 			}
-			name := caseNameOf(p.Name, fleetv1alpha1.Result{Subject: *row.Subject, Finding: key})
+			name := caseNameOf(p.Name, fleetv1beta1.Result{Subject: *row.Subject, Finding: key})
 			if known, ok := rows[name]; !ok || fresher(row, known.EvidenceRow) {
 				rows[name] = findingRow{row, data[f.Each]}
 			}
@@ -312,12 +312,12 @@ func (s *Server) rowsOf(ctx context.Context, p *configv1alpha1.Playbook, value s
 }
 
 // isStale says whether r is a row of a record that is stale.
-func isStale(r fleetv1alpha1.EvidenceRow) bool {
-	return ptr.Deref(r.State, "") == fleetv1alpha1.EvidenceStale
+func isStale(r fleetv1beta1.EvidenceRow) bool {
+	return ptr.Deref(r.State, "") == fleetv1beta1.EvidenceStale
 }
 
 // fresher says whether a's record goes before b's: one that isn't stale before one that is, and then the newer.
-func fresher(a, b fleetv1alpha1.EvidenceRow) bool {
+func fresher(a, b fleetv1beta1.EvidenceRow) bool {
 	if isStale(a) != isStale(b) {
 		return isStale(b)
 	}

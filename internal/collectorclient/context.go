@@ -23,7 +23,7 @@ import (
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/settings"
 	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/workloads"
@@ -48,7 +48,7 @@ func ClusterContext(r client.Reader, operatorNamespace string) func(context.Cont
 		}
 		scope := effective.Scope
 		if scope == nil {
-			scope = &configv1alpha1.Scope{}
+			scope = &configv1beta1.Scope{}
 		}
 		scopeJSON, err := json.Marshal(scope)
 		if err != nil {

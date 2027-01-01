@@ -24,8 +24,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/ledger"
 	"github.com/bedag/vexplain/internal/agent/mcpserver/mcpservertest"
@@ -73,7 +74,7 @@ func TestAProposalThatPassesTheCheckEndsTheRun(t *testing.T) {
 func TestAValidationReadsTheCasesResultsAndItsFinding(t *testing.T) {
 	validation := func(expression string) func(*mcpservertest.Setup) {
 		return func(c *mcpservertest.Setup) {
-			c.Playbook.Spec.Triage.Validations = []configv1alpha1.TriageValidation{
+			c.Playbook.Spec.Triage.Validations = []configv1beta1.TriageValidation{
 				{Name: "the-case", Expression: expression, Message: "The case isn't what the validation asks for."}}
 		}
 	}
@@ -184,13 +185,13 @@ func TestAProposalBeforeTheCaseWasReadIsRefused(t *testing.T) {
 // validation over the counts would hold on zeros. The refusal is no repair, and the run can still end without a verdict.
 func TestAProposalForACaseWithoutAResultInTheHubIsRefused(t *testing.T) {
 	s := mcpservertest.Serve(t, func(c *mcpservertest.Setup) {
-		c.Playbook.Spec.Triage.Validations = []configv1alpha1.TriageValidation{
+		c.Playbook.Spec.Triage.Validations = []configv1beta1.TriageValidation{
 			{Name: "nothing-fails", Expression: `case.results.fail == 0`, Message: "A result of the case fails."}}
 	})
 	session := s.Session(t, mcpservertest.BuiltinRunner)
 	readCase(t, s, session)
 
-	var results fleetv1alpha1.ResultList
+	var results fleetv1beta1.ResultList
 	require.NoError(t, s.Client.List(t.Context(), &results))
 	require.Len(t, results.Items, 2)
 	for i := range results.Items {

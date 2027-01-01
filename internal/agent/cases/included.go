@@ -22,8 +22,8 @@ import (
 
 	"k8s.io/utils/ptr"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/agent/evidence"
 	"github.com/bedag/vexplain/internal/agent/ledger"
 )
@@ -76,7 +76,7 @@ func (e *ReadError) Unwrap() error { return e.Err }
 // a key, those about the one subject that the key names for the case. key is the name that a caller gave, "" for none:
 // it may only be the name that t's key gives. A type that nothing serves is a refusal, since nobody knows what it
 // withholds. The error is a *Refusal when the case can't be given the records, and a *ReadError when the read failed.
-func Records(ctx context.Context, r evidence.Reader, c Case, t configv1alpha1.TriageEvidenceType, key string) (
+func Records(ctx context.Context, r evidence.Reader, c Case, t configv1beta1.TriageEvidenceType, key string) (
 	[]evidence.Record, error) {
 	served, ok, err := r.Type(t.Type)
 	switch {
@@ -111,7 +111,7 @@ func Records(ctx context.Context, r evidence.Reader, c Case, t configv1alpha1.Tr
 				"the playbook's key of the type %s names another subject, and no other is read", t.Type)}
 		}
 		kind := served.Subjects[0]
-		subject = fleetv1alpha1.ObjectRef{Kind: kind.Kind, Name: name}
+		subject = fleetv1beta1.ObjectRef{Kind: kind.Kind, Name: name}
 		if kind.Group != "" {
 			subject.Group = ptr.To(kind.Group)
 		}
@@ -127,7 +127,7 @@ func Records(ctx context.Context, r evidence.Reader, c Case, t configv1alpha1.Tr
 // without a record under its name too, which InputHash then calls incomplete. It stops at the first type that Records
 // refuses or can't read, and refuses a record that is larger than the ledger takes (ledger.MaxOutputBytes), which get_case
 // couldn't write into it. The case's finding must be set when a key reads it.
-func Included(ctx context.Context, r evidence.Reader, include []configv1alpha1.TriageEvidenceType, c Case) (
+func Included(ctx context.Context, r evidence.Reader, include []configv1beta1.TriageEvidenceType, c Case) (
 	map[string][]evidence.Record, error) {
 	records := make(map[string][]evidence.Record, len(include))
 	for _, t := range include {

@@ -36,8 +36,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
-	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	clusterv1beta1 "github.com/bedag/vexplain/api/cluster/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/fleetclient"
 )
 
@@ -108,13 +108,13 @@ func (b *Builder) compare(ctx context.Context) error {
 func (b *Builder) results(ctx context.Context) (map[resourceRef][]row, error) {
 	cluster := b.opts.Cluster
 	byResource := map[resourceRef][]row{}
-	if err := fleetclient.ListResults(ctx, b.opts.Results, func(page []fleetv1alpha1.Result) {
+	if err := fleetclient.ListResults(ctx, b.opts.Results, func(page []fleetv1beta1.Result) {
 		for _, r := range page {
 			if ref := refOf(r.Resource); ref.Cluster == cluster {
 				byResource[ref] = append(byResource[ref], newRow(r))
 			}
 		}
-	}, client.MatchingLabels{fleetv1alpha1.LabelCluster: cluster}); err != nil {
+	}, client.MatchingLabels{fleetv1beta1.LabelCluster: cluster}); err != nil {
 		return nil, fmt.Errorf("list the hub's results: %w", err)
 	}
 	return byResource, nil
@@ -222,7 +222,7 @@ func versions(ctx context.Context, c client.Client) (map[client.ObjectKey]string
 		var next string
 		for {
 			page := &metav1.PartialObjectMetadataList{}
-			page.SetGroupVersionKind(clusterv1alpha1.SchemeGroupVersion.WithKind(kind))
+			page.SetGroupVersionKind(clusterv1beta1.SchemeGroupVersion.WithKind(kind))
 			if err := c.List(ctx, page, managed, client.Limit(metadataPage), client.Continue(next)); err != nil {
 				return nil, err
 			}
@@ -253,7 +253,7 @@ type plan struct {
 type resourceRef struct{ Cluster, Group, Kind, Namespace, Name string }
 
 // refOf returns r as a resourceRef.
-func refOf(r fleetv1alpha1.ObjectRef) resourceRef {
+func refOf(r fleetv1beta1.ObjectRef) resourceRef {
 	return resourceRef{
 		Cluster: ptr.Deref(r.Cluster, ""), Group: ptr.Deref(r.Group, ""), Kind: r.Kind,
 		Namespace: ptr.Deref(r.Namespace, ""), Name: r.Name,
@@ -261,14 +261,14 @@ func refOf(r fleetv1alpha1.ObjectRef) resourceRef {
 }
 
 // ObjectRef returns r as the API names it, each empty field absent.
-func (r resourceRef) ObjectRef() fleetv1alpha1.ObjectRef {
+func (r resourceRef) ObjectRef() fleetv1beta1.ObjectRef {
 	absent := func(s string) *string {
 		if s == "" {
 			return nil
 		}
 		return &s
 	}
-	return fleetv1alpha1.ObjectRef{
+	return fleetv1beta1.ObjectRef{
 		Cluster: absent(r.Cluster), Group: absent(r.Group), Kind: r.Kind, Namespace: absent(r.Namespace), Name: r.Name,
 	}
 }
@@ -316,7 +316,7 @@ func newPlan(mapper meta.RESTMapper, resources map[resourceRef][]row) (plan, err
 			continue
 		}
 		row := errorRow(firstPlaybook(rows), reason)
-		p.unplaced[key] = errorReport(clusterv1alpha1.ReportScope{}, row, mostUrgent(rows))
+		p.unplaced[key] = errorReport(clusterv1beta1.ReportScope{}, row, mostUrgent(rows))
 		p.first = cmp.Or(p.first, Subject(refs[0].ObjectRef()))
 	}
 	return p, nil
@@ -378,15 +378,15 @@ func firstPlaybook(rows []row) string {
 // errorRow returns the row that stands for the rows that a report can't hold: policy, the first playbook of those rows
 // in name order, and message, which says why. It holds no rule, properties or timestamp, so that it stays the same from
 // one comparison to the next.
-func errorRow(policy, message string) clusterv1alpha1.ReportResult {
-	return clusterv1alpha1.ReportResult{Source: Source, Policy: policy, Result: clusterv1alpha1.ResultError, Message: &message}
+func errorRow(policy, message string) clusterv1beta1.ReportResult {
+	return clusterv1beta1.ReportResult{Source: Source, Policy: policy, Result: clusterv1beta1.ResultError, Message: &message}
 }
 
 // refusalReport returns what a report that the spoke refused for reason holds in place of want: one error row, with
 // the first playbook of want's rows, that names the refusal and never the server's message, which can quote a value,
 // and want's urgency.
 // Its scope is the one that the spoke holds, or for a report that it doesn't hold, the one that want has.
-func refusalReport(scope clusterv1alpha1.ReportScope, want Content, reason metav1.StatusReason) Content {
+func refusalReport(scope clusterv1beta1.ReportScope, want Content, reason metav1.StatusReason) Content {
 	var policy string
 	for i, r := range want.Results {
 		if i == 0 || r.Policy < policy {
@@ -399,13 +399,13 @@ func refusalReport(scope clusterv1alpha1.ReportScope, want Content, reason metav
 
 // errorReport returns what a report holds that can't hold its rows: row alone, under scope, a summary of one error,
 // and urgency, the step of the results that it stands for.
-func errorReport(scope clusterv1alpha1.ReportScope, row clusterv1alpha1.ReportResult, urgency string) Content {
+func errorReport(scope clusterv1beta1.ReportScope, row clusterv1beta1.ReportResult, urgency string) Content {
 	return Content{
 		Scope: scope,
-		Summary: clusterv1alpha1.ReportSummary{
+		Summary: clusterv1beta1.ReportSummary{
 			Pass: ptr.To[int32](0), Fail: ptr.To[int32](0), Warn: ptr.To[int32](0), Error: ptr.To[int32](1), Skip: ptr.To[int32](0),
 		},
-		Results: []clusterv1alpha1.ReportResult{row},
+		Results: []clusterv1beta1.ReportResult{row},
 		Urgency: urgency,
 	}
 }
@@ -438,26 +438,26 @@ type rewrite struct {
 func (w *writer) list(ctx context.Context) error {
 	var next string
 	for {
-		var page clusterv1alpha1.ResourceReportList
+		var page clusterv1beta1.ResourceReportList
 		if err := w.c.List(ctx, &page, managed, client.Limit(reportPage), client.Continue(next)); err != nil {
 			return fmt.Errorf("list the cluster's Reports: %w", err)
 		}
 		for _, r := range page.Items {
 			w.found(r.ObjectMeta, Content{Scope: r.Scope, Summary: r.Summary, Results: r.Results,
-				Urgency: r.Labels[clusterv1alpha1.LabelUrgency]})
+				Urgency: r.Labels[clusterv1beta1.LabelUrgency]})
 		}
 		if next = page.Continue; next == "" {
 			break
 		}
 	}
 	for {
-		var page clusterv1alpha1.ClusterResourceReportList
+		var page clusterv1beta1.ClusterResourceReportList
 		if err := w.c.List(ctx, &page, managed, client.Limit(reportPage), client.Continue(next)); err != nil {
 			return fmt.Errorf("list the cluster's ClusterReports: %w", err)
 		}
 		for _, r := range page.Items {
 			w.found(r.ObjectMeta, Content{Scope: r.Scope, Summary: r.Summary, Results: r.Results,
-				Urgency: r.Labels[clusterv1alpha1.LabelUrgency]})
+				Urgency: r.Labels[clusterv1beta1.LabelUrgency]})
 		}
 		if next = page.Continue; next == "" {
 			return nil
@@ -611,15 +611,15 @@ func (w *writer) log(ctx context.Context) {
 // returns its metadata and what it holds.
 func get(ctx context.Context, c client.Reader, key client.ObjectKey) (metav1.ObjectMeta, Content, error) {
 	if key.Namespace == "" {
-		var r clusterv1alpha1.ClusterResourceReport
+		var r clusterv1beta1.ClusterResourceReport
 		err := c.Get(ctx, key, &r)
 		return r.ObjectMeta, Content{Scope: r.Scope, Summary: r.Summary, Results: r.Results,
-			Urgency: r.Labels[clusterv1alpha1.LabelUrgency]}, err
+			Urgency: r.Labels[clusterv1beta1.LabelUrgency]}, err
 	}
-	var r clusterv1alpha1.ResourceReport
+	var r clusterv1beta1.ResourceReport
 	err := c.Get(ctx, key, &r)
 	return r.ObjectMeta, Content{Scope: r.Scope, Summary: r.Summary, Results: r.Results,
-		Urgency: r.Labels[clusterv1alpha1.LabelUrgency]}, err
+		Urgency: r.Labels[clusterv1beta1.LabelUrgency]}, err
 }
 
 // newReport returns the report of metadata holding c, labelled as the builder's and with c's urgency, or without the
@@ -628,14 +628,14 @@ func get(ctx context.Context, c client.Reader, key client.ObjectKey) (metav1.Obj
 func newReport(metadata metav1.ObjectMeta, c Content) client.Object {
 	metadata.Labels = maps.Clone(metadata.Labels)
 	metav1.SetMetaDataLabel(&metadata, ManagedByLabel, ManagedBy)
-	delete(metadata.Labels, clusterv1alpha1.LabelUrgency)
+	delete(metadata.Labels, clusterv1beta1.LabelUrgency)
 	if c.Urgency != "" {
-		metadata.Labels[clusterv1alpha1.LabelUrgency] = c.Urgency
+		metadata.Labels[clusterv1beta1.LabelUrgency] = c.Urgency
 	}
 	if metadata.Namespace == "" {
-		return &clusterv1alpha1.ClusterResourceReport{ObjectMeta: metadata, Scope: c.Scope, Summary: c.Summary, Results: c.Results}
+		return &clusterv1beta1.ClusterResourceReport{ObjectMeta: metadata, Scope: c.Scope, Summary: c.Summary, Results: c.Results}
 	}
-	return &clusterv1alpha1.ResourceReport{ObjectMeta: metadata, Scope: c.Scope, Summary: c.Summary, Results: c.Results}
+	return &clusterv1beta1.ResourceReport{ObjectMeta: metadata, Scope: c.Scope, Summary: c.Summary, Results: c.Results}
 }
 
 // current says whether a report of metadata holding have is the one that the builder wants: labelled, and holding

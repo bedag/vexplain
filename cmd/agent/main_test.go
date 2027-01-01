@@ -49,6 +49,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/agent/models"
 )
 
@@ -171,7 +172,7 @@ func TestTheRunnersTransportClosesTheBodyOfARequestThatItCantSend(t *testing.T) 
 func TestTheModelOfACaseIsItsModelConfigWithItsContextWindow(t *testing.T) {
 	model := &configv1alpha1.ModelConfig{ObjectMeta: metav1.ObjectMeta{Name: "default"},
 		Spec: configv1alpha1.ModelConfigSpec{Endpoint: "https://llm.example/v1", Model: "model-a",
-			APIKeySecretRef:     configv1alpha1.SecretKeyRef{Name: "model-key", Key: "key"},
+			APIKeySecretRef:     configv1beta1.SecretKeyRef{Name: "model-key", Key: "key"},
 			ContextWindowTokens: ptr.To[int32](128000)}}
 	key := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: operatorNamespace, Name: "model-key",
 		Labels: map[string]string{configv1alpha1.LLMAPIKeyLabel: labelled}},
@@ -199,7 +200,7 @@ func TestTheCacheHoldsOnlyTheModelKeysOfTheOperatorsNamespace(t *testing.T) {
 		require.True(t, isSecret, "%T", object)
 		require.Equal(t, map[string]cache.Config{operatorNamespace: {}}, by.Namespaces)
 		require.True(t, by.Label.Matches(labels.Set{configv1alpha1.LLMAPIKeyLabel: labelled}))
-		require.False(t, by.Label.Matches(labels.Set{configv1alpha1.LabelMCPHeaders: labelled}))
+		require.False(t, by.Label.Matches(labels.Set{configv1beta1.LabelMCPHeaders: labelled}))
 		require.False(t, by.Label.Matches(labels.Set{}))
 	}
 }

@@ -38,7 +38,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/yaml"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	configcontroller "github.com/bedag/vexplain/internal/controller/config"
 	"github.com/bedag/vexplain/sdk/scope"
 )
@@ -65,17 +65,17 @@ var _ = Describe("OperatorConfig", func() {
 
 	// The singleton is cluster-scoped, so every spec shares it. Each spec starts without it.
 	AfterEach(func() {
-		Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, &configv1alpha1.OperatorConfig{
+		Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, &configv1beta1.OperatorConfig{
 			ObjectMeta: metav1.ObjectMeta{Name: singletonName},
 		}))).To(Succeed())
 		Eventually(func() error {
-			return k8sClient.Get(ctx, singleton, &configv1alpha1.OperatorConfig{})
+			return k8sClient.Get(ctx, singleton, &configv1beta1.OperatorConfig{})
 		}, timeout, interval).Should(Satisfy(apierrors.IsNotFound))
 	})
 
-	createSingleton := func(spec configv1alpha1.OperatorConfigSpec) {
+	createSingleton := func(spec configv1beta1.OperatorConfigSpec) {
 		GinkgoHelper()
-		Expect(k8sClient.Create(ctx, &configv1alpha1.OperatorConfig{
+		Expect(k8sClient.Create(ctx, &configv1beta1.OperatorConfig{
 			ObjectMeta: metav1.ObjectMeta{Name: singletonName},
 			Spec:       spec,
 		})).To(Succeed())
@@ -85,7 +85,7 @@ var _ = Describe("OperatorConfig", func() {
 	// selector map (omitempty), and some specs need exactly that on the wire.
 	rawConfig := func(name string, spec map[string]any) *unstructured.Unstructured {
 		obj := &unstructured.Unstructured{Object: map[string]any{"spec": spec}}
-		obj.SetGroupVersionKind(configv1alpha1.GroupVersion.WithKind("OperatorConfig"))
+		obj.SetGroupVersionKind(configv1beta1.GroupVersion.WithKind("OperatorConfig"))
 		obj.SetName(name)
 		return obj
 	}
@@ -94,9 +94,9 @@ var _ = Describe("OperatorConfig", func() {
 	// Eventually retries, until the controller has set the condition for the current generation.
 	readyOnceCurrent := func(g Gomega) *metav1.Condition {
 		GinkgoHelper()
-		var got configv1alpha1.OperatorConfig
+		var got configv1beta1.OperatorConfig
 		g.Expect(k8sClient.Get(ctx, singleton, &got)).To(Succeed())
-		ready := meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionReady)
+		ready := meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionReady)
 		g.Expect(ready).NotTo(BeNil())
 		g.Expect(ready.ObservedGeneration).To(Equal(got.Generation))
 		return ready
@@ -107,7 +107,7 @@ var _ = Describe("OperatorConfig", func() {
 		Eventually(func(g Gomega) {
 			ready := readyOnceCurrent(g)
 			g.Expect(ready.Status).To(Equal(metav1.ConditionTrue))
-			g.Expect(ready.Reason).To(Equal(configv1alpha1.ReasonValid))
+			g.Expect(ready.Reason).To(Equal(configv1beta1.ReasonValid))
 		}, timeout, interval).Should(Succeed())
 	}
 
@@ -119,14 +119,14 @@ var _ = Describe("OperatorConfig", func() {
 		Eventually(func(g Gomega) {
 			ready := readyOnceCurrent(g)
 			g.Expect(ready.Status).To(Equal(metav1.ConditionFalse))
-			g.Expect(ready.Reason).To(Equal(configv1alpha1.ReasonInvalid))
+			g.Expect(ready.Reason).To(Equal(configv1beta1.ReasonInvalid))
 			g.Expect(ready.Message).To(ContainSubstring(field))
 		}, timeout, interval).Should(Succeed())
 	}
 
 	Describe("validation by the API server", func() {
 		It("rejects an object that is not named default", func() {
-			err := k8sClient.Create(ctx, &configv1alpha1.OperatorConfig{
+			err := k8sClient.Create(ctx, &configv1beta1.OperatorConfig{
 				ObjectMeta: metav1.ObjectMeta{Name: "other"},
 			})
 
@@ -158,9 +158,9 @@ var _ = Describe("OperatorConfig", func() {
 
 		DescribeTable("rejects the cluster name",
 			func(name string) {
-				err := k8sClient.Create(ctx, &configv1alpha1.OperatorConfig{
+				err := k8sClient.Create(ctx, &configv1beta1.OperatorConfig{
 					ObjectMeta: metav1.ObjectMeta{Name: singletonName},
-					Spec:       configv1alpha1.OperatorConfigSpec{ClusterName: ptr.To(name)},
+					Spec:       configv1beta1.OperatorConfigSpec{ClusterName: ptr.To(name)},
 				})
 
 				Expect(err).To(Satisfy(apierrors.IsInvalid))
@@ -187,9 +187,9 @@ var _ = Describe("OperatorConfig", func() {
 
 	Describe("the Ready condition", func() {
 		It("defaults clusterName and is Ready for an empty spec", func() {
-			createSingleton(configv1alpha1.OperatorConfigSpec{})
+			createSingleton(configv1beta1.OperatorConfigSpec{})
 
-			var got configv1alpha1.OperatorConfig
+			var got configv1beta1.OperatorConfig
 			Expect(k8sClient.Get(ctx, singleton, &got)).To(Succeed())
 			Expect(got.Spec.ClusterName).To(HaveValue(Equal("local")))
 
@@ -200,7 +200,7 @@ var _ = Describe("OperatorConfig", func() {
 			data, err := os.ReadFile(filepath.Join("..", "..", "..", "config", "samples",
 				"config_v1beta1_operatorconfig.yaml"))
 			Expect(err).NotTo(HaveOccurred())
-			sample := &configv1alpha1.OperatorConfig{}
+			sample := &configv1beta1.OperatorConfig{}
 			Expect(yaml.UnmarshalStrict(data, sample)).To(Succeed())
 
 			Expect(k8sClient.Create(ctx, sample)).To(Succeed())
@@ -209,15 +209,15 @@ var _ = Describe("OperatorConfig", func() {
 		})
 
 		It("is Ready for a cluster name of 63 characters, the longest allowed", func() {
-			createSingleton(configv1alpha1.OperatorConfigSpec{ClusterName: ptr.To(strings.Repeat("a", 63))})
+			createSingleton(configv1beta1.OperatorConfigSpec{ClusterName: ptr.To(strings.Repeat("a", 63))})
 
 			expectReady()
 		})
 
 		It("is Ready for a scope whose selectors are valid", func() {
-			createSingleton(configv1alpha1.OperatorConfigSpec{
+			createSingleton(configv1beta1.OperatorConfigSpec{
 				ClusterName: ptr.To("cluster-a"),
-				Scope: &configv1alpha1.Scope{
+				Scope: &configv1beta1.Scope{
 					IncludeNamespaces: &metav1.LabelSelector{MatchLabels: map[string]string{"team": "team-a"}},
 					ExcludeNamespaces: &metav1.LabelSelector{MatchLabels: map[string]string{"vexplain": "off"}},
 					IncludePods: &metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{
@@ -233,7 +233,7 @@ var _ = Describe("OperatorConfig", func() {
 		})
 
 		It("is Ready for empty include selectors, which match everything", func() {
-			createSingleton(configv1alpha1.OperatorConfigSpec{Scope: &configv1alpha1.Scope{
+			createSingleton(configv1beta1.OperatorConfigSpec{Scope: &configv1beta1.Scope{
 				IncludeNamespaces: &metav1.LabelSelector{},
 				IncludePods:       &metav1.LabelSelector{},
 			}})
@@ -242,12 +242,12 @@ var _ = Describe("OperatorConfig", func() {
 		})
 
 		It("returns to True when the selector is fixed", func() {
-			createSingleton(configv1alpha1.OperatorConfigSpec{Scope: &configv1alpha1.Scope{
+			createSingleton(configv1beta1.OperatorConfigSpec{Scope: &configv1beta1.Scope{
 				IncludeNamespaces: badSelector(),
 			}})
 			expectInvalid("includeNamespaces")
 
-			var got configv1alpha1.OperatorConfig
+			var got configv1beta1.OperatorConfig
 			Expect(k8sClient.Get(ctx, singleton, &got)).To(Succeed())
 			patch := client.MergeFrom(got.DeepCopy())
 			got.Spec.Scope = nil
@@ -263,7 +263,7 @@ var _ = Describe("OperatorConfig", func() {
 // that the CRD schema rejects.
 var _ = Describe("OperatorConfigReconciler.Reconcile", func() {
 	var (
-		groupResource = configv1alpha1.GroupVersion.WithResource("operatorconfigs").GroupResource()
+		groupResource = configv1beta1.GroupVersion.WithResource("operatorconfigs").GroupResource()
 		request       = ctrl.Request{NamespacedName: client.ObjectKey{Name: "default"}}
 		statusWrites  int
 	)
@@ -273,8 +273,8 @@ var _ = Describe("OperatorConfigReconciler.Reconcile", func() {
 	})
 
 	// newObject is an OperatorConfig with a spec that is valid and a generation that is not 0.
-	newObject := func() *configv1alpha1.OperatorConfig {
-		return &configv1alpha1.OperatorConfig{ObjectMeta: metav1.ObjectMeta{Name: "default", Generation: 3}}
+	newObject := func() *configv1beta1.OperatorConfig {
+		return &configv1beta1.OperatorConfig{ObjectMeta: metav1.ObjectMeta{Name: "default", Generation: 3}}
 	}
 
 	// reconcilerFor returns a reconciler over a fake client that holds objs. Every status write
@@ -283,7 +283,7 @@ var _ = Describe("OperatorConfigReconciler.Reconcile", func() {
 		fakeClient := fake.NewClientBuilder().
 			WithScheme(k8sClient.Scheme()).
 			WithObjects(objs...).
-			WithStatusSubresource(&configv1alpha1.OperatorConfig{}).
+			WithStatusSubresource(&configv1beta1.OperatorConfig{}).
 			WithInterceptorFuncs(interceptor.Funcs{
 				SubResourceUpdate: func(ctx context.Context, c client.Client, subResource string,
 					obj client.Object, opts ...client.SubResourceUpdateOption) error {
@@ -306,9 +306,9 @@ var _ = Describe("OperatorConfigReconciler.Reconcile", func() {
 		}
 
 		Expect(statusWrites).To(Equal(1))
-		var got configv1alpha1.OperatorConfig
+		var got configv1beta1.OperatorConfig
 		Expect(reconciler.Get(ctx, request.NamespacedName, &got)).To(Succeed())
-		ready := meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionReady)
+		ready := meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionReady)
 		Expect(ready).To(HaveField("Status", metav1.ConditionTrue))
 		Expect(ready).To(HaveField("ObservedGeneration", int64(3)))
 	})
@@ -338,7 +338,7 @@ var _ = Describe("OperatorConfigReconciler.Reconcile", func() {
 
 	// reconciledReady reconciles an object whose scope is selectors, and returns the Ready
 	// condition that the reconciler wrote for it.
-	reconciledReady := func(selectors *configv1alpha1.Scope) *metav1.Condition {
+	reconciledReady := func(selectors *configv1beta1.Scope) *metav1.Condition {
 		GinkgoHelper()
 		object := newObject()
 		object.Spec.Scope = selectors
@@ -347,16 +347,16 @@ var _ = Describe("OperatorConfigReconciler.Reconcile", func() {
 		_, err := reconciler.Reconcile(ctx, request)
 
 		Expect(err).NotTo(HaveOccurred())
-		var got configv1alpha1.OperatorConfig
+		var got configv1beta1.OperatorConfig
 		Expect(reconciler.Get(ctx, request.NamespacedName, &got)).To(Succeed())
-		ready := meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionReady)
+		ready := meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionReady)
 		Expect(ready).NotTo(BeNil())
 		return ready
 	}
 
 	// refusalOf is what scope.New refuses selectors with. The SDK pins its texts, and the order of two
 	// refusals, in its own tests: the scope is the SDK's, as every collector that applies it uses it.
-	refusalOf := func(selectors *configv1alpha1.Scope) string {
+	refusalOf := func(selectors *configv1beta1.Scope) string {
 		GinkgoHelper()
 		_, refused := scope.New((*scope.Scope)(selectors))
 		Expect(refused).To(HaveOccurred(), "scope.New must refuse the fixture")
@@ -369,24 +369,24 @@ var _ = Describe("OperatorConfigReconciler.Reconcile", func() {
 	// client that skips the CRD schema, which envtest does not do, so the objects come from the fake
 	// client.
 	DescribeTable("is False with reason Invalid, and has the refusal of scope.New as its message",
-		func(selectors *configv1alpha1.Scope, field string) {
+		func(selectors *configv1beta1.Scope, field string) {
 			message := refusalOf(selectors)
 			Expect(message).To(HavePrefix(field+": "), "the refusal names the selector at fault")
 
 			ready := reconciledReady(selectors)
 
 			Expect(ready).To(HaveField("Status", metav1.ConditionFalse))
-			Expect(ready).To(HaveField("Reason", configv1alpha1.ReasonInvalid))
+			Expect(ready).To(HaveField("Reason", configv1beta1.ReasonInvalid))
 			Expect(ready).To(HaveField("Message", message))
 		},
 		Entry("an empty excludeNamespaces",
-			&configv1alpha1.Scope{ExcludeNamespaces: &metav1.LabelSelector{}}, "excludeNamespaces"),
+			&configv1beta1.Scope{ExcludeNamespaces: &metav1.LabelSelector{}}, "excludeNamespaces"),
 		Entry("an empty excludePods",
-			&configv1alpha1.Scope{ExcludePods: &metav1.LabelSelector{}}, "excludePods"),
+			&configv1beta1.Scope{ExcludePods: &metav1.LabelSelector{}}, "excludePods"),
 		Entry("an unparsable selector",
-			&configv1alpha1.Scope{IncludeNamespaces: badSelector()}, "includeNamespaces"),
+			&configv1beta1.Scope{IncludeNamespaces: badSelector()}, "includeNamespaces"),
 		Entry("two refusals",
-			&configv1alpha1.Scope{ExcludePods: &metav1.LabelSelector{}, IncludePods: badSelector()}, "includePods"),
+			&configv1beta1.Scope{ExcludePods: &metav1.LabelSelector{}, IncludePods: badSelector()}, "includePods"),
 	)
 
 	// The condition message is text from outside, and no schema bounds it: an admin can write a
@@ -400,14 +400,14 @@ var _ = Describe("OperatorConfigReconciler.Reconcile", func() {
 		// falls inside a character.
 		long := badSelector()
 		long.MatchExpressions[0].Operator = metav1.LabelSelectorOperator(strings.Repeat("é", 1000))
-		selectors := &configv1alpha1.Scope{IncludePods: long}
+		selectors := &configv1beta1.Scope{IncludePods: long}
 		refused := refusalOf(selectors)
 		Expect(len(refused)).To(BeNumerically(">", maxMessageBytes), "the fixture must be too long")
 
 		ready := reconciledReady(selectors)
 
 		Expect(ready).To(HaveField("Status", metav1.ConditionFalse))
-		Expect(ready).To(HaveField("Reason", configv1alpha1.ReasonInvalid))
+		Expect(ready).To(HaveField("Reason", configv1beta1.ReasonInvalid))
 		Expect(len(ready.Message)).To(BeNumerically("<=", maxMessageBytes))
 		Expect(utf8.ValidString(ready.Message)).To(BeTrue())
 		// What stays is the start of the refusal, which names the field at fault.

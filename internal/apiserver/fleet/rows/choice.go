@@ -33,7 +33,7 @@ import (
 	genericapirequest "k8s.io/apiserver/pkg/endpoints/request"
 	"k8s.io/utils/ptr"
 
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/evidenceschema"
 	"github.com/bedag/vexplain/internal/playbook"
 )
@@ -51,11 +51,11 @@ type choice struct {
 		cluster, namespace, kind, name *string
 		somewhere                      bool // resource.cluster!=: the one resource that the others choose has a cluster
 	}
-	state   func(fleetv1alpha1.EvidenceState) bool // nil: every state, the missing ones too
-	missing bool                                   // state=Missing: no record is listed
-	data    []wanted                               // what data.<path> and contains.<path> ask for, all of it
-	by      []wanted                               // the fields whose values are the rows, by their paths
-	hits    map[int64]bool                         // nil: every record; else those, by number, that data may find
+	state   func(fleetv1beta1.EvidenceState) bool // nil: every state, the missing ones too
+	missing bool                                  // state=Missing: no record is listed
+	data    []wanted                              // what data.<path> and contains.<path> ask for, all of it
+	by      []wanted                              // the fields whose values are the rows, by their paths
+	hits    map[int64]bool                        // nil: every record; else those, by number, that data may find
 	page    struct {
 		after       string // a record's name: the records up to it were listed before; with each, it is listed again
 		none        bool   // every record was listed before
@@ -73,8 +73,8 @@ type wanted struct {
 	not, part   bool
 }
 
-var states = []fleetv1alpha1.EvidenceState{fleetv1alpha1.EvidenceCurrent, fleetv1alpha1.EvidencePartial,
-	fleetv1alpha1.EvidenceStale, fleetv1alpha1.EvidenceMissing}
+var states = []fleetv1beta1.EvidenceState{fleetv1beta1.EvidenceCurrent, fleetv1beta1.EvidencePartial,
+	fleetv1beta1.EvidenceStale, fleetv1beta1.EvidenceMissing}
 
 // The fields that a choice reads.
 const (
@@ -413,31 +413,31 @@ const errNoLists = "its schema names no fields"
 
 // addState narrows c to the states that r allows, besides those that it allowed before.
 func (c *choice) addState(r fields.Requirement) error {
-	want := fleetv1alpha1.EvidenceState(r.Value)
+	want := fleetv1beta1.EvidenceState(r.Value)
 	if !slices.Contains(states, want) {
 		return apierrors.NewBadRequest(fmt.Sprintf("there is no state %q; there are %v", r.Value, states))
 	}
 	equal, before := r.Operator != selection.NotEquals, c.state
-	c.state = func(s fleetv1alpha1.EvidenceState) bool {
+	c.state = func(s fleetv1beta1.EvidenceState) bool {
 		return (before == nil || before(s)) && (s == want) == equal
 	}
-	c.missing = c.missing || equal && want == fleetv1alpha1.EvidenceMissing
+	c.missing = c.missing || equal && want == fleetv1beta1.EvidenceMissing
 	return nil
 }
 
 // reach is what a choice reaches of its type.
 type reach struct {
-	records []standing                       // by the records' names, those that the choice's state allows
-	missing []gap                            // the subjects without a record that a page holds, by cluster, group, kind, namespace and name
-	gaps    int32                            // how many subjects have no record, held or not
-	summary fleetv1alpha1.EvidenceRowSummary // of every subject that the choice reaches, whatever its state says
-	capped  bool                             // a record that the choice reaches was left out, for keep
+	records []standing                      // by the records' names, those that the choice's state allows
+	missing []gap                           // the subjects without a record that a page holds, by cluster, group, kind, namespace and name
+	gaps    int32                           // how many subjects have no record, held or not
+	summary fleetv1beta1.EvidenceRowSummary // of every subject that the choice reaches, whatever its state says
+	capped  bool                            // a record that the choice reaches was left out, for keep
 }
 
 // standing is a record with its state, and the file's numbers of the record and of its subject.
 type standing struct {
 	record
-	state         fleetv1alpha1.EvidenceState
+	state         fleetv1beta1.EvidenceState
 	id, subjectID int64
 }
 
@@ -448,8 +448,8 @@ type gap struct {
 }
 
 // worse orders the states of records, the worst last.
-var worse = map[fleetv1alpha1.EvidenceState]int{
-	fleetv1alpha1.EvidenceCurrent: 1, fleetv1alpha1.EvidencePartial: 2, fleetv1alpha1.EvidenceStale: 3,
+var worse = map[fleetv1beta1.EvidenceState]int{
+	fleetv1beta1.EvidenceCurrent: 1, fleetv1beta1.EvidencePartial: 2, fleetv1beta1.EvidenceStale: 3,
 }
 
 // The SQL of the choice's resources: w is one object that ?3 to ?6 all choose, which are NULL where the choice names
@@ -475,7 +475,7 @@ func opt(p *string) any {
 // choice.resource asks for.
 func reached(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now time.Time) (reach, error) {
 	declared, _ := d.of(c.evidenceType)
-	has := map[int64]fleetv1alpha1.EvidenceState{} // by subject
+	has := map[int64]fleetv1beta1.EvidenceState{} // by subject
 	var out reach
 	rows, err := tx.QueryContext(ctx, `SELECT r.name, r.source, r.cluster, r.made, r.coverage, r.subject, r.id, r.version,
 			r.unreadable, s.cluster, s.api_group, s.kind, s.namespace, s.name
@@ -527,15 +527,15 @@ func reached(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now tim
 	var current, partial, stale int32
 	for _, s := range has {
 		switch s {
-		case fleetv1alpha1.EvidenceCurrent:
+		case fleetv1beta1.EvidenceCurrent:
 			current++
-		case fleetv1alpha1.EvidencePartial:
+		case fleetv1beta1.EvidencePartial:
 			partial++
 		default:
 			stale++
 		}
 	}
-	out.summary = fleetv1alpha1.EvidenceRowSummary{Current: &current, Partial: &partial, Stale: &stale}
+	out.summary = fleetv1beta1.EvidenceRowSummary{Current: &current, Partial: &partial, Stale: &stale}
 	if !declared.onRequest {
 		out.missing, out.gaps, err = missing(ctx, tx, declared, d, c, has)
 		if err != nil {
@@ -550,7 +550,7 @@ func reached(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now tim
 // resources, and that have no record of t, which are those of has. A subject is reached by where it runs: itself where
 // it is a cluster's object, and what any record names as resources for it.
 func missing(ctx context.Context, tx *sql.Tx, t declared, d *declarations, c choice,
-	has map[int64]fleetv1alpha1.EvidenceState) (held []gap, count int32, err error) {
+	has map[int64]fleetv1beta1.EvidenceState) (held []gap, count int32, err error) {
 	var streams []string
 	for _, other := range d.types() {
 		if o, _ := d.of(other); o.streamed {

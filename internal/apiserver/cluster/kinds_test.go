@@ -32,7 +32,7 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/yaml"
 
-	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
+	clusterv1beta1 "github.com/bedag/vexplain/api/cluster/v1beta1"
 	"github.com/bedag/vexplain/internal/apiserver/cluster"
 	"github.com/bedag/vexplain/internal/apiserver/registry"
 )
@@ -63,16 +63,16 @@ func requireOne(t *testing.T, errs field.ErrorList, errType field.ErrorType, pat
 	require.Equal(t, detail, errs[0].Detail)
 }
 
-var summary = clusterv1alpha1.ReportSummary{
+var summary = clusterv1beta1.ReportSummary{
 	Pass: ptr.To[int32](0), Fail: ptr.To[int32](0), Warn: ptr.To[int32](0), Error: ptr.To[int32](0), Skip: ptr.To[int32](0),
 }
 
 func TestAReportStaysInTheNamespaceOfItsResource(t *testing.T) {
 	for name, scope := range map[string]*string{"of team-b": ptr.To(teamB), "with no namespace": nil, "of team-a": ptr.To(teamA)} {
 		t.Run("a report in team-a about a resource "+name, func(t *testing.T) {
-			errs := validate(t, &clusterv1alpha1.ResourceReport{
+			errs := validate(t, &clusterv1beta1.ResourceReport{
 				ObjectMeta: metav1.ObjectMeta{Name: "deployment-shop", Namespace: teamA},
-				Scope:      clusterv1alpha1.ReportScope{APIVersion: "apps/v1", Kind: "Deployment", Namespace: scope, Name: "shop"},
+				Scope:      clusterv1beta1.ReportScope{APIVersion: "apps/v1", Kind: "Deployment", Namespace: scope, Name: "shop"},
 				Summary:    summary,
 			})
 			if scope != nil && *scope == teamA {
@@ -85,9 +85,9 @@ func TestAReportStaysInTheNamespaceOfItsResource(t *testing.T) {
 }
 
 func TestAClusterReportIsAboutAClusterScopedResource(t *testing.T) {
-	r := &clusterv1alpha1.ClusterResourceReport{
+	r := &clusterv1beta1.ClusterResourceReport{
 		ObjectMeta: metav1.ObjectMeta{Name: "clusterrole-admin"},
-		Scope:      clusterv1alpha1.ReportScope{APIVersion: "rbac.authorization.k8s.io/v1", Kind: "ClusterRole", Name: "admin"},
+		Scope:      clusterv1beta1.ReportScope{APIVersion: "rbac.authorization.k8s.io/v1", Kind: "ClusterRole", Name: "admin"},
 		Summary:    summary,
 	}
 	require.Empty(t, validate(t, r))
@@ -95,9 +95,9 @@ func TestAClusterReportIsAboutAClusterScopedResource(t *testing.T) {
 	requireOne(t, validate(t, r), field.ErrorTypeForbidden, scopeNS, "a ClusterResourceReport is about a cluster-scoped resource")
 }
 
-// The examples of the data plane's design, as the tests of api/cluster/v1alpha1 hold them.
+// The examples of the data plane's design, as the tests of api/cluster/v1beta1 hold them.
 const evidenceExample = `
-apiVersion: cluster.vexplain.bedag.ch/v1alpha1
+apiVersion: cluster.vexplain.bedag.ch/v1beta1
 kind: SpokeEvidence
 metadata:
   name: 3f9c
@@ -113,7 +113,7 @@ data: {}
 `
 
 const reportExample = `
-apiVersion: cluster.vexplain.bedag.ch/v1alpha1
+apiVersion: cluster.vexplain.bedag.ch/v1beta1
 kind: ResourceReport
 metadata:
   name: deployment-shop-821af51496
@@ -139,10 +139,10 @@ results:
 
 func TestTheDesignsExamplesPass(t *testing.T) {
 	for manifest, obj := range map[string]runtime.Object{
-		evidenceExample: &clusterv1alpha1.SpokeEvidence{}, reportExample: &clusterv1alpha1.ResourceReport{},
+		evidenceExample: &clusterv1beta1.SpokeEvidence{}, reportExample: &clusterv1beta1.ResourceReport{},
 	} {
 		require.NoError(t, yaml.UnmarshalStrict([]byte(manifest), obj))
-		if e, ok := obj.(*clusterv1alpha1.SpokeEvidence); ok {
+		if e, ok := obj.(*clusterv1beta1.SpokeEvidence); ok {
 			e.Identify()
 		}
 		require.Empty(t, validate(t, obj), "%T", obj)
@@ -152,16 +152,16 @@ func TestTheDesignsExamplesPass(t *testing.T) {
 func TestAReportRowTakesWhatTheBuilderWritesAndNoMore(t *testing.T) {
 	// reports returns a namespaced and a cluster-scoped report whose first row holds props.
 	reports := func(props map[string]string) map[string]runtime.Object {
-		rows := []clusterv1alpha1.ReportResult{{Source: "vexplain", Policy: "container-cves", Result: clusterv1alpha1.ResultPass, Properties: props}}
+		rows := []clusterv1beta1.ReportResult{{Source: "vexplain", Policy: "container-cves", Result: clusterv1beta1.ResultPass, Properties: props}}
 		return map[string]runtime.Object{
-			"ResourceReport": &clusterv1alpha1.ResourceReport{
+			"ResourceReport": &clusterv1beta1.ResourceReport{
 				ObjectMeta: metav1.ObjectMeta{Name: "deployment-shop", Namespace: teamA},
-				Scope:      clusterv1alpha1.ReportScope{APIVersion: "apps/v1", Kind: "Deployment", Namespace: ptr.To(teamA), Name: "shop"},
+				Scope:      clusterv1beta1.ReportScope{APIVersion: "apps/v1", Kind: "Deployment", Namespace: ptr.To(teamA), Name: "shop"},
 				Summary:    summary, Results: rows,
 			},
-			"ClusterResourceReport": &clusterv1alpha1.ClusterResourceReport{
+			"ClusterResourceReport": &clusterv1beta1.ClusterResourceReport{
 				ObjectMeta: metav1.ObjectMeta{Name: "clusterrole-admin"},
-				Scope:      clusterv1alpha1.ReportScope{APIVersion: "rbac.authorization.k8s.io/v1", Kind: "ClusterRole", Name: "admin"},
+				Scope:      clusterv1beta1.ReportScope{APIVersion: "rbac.authorization.k8s.io/v1", Kind: "ClusterRole", Name: "admin"},
 				Summary:    summary, Results: rows,
 			},
 		}
@@ -213,22 +213,22 @@ func TestTheReportsTablesShowTheResourceTheUrgencyAndTheCounts(t *testing.T) {
 	now := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
 	metadata := func() metav1.ObjectMeta {
 		return metav1.ObjectMeta{CreationTimestamp: metav1.NewTime(now.Add(-5 * time.Minute)),
-			Labels: map[string]string{clusterv1alpha1.LabelUrgency: "OutOfCycle", "team": "a"}}
+			Labels: map[string]string{clusterv1beta1.LabelUrgency: "OutOfCycle", "team": "a"}}
 	}
-	counts := func() clusterv1alpha1.ReportSummary {
-		return clusterv1alpha1.ReportSummary{Pass: ptr.To[int32](31), Fail: ptr.To[int32](4), Warn: ptr.To[int32](2),
+	counts := func() clusterv1beta1.ReportSummary {
+		return clusterv1beta1.ReportSummary{Pass: ptr.To[int32](31), Fail: ptr.To[int32](4), Warn: ptr.To[int32](2),
 			Error: ptr.To[int32](1), Skip: ptr.To[int32](3)}
 	}
-	backup := &clusterv1alpha1.ResourceReport{ObjectMeta: metadata(), Summary: counts(),
-		Scope: clusterv1alpha1.ReportScope{APIVersion: "batch/v1", Kind: "CronJob", Namespace: ptr.To(teamA), Name: "backup"}}
-	ns := &clusterv1alpha1.ClusterResourceReport{ObjectMeta: metadata(), Summary: counts(),
-		Scope: clusterv1alpha1.ReportScope{APIVersion: "v1", Kind: "Namespace", Name: teamA}}
+	backup := &clusterv1beta1.ResourceReport{ObjectMeta: metadata(), Summary: counts(),
+		Scope: clusterv1beta1.ReportScope{APIVersion: "batch/v1", Kind: "CronJob", Namespace: ptr.To(teamA), Name: "backup"}}
+	ns := &clusterv1beta1.ClusterResourceReport{ObjectMeta: metadata(), Summary: counts(),
+		Scope: clusterv1beta1.ReportScope{APIVersion: "v1", Kind: "Namespace", Name: teamA}}
 	for _, tc := range []struct {
 		resource string
 		report   runtime.Object
 		metadata *metav1.ObjectMeta
-		scope    clusterv1alpha1.ReportScope
-		summary  *clusterv1alpha1.ReportSummary
+		scope    clusterv1beta1.ReportScope
+		summary  *clusterv1beta1.ReportSummary
 	}{
 		{"resourcereports", backup, &backup.ObjectMeta, backup.Scope, &backup.Summary},
 		{"clusterresourcereports", ns, &ns.ObjectMeta, ns.Scope, &ns.Summary},
@@ -261,7 +261,7 @@ func TestTheReportsTablesShowTheResourceTheUrgencyAndTheCounts(t *testing.T) {
 			}
 			require.Equal(t, []any{tc.scope.Kind, tc.scope.Name, "OutOfCycle", int64(4), int64(2), int64(1), "5m", int64(31),
 				int64(3)}, cells())
-			delete(tc.metadata.Labels, clusterv1alpha1.LabelUrgency)
+			delete(tc.metadata.Labels, clusterv1beta1.LabelUrgency)
 			tc.summary.Skip = nil
 			require.Equal(t, []any{tc.scope.Kind, tc.scope.Name, nil, int64(4), int64(2), int64(1), "5m", int64(31), nil},
 				cells())
@@ -270,12 +270,12 @@ func TestTheReportsTablesShowTheResourceTheUrgencyAndTheCounts(t *testing.T) {
 }
 
 // record returns a valid Evidence with data, named and labelled by its fields.
-func record() *clusterv1alpha1.SpokeEvidence {
-	e := &clusterv1alpha1.SpokeEvidence{
+func record() *clusterv1beta1.SpokeEvidence {
+	e := &clusterv1beta1.SpokeEvidence{
 		Type:    "example.sbom.v1alpha1",
 		Source:  "workloads",
 		Time:    metav1.NewTime(time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)),
-		Subject: clusterv1alpha1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"},
+		Subject: clusterv1beta1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"},
 		Data:    runtime.RawExtension{Raw: []byte(`{}`)},
 	}
 	e.Identify()
@@ -288,11 +288,11 @@ func TestEvidenceHoldsDataOrBinaryData(t *testing.T) {
 	_, err := zw.Write([]byte(`{}`))
 	require.NoError(t, err)
 	require.NoError(t, zw.Close())
-	gz := ptr.To(clusterv1alpha1.DataContentEncodingGzip)
+	gz := ptr.To(clusterv1beta1.DataContentEncodingGzip)
 	for name, tc := range map[string]struct {
 		data     []byte
 		binary   []byte
-		encoding *clusterv1alpha1.DataContentEncoding
+		encoding *clusterv1beta1.DataContentEncoding
 		typ      field.ErrorType // empty when the record passes
 		path     string
 	}{
@@ -320,17 +320,17 @@ func TestEvidenceHoldsDataOrBinaryData(t *testing.T) {
 
 func TestEvidenceIsNamedAndLabelledByItsFields(t *testing.T) {
 	for name, tc := range map[string]struct {
-		mutate func(*clusterv1alpha1.SpokeEvidence)
+		mutate func(*clusterv1beta1.SpokeEvidence)
 		typ    field.ErrorType // empty when the record passes
 		path   string
 	}{
-		"a wrong name": {func(e *clusterv1alpha1.SpokeEvidence) { e.Name = "workloads-sbom" },
+		"a wrong name": {func(e *clusterv1beta1.SpokeEvidence) { e.Name = "workloads-sbom" },
 			field.ErrorTypeInvalid, "metadata.name"},
-		"a missing label": {func(e *clusterv1alpha1.SpokeEvidence) { e.Labels = nil },
+		"a missing label": {func(e *clusterv1beta1.SpokeEvidence) { e.Labels = nil },
 			field.ErrorTypeRequired, "metadata.labels[cluster.vexplain.bedag.ch/source]"},
-		"another label's value": {func(e *clusterv1alpha1.SpokeEvidence) { e.Labels[clusterv1alpha1.LabelSource] = "other" },
+		"another label's value": {func(e *clusterv1beta1.SpokeEvidence) { e.Labels[clusterv1beta1.LabelSource] = "other" },
 			field.ErrorTypeInvalid, "metadata.labels[cluster.vexplain.bedag.ch/source]"},
-		"an extra label": {func(e *clusterv1alpha1.SpokeEvidence) { e.Labels["team"] = "a" }, "", ""},
+		"an extra label": {func(e *clusterv1beta1.SpokeEvidence) { e.Labels["team"] = "a" }, "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := record()

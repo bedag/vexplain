@@ -224,6 +224,12 @@ linters:
           - kubeapilinter
         path: ^api/config/
         text: '(optionalfields: field IntroducedKind\.Group |requiredfields: field (RefusedType\.(Count|LastTime)|CollectorStream\.(Since|RenewTime)) )'
+      # Three required fields of the preview hold a struct of a beta package, whose required fields refuse the zero value.
+      # kube-api-linter reads no markers of another package, so it can't see them.
+      - linters:
+          - kubeapilinter
+        path: ^api/(config|fleet)/v1alpha1/
+        text: 'requiredfields: field (ExternalRunner\.ServiceAccountRef|ModelConfigSpec\.APIKeySecretRef|LedgerRecord\.Subject) '
       # A case's subject is the core group's when its group is empty, the same as absent, and its digest has one form for
       # both, which omitempty gives.
       - linters:

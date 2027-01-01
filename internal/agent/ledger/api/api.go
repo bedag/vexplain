@@ -37,6 +37,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/agent/evidence"
 	"github.com/bedag/vexplain/internal/agent/ledger"
 	"github.com/bedag/vexplain/internal/fleetclient"
@@ -222,7 +223,7 @@ func object(assessment string, attempt int32, e ledger.Entry) (*fleetv1alpha1.Le
 			return nil, err
 		}
 		if zipped.Len() < len(e.Output) {
-			obj.Output, obj.OutputContentEncoding = zipped.Bytes(), ptr.To(fleetv1alpha1.DataContentEncodingGzip)
+			obj.Output, obj.OutputContentEncoding = zipped.Bytes(), ptr.To(fleetv1beta1.DataContentEncodingGzip)
 		}
 	}
 	return obj, nil
@@ -261,7 +262,7 @@ func decode(obj *fleetv1alpha1.LedgerEntry) ([]byte, error) {
 		return nil, nil
 	case obj.OutputContentEncoding == nil:
 		return obj.Output, nil
-	case *obj.OutputContentEncoding != fleetv1alpha1.DataContentEncodingGzip:
+	case *obj.OutputContentEncoding != fleetv1beta1.DataContentEncodingGzip:
 		return nil, fmt.Errorf("the entry %s: unknown output encoding %q", obj.ID, *obj.OutputContentEncoding)
 	}
 	zr, err := gzip.NewReader(bytes.NewReader(obj.Output))

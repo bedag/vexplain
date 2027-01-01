@@ -26,7 +26,7 @@ import (
 
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/controller/hub/reports"
 	"github.com/bedag/vexplain/internal/playbook"
 )
@@ -39,21 +39,21 @@ const (
 
 // vanishedFinding is a finding that lost its results at resources that are still judged.
 type vanishedFinding struct {
-	key       string                // the finding's JSON
-	rank      int                   // of the most urgent of its results
-	urgent    *fleetv1alpha1.Result // that result
-	resources []string              // their label values
+	key       string               // the finding's JSON
+	rank      int                  // of the most urgent of its results
+	urgent    *fleetv1beta1.Result // that result
+	resources []string             // their label values
 }
 
 // logVanished logs the findings whose results, among stored, are not in want although want still judges their resource:
 // it gives the resource the subject's own result with an outcome other than error. stored is by name, without the
 // results of the resources that wait.
-func logVanished(ctx context.Context, name string, subject playbook.Ref, stored map[string]*fleetv1alpha1.Result,
-	want []fleetv1alpha1.Result) {
+func logVanished(ctx context.Context, name string, subject playbook.Ref, stored map[string]*fleetv1beta1.Result,
+	want []fleetv1beta1.Result) {
 	judged, wanted := map[string]bool{}, map[string]bool{}
 	for _, w := range want {
 		wanted[w.Name] = true
-		if len(w.Finding) == 0 && w.Outcome != fleetv1alpha1.OutcomeError {
+		if len(w.Finding) == 0 && w.Outcome != fleetv1beta1.OutcomeError {
 			judged[w.Resource.LabelValue()] = true
 		}
 	}
@@ -64,8 +64,8 @@ func logVanished(ctx context.Context, name string, subject playbook.Ref, stored 
 		if len(s.Finding) == 0 || wanted[n] || !judged[resource] {
 			continue
 		}
-		urgency := s.Properties[fleetv1alpha1.PropertyUrgency]
-		if s.Outcome == fleetv1alpha1.OutcomePass || s.Outcome == fleetv1alpha1.OutcomeSkip {
+		urgency := s.Properties[fleetv1beta1.PropertyUrgency]
+		if s.Outcome == fleetv1beta1.OutcomePass || s.Outcome == fleetv1beta1.OutcomeSkip {
 			urgency = ""
 		}
 		rank := reports.UrgencyRank(urgency)

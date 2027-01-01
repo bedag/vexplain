@@ -30,6 +30,7 @@ import (
 	"k8s.io/client-go/rest"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 )
 
 const (
@@ -95,8 +96,8 @@ func TestTheServerWaitsForEveryKindThatACallReads(t *testing.T) {
 	for _, kind := range cached {
 		kinds = append(kinds, fmt.Sprintf("%T", kind))
 	}
-	require.ElementsMatch(t, []string{"*v1alpha1.AgentProfile", "*v1alpha1.Playbook", "*v1alpha1.MCPServer",
-		"*v1alpha1.OperatorConfig", "*v1alpha1.Rule", "*v1alpha1.Spoke", "*v1alpha1.Investigation", "*v1.ConfigMap",
+	require.ElementsMatch(t, []string{"*v1alpha1.AgentProfile", "*v1beta1.Playbook", "*v1alpha1.MCPServer",
+		"*v1beta1.OperatorConfig", "*v1beta1.Rule", "*v1beta1.Spoke", "*v1alpha1.Investigation", "*v1.ConfigMap",
 		"*v1.Secret"}, kinds)
 }
 
@@ -120,7 +121,7 @@ func TestTheCacheHoldsOnlyTheLabelledSecretsOfTheOperatorsNamespace(t *testing.T
 		switch object.(type) {
 		case *corev1.Secret:
 			require.NotNil(t, by.Label)
-			require.True(t, by.Label.Matches(labels.Set{configv1alpha1.LabelMCPHeaders: labelled}))
+			require.True(t, by.Label.Matches(labels.Set{configv1beta1.LabelMCPHeaders: labelled}))
 			require.False(t, by.Label.Matches(labels.Set{configv1alpha1.LLMAPIKeyLabel: labelled}))
 			require.False(t, by.Label.Matches(labels.Set{}))
 		case *corev1.ConfigMap:

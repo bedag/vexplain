@@ -29,7 +29,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 )
 
 const inClusterField = "inCluster"
@@ -38,11 +38,11 @@ const inClusterField = "inCluster"
 // checked too.
 var _ = Describe("Spoke API", func() {
 	// spokeNamed returns a Spoke that the schema accepts.
-	spokeNamed := func(name string) *configv1alpha1.Spoke {
-		return &configv1alpha1.Spoke{
+	spokeNamed := func(name string) *configv1beta1.Spoke {
+		return &configv1beta1.Spoke{
 			ObjectMeta: metav1.ObjectMeta{Name: name},
-			Spec: configv1alpha1.SpokeSpec{
-				CredentialsSecretRef: configv1alpha1.SecretReference{Name: "spoke-credentials"},
+			Spec: configv1beta1.SpokeSpec{
+				CredentialsSecretRef: configv1beta1.SecretReference{Name: "spoke-credentials"},
 			},
 		}
 	}
@@ -104,19 +104,19 @@ var _ = Describe("Spoke API", func() {
 		obj := spokeNamed(apiName("cluster-a"))
 		createObject(obj)
 		renewed := metav1.NewTime(time.Date(2026, 12, 10, 9, 12, 0, 0, time.Local))
-		want := []configv1alpha1.SpokeCollector{{Name: "workloads", Version: ptr.To("0.3.1"),
-			Roles: []configv1alpha1.SpokeCollectorRole{{Role: configv1alpha1.CollectorRoleSpoke,
-				State: configv1alpha1.CollectorStreamLive, RenewTime: &renewed, Available: metav1.ConditionFalse}}}}
+		want := []configv1beta1.SpokeCollector{{Name: "workloads", Version: ptr.To("0.3.1"),
+			Roles: []configv1beta1.SpokeCollectorRole{{Role: configv1beta1.CollectorRoleSpoke,
+				State: configv1beta1.CollectorStreamLive, RenewTime: &renewed, Available: metav1.ConditionFalse}}}}
 
 		// The API server's answer to the update holds what it stored, so a pruned field is missing from it. The
 		// retry is for the Spoke controller's own status writes, which this suite's manager runs.
-		var got configv1alpha1.Spoke
+		var got configv1beta1.Spoke
 		Eventually(func(g Gomega) {
 			g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), &got)).To(Succeed())
 			got.Status.AvailableCollectors = ptr.To("3/4")
 			got.Status.Collectors = want
-			got.Status.Conditions = []metav1.Condition{{Type: configv1alpha1.ConditionCollectorsAvailable,
-				Status: metav1.ConditionFalse, Reason: configv1alpha1.ReasonCollectorsUnavailable,
+			got.Status.Conditions = []metav1.Condition{{Type: configv1beta1.ConditionCollectorsAvailable,
+				Status: metav1.ConditionFalse, Reason: configv1beta1.ReasonCollectorsUnavailable,
 				Message: "workloads: late", LastTransitionTime: renewed}}
 			g.Expect(k8sClient.Status().Update(ctx, &got)).To(Succeed())
 		}).Should(Succeed())
@@ -124,28 +124,28 @@ var _ = Describe("Spoke API", func() {
 		Expect(got.Status.AvailableCollectors).To(HaveValue(Equal("3/4")))
 		Expect(got.Status.Collectors).To(Equal(want))
 		Expect(got.Status.Conditions).To(HaveLen(1))
-		Expect(got.Status.Conditions[0].Reason).To(Equal(configv1alpha1.ReasonCollectorsUnavailable))
+		Expect(got.Status.Conditions[0].Reason).To(Equal(configv1beta1.ReasonCollectorsUnavailable))
 	})
 
 	It("accepts a Spoke with labels", func() {
 		obj := spokeNamed(apiName("cluster-a"))
-		obj.Spec.Labels = map[string]configv1alpha1.LabelValue{"example.com/env": "stage", "region": ""}
+		obj.Spec.Labels = map[string]configv1beta1.LabelValue{"example.com/env": "stage", "region": ""}
 
 		Expect(k8sClient.Create(ctx, obj)).To(Succeed())
 		DeferCleanup(func() { Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, obj))).To(Succeed()) })
 	})
 
 	DescribeTable("refuses a label that is no Kubernetes label, with",
-		func(labels map[string]configv1alpha1.LabelValue, message string) {
+		func(labels map[string]configv1beta1.LabelValue, message string) {
 			obj := spokeNamed(apiName("cluster-a"))
 			obj.Spec.Labels = labels
 
 			Expect(k8sClient.Create(ctx, obj)).To(refusedWith("spec.labels", message))
 		},
-		Entry("a key that is no label key", map[string]configv1alpha1.LabelValue{"env name": "v"}, "every key must be a valid label key"),
-		Entry("a value that is no label value", map[string]configv1alpha1.LabelValue{"env": "-a"}, "every value must be a valid label value"),
-		Entry("33 labels", func() map[string]configv1alpha1.LabelValue {
-			labels := map[string]configv1alpha1.LabelValue{}
+		Entry("a key that is no label key", map[string]configv1beta1.LabelValue{"env name": "v"}, "every key must be a valid label key"),
+		Entry("a value that is no label value", map[string]configv1beta1.LabelValue{"env": "-a"}, "every value must be a valid label value"),
+		Entry("33 labels", func() map[string]configv1beta1.LabelValue {
+			labels := map[string]configv1beta1.LabelValue{}
 			for i := range 33 {
 				labels["k"+strings.Repeat("a", i)] = "v"
 			}
@@ -169,7 +169,7 @@ var _ = Describe("Spoke API", func() {
 	})
 
 	Describe("status.clusterID", func() {
-		patchID := func(obj *configv1alpha1.Spoke, id *string) error {
+		patchID := func(obj *configv1beta1.Spoke, id *string) error {
 			base := obj.DeepCopy()
 			obj.Status.ClusterID = id
 			return k8sClient.Status().Patch(ctx, obj, client.MergeFrom(base))

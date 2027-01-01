@@ -60,10 +60,10 @@ const (
 // The objects of the fake API server: a playbook of images with a triage section, one of Roles without, and an
 // Assessment of an image's CVE, whose proposed fail the agent decided.
 const (
-	imagePlaybook = `{"apiVersion": "config.vexplain.bedag.ch/v1alpha1", "kind": "Playbook",
+	imagePlaybook = `{"apiVersion": "config.vexplain.bedag.ch/v1beta1", "kind": "Playbook",
 		"metadata": {"name": "container-cves"},
 		"spec": {"subject": {"group": "vexplain.bedag.ch", "kind": "Image"}, "triage": {"agentProfileRef": {"name": "soc"}}}}`
-	rolePlaybook = `{"apiVersion": "config.vexplain.bedag.ch/v1alpha1", "kind": "Playbook",
+	rolePlaybook = `{"apiVersion": "config.vexplain.bedag.ch/v1beta1", "kind": "Playbook",
 		"metadata": {"name": "role-grants"},
 		"spec": {"subject": {"group": "rbac.authorization.k8s.io", "kind": "Role"}}}`
 	judged = `{"apiVersion": "triage.vexplain.bedag.ch/v1alpha1", "kind": "Assessment",

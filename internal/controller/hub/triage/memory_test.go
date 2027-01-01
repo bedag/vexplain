@@ -23,7 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/apitest"
 	"github.com/bedag/vexplain/internal/fleetclient"
@@ -41,7 +41,7 @@ func peakOfGrouping(t testing.TB, images int, workloads ...int) (peak uint64, ma
 	live := apitest.NewLive()
 	groups := cases.NewGroups(fleet.Playbook)
 	require.NoError(t, fleetclient.ListResults(t.Context(), &apitest.FleetReader{Fleet: fleet, Live: live}, groups.Add,
-		client.MatchingLabels{fleetv1alpha1.LabelPlaybook: fleet.Playbook}))
+		client.MatchingLabels{fleetv1beta1.LabelPlaybook: fleet.Playbook}))
 	all := groups.Cases()
 	live.Sample()
 	runtime.KeepAlive(groups)

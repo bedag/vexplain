@@ -38,7 +38,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	configcontroller "github.com/bedag/vexplain/internal/controller/config"
 	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 )
@@ -76,8 +76,8 @@ var (
 	halfPastFive = sixUTC.Add(-30 * time.Minute).In(aheadOfUTC)
 
 	// refreshDaily and compactWeekly are schedules that a Collector's status lists.
-	refreshDaily  = configv1alpha1.ScheduleStatus{Name: scheduleRefresh, Schedule: cronDailyAtSix}
-	compactWeekly = configv1alpha1.ScheduleStatus{Name: scheduleCompact, Schedule: cronWeekly}
+	refreshDaily  = configv1beta1.ScheduleStatus{Name: scheduleRefresh, Schedule: cronDailyAtSix}
+	compactWeekly = configv1beta1.ScheduleStatus{Name: scheduleCompact, Schedule: cronWeekly}
 )
 
 // --- the scheduler on its own ---
@@ -202,13 +202,13 @@ func (e *schedulerEnv) notified() []string {
 }
 
 // handled returns the run-now value that the scheduler handled last for c.
-func (e *schedulerEnv) handled(c *configv1alpha1.Collector) string {
+func (e *schedulerEnv) handled(c *configv1beta1.Collector) string {
 	_, handled := e.scheduler.Fired(c)
 	return handled
 }
 
 // lastFire returns the last fire of the schedule of c that the scheduler recorded, which must exist.
-func (e *schedulerEnv) lastFire(c *configv1alpha1.Collector, schedule string) configcontroller.Fire {
+func (e *schedulerEnv) lastFire(c *configv1beta1.Collector, schedule string) configcontroller.Fire {
 	e.t.Helper()
 	fires, _ := e.scheduler.Fired(c)
 	last, ok := fires[schedule]
@@ -231,31 +231,31 @@ func drainEvents(events <-chan event.GenericEvent) []string {
 
 // scheduledCollector returns a Collector that is Ready for its generation, with settings, and whose status lists the
 // schedules, as the deployer records them.
-func scheduledCollector(schedules ...configv1alpha1.ScheduleStatus) *configv1alpha1.Collector {
-	c := &configv1alpha1.Collector{
+func scheduledCollector(schedules ...configv1beta1.ScheduleStatus) *configv1beta1.Collector {
+	c := &configv1beta1.Collector{
 		ObjectMeta: metav1.ObjectMeta{Name: graceCollector, UID: types.UID(graceCollector + "-uid-1"), Generation: 1},
-		Spec: configv1alpha1.CollectorSpec{
+		Spec: configv1beta1.CollectorSpec{
 			Package: examplePackage, Settings: &runtime.RawExtension{Raw: []byte(scheduledSettings)},
 		},
-		Status: configv1alpha1.CollectorStatus{Schedules: schedules},
+		Status: configv1beta1.CollectorStatus{Schedules: schedules},
 	}
 	setReady(c, metav1.ConditionTrue, 1)
 	return c
 }
 
 // setReady sets the Ready condition of c, for the generation.
-func setReady(c *configv1alpha1.Collector, ready metav1.ConditionStatus, generation int64) {
-	reason := configv1alpha1.ReasonHealthy
+func setReady(c *configv1beta1.Collector, ready metav1.ConditionStatus, generation int64) {
+	reason := configv1beta1.ReasonHealthy
 	if ready != metav1.ConditionTrue {
-		reason = configv1alpha1.ReasonProgressing
+		reason = configv1beta1.ReasonProgressing
 	}
-	meta.SetStatusCondition(&c.Status.Conditions, metav1.Condition{Type: configv1alpha1.ConditionReady, Status: ready,
+	meta.SetStatusCondition(&c.Status.Conditions, metav1.Condition{Type: configv1beta1.ConditionReady, Status: ready,
 		Reason: reason, ObservedGeneration: generation})
 }
 
 // withRunNow sets the run-now annotation of c to value, and returns c.
-func withRunNow(c *configv1alpha1.Collector, value string) *configv1alpha1.Collector {
-	c.Annotations = map[string]string{configv1alpha1.AnnotationRunNow: value}
+func withRunNow(c *configv1beta1.Collector, value string) *configv1beta1.Collector {
+	c.Annotations = map[string]string{configv1beta1.AnnotationRunNow: value}
 	return c
 }
 
@@ -337,7 +337,7 @@ func TestAScheduleOfACollectorThatIsntReadyIsSkipped(t *testing.T) {
 // A cron expression that never comes due, such as one for the 30th of February, leaves the schedule to run now alone.
 func TestAScheduleThatNeverComesDueFiresForRunNowAlone(t *testing.T) {
 	e := newSchedulerEnv(t)
-	c := scheduledCollector(configv1alpha1.ScheduleStatus{Name: scheduleRefresh, Schedule: cronNeverDue})
+	c := scheduledCollector(configv1beta1.ScheduleStatus{Name: scheduleRefresh, Schedule: cronNeverDue})
 	e.scheduler.Sync(c)
 
 	e.roundAt(sixUTC.Add(4 * 366 * 24 * time.Hour))
@@ -598,7 +598,7 @@ func (e *graceEnv) declare(schedules ...*collectorv1beta1.Schedule) {
 }
 
 // setTriggers writes the triggers into the spec of the Collector.
-func (e *graceEnv) setTriggers(triggers ...configv1alpha1.CollectorTrigger) {
+func (e *graceEnv) setTriggers(triggers ...configv1beta1.CollectorTrigger) {
 	e.t.Helper()
 	obj := e.collectorObject()
 	obj.Spec.Triggers = triggers
@@ -609,13 +609,13 @@ func (e *graceEnv) setTriggers(triggers ...configv1alpha1.CollectorTrigger) {
 func (e *graceEnv) annotateRunNow(value string) {
 	e.t.Helper()
 	obj := e.collectorObject()
-	obj.Annotations = map[string]string{configv1alpha1.AnnotationRunNow: value}
+	obj.Annotations = map[string]string{configv1beta1.AnnotationRunNow: value}
 	require.NoError(e.t, e.client.Update(e.t.Context(), obj))
 }
 
 // fireAt moves the clock of the deployer's scheduler to at, runs a round of it, waits for the fires that the round
 // started, and reconciles the Collector, as the deployer does when the scheduler asks it to. It returns the Collector.
-func (e *graceEnv) fireAt(r *configcontroller.CollectorReconciler, at time.Time) *configv1alpha1.Collector {
+func (e *graceEnv) fireAt(r *configcontroller.CollectorReconciler, at time.Time) *configv1beta1.Collector {
 	e.t.Helper()
 	e.scheduleClock.SetTime(at)
 	r.Scheduler.Round(e.t.Context())
@@ -626,9 +626,9 @@ func (e *graceEnv) fireAt(r *configcontroller.CollectorReconciler, at time.Time)
 }
 
 // scheduleNamed returns the status of the schedule of the name, which must exist.
-func scheduleNamed(t *testing.T, obj *configv1alpha1.Collector, name string) configv1alpha1.ScheduleStatus {
+func scheduleNamed(t *testing.T, obj *configv1beta1.Collector, name string) configv1beta1.ScheduleStatus {
 	t.Helper()
-	i := slices.IndexFunc(obj.Status.Schedules, func(s configv1alpha1.ScheduleStatus) bool { return s.Name == name })
+	i := slices.IndexFunc(obj.Status.Schedules, func(s configv1beta1.ScheduleStatus) bool { return s.Name == name })
 	require.GreaterOrEqual(t, i, 0, "the status lists no schedule %s", name)
 	return obj.Status.Schedules[i]
 }
@@ -639,19 +639,19 @@ func scheduleNamed(t *testing.T, obj *configv1alpha1.Collector, name string) con
 func TestTriggersThatNameNoScheduleOrACronExpressionThatDoesntParseAreTriggersInvalid(t *testing.T) {
 	for name, tc := range map[string]struct {
 		declared string
-		triggers []configv1alpha1.CollectorTrigger
+		triggers []configv1beta1.CollectorTrigger
 		says     []string
 	}{
 		"a trigger of a name that the collector doesn't declare": {cronEverySixHours,
-			[]configv1alpha1.CollectorTrigger{{Name: "nightly"}}, []string{`"nightly"`}},
+			[]configv1beta1.CollectorTrigger{{Name: "nightly"}}, []string{`"nightly"`}},
 		"a cron expression of six fields": {cronEverySixHours,
-			[]configv1alpha1.CollectorTrigger{{Name: scheduleRefresh, Schedule: ptr.To("0 */6 * * * *")}},
+			[]configv1beta1.CollectorTrigger{{Name: scheduleRefresh, Schedule: ptr.To("0 */6 * * * *")}},
 			[]string{quotedRefresh, "spec.triggers", "fields"}},
 		"a time zone": {cronEverySixHours,
-			[]configv1alpha1.CollectorTrigger{{Name: scheduleRefresh, Schedule: ptr.To("TZ=Europe/Zurich " + cronDailyAtSix)}},
+			[]configv1beta1.CollectorTrigger{{Name: scheduleRefresh, Schedule: ptr.To("TZ=Europe/Zurich " + cronDailyAtSix)}},
 			[]string{quotedRefresh, "time zone"}},
 		"a descriptor": {cronEverySixHours,
-			[]configv1alpha1.CollectorTrigger{{Name: scheduleRefresh, Schedule: ptr.To("@daily")}}, []string{quotedRefresh}},
+			[]configv1beta1.CollectorTrigger{{Name: scheduleRefresh, Schedule: ptr.To("@daily")}}, []string{quotedRefresh}},
 		"a declared cron expression that doesn't parse": {"61 * * * *", nil, []string{quotedRefresh, "the collector declares"}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -666,12 +666,12 @@ func TestTriggersThatNameNoScheduleOrACronExpressionThatDoesntParseAreTriggersIn
 			ready := e.reconcile(r)
 
 			require.Equal(t, metav1.ConditionFalse, ready.Status)
-			require.Equal(t, configv1alpha1.ReasonTriggersInvalid, ready.Reason, ready.Message)
+			require.Equal(t, configv1beta1.ReasonTriggersInvalid, ready.Reason, ready.Message)
 			for _, part := range tc.says {
 				require.Contains(t, ready.Message, part)
 			}
 			obj := e.collectorObject()
-			require.True(t, meta.IsStatusConditionTrue(obj.Status.Conditions, configv1alpha1.ConditionStalled))
+			require.True(t, meta.IsStatusConditionTrue(obj.Status.Conditions, configv1beta1.ConditionStalled))
 			require.NotNil(t, obj.Status.Capabilities, "what the package declares is recorded")
 			require.Empty(t, obj.Status.Schedules, "no schedule runs")
 		})
@@ -684,13 +684,13 @@ func TestTheStatusListsTheSchedulesWithTheCronExpressionsOfTheTriggers(t *testin
 	e := newGraceEnv(t)
 	e.declare(&collectorv1beta1.Schedule{Name: scheduleRefresh, Cron: "61 * * * *"},
 		&collectorv1beta1.Schedule{Name: scheduleCompact, Cron: cronWeekly})
-	e.setTriggers(configv1alpha1.CollectorTrigger{Name: scheduleRefresh, Schedule: ptr.To(cronHourly)},
-		configv1alpha1.CollectorTrigger{Name: scheduleCompact})
+	e.setTriggers(configv1beta1.CollectorTrigger{Name: scheduleRefresh, Schedule: ptr.To(cronHourly)},
+		configv1beta1.CollectorTrigger{Name: scheduleCompact})
 	r := e.start()
 
 	e.healthy(r)
 
-	require.Equal(t, []configv1alpha1.ScheduleStatus{
+	require.Equal(t, []configv1beta1.ScheduleStatus{
 		{Name: scheduleCompact, Schedule: cronWeekly}, {Name: scheduleRefresh, Schedule: cronHourly},
 	}, e.collectorObject().Status.Schedules)
 }
@@ -723,7 +723,7 @@ func TestAScheduleThatFiresAtItsTimeHasItsLastFireInTheStatus(t *testing.T) {
 	// The operator starts again, and loads the authority, so the collector's certificate stays.
 	e.collector.failFires(nil)
 	second := e.start()
-	require.Equal(t, configv1alpha1.ReasonHealthy, e.reconcile(second).Reason)
+	require.Equal(t, configv1beta1.ReasonHealthy, e.reconcile(second).Reason)
 	require.Equal(t, refresh, scheduleNamed(t, e.collectorObject(), scheduleRefresh), "what the status recorded stays")
 }
 
@@ -734,13 +734,13 @@ func TestRunNowWaitsUntilReadyFiresOnceAndIsRecorded(t *testing.T) {
 	e.declare(helloSchedules()...)
 	e.annotateRunNow(runNowFirst)
 	r := e.start()
-	require.Equal(t, configv1alpha1.ReasonProgressing, e.reconcile(r).Reason)
+	require.Equal(t, configv1beta1.ReasonProgressing, e.reconcile(r).Reason)
 	e.fireAt(r, e.now)
 	require.Empty(t, e.collector.fires(), "not Ready")
 
 	e.makeAvailable()
 	e.serve()
-	require.Equal(t, configv1alpha1.ReasonHealthy, e.reconcile(r).Reason)
+	require.Equal(t, configv1beta1.ReasonHealthy, e.reconcile(r).Reason)
 	obj := e.fireAt(r, e.now)
 
 	require.ElementsMatch(t, []string{scheduleRefresh, scheduleCompact}, e.collector.fires())
@@ -782,21 +782,21 @@ func TestAFailedFireForRunNowLeavesTheValueUnhandledAndRecordsTheFailure(t *test
 // The deployer reconciles a Collector when its generation changes, and when its run-now annotation does, which changes
 // no generation. Its own writes of the status change neither, and neither does another annotation.
 func TestTheDeployerHearsOfANewRunNowValue(t *testing.T) {
-	old := &configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: graceCollector, Generation: 1}}
-	updated := func(change func(*configv1alpha1.Collector)) bool {
+	old := &configv1beta1.Collector{ObjectMeta: metav1.ObjectMeta{Name: graceCollector, Generation: 1}}
+	updated := func(change func(*configv1beta1.Collector)) bool {
 		changed := old.DeepCopy()
 		change(changed)
 		return configcontroller.CollectorChanged.Update(event.UpdateEvent{ObjectOld: old, ObjectNew: changed})
 	}
 
-	require.True(t, updated(func(c *configv1alpha1.Collector) {
-		c.Annotations = map[string]string{configv1alpha1.AnnotationRunNow: runNowFirst}
+	require.True(t, updated(func(c *configv1beta1.Collector) {
+		c.Annotations = map[string]string{configv1beta1.AnnotationRunNow: runNowFirst}
 	}))
-	require.True(t, updated(func(c *configv1alpha1.Collector) { c.Generation = 2 }))
-	require.False(t, updated(func(c *configv1alpha1.Collector) {
+	require.True(t, updated(func(c *configv1beta1.Collector) { c.Generation = 2 }))
+	require.False(t, updated(func(c *configv1beta1.Collector) {
 		c.Annotations = map[string]string{"example.com/note": runNowFirst}
 	}))
-	require.False(t, updated(func(c *configv1alpha1.Collector) { c.Status.LastHandledRunNow = ptr.To(runNowFirst) }))
+	require.False(t, updated(func(c *configv1beta1.Collector) { c.Status.LastHandledRunNow = ptr.To(runNowFirst) }))
 }
 
 // This spec runs against the suite's manager, wired as in production, whose scheduler's clock stands still: run now
@@ -810,14 +810,14 @@ var _ = Describe("Running the schedules of a collector", func() {
 		name := newCollector(helloSpec(""))
 		serveFake(name, f)
 		makeAvailable(name, runningDigest)
-		expectReady(name, metav1.ConditionTrue, configv1alpha1.ReasonHealthy)
+		expectReady(name, metav1.ConditionTrue, configv1beta1.ReasonHealthy)
 
 		Eventually(func() error {
-			var obj configv1alpha1.Collector
+			var obj configv1beta1.Collector
 			if err := k8sClient.Get(ctx, client.ObjectKey{Name: name}, &obj); err != nil {
 				return err
 			}
-			obj.Annotations = map[string]string{configv1alpha1.AnnotationRunNow: runNowFirst}
+			obj.Annotations = map[string]string{configv1beta1.AnnotationRunNow: runNowFirst}
 			return k8sClient.Update(ctx, &obj)
 		}, deployTimeout, deployPoll).Should(Succeed())
 

@@ -30,7 +30,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/controller/hub/workers"
 )
 
@@ -54,7 +54,7 @@ func createObject(obj client.Object) {
 	Expect(k8sClient.Create(ctx, obj)).To(Succeed())
 	DeferCleanup(func() {
 		Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, obj))).To(Succeed())
-		if _, spoke := obj.(*configv1alpha1.Spoke); spoke {
+		if _, spoke := obj.(*configv1beta1.Spoke); spoke {
 			letGo(obj.GetName())
 		}
 	})
@@ -66,7 +66,7 @@ func createObject(obj client.Object) {
 func letGo(name string) {
 	GinkgoHelper()
 	Eventually(func() error {
-		var held configv1alpha1.Spoke
+		var held configv1beta1.Spoke
 		if err := k8sClient.Get(ctx, client.ObjectKey{Name: name}, &held); err != nil {
 			return client.IgnoreNotFound(err)
 		}
@@ -93,10 +93,10 @@ func kstatusOf(obj client.Object) status.Status {
 func expectConsistentConditions(generation, observed int64, conditions []metav1.Condition) {
 	GinkgoHelper()
 	Expect(observed).To(Equal(generation), "status.observedGeneration")
-	ready := meta.FindStatusCondition(conditions, configv1alpha1.ConditionReady)
+	ready := meta.FindStatusCondition(conditions, configv1beta1.ConditionReady)
 	Expect(ready).NotTo(BeNil())
-	reconciling := meta.FindStatusCondition(conditions, configv1alpha1.ConditionReconciling)
-	stalled := meta.FindStatusCondition(conditions, configv1alpha1.ConditionStalled)
+	reconciling := meta.FindStatusCondition(conditions, configv1beta1.ConditionReconciling)
+	stalled := meta.FindStatusCondition(conditions, configv1beta1.ConditionStalled)
 	Expect(reconciling == nil || stalled == nil).To(BeTrue(), "never both Reconciling and Stalled")
 	for _, c := range []*metav1.Condition{reconciling, stalled} {
 		if c == nil {

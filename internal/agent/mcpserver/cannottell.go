@@ -32,8 +32,8 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/catalog"
 	"github.com/bedag/vexplain/internal/fleetclient"
 	"github.com/bedag/vexplain/internal/playbook"
@@ -54,21 +54,21 @@ const (
 
 // means says what each reason of a subject's own result leaves open, for a reader who doesn't know the engine.
 var means = map[string]string{
-	fleetv1alpha1.ReasonCoverageBelowMinimum: "The findings of these subjects are judged; what can't be said is that a " +
+	fleetv1beta1.ReasonCoverageBelowMinimum: "The findings of these subjects are judged; what can't be said is that a " +
 		"subject holds no others.",
-	fleetv1alpha1.ReasonCoverageUnknown: "The findings of these subjects are judged; their source doesn't say how much of " +
+	fleetv1beta1.ReasonCoverageUnknown: "The findings of these subjects are judged; their source doesn't say how much of " +
 		"a subject it covers, so what can't be said is that a subject holds no others.",
-	fleetv1alpha1.ReasonSourceStale: "The findings of these subjects are judged; one of their sources has stopped " +
+	fleetv1beta1.ReasonSourceStale: "The findings of these subjects are judged; one of their sources has stopped " +
 		"reporting, so what it alone would find is as old as its last record.",
-	fleetv1alpha1.ReasonLabelsUnknown: "These subjects passed, and the pass doesn't count for now: only stale records say " +
+	fleetv1beta1.ReasonLabelsUnknown: "These subjects passed, and the pass doesn't count for now: only stale records say " +
 		"where they run. The next fresh record settles it.",
-	fleetv1alpha1.ReasonFindingsStale: "Every record of these subjects' findings is stale: the findings are the last known, " +
+	fleetv1beta1.ReasonFindingsStale: "Every record of these subjects' findings is stale: the findings are the last known, " +
 		"and newer ones are missing.",
-	fleetv1alpha1.ReasonFindingsMissing: "No findings source has reported on these subjects: nothing is known of them, " +
+	fleetv1beta1.ReasonFindingsMissing: "No findings source has reported on these subjects: nothing is known of them, " +
 		"good or bad.",
-	fleetv1alpha1.ReasonFindingsMalformed: "A record of these subjects' findings doesn't have the form that the playbook " +
+	fleetv1beta1.ReasonFindingsMalformed: "A record of these subjects' findings doesn't have the form that the playbook " +
 		"reads, so findings can be missing.",
-	fleetv1alpha1.ReasonPlaybookNotReady: "The playbook can't run, so none of these subjects is judged; notReady says why.",
+	fleetv1beta1.ReasonPlaybookNotReady: "The playbook can't run, so none of these subjects is judged; notReady says why.",
 }
 
 // propertyCoverage is the property by which a subject's own result says how much of the subject its findings source
@@ -150,21 +150,21 @@ type looksOnlyAt struct {
 // fleetOf is what cannotTell reads of the fleet besides the playbook: the Rules by name, and the clusters that the hub
 // serves.
 type fleetOf struct {
-	rules  map[string]*configv1alpha1.Rule
+	rules  map[string]*configv1beta1.Rule
 	spokes []string
 }
 
 // readFleet lists the Rules and the Spokes.
 func (s *Server) readFleet(ctx context.Context) (fleetOf, error) {
-	var rules configv1alpha1.RuleList
+	var rules configv1beta1.RuleList
 	if err := s.o.Client.List(ctx, &rules); err != nil {
 		return fleetOf{}, s.unavailable(ctx, "list the Rules", err)
 	}
-	var spokes configv1alpha1.SpokeList
+	var spokes configv1beta1.SpokeList
 	if err := s.o.Client.List(ctx, &spokes); err != nil {
 		return fleetOf{}, s.unavailable(ctx, "list the Spokes", err)
 	}
-	f := fleetOf{rules: make(map[string]*configv1alpha1.Rule, len(rules.Items))}
+	f := fleetOf{rules: make(map[string]*configv1beta1.Rule, len(rules.Items))}
 	for i := range rules.Items {
 		f.rules[rules.Items[i].Name] = &rules.Items[i]
 	}
@@ -176,12 +176,12 @@ func (s *Server) readFleet(ctx context.Context) (fleetOf, error) {
 }
 
 // tellOf fills in what the playbook can't speak for, beyond its unsearchable fields.
-func (s *Server) tellOf(ctx context.Context, p *configv1alpha1.Playbook, fleet fleetOf, tell *cannotTell) error {
+func (s *Server) tellOf(ctx context.Context, p *configv1beta1.Playbook, fleet fleetOf, tell *cannotTell) error {
 	tell.LooksOnlyAt = looksAt(p.Spec.Match)
 	if l := tell.LooksOnlyAt; l != nil {
 		l.Clusters, l.Namespaces = shortened(l.Clusters), shortened(l.Namespaces)
 	}
-	if c := meta.FindStatusCondition(p.Status.Conditions, configv1alpha1.ConditionReady); c == nil {
+	if c := meta.FindStatusCondition(p.Status.Conditions, configv1beta1.ConditionReady); c == nil {
 		tell.NotReady = notChecked
 	} else if c.Status != metav1.ConditionTrue {
 		tell.NotReady = shortened(c.Message)
@@ -211,7 +211,7 @@ func (t *cannotTell) shrink(subjects, collectors int) {
 
 // looksAt returns the selectors of the match as text, nil when it picks everything: an empty selector picks every
 // cluster or namespace, as an absent one.
-func looksAt(m *configv1alpha1.PlaybookMatch) *looksOnlyAt {
+func looksAt(m *configv1beta1.PlaybookMatch) *looksOnlyAt {
 	if m == nil {
 		return nil
 	}
@@ -231,7 +231,7 @@ func looksAt(m *configv1alpha1.PlaybookMatch) *looksOnlyAt {
 // awayFor returns the collectors that the playbook depends on and that are away, and the clusters of the Spokes that no
 // collector has reported from. Without a catalog, or when it can't tell, it returns the reason and no list: an empty
 // list would read as all present.
-func (s *Server) awayFor(p *configv1alpha1.Playbook, fleet fleetOf) ([]away, string) {
+func (s *Server) awayFor(p *configv1beta1.Playbook, fleet fleetOf) ([]away, string) {
 	if s.o.Collectors == nil {
 		return nil, collectorsUnknown
 	}
@@ -262,7 +262,7 @@ func (s *Server) awayFor(p *configv1alpha1.Playbook, fleet fleetOf) ([]away, str
 
 // unjudgedBy adds to tell the subjects of the playbook's results without a finding that don't pass, by the reason that
 // the engine gave, the reason of the most subjects first.
-func (s *Server) unjudgedBy(ctx context.Context, p *configv1alpha1.Playbook, tell *cannotTell) error {
+func (s *Server) unjudgedBy(ctx context.Context, p *configv1beta1.Playbook, tell *cannotTell) error {
 	type cause struct{ reason, message string } // the message where there is no reason
 	type group struct {
 		subjects sets.Set[string]
@@ -270,13 +270,13 @@ func (s *Server) unjudgedBy(ctx context.Context, p *configv1alpha1.Playbook, tel
 		coverage *span
 	}
 	groups := map[cause]*group{}
-	if err := fleetclient.ListResults(ctx, s.o.Hub, func(page []fleetv1alpha1.Result) {
+	if err := fleetclient.ListResults(ctx, s.o.Hub, func(page []fleetv1beta1.Result) {
 		for _, r := range page {
-			if r.Outcome == fleetv1alpha1.OutcomePass {
+			if r.Outcome == fleetv1beta1.OutcomePass {
 				continue
 			}
 			message, subject := ptr.Deref(r.Message, ""), r.Subject.LabelValue()
-			c := cause{reason: r.Properties[fleetv1alpha1.PropertyReason]}
+			c := cause{reason: r.Properties[fleetv1beta1.PropertyReason]}
 			// Only the engine's own words go to a model unquoted: a rule's property of the same name counts as none.
 			if means[c.reason] == "" {
 				c = cause{message: message}
@@ -292,7 +292,7 @@ func (s *Server) unjudgedBy(ctx context.Context, p *configv1alpha1.Playbook, tel
 			}
 			g.messages[message].Insert(subject)
 			covers, err := strconv.Atoi(r.Properties[propertyCoverage])
-			if c.reason != fleetv1alpha1.ReasonCoverageBelowMinimum || err != nil {
+			if c.reason != fleetv1beta1.ReasonCoverageBelowMinimum || err != nil {
 				continue
 			}
 			if g.coverage == nil {
@@ -300,8 +300,8 @@ func (s *Server) unjudgedBy(ctx context.Context, p *configv1alpha1.Playbook, tel
 			}
 			g.coverage.Min, g.coverage.Max = min(g.coverage.Min, covers), max(g.coverage.Max, covers)
 		}
-	}, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: p.Name,
-		fleetv1alpha1.LabelFinding: fleetv1alpha1.FindingNone}); err != nil {
+	}, client.MatchingLabels{fleetv1beta1.LabelPlaybook: p.Name,
+		fleetv1beta1.LabelFinding: fleetv1beta1.FindingNone}); err != nil {
 		return s.unavailable(ctx, "read the results of the playbook "+p.Name+" without a finding", err)
 	}
 	for _, c := range slices.SortedFunc(maps.Keys(groups), func(a, b cause) int {
@@ -310,7 +310,7 @@ func (s *Server) unjudgedBy(ctx context.Context, p *configv1alpha1.Playbook, tel
 	}) {
 		g := groups[c]
 		u := unjudged{Reason: c.reason, Means: means[c.reason], Subjects: g.subjects.Len(), CoveragePercent: g.coverage}
-		if c.reason == fleetv1alpha1.ReasonCoverageBelowMinimum {
+		if c.reason == fleetv1beta1.ReasonCoverageBelowMinimum {
 			u.MinCoveragePercent = ptr.To(ptr.Deref(p.Spec.Findings.MinCoveragePercent, 100))
 		}
 		for _, message := range slices.SortedFunc(maps.Keys(g.messages), func(a, b string) int {

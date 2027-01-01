@@ -30,8 +30,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/collector/streams"
 	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
@@ -56,9 +56,9 @@ func exploited(id string, yes bool) collector.Record {
 }
 
 // storedEvidence returns the record of the name that the hub holds.
-func storedEvidence(t *testing.T, c client.Reader, name string) fleetv1alpha1.HubEvidence {
+func storedEvidence(t *testing.T, c client.Reader, name string) fleetv1beta1.HubEvidence {
 	t.Helper()
-	var e fleetv1alpha1.HubEvidence
+	var e fleetv1beta1.HubEvidence
 	require.NoError(t, c.Get(t.Context(), client.ObjectKey{Name: name}, &e))
 	return e
 }
@@ -75,8 +75,8 @@ func TestPutWritesOnlyANewDigest(t *testing.T) {
 	require.Equal(t, records.Digest(exploited(cve1, false)), digest)
 	created := storedEvidence(t, c, name)
 	require.Nil(t, created.Cluster)
-	require.NotContains(t, created.Labels, fleetv1alpha1.LabelCluster)
-	require.Equal(t, knownExploited, created.Labels[fleetv1alpha1.LabelSource])
+	require.NotContains(t, created.Labels, fleetv1beta1.LabelCluster)
+	require.Equal(t, knownExploited, created.Labels[fleetv1beta1.LabelSource])
 	require.Equal(t, digest, created.Annotations[records.AnnotationDigest])
 
 	again := exploited(cve1, false)
@@ -165,10 +165,10 @@ func declaredByKnownExploited(watches bool) *records.Declared {
 }
 
 // streamIs returns whether rt reports the collector's stream of the hub role, alone, in the state.
-func streamIs(rt *streams.Runtime, name string, state configv1alpha1.CollectorStreamState) func() bool {
+func streamIs(rt *streams.Runtime, name string, state configv1beta1.CollectorStreamState) func() bool {
 	return func() bool {
 		reported := rt.Streams(name)
-		return len(reported) == 1 && reported[0].Role == configv1alpha1.CollectorRoleHub && reported[0].State == state
+		return len(reported) == 1 && reported[0].Role == configv1beta1.CollectorRoleHub && reported[0].State == state
 	}
 }
 
@@ -210,20 +210,20 @@ func TestAnAnswerIsLeftToTheOperationsThatWroteIt(t *testing.T) {
 	require.NoError(t, err)
 	rt := startStreams(t, streams.Options{
 		Pool:   syncedWatcher{},
-		Stores: map[configv1alpha1.CollectorRole]streams.Store{configv1alpha1.CollectorRoleHub: s},
+		Stores: map[configv1beta1.CollectorRole]streams.Store{configv1beta1.CollectorRoleHub: s},
 		Context: func(context.Context) (*collectorv1beta1.Context, error) {
 			return &collectorv1beta1.Context{Cluster: "local"}, nil
 		},
 	})
 	gone := func(name string) bool {
-		return apierrors.IsNotFound(c.Get(t.Context(), client.ObjectKey{Name: name}, &fleetv1alpha1.HubEvidence{}))
+		return apierrors.IsNotFound(c.Get(t.Context(), client.ObjectKey{Name: name}, &fleetv1beta1.HubEvidence{}))
 	}
 
-	rt.Sync(&configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: knownExploited},
-		Spec: configv1alpha1.CollectorSpec{Role: configv1alpha1.CollectorRoleHub}}, declaredByKnownExploited(true))
+	rt.Sync(&configv1beta1.Collector{ObjectMeta: metav1.ObjectMeta{Name: knownExploited},
+		Spec: configv1beta1.CollectorSpec{Role: configv1beta1.CollectorRoleHub}}, declaredByKnownExploited(true))
 
 	// The stream is Live once the end of its initial events deleted what they left out.
-	require.Eventually(t, streamIs(rt, knownExploited, configv1alpha1.CollectorStreamLive), 30*time.Second,
+	require.Eventually(t, streamIs(rt, knownExploited, configv1beta1.CollectorStreamLive), 30*time.Second,
 		20*time.Millisecond, "the stream doesn't get Live")
 	require.True(t, gone(streamed), "the end of the initial events leaves the earlier stream's record")
 	require.False(t, gone(answer), "the end of the initial events deletes the answer")

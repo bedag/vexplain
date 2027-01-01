@@ -34,7 +34,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/evidence"
 	"github.com/bedag/vexplain/internal/agent/ledger"
@@ -180,8 +182,8 @@ func TestACaseWithoutAFindingsLineStartsAtItsRecords(t *testing.T) {
 func TestTheInstructionsComeInFourParts(t *testing.T) {
 	const procedure = "Settle whether the fix is installed before anything else."
 	s := mcpservertest.Serve(t, func(c *mcpservertest.Setup) {
-		c.Playbook.Spec.Triage.Instructions = &configv1alpha1.Instructions{
-			ConfigMapKeyRef: &configv1alpha1.ConfigMapKeyRef{Name: "container-cves-instructions", Key: instructionsKey}}
+		c.Playbook.Spec.Triage.Instructions = &configv1beta1.Instructions{
+			ConfigMapKeyRef: &configv1beta1.ConfigMapKeyRef{Name: "container-cves-instructions", Key: instructionsKey}}
 		c.Objects = append(c.Objects, &corev1.ConfigMap{
 			ObjectMeta: metav1.ObjectMeta{Namespace: mcpservertest.Namespace, Name: "container-cves-instructions"},
 			Data:       map[string]string{instructionsKey: procedure}})
@@ -197,8 +199,8 @@ func TestTheInstructionsComeInFourParts(t *testing.T) {
 
 func TestInstructionsThatAreMissingAreNeverReplaced(t *testing.T) {
 	s := mcpservertest.Serve(t, func(c *mcpservertest.Setup) {
-		c.Playbook.Spec.Triage.Instructions = &configv1alpha1.Instructions{
-			ConfigMapKeyRef: &configv1alpha1.ConfigMapKeyRef{Name: "gone", Key: instructionsKey}}
+		c.Playbook.Spec.Triage.Instructions = &configv1beta1.Instructions{
+			ConfigMapKeyRef: &configv1beta1.ConfigMapKeyRef{Name: "gone", Key: instructionsKey}}
 	})
 	text := refused(t, s.Session(t, mcpservertest.BuiltinRunner), getCase, map[string]any{argCase: s.Handle})
 	require.Contains(t, text, "gone")
@@ -220,7 +222,7 @@ func TestOwnerValuesNeverReachWhatIsShown(t *testing.T) {
 		func(c *mcpservertest.Setup) {
 			c.Types[mcpservertest.PresenceType] = evidence.Type{
 				Subjects: c.Types[mcpservertest.PresenceType].Subjects, Withheld: []string{"/workloads/0/labels"}}
-			c.Playbook.Spec.Triage.Evidence = &configv1alpha1.TriageEvidence{Include: []configv1alpha1.TriageEvidenceType{
+			c.Playbook.Spec.Triage.Evidence = &configv1beta1.TriageEvidence{Include: []configv1beta1.TriageEvidenceType{
 				{Type: mcpservertest.SBOMType}, {Type: mcpservertest.PresenceType}}}
 		})
 	session := s.Session(t, mcpservertest.BuiltinRunner)
@@ -251,19 +253,19 @@ func TestTheModelSeesWhatTheResultsSay(t *testing.T) {
 	s := mcpservertest.Serve(t, func(c *mcpservertest.Setup) {
 		n := 0
 		for _, obj := range c.Objects {
-			if result, isResult := obj.(*fleetv1alpha1.Result); isResult {
+			if result, isResult := obj.(*fleetv1beta1.Result); isResult {
 				result.Message, result.Properties = ptr.To("no fix exists"), map[string]string{epss: fmt.Sprintf("0.%d", n)}
 				n++
 			}
 		}
 		for i := range 5 {
 			c.Objects = append(c.Objects, said(found(mcpservertest.Playbook, c.Assessment.Spec.Subject.Name,
-				c.Assessment.Spec.FindingKey, fleetv1alpha1.OutcomeWarn, fmt.Sprintf("more-%d", i),
+				c.Assessment.Spec.FindingKey, fleetv1beta1.OutcomeWarn, fmt.Sprintf("more-%d", i),
 				map[string]string{epss: fmt.Sprintf("0.%d", i+2)}), fmt.Sprintf("message %d", i)))
 		}
 		c.Objects = append(c.Objects, said(found(mcpservertest.Playbook, c.Assessment.Spec.Subject.Name, keyOf(lookedUp),
-			fleetv1alpha1.OutcomeWarn, "web", map[string]string{"other": "case"}), "another case of the image"))
-		c.Playbook.Spec.Triage.Validations = []configv1alpha1.TriageValidation{{Name: "whole",
+			fleetv1beta1.OutcomeWarn, "web", map[string]string{"other": "case"}), "another case of the image"))
+		c.Playbook.Spec.Triage.Validations = []configv1beta1.TriageValidation{{Name: "whole",
 			Expression: `case.results.propertyValues.epss.size() == 7 && !has(case.results.messages)`, Message: "Not whole."}}
 	})
 	session := s.Session(t, mcpservertest.BuiltinRunner)
@@ -291,7 +293,7 @@ func TestTheResultsTextsCountWithinTheCasesBudget(t *testing.T) {
 			withData(mcpservertest.SBOMType, sbom(500, func(i int) string { return fmt.Sprintf("package-%d", i) })),
 			func(c *mcpservertest.Setup) {
 				for _, obj := range c.Objects {
-					if result, isResult := obj.(*fleetv1alpha1.Result); isResult && texts {
+					if result, isResult := obj.(*fleetv1beta1.Result); isResult && texts {
 						result.Properties = map[string]string{}
 						for p := range 32 {
 							result.Properties[fmt.Sprintf("p%02d", p)] = strings.Repeat("x", 1000)
@@ -313,7 +315,7 @@ func TestLongTextsLeaveRoomForTheFinding(t *testing.T) {
 	s := mcpservertest.Serve(t, withLimits(configv1alpha1.AgentLimits{CaseFileMaxTokens: ptr.To[int32](1000)}),
 		func(c *mcpservertest.Setup) {
 			for _, obj := range c.Objects {
-				if result, isResult := obj.(*fleetv1alpha1.Result); isResult {
+				if result, isResult := obj.(*fleetv1beta1.Result); isResult {
 					result.Message, result.Properties = ptr.To(strings.Repeat("m", 1300)), map[string]string{}
 					for p := range 200 {
 						result.Properties[fmt.Sprintf("p%03d-%s", p, strings.Repeat("n", 50))] = strings.Repeat("x", 100)
@@ -361,7 +363,7 @@ func TestTheCaseIsCutToItsLimit(t *testing.T) {
 		withLimits(configv1alpha1.AgentLimits{CaseFileMaxTokens: ptr.To(int32(1000))}),
 		func(c *mcpservertest.Setup) {
 			c.Playbook.Spec.Triage.Evidence.Include = append(c.Playbook.Spec.Triage.Evidence.Include,
-				configv1alpha1.TriageEvidenceType{Type: mcpservertest.PresenceType})
+				configv1beta1.TriageEvidenceType{Type: mcpservertest.PresenceType})
 		})
 	file := readCase(t, s, s.Session(t, mcpservertest.BuiltinRunner))
 
@@ -418,7 +420,7 @@ func TestACaseWithoutAResultInTheHubIsNotServed(t *testing.T) {
 	s := mcpservertest.Serve(t, func(c *mcpservertest.Setup) {
 		// The hub holds results of the subject's other finding alone.
 		for _, object := range c.Objects {
-			object.(*fleetv1alpha1.Result).Finding = map[string]string{"vulnerabilityID": otherVulnerability, "packageID": "pkg:deb/debian/zlib1g@1.2.13"}
+			object.(*fleetv1beta1.Result).Finding = map[string]string{"vulnerabilityID": otherVulnerability, "packageID": "pkg:deb/debian/zlib1g@1.2.13"}
 		}
 	})
 	text := refused(t, s.Session(t, mcpservertest.BuiltinRunner), getCase, map[string]any{argCase: s.Handle})
@@ -429,10 +431,10 @@ func TestACaseWithoutAResultInTheHubIsNotServed(t *testing.T) {
 // What is withheld of an entry is decided by the entry and by the catalog's word on its type, never by the playbook as
 // it is now: a playbook that is edited during a run must not uncover a finding's withheld fields.
 func TestWhatAFindingWithholdsDoesntFollowThePlaybook(t *testing.T) {
-	for name, edit := range map[string]func(*configv1alpha1.Playbook){
-		"the findings line is gone":        func(p *configv1alpha1.Playbook) { p.Spec.Findings = nil },
-		"the list has another name":        func(p *configv1alpha1.Playbook) { p.Spec.Findings.Each = "findings" },
-		"the findings are of another type": func(p *configv1alpha1.Playbook) { p.Spec.Findings.Type = mcpservertest.SBOMType },
+	for name, edit := range map[string]func(*configv1beta1.Playbook){
+		"the findings line is gone":        func(p *configv1beta1.Playbook) { p.Spec.Findings = nil },
+		"the list has another name":        func(p *configv1beta1.Playbook) { p.Spec.Findings.Each = "findings" },
+		"the findings are of another type": func(p *configv1beta1.Playbook) { p.Spec.Findings.Type = mcpservertest.SBOMType },
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := mcpservertest.Serve(t, func(c *mcpservertest.Setup) {
@@ -440,12 +442,12 @@ func TestWhatAFindingWithholdsDoesntFollowThePlaybook(t *testing.T) {
 					Subjects: c.Types[mcpservertest.FindingsType].Subjects, Withheld: []string{"/vulnerabilities/*/sources"}}
 				// The findings record is in the case too, so that a search reaches both its entry and the finding's.
 				c.Playbook.Spec.Triage.Evidence.Include = append(c.Playbook.Spec.Triage.Evidence.Include,
-					configv1alpha1.TriageEvidenceType{Type: mcpservertest.FindingsType})
+					configv1beta1.TriageEvidenceType{Type: mcpservertest.FindingsType})
 			})
 			session := s.Session(t, mcpservertest.BuiltinRunner)
 			readCase(t, s, session)
 
-			playbook := &configv1alpha1.Playbook{}
+			playbook := &configv1beta1.Playbook{}
 			require.NoError(t, s.Client.Get(t.Context(), client.ObjectKey{Name: mcpservertest.Playbook}, playbook))
 			edit(playbook)
 			require.NoError(t, s.Client.Update(t.Context(), playbook))
@@ -552,7 +554,7 @@ func (u unsynced) Type(evidenceType string) (evidence.Type, bool, error) {
 	return u.Reader.Type(evidenceType)
 }
 
-func (u unsynced) Records(ctx context.Context, evidenceType string, subject fleetv1alpha1.ObjectRef) (
+func (u unsynced) Records(ctx context.Context, evidenceType string, subject fleetv1beta1.ObjectRef) (
 	[]evidence.Record, error) {
 	if u.behind.Load() {
 		return nil, evidence.ErrNotSynced

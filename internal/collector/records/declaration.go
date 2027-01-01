@@ -25,7 +25,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
@@ -55,29 +55,29 @@ type Stream struct {
 
 // DeclaredKind is a kind that a collector introduces.
 type DeclaredKind struct {
-	Group string                   `json:"group,omitempty"`
-	Kind  string                   `json:"kind"`
-	Key   string                   `json:"key"`
-	Scope configv1alpha1.KindScope `json:"scope"`
+	Group string                  `json:"group,omitempty"`
+	Kind  string                  `json:"kind"`
+	Key   string                  `json:"key"`
+	Scope configv1beta1.KindScope `json:"scope"`
 }
 
 // DeclaredType is a type that a collector produces. An untyped one has no schema.
 type DeclaredType struct {
-	Type          string                     `json:"type"`
-	Subjects      []configv1alpha1.GroupKind `json:"subjects"`
-	Resources     []configv1alpha1.GroupKind `json:"resources,omitempty"`
-	MaxAgeSeconds *int64                     `json:"maxAgeSeconds,omitempty"`
-	Schema        json.RawMessage            `json:"schema,omitempty"`
+	Type          string                    `json:"type"`
+	Subjects      []configv1beta1.GroupKind `json:"subjects"`
+	Resources     []configv1beta1.GroupKind `json:"resources,omitempty"`
+	MaxAgeSeconds *int64                    `json:"maxAgeSeconds,omitempty"`
+	Schema        json.RawMessage           `json:"schema,omitempty"`
 }
 
 // DeclaredOperation is work that a collector does on demand.
 type DeclaredOperation struct {
-	Name           string                        `json:"name"`
-	Subject        configv1alpha1.GroupKind      `json:"subject"`
-	Produces       []string                      `json:"produces,omitempty"`
-	Consumes       []configv1alpha1.ConsumedType `json:"consumes,omitempty"`
-	When           configv1alpha1.OperationWhen  `json:"when"`
-	TimeoutSeconds int64                         `json:"timeoutSeconds"`
+	Name           string                       `json:"name"`
+	Subject        configv1beta1.GroupKind      `json:"subject"`
+	Produces       []string                     `json:"produces,omitempty"`
+	Consumes       []configv1beta1.ConsumedType `json:"consumes,omitempty"`
+	When           configv1beta1.OperationWhen  `json:"when"`
+	TimeoutSeconds int64                        `json:"timeoutSeconds"`
 }
 
 // DeclaredFeed is a feed of a collector's own.
@@ -88,33 +88,33 @@ type DeclaredFeed struct {
 }
 
 var (
-	kindScopes = map[collector.KindScope]configv1alpha1.KindScope{
-		collector.KindScopeFleet: configv1alpha1.KindScopeFleet, collector.KindScopeCluster: configv1alpha1.KindScopeCluster,
+	kindScopes = map[collector.KindScope]configv1beta1.KindScope{
+		collector.KindScopeFleet: configv1beta1.KindScopeFleet, collector.KindScopeCluster: configv1beta1.KindScopeCluster,
 	}
-	operationWhens = map[collector.When]configv1alpha1.OperationWhen{
-		collector.WhenEverySubject: configv1alpha1.OperationWhenEverySubject,
-		collector.WhenOnRequest:    configv1alpha1.OperationWhenOnRequest,
+	operationWhens = map[collector.When]configv1beta1.OperationWhen{
+		collector.WhenEverySubject: configv1beta1.OperationWhenEverySubject,
+		collector.WhenOnRequest:    configv1beta1.OperationWhenOnRequest,
 	}
 	// An unset OnChange reads as Ask.
-	onChanges = map[collector.OnChange]configv1alpha1.OnChange{
-		0: configv1alpha1.OnChangeAsk, collector.OnChangeAsk: configv1alpha1.OnChangeAsk,
-		collector.OnChangeIgnore: configv1alpha1.OnChangeIgnore,
+	onChanges = map[collector.OnChange]configv1beta1.OnChange{
+		0: configv1beta1.OnChangeAsk, collector.OnChangeAsk: configv1beta1.OnChangeAsk,
+		collector.OnChangeIgnore: configv1beta1.OnChangeIgnore,
 	}
 )
 
-func groupKinds(gks []schema.GroupKind) []configv1alpha1.GroupKind {
+func groupKinds(gks []schema.GroupKind) []configv1beta1.GroupKind {
 	if len(gks) == 0 {
 		return nil
 	}
-	out := make([]configv1alpha1.GroupKind, 0, len(gks))
+	out := make([]configv1beta1.GroupKind, 0, len(gks))
 	for _, gk := range gks {
-		k := configv1alpha1.GroupKind{Kind: gk.Kind}
+		k := configv1beta1.GroupKind{Kind: gk.Kind}
 		if gk.Group != "" {
 			k.Group = &gk.Group
 		}
 		out = append(out, k)
 	}
-	slices.SortFunc(out, func(a, b configv1alpha1.GroupKind) int {
+	slices.SortFunc(out, func(a, b configv1beta1.GroupKind) int {
 		return cmp.Or(strings.Compare(deref(a.Group), deref(b.Group)), strings.Compare(a.Kind, b.Kind))
 	})
 	return out
@@ -130,7 +130,7 @@ func deref(s *string) string {
 // DeclarationOf returns what the Collector c declares, as d says it was last read, with its stream in state s. Each
 // type has the maximum age of spec.produces where that is shorter than the declared one, or none is declared, and the
 // grace is spec.graceSeconds, else 300.
-func DeclarationOf(c *configv1alpha1.Collector, d *Declared, s Stream) Declaration {
+func DeclarationOf(c *configv1beta1.Collector, d *Declared, s Stream) Declaration {
 	out := Declaration{
 		Version: d.Version, GraceSeconds: DefaultGraceSeconds, Stream: s,
 		Kinds: []DeclaredKind{}, Types: []DeclaredType{}, Operations: []DeclaredOperation{}, Feeds: []DeclaredFeed{},
@@ -166,9 +166,9 @@ func DeclarationOf(c *configv1alpha1.Collector, d *Declared, s Stream) Declarati
 			When: operationWhens[op.When], TimeoutSeconds: int64(timeout / time.Second),
 		}
 		for _, c := range op.Consumes {
-			o.Consumes = append(o.Consumes, configv1alpha1.ConsumedType{Type: c.Type, OnChange: onChanges[c.OnChange]})
+			o.Consumes = append(o.Consumes, configv1beta1.ConsumedType{Type: c.Type, OnChange: onChanges[c.OnChange]})
 		}
-		slices.SortFunc(o.Consumes, func(a, b configv1alpha1.ConsumedType) int { return strings.Compare(a.Type, b.Type) })
+		slices.SortFunc(o.Consumes, func(a, b configv1beta1.ConsumedType) int { return strings.Compare(a.Type, b.Type) })
 		out.Operations = append(out.Operations, o)
 	}
 	for _, f := range d.Feeds {

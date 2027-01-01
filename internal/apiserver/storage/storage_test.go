@@ -41,7 +41,7 @@ import (
 	apistorage "k8s.io/apiserver/pkg/storage"
 	"k8s.io/utils/ptr"
 
-	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
+	clusterv1beta1 "github.com/bedag/vexplain/api/cluster/v1beta1"
 	"github.com/bedag/vexplain/internal/apiserver/storage"
 	"github.com/bedag/vexplain/internal/apiserver/store"
 )
@@ -76,21 +76,21 @@ var (
 	}
 )
 
-// newCodec returns the codec of the cluster group as an API server has it: its scheme holds the group at v1alpha1
-// and at the internal version, with the same Go types, and the codec stores objects at v1alpha1.
+// newCodec returns the codec of the cluster group as an API server has it: its scheme holds the group at v1beta1 and
+// at the internal version, with the same Go types, and the codec stores objects at v1beta1.
 func newCodec() runtime.Codec {
 	scheme := runtime.NewScheme()
-	utilruntime.Must(clusterv1alpha1.AddToScheme(scheme))
+	utilruntime.Must(clusterv1beta1.AddToScheme(scheme))
 	scheme.AddKnownTypes(schema.GroupVersion{Group: group, Version: runtime.APIVersionInternal},
-		&clusterv1alpha1.SpokeEvidence{}, &clusterv1alpha1.SpokeEvidenceList{},
-		&clusterv1alpha1.ResourceReport{}, &clusterv1alpha1.ResourceReportList{})
-	return serializer.NewCodecFactory(scheme).LegacyCodec(clusterv1alpha1.SchemeGroupVersion)
+		&clusterv1beta1.SpokeEvidence{}, &clusterv1beta1.SpokeEvidenceList{},
+		&clusterv1beta1.ResourceReport{}, &clusterv1beta1.ResourceReportList{})
+	return serializer.NewCodecFactory(scheme).LegacyCodec(clusterv1beta1.SchemeGroupVersion)
 }
 
 func newReports(s store.Store) *storage.Storage {
 	return storage.New(s, reports, reportsPrefix, codec, 0, 4<<20,
-		func() runtime.Object { return &clusterv1alpha1.ResourceReport{} },
-		func() runtime.Object { return &clusterv1alpha1.ResourceReportList{} })
+		func() runtime.Object { return &clusterv1beta1.ResourceReport{} },
+		func() runtime.Object { return &clusterv1beta1.ResourceReportList{} })
 }
 
 // newEvidences returns the storage of Evidence in s, which stores objects of at most maxObjectBytes; 0 sets no bound.
@@ -102,28 +102,28 @@ func newEvidences(s store.Store, maxObjectBytes int64) *storage.Storage {
 // newBoundedEvidences is newEvidences with an answer to a list of at most maxListBytes.
 func newBoundedEvidences(s store.Store, maxObjectBytes, maxListBytes int64) *storage.Storage {
 	return storage.New(s, evidences, evidencesPrefix, codec, maxObjectBytes, maxListBytes,
-		func() runtime.Object { return &clusterv1alpha1.SpokeEvidence{} },
-		func() runtime.Object { return &clusterv1alpha1.SpokeEvidenceList{} })
+		func() runtime.Object { return &clusterv1beta1.SpokeEvidence{} },
+		func() runtime.Object { return &clusterv1beta1.SpokeEvidenceList{} })
 }
 
 // report returns a report about the Deployment name in namespace, labelled with app.
-func report(namespace, name, app string) *clusterv1alpha1.ResourceReport {
-	return &clusterv1alpha1.ResourceReport{
+func report(namespace, name, app string) *clusterv1beta1.ResourceReport {
+	return &clusterv1beta1.ResourceReport{
 		ObjectMeta: metav1.ObjectMeta{
 			Namespace: namespace, Name: name, UID: types.UID(namespace + "." + name), Labels: map[string]string{appLabel: app},
 		},
-		Scope: clusterv1alpha1.ReportScope{APIVersion: "apps/v1", Kind: "Deployment", Namespace: ptr.To(namespace), Name: name},
+		Scope: clusterv1beta1.ReportScope{APIVersion: "apps/v1", Kind: "Deployment", Namespace: ptr.To(namespace), Name: name},
 	}
 }
 
 // evidence returns a record of source about the Deployment shop in team-a.
-func evidence(name, source string) *clusterv1alpha1.SpokeEvidence {
-	return &clusterv1alpha1.SpokeEvidence{
+func evidence(name, source string) *clusterv1beta1.SpokeEvidence {
+	return &clusterv1beta1.SpokeEvidence{
 		ObjectMeta: metav1.ObjectMeta{Name: name},
 		Type:       "example.sbom.v1alpha1",
 		Source:     source,
 		Time:       metav1.NewTime(time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)),
-		Subject:    clusterv1alpha1.ObjectRef{Kind: "Deployment", Namespace: ptr.To(teamA), Name: shop},
+		Subject:    clusterv1beta1.ObjectRef{Kind: "Deployment", Namespace: ptr.To(teamA), Name: shop},
 		Data:       runtime.RawExtension{Raw: []byte(`{"packages":[]}`)},
 	}
 }
@@ -131,17 +131,17 @@ func evidence(name, source string) *clusterv1alpha1.SpokeEvidence {
 func reportKey(namespace, name string) string { return reportsPrefix + "/" + namespace + "/" + name }
 
 // create creates r through s, and returns it as stored.
-func create(t *testing.T, s *storage.Storage, r *clusterv1alpha1.ResourceReport) *clusterv1alpha1.ResourceReport {
+func create(t *testing.T, s *storage.Storage, r *clusterv1beta1.ResourceReport) *clusterv1beta1.ResourceReport {
 	t.Helper()
-	out := &clusterv1alpha1.ResourceReport{}
+	out := &clusterv1beta1.ResourceReport{}
 	require.NoError(t, s.Create(t.Context(), reportKey(r.Namespace, r.Name), r, out, 0))
 	return out
 }
 
 // get returns the report at key in s.
-func get(t *testing.T, s *storage.Storage, key string) *clusterv1alpha1.ResourceReport {
+func get(t *testing.T, s *storage.Storage, key string) *clusterv1beta1.ResourceReport {
 	t.Helper()
-	out := &clusterv1alpha1.ResourceReport{}
+	out := &clusterv1beta1.ResourceReport{}
 	require.NoError(t, s.Get(t.Context(), key, apistorage.GetOptions{}, out))
 	return out
 }
@@ -149,27 +149,27 @@ func get(t *testing.T, s *storage.Storage, key string) *clusterv1alpha1.Resource
 // relabel sets the label key of a report to value through s.
 func relabel(t *testing.T, s *storage.Storage, namespace, name, key, value string) {
 	t.Helper()
-	require.NoError(t, s.GuaranteedUpdate(t.Context(), reportKey(namespace, name), &clusterv1alpha1.ResourceReport{}, false,
+	require.NoError(t, s.GuaranteedUpdate(t.Context(), reportKey(namespace, name), &clusterv1beta1.ResourceReport{}, false,
 		nil, setLabel(key, value), nil))
 }
 
 // setLabel is an update of a report that sets the label key to value.
 func setLabel(key, value string) apistorage.UpdateFunc {
 	return apistorage.SimpleUpdate(func(in runtime.Object) (runtime.Object, error) {
-		in.(*clusterv1alpha1.ResourceReport).Labels[key] = value
+		in.(*clusterv1beta1.ResourceReport).Labels[key] = value
 		return in, nil
 	})
 }
 
 // list lists the reports of s at key.
-func list(t *testing.T, s *storage.Storage, key string, o apistorage.ListOptions) (*clusterv1alpha1.ResourceReportList, error) {
+func list(t *testing.T, s *storage.Storage, key string, o apistorage.ListOptions) (*clusterv1beta1.ResourceReportList, error) {
 	t.Helper()
-	l := &clusterv1alpha1.ResourceReportList{}
+	l := &clusterv1beta1.ResourceReportList{}
 	return l, s.GetList(t.Context(), key, o, l)
 }
 
 // names returns the namespace and name of each report of l.
-func names(l *clusterv1alpha1.ResourceReportList) []string {
+func names(l *clusterv1beta1.ResourceReportList) []string {
 	n := make([]string, 0, len(l.Items))
 	for _, r := range l.Items {
 		n = append(n, r.Namespace+"/"+r.Name)
@@ -276,35 +276,35 @@ func TestCreateAndGet(t *testing.T) {
 	require.Equal(t, shop, out.Scope.Name)
 	require.Equal(t, out, get(t, s, reportKey(teamA, shop)))
 
-	err := s.Create(t.Context(), reportKey(teamA, shop), report(teamA, shop, shop), &clusterv1alpha1.ResourceReport{}, 0)
+	err := s.Create(t.Context(), reportKey(teamA, shop), report(teamA, shop, shop), &clusterv1beta1.ResourceReport{}, 0)
 	require.True(t, apistorage.IsExist(err), err)
 	withVersion := report(teamA, cart, cart)
 	withVersion.ResourceVersion = out.ResourceVersion
-	err = s.Create(t.Context(), reportKey(teamA, cart), withVersion, &clusterv1alpha1.ResourceReport{}, 0)
+	err = s.Create(t.Context(), reportKey(teamA, cart), withVersion, &clusterv1beta1.ResourceReport{}, 0)
 	require.ErrorIs(t, err, apistorage.ErrResourceVersionSetOnCreate)
 	require.Error(t, s.Create(t.Context(), reportKey(teamA, cart), report(teamA, cart, cart), nil, 60),
 		"a store keeps no object for a time only")
 
-	err = s.Get(t.Context(), reportKey(teamA, cart), apistorage.GetOptions{}, &clusterv1alpha1.ResourceReport{})
+	err = s.Get(t.Context(), reportKey(teamA, cart), apistorage.GetOptions{}, &clusterv1beta1.ResourceReport{})
 	require.True(t, apistorage.IsNotFound(err), err)
 	zeroed := report(teamA, cart, cart)
 	require.NoError(t, s.Get(t.Context(), reportKey(teamA, cart), apistorage.GetOptions{IgnoreNotFound: true}, zeroed))
-	require.Equal(t, &clusterv1alpha1.ResourceReport{}, zeroed)
+	require.Equal(t, &clusterv1beta1.ResourceReport{}, zeroed)
 
 	require.Error(t, s.Get(t.Context(), "/"+group+"/clusterresourcereports/"+shop, apistorage.GetOptions{},
-		&clusterv1alpha1.ResourceReport{}), "a key of another resource")
+		&clusterv1beta1.ResourceReport{}), "a key of another resource")
 }
 
 func TestGetListSelectsAndPages(t *testing.T) {
 	s := newReports(store.NewMemory(opts))
-	var last *clusterv1alpha1.ResourceReport
-	for _, r := range []*clusterv1alpha1.ResourceReport{
+	var last *clusterv1beta1.ResourceReport
+	for _, r := range []*clusterv1beta1.ResourceReport{
 		report(teamA, shop, shop), report(teamA, cart, cart),
 		report(teamB, shop, shop), report(teamB, cart, cart), report(teamB, "web", shop),
 	} {
 		last = create(t, s, r)
 	}
-	listed := func(key string, p apistorage.SelectionPredicate, recursive bool) *clusterv1alpha1.ResourceReportList {
+	listed := func(key string, p apistorage.SelectionPredicate, recursive bool) *clusterv1beta1.ResourceReportList {
 		t.Helper()
 		l, err := list(t, s, key, apistorage.ListOptions{Predicate: p, Recursive: recursive})
 		require.NoError(t, err)
@@ -354,10 +354,10 @@ func TestReadsCheckTheVersionAsked(t *testing.T) {
 	require.NoError(t, err)
 	now, ahead := strconv.FormatUint(current, 10), strconv.FormatUint(current+1000, 10)
 
-	err = s.Get(t.Context(), reportKey(teamA, shop), apistorage.GetOptions{ResourceVersion: ahead}, &clusterv1alpha1.ResourceReport{})
+	err = s.Get(t.Context(), reportKey(teamA, shop), apistorage.GetOptions{ResourceVersion: ahead}, &clusterv1beta1.ResourceReport{})
 	require.True(t, apistorage.IsTooLargeResourceVersion(err), err)
 	require.NoError(t, s.Get(t.Context(), reportKey(teamA, shop), apistorage.GetOptions{ResourceVersion: first.ResourceVersion},
-		&clusterv1alpha1.ResourceReport{}), "not older than an earlier version")
+		&clusterv1beta1.ResourceReport{}), "not older than an earlier version")
 
 	_, err = list(t, s, reportsPrefix, apistorage.ListOptions{ResourceVersion: ahead, Predicate: everything, Recursive: true})
 	require.True(t, apistorage.IsTooLargeResourceVersion(err), err)
@@ -399,11 +399,11 @@ func TestGuaranteedUpdateRetriesOnConflict(t *testing.T) {
 	s := newReports(store.NewMemory(opts))
 	create(t, s, report(teamA, shop, shop))
 	calls := 0
-	out := &clusterv1alpha1.ResourceReport{}
+	out := &clusterv1beta1.ResourceReport{}
 	require.NoError(t, s.GuaranteedUpdate(t.Context(), reportKey(teamA, shop), out, false, nil,
 		apistorage.SimpleUpdate(func(in runtime.Object) (runtime.Object, error) {
 			calls++
-			r := in.(*clusterv1alpha1.ResourceReport)
+			r := in.(*clusterv1beta1.ResourceReport)
 			if calls == 1 {
 				// Another writer updates the report between this call's read and its write.
 				relabel(t, s, teamA, shop, "by", "another")
@@ -426,7 +426,7 @@ func TestAnUpdateThatChangesNothingWritesNothing(t *testing.T) {
 	require.NoError(t, err)
 	w := watchAt(t, s, reportsPrefix, apistorage.ListOptions{ResourceVersion: created.ResourceVersion, Predicate: everything, Recursive: true})
 
-	out := &clusterv1alpha1.ResourceReport{}
+	out := &clusterv1beta1.ResourceReport{}
 	require.NoError(t, s.GuaranteedUpdate(t.Context(), reportKey(teamA, shop), out, false, nil,
 		apistorage.SimpleUpdate(func(in runtime.Object) (runtime.Object, error) { return in, nil }), nil))
 	require.Equal(t, created, out)
@@ -438,17 +438,17 @@ func TestAnUpdateThatChangesNothingWritesNothing(t *testing.T) {
 
 func TestGuaranteedUpdateCreatesWhenTheRegistryAllows(t *testing.T) {
 	s := newReports(store.NewMemory(opts))
-	out := &clusterv1alpha1.ResourceReport{}
+	out := &clusterv1beta1.ResourceReport{}
 	require.NoError(t, s.GuaranteedUpdate(t.Context(), reportKey(teamB, shop), out, true, nil,
 		func(in runtime.Object, res apistorage.ResponseMeta) (runtime.Object, *uint64, error) {
-			require.Equal(t, &clusterv1alpha1.ResourceReport{}, in, "an empty object")
+			require.Equal(t, &clusterv1beta1.ResourceReport{}, in, "an empty object")
 			require.Zero(t, res.ResourceVersion)
 			return report(teamB, shop, shop), nil, nil
 		}, nil))
 	require.NotEmpty(t, out.ResourceVersion)
 	require.Equal(t, out, get(t, s, reportKey(teamB, shop)))
 
-	err := s.GuaranteedUpdate(t.Context(), reportKey(teamA, cart), &clusterv1alpha1.ResourceReport{}, false, nil,
+	err := s.GuaranteedUpdate(t.Context(), reportKey(teamA, cart), &clusterv1beta1.ResourceReport{}, false, nil,
 		apistorage.SimpleUpdate(func(in runtime.Object) (runtime.Object, error) {
 			require.FailNow(t, "an update of a missing object")
 			return in, nil
@@ -461,22 +461,22 @@ func TestAnObjectPastTheLimitIsNotStored(t *testing.T) {
 	s := newEvidences(store.NewMemory(opts), limit)
 	large := evidence("large", workloads)
 	large.Data.Raw = []byte(`{"blob":"` + strings.Repeat("x", limit) + `"}`)
-	err := s.Create(t.Context(), evidencesPrefix+"/large", large, &clusterv1alpha1.SpokeEvidence{}, 0)
+	err := s.Create(t.Context(), evidencesPrefix+"/large", large, &clusterv1beta1.SpokeEvidence{}, 0)
 	require.True(t, apierrors.IsRequestEntityTooLargeError(err), "%v", err)
 	require.ErrorContains(t, err, "limit is 1024")
-	err = s.Get(t.Context(), evidencesPrefix+"/large", apistorage.GetOptions{}, &clusterv1alpha1.SpokeEvidence{})
+	err = s.Get(t.Context(), evidencesPrefix+"/large", apistorage.GetOptions{}, &clusterv1beta1.SpokeEvidence{})
 	require.True(t, apistorage.IsNotFound(err), err)
 
-	small := &clusterv1alpha1.SpokeEvidence{}
+	small := &clusterv1beta1.SpokeEvidence{}
 	require.NoError(t, s.Create(t.Context(), evidencesPrefix+"/small", evidence("small", workloads), small, 0))
-	err = s.GuaranteedUpdate(t.Context(), evidencesPrefix+"/small", &clusterv1alpha1.SpokeEvidence{}, false, nil,
+	err = s.GuaranteedUpdate(t.Context(), evidencesPrefix+"/small", &clusterv1beta1.SpokeEvidence{}, false, nil,
 		apistorage.SimpleUpdate(func(in runtime.Object) (runtime.Object, error) {
-			in.(*clusterv1alpha1.SpokeEvidence).Data = large.Data
+			in.(*clusterv1beta1.SpokeEvidence).Data = large.Data
 			return in, nil
 		}), nil)
 	require.True(t, apierrors.IsRequestEntityTooLargeError(err), "%v", err)
 	require.ErrorContains(t, err, "limit is 1024")
-	got := &clusterv1alpha1.SpokeEvidence{}
+	got := &clusterv1beta1.SpokeEvidence{}
 	require.NoError(t, s.Get(t.Context(), evidencesPrefix+"/small", apistorage.GetOptions{}, got))
 	require.Equal(t, small, got)
 }
@@ -489,19 +489,19 @@ func TestPreconditionsGuardUpdateAndDelete(t *testing.T) {
 	for _, p := range []*apistorage.Preconditions{
 		apistorage.NewUIDPreconditions("another"), {ResourceVersion: ptr.To("1")},
 	} {
-		err := s.GuaranteedUpdate(t.Context(), key, &clusterv1alpha1.ResourceReport{}, false, p, setLabel("changed", "yes"), nil)
+		err := s.GuaranteedUpdate(t.Context(), key, &clusterv1beta1.ResourceReport{}, false, p, setLabel("changed", "yes"), nil)
 		require.True(t, apistorage.IsInvalidObj(err), err)
-		err = s.Delete(t.Context(), key, &clusterv1alpha1.ResourceReport{}, p, apistorage.ValidateAllObjectFunc, nil,
+		err = s.Delete(t.Context(), key, &clusterv1beta1.ResourceReport{}, p, apistorage.ValidateAllObjectFunc, nil,
 			apistorage.DeleteOptions{})
 		require.True(t, apistorage.IsInvalidObj(err), err)
 	}
 	refused := errors.New("refused")
-	err := s.Delete(t.Context(), key, &clusterv1alpha1.ResourceReport{}, nil,
+	err := s.Delete(t.Context(), key, &clusterv1beta1.ResourceReport{}, nil,
 		func(context.Context, runtime.Object) error { return refused }, nil, apistorage.DeleteOptions{})
 	require.ErrorIs(t, err, refused)
 	require.Equal(t, created, get(t, s, reportKey(teamA, shop)), "nothing changed")
 
-	out := &clusterv1alpha1.ResourceReport{}
+	out := &clusterv1beta1.ResourceReport{}
 	require.NoError(t, s.Delete(t.Context(), key, out, apistorage.NewUIDPreconditions(string(created.UID)),
 		apistorage.ValidateAllObjectFunc, nil, apistorage.DeleteOptions{}))
 	deleted, err := mem.CurrentVersion(t.Context())
@@ -509,7 +509,7 @@ func TestPreconditionsGuardUpdateAndDelete(t *testing.T) {
 	require.Equal(t, deleted, versionOf(t, out), "the object at the deletion's version")
 	require.Greater(t, deleted, versionOf(t, created))
 	require.Equal(t, created.Labels, out.Labels)
-	err = s.Get(t.Context(), key, apistorage.GetOptions{}, &clusterv1alpha1.ResourceReport{})
+	err = s.Get(t.Context(), key, apistorage.GetOptions{}, &clusterv1beta1.ResourceReport{})
 	require.True(t, apistorage.IsNotFound(err), err)
 }
 
@@ -521,24 +521,24 @@ func TestACorruptObjectFailsReadsAndIsDeletedOnlyUnsafely(t *testing.T) {
 	_, err := mem.Create(t.Context(), store.Object{Key: broken, Data: []byte("{not json")})
 	require.NoError(t, err)
 
-	err = s.Get(t.Context(), reportKey(teamA, cart), apistorage.GetOptions{}, &clusterv1alpha1.ResourceReport{})
+	err = s.Get(t.Context(), reportKey(teamA, cart), apistorage.GetOptions{}, &clusterv1beta1.ResourceReport{})
 	require.True(t, apistorage.IsCorruptObject(err), err)
 	_, err = list(t, s, reportsPrefix, apistorage.ListOptions{Predicate: everything, Recursive: true})
 	require.True(t, apistorage.IsCorruptObject(err), err)
-	err = s.Delete(t.Context(), reportKey(teamA, cart), &clusterv1alpha1.ResourceReport{}, nil,
+	err = s.Delete(t.Context(), reportKey(teamA, cart), &clusterv1beta1.ResourceReport{}, nil,
 		apistorage.ValidateAllObjectFunc, nil, apistorage.DeleteOptions{})
 	require.True(t, apistorage.IsCorruptObject(err), err)
 
 	unsafe := apistorage.DeleteOptions{ExpectTransformOrDecodeError: true}
-	err = s.Delete(t.Context(), reportKey(teamA, shop), &clusterv1alpha1.ResourceReport{}, nil,
+	err = s.Delete(t.Context(), reportKey(teamA, shop), &clusterv1beta1.ResourceReport{}, nil,
 		apistorage.ValidateAllObjectFunc, nil, unsafe)
 	require.True(t, apistorage.IsInvalidObj(err), "an object that decodes is no case for an unsafe deletion: %v", err)
 	get(t, s, reportKey(teamA, shop))
 	refused := errors.New("a dry run")
-	err = s.Delete(t.Context(), reportKey(teamA, cart), &clusterv1alpha1.ResourceReport{}, nil,
+	err = s.Delete(t.Context(), reportKey(teamA, cart), &clusterv1beta1.ResourceReport{}, nil,
 		func(context.Context, runtime.Object) error { return refused }, nil, unsafe)
 	require.ErrorIs(t, err, refused, "an unsafe deletion is validated too")
-	require.NoError(t, s.Delete(t.Context(), reportKey(teamA, cart), &clusterv1alpha1.ResourceReport{}, nil,
+	require.NoError(t, s.Delete(t.Context(), reportKey(teamA, cart), &clusterv1beta1.ResourceReport{}, nil,
 		apistorage.ValidateAllObjectFunc, nil, unsafe))
 	_, err = mem.Get(t.Context(), broken)
 	require.ErrorIs(t, err, store.ErrNotFound)
@@ -556,7 +556,7 @@ func TestWatchSendsTheStateFirstForVersionZeroOrNone(t *testing.T) {
 			require.Equal(t, "ADDED team-a/cart", describe(next(t, w)))
 			e := next(t, w)
 			require.Equal(t, "ADDED team-a/shop", describe(e), "the state, not the changes that made it")
-			require.Equal(t, "yes", e.Object.(*clusterv1alpha1.ResourceReport).Labels["changed"])
+			require.Equal(t, "yes", e.Object.(*clusterv1beta1.ResourceReport).Labels["changed"])
 			create(t, s, report(teamB, shop, shop))
 			require.Equal(t, "ADDED team-b/shop", describe(next(t, w)))
 			nothing(t, w)
@@ -627,7 +627,7 @@ func TestWatchFollowsAFieldSelectorAcrossChanges(t *testing.T) {
 		GetAttrs: func(obj runtime.Object) (labels.Set, fields.Set, error) {
 			l, f, err := apistorage.DefaultClusterScopedAttr(obj)
 			if err == nil {
-				f["source"] = obj.(*clusterv1alpha1.SpokeEvidence).Source
+				f["source"] = obj.(*clusterv1beta1.SpokeEvidence).Source
 			}
 			return l, f, err
 		},
@@ -635,37 +635,37 @@ func TestWatchFollowsAFieldSelectorAcrossChanges(t *testing.T) {
 	w := watchAt(t, s, evidencesPrefix, apistorage.ListOptions{Predicate: fromWorkloads, Recursive: true, SendInitialEvents: ptr.To(false)})
 	key := evidencesPrefix + "/" + shop
 	// update changes the record with change, and returns it as stored.
-	update := func(change func(*clusterv1alpha1.SpokeEvidence)) *clusterv1alpha1.SpokeEvidence {
+	update := func(change func(*clusterv1beta1.SpokeEvidence)) *clusterv1beta1.SpokeEvidence {
 		t.Helper()
-		out := &clusterv1alpha1.SpokeEvidence{}
+		out := &clusterv1beta1.SpokeEvidence{}
 		require.NoError(t, s.GuaranteedUpdate(t.Context(), key, out, false, nil,
 			apistorage.SimpleUpdate(func(in runtime.Object) (runtime.Object, error) {
-				change(in.(*clusterv1alpha1.SpokeEvidence))
+				change(in.(*clusterv1beta1.SpokeEvidence))
 				return in, nil
 			}), nil))
 		return out
 	}
-	setSource := func(source string) func(*clusterv1alpha1.SpokeEvidence) {
-		return func(e *clusterv1alpha1.SpokeEvidence) { e.Source = source }
+	setSource := func(source string) func(*clusterv1beta1.SpokeEvidence) {
+		return func(e *clusterv1beta1.SpokeEvidence) { e.Source = source }
 	}
 
 	require.NoError(t, s.Create(t.Context(), key, evidence(shop, workloads), nil, 0))
 	require.Equal(t, "ADDED shop", describe(next(t, w)))
-	update(func(e *clusterv1alpha1.SpokeEvidence) { e.Data.Raw = []byte(`{"packages":["openssl"]}`) })
+	update(func(e *clusterv1beta1.SpokeEvidence) { e.Data.Raw = []byte(`{"packages":["openssl"]}`) })
 	require.Equal(t, "MODIFIED shop", describe(next(t, w)))
 
 	moved := update(setSource("scanner"))
 	e := next(t, w)
 	require.Equal(t, "DELETED shop", describe(e))
-	require.Equal(t, workloads, e.Object.(*clusterv1alpha1.SpokeEvidence).Source, "the object before the change")
-	require.Equal(t, moved.ResourceVersion, e.Object.(*clusterv1alpha1.SpokeEvidence).ResourceVersion, "at the change's version")
+	require.Equal(t, workloads, e.Object.(*clusterv1beta1.SpokeEvidence).Source, "the object before the change")
+	require.Equal(t, moved.ResourceVersion, e.Object.(*clusterv1beta1.SpokeEvidence).ResourceVersion, "at the change's version")
 
 	update(setSource("other")) // out of the selection before and after: nothing
 	update(setSource(workloads))
 	e = next(t, w)
 	require.Equal(t, "ADDED shop", describe(e))
-	require.Equal(t, workloads, e.Object.(*clusterv1alpha1.SpokeEvidence).Source)
-	require.NoError(t, s.Delete(t.Context(), key, &clusterv1alpha1.SpokeEvidence{}, nil, apistorage.ValidateAllObjectFunc, nil,
+	require.Equal(t, workloads, e.Object.(*clusterv1beta1.SpokeEvidence).Source)
+	require.NoError(t, s.Delete(t.Context(), key, &clusterv1beta1.SpokeEvidence{}, nil, apistorage.ValidateAllObjectFunc, nil,
 		apistorage.DeleteOptions{}))
 	require.Equal(t, "DELETED shop", describe(next(t, w)))
 
@@ -855,7 +855,7 @@ func TestBulkyObjectsAreReadInPagesBoundedInBytes(t *testing.T) {
 	const budget = 4 << 20
 	bs.scale = budget / (int64(len(stored.Data)) * 5 / 2)
 	onePage, twoPages := []int64{budget}, []int64{budget, budget}
-	namesOf := func(l *clusterv1alpha1.SpokeEvidenceList) []string {
+	namesOf := func(l *clusterv1beta1.SpokeEvidenceList) []string {
 		n := make([]string, 0, len(l.Items))
 		for _, e := range l.Items {
 			n = append(n, e.Name)
@@ -863,7 +863,7 @@ func TestBulkyObjectsAreReadInPagesBoundedInBytes(t *testing.T) {
 		return n
 	}
 
-	whole := &clusterv1alpha1.SpokeEvidenceList{}
+	whole := &clusterv1beta1.SpokeEvidenceList{}
 	err = s.GetList(t.Context(), evidencesPrefix, apistorage.ListOptions{Predicate: everything, Recursive: true}, whole)
 	require.True(t, apierrors.IsResourceExpired(err), "a list without a limit that one page doesn't hold: %v", err)
 	require.Contains(t, err.Error(), "ask for pages with limit")
@@ -871,12 +871,12 @@ func TestBulkyObjectsAreReadInPagesBoundedInBytes(t *testing.T) {
 
 	paged := everything
 	paged.Limit = 10
-	first := &clusterv1alpha1.SpokeEvidenceList{}
+	first := &clusterv1beta1.SpokeEvidenceList{}
 	require.NoError(t, s.GetList(t.Context(), evidencesPrefix, apistorage.ListOptions{Predicate: paged, Recursive: true}, first))
 	require.Equal(t, []string{"a", "b"}, namesOf(first), "a page ends at the budget, before its limit")
 	require.NotEmpty(t, first.Continue)
 	paged.Continue = first.Continue
-	second := &clusterv1alpha1.SpokeEvidenceList{}
+	second := &clusterv1beta1.SpokeEvidenceList{}
 	require.NoError(t, s.GetList(t.Context(), evidencesPrefix, apistorage.ListOptions{Predicate: paged, Recursive: true}, second))
 	require.Equal(t, []string{"c"}, namesOf(second))
 	require.Empty(t, second.Continue)
@@ -895,7 +895,7 @@ func TestBulkyObjectsAreReadInPagesBoundedInBytes(t *testing.T) {
 	require.True(t, end)
 	require.Equal(t, twoPages, bs.lists(), "the state, read in two pages")
 
-	require.NoError(t, s.Delete(t.Context(), evidencesPrefix+"/c", &clusterv1alpha1.SpokeEvidence{}, nil,
+	require.NoError(t, s.Delete(t.Context(), evidencesPrefix+"/c", &clusterv1beta1.SpokeEvidence{}, nil,
 		apistorage.ValidateAllObjectFunc, nil, apistorage.DeleteOptions{}))
 	require.NoError(t, s.GetList(t.Context(), evidencesPrefix, apistorage.ListOptions{Predicate: everything, Recursive: true}, whole))
 	require.Equal(t, []string{"a", "b"}, namesOf(whole), "a list without a limit that one page holds comes whole")
@@ -919,12 +919,12 @@ func TestAWatchsStateLeavesOutWhatChangedAfterItsVersion(t *testing.T) {
 	listed, err := mem.CurrentVersion(t.Context())
 	require.NoError(t, err)
 	// setSource changes c's source, and returns c as stored.
-	setSource := func(source string) *clusterv1alpha1.SpokeEvidence {
+	setSource := func(source string) *clusterv1beta1.SpokeEvidence {
 		t.Helper()
-		out := &clusterv1alpha1.SpokeEvidence{}
+		out := &clusterv1beta1.SpokeEvidence{}
 		require.NoError(t, s.GuaranteedUpdate(t.Context(), evidencesPrefix+"/c", out, false, nil,
 			apistorage.SimpleUpdate(func(in runtime.Object) (runtime.Object, error) {
-				in.(*clusterv1alpha1.SpokeEvidence).Source = source
+				in.(*clusterv1beta1.SpokeEvidence).Source = source
 				return in, nil
 			}), nil))
 		return out
@@ -932,14 +932,14 @@ func TestAWatchsStateLeavesOutWhatChangedAfterItsVersion(t *testing.T) {
 
 	w := watchAt(t, s, evidencesPrefix, apistorage.ListOptions{Predicate: withBookmarks, Recursive: true, SendInitialEvents: ptr.To(true)})
 	// The watch has read its first page, and waits to send it: c changes twice before its page is read.
-	changes := []*clusterv1alpha1.SpokeEvidence{setSource("first"), setSource("second")}
+	changes := []*clusterv1beta1.SpokeEvidence{setSource("first"), setSource("second")}
 	for _, want := range []string{"ADDED a", "ADDED b", fmt.Sprintf("BOOKMARK %d", listed)} {
 		require.Equal(t, want, describe(next(t, w)))
 	}
 	for _, want := range changes {
 		e := next(t, w)
 		require.Equal(t, "MODIFIED c", describe(e))
-		require.Equal(t, want.ResourceVersion, e.Object.(*clusterv1alpha1.SpokeEvidence).ResourceVersion)
+		require.Equal(t, want.ResourceVersion, e.Object.(*clusterv1beta1.SpokeEvidence).ResourceVersion)
 	}
 	nothing(t, w)
 }
@@ -987,7 +987,7 @@ func TestAWatchOfOneObjectLeavesOutAWriteAfterItsVersion(t *testing.T) {
 
 func TestRESTOptionsGetterGivesEachResourceItsStorage(t *testing.T) {
 	g := storage.RESTOptionsGetter{Store: store.NewMemory(opts), Codec: codec}
-	o, err := g.GetRESTOptions(reports, &clusterv1alpha1.ResourceReport{})
+	o, err := g.GetRESTOptions(reports, &clusterv1beta1.ResourceReport{})
 	require.NoError(t, err)
 	require.Equal(t, group+"/resourcereports", o.ResourcePrefix)
 	require.Equal(t, reports, o.StorageConfig.GroupResource)
@@ -995,11 +995,11 @@ func TestRESTOptionsGetterGivesEachResourceItsStorage(t *testing.T) {
 
 	// The registry calls the decorator with its prefix, which starts with a slash.
 	si, _, err := o.Decorator(o.StorageConfig, "/"+o.ResourcePrefix, nil,
-		func() runtime.Object { return &clusterv1alpha1.ResourceReport{} },
-		func() runtime.Object { return &clusterv1alpha1.ResourceReportList{} }, nil, nil, nil)
+		func() runtime.Object { return &clusterv1beta1.ResourceReport{} },
+		func() runtime.Object { return &clusterv1beta1.ResourceReportList{} }, nil, nil, nil)
 	require.NoError(t, err)
 	require.NoError(t, si.Create(t.Context(), reportKey(teamA, shop), report(teamA, shop, shop), nil, 0))
-	got := &clusterv1alpha1.ResourceReport{}
+	got := &clusterv1beta1.ResourceReport{}
 	require.NoError(t, si.Get(t.Context(), reportKey(teamA, shop), apistorage.GetOptions{}, got))
 	require.Equal(t, shop, got.Scope.Name)
 }
@@ -1015,11 +1015,11 @@ func TestAKeptResourceGoesToTheKeptStore(t *testing.T) {
 		require.NoError(t, err)
 		return si
 	}
-	require.NoError(t, storageOf(reports, func() runtime.Object { return &clusterv1alpha1.ResourceReport{} },
-		func() runtime.Object { return &clusterv1alpha1.ResourceReportList{} }).
+	require.NoError(t, storageOf(reports, func() runtime.Object { return &clusterv1beta1.ResourceReport{} },
+		func() runtime.Object { return &clusterv1beta1.ResourceReportList{} }).
 		Create(t.Context(), reportKey(teamA, shop), report(teamA, shop, shop), nil, 0))
-	require.NoError(t, storageOf(evidences, func() runtime.Object { return &clusterv1alpha1.SpokeEvidence{} },
-		func() runtime.Object { return &clusterv1alpha1.SpokeEvidenceList{} }).
+	require.NoError(t, storageOf(evidences, func() runtime.Object { return &clusterv1beta1.SpokeEvidence{} },
+		func() runtime.Object { return &clusterv1beta1.SpokeEvidenceList{} }).
 		Create(t.Context(), evidencesPrefix+"/"+shop, evidence(shop, workloads), nil, 0))
 
 	for _, tc := range []struct {
@@ -1036,12 +1036,12 @@ func TestAKeptResourceGoesToTheKeptStore(t *testing.T) {
 	}
 
 	g.Kept = nil
-	_, err := g.GetRESTOptions(reports, &clusterv1alpha1.ResourceReport{})
+	_, err := g.GetRESTOptions(reports, &clusterv1beta1.ResourceReport{})
 	require.ErrorContains(t, err, "no kept store", "a kept resource never falls back to the first store")
 }
 
 // bulkyEvidence returns evidence labelled with group whose data takes about size bytes.
-func bulkyEvidence(name, group string, size int) *clusterv1alpha1.SpokeEvidence {
+func bulkyEvidence(name, group string, size int) *clusterv1beta1.SpokeEvidence {
 	e := evidence(name, workloads)
 	e.Labels = map[string]string{appLabel: group}
 	e.Data = runtime.RawExtension{Raw: []byte(`{"filler":"` + strings.Repeat("x", size) + `"}`)}
@@ -1057,13 +1057,13 @@ func createBulky(t *testing.T, s *storage.Storage, group string, size int, names
 }
 
 // listWithoutLimit lists the records of s that selector selects, as a client that sends no limit does.
-func listWithoutLimit(s *storage.Storage, selector string) (*clusterv1alpha1.SpokeEvidenceList, error) {
+func listWithoutLimit(s *storage.Storage, selector string) (*clusterv1beta1.SpokeEvidenceList, error) {
 	p := everything
 	p.Label = labels.Everything()
 	if selector != "" {
 		p.Label = labels.SelectorFromSet(labels.Set{appLabel: selector})
 	}
-	l := &clusterv1alpha1.SpokeEvidenceList{}
+	l := &clusterv1beta1.SpokeEvidenceList{}
 	return l, s.GetList(context.Background(), evidencesPrefix, apistorage.ListOptions{Predicate: p, Recursive: true}, l)
 }
 
@@ -1109,7 +1109,7 @@ func TestAnObjectLargerThanTheBoundComesAlone(t *testing.T) {
 	p.Limit = 10
 	var names []string
 	for {
-		l := &clusterv1alpha1.SpokeEvidenceList{}
+		l := &clusterv1beta1.SpokeEvidenceList{}
 		require.NoError(t, s.GetList(t.Context(), evidencesPrefix, apistorage.ListOptions{Predicate: p, Recursive: true}, l))
 		require.Len(t, l.Items, 1, "one record a page")
 		names = append(names, l.Items[0].Name)

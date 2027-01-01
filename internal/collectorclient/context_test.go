@@ -27,6 +27,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/collectorclient"
 	"github.com/bedag/vexplain/internal/settings"
 	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
@@ -46,16 +47,16 @@ func TestTheContextReadsAsTheSDKReadsIt(t *testing.T) {
 	selects := func(key, value string) *metav1.LabelSelector {
 		return &metav1.LabelSelector{MatchLabels: map[string]string{key: value}}
 	}
-	config := &configv1alpha1.OperatorConfig{
+	config := &configv1beta1.OperatorConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: settings.ConfigName},
-		Spec: configv1alpha1.OperatorConfigSpec{
-			Scope: &configv1alpha1.Scope{
+		Spec: configv1beta1.OperatorConfigSpec{
+			Scope: &configv1beta1.Scope{
 				IncludeNamespaces: selects(teamKey, teamA),
 				ExcludeNamespaces: selects("vexplain", "off"),
 				IncludePods:       selects(tierKey, web),
 				ExcludePods:       selects(appKey, "debug"),
 			},
-			OwnerAttribution: &configv1alpha1.OwnerAttribution{
+			OwnerAttribution: &configv1beta1.OwnerAttribution{
 				NamespaceLabels:      []string{teamKey},
 				NamespaceAnnotations: []string{"contact"},
 				WorkloadLabels:       []string{"app.kubernetes.io/part-of"},
@@ -64,6 +65,7 @@ func TestTheContextReadsAsTheSDKReadsIt(t *testing.T) {
 	}
 	scheme := runtime.NewScheme()
 	require.NoError(t, configv1alpha1.AddToScheme(scheme))
+	require.NoError(t, configv1beta1.AddToScheme(scheme))
 	reader := fake.NewClientBuilder().WithScheme(scheme).WithObjects(config).Build()
 
 	sent, err := collectorclient.ClusterContext(reader, namespace)(t.Context())
@@ -93,19 +95,20 @@ func TestTheContextReadsAsTheSDKReadsIt(t *testing.T) {
 func TestTheContextCarriesNoPermissionPolicy(t *testing.T) {
 	scheme := runtime.NewScheme()
 	require.NoError(t, configv1alpha1.AddToScheme(scheme))
-	contextOf := func(spec configv1alpha1.OperatorConfigSpec) *collectorv1beta1.Context {
-		config := &configv1alpha1.OperatorConfig{ObjectMeta: metav1.ObjectMeta{Name: settings.ConfigName}, Spec: spec}
+	require.NoError(t, configv1beta1.AddToScheme(scheme))
+	contextOf := func(spec configv1beta1.OperatorConfigSpec) *collectorv1beta1.Context {
+		config := &configv1beta1.OperatorConfig{ObjectMeta: metav1.ObjectMeta{Name: settings.ConfigName}, Spec: spec}
 		reader := fake.NewClientBuilder().WithScheme(scheme).WithObjects(config).Build()
 		sent, err := collectorclient.ClusterContext(reader, namespace)(t.Context())
 		require.NoError(t, err)
 		return sent
 	}
 
-	plain := contextOf(configv1alpha1.OperatorConfigSpec{})
-	withPolicy := contextOf(configv1alpha1.OperatorConfigSpec{
-		Collectors: &configv1alpha1.CollectorPolicy{
-			Permissions: ptr.To(configv1alpha1.PermissionsModeCheck),
-			DeniedPermissions: []configv1alpha1.PermissionRule{
+	plain := contextOf(configv1beta1.OperatorConfigSpec{})
+	withPolicy := contextOf(configv1beta1.OperatorConfigSpec{
+		Collectors: &configv1beta1.CollectorPolicy{
+			Permissions: ptr.To(configv1beta1.PermissionsModeCheck),
+			DeniedPermissions: []configv1beta1.PermissionRule{
 				{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get"}},
 			},
 		},

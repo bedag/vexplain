@@ -36,6 +36,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/apiserver/server"
 	"github.com/bedag/vexplain/internal/apiserver/server/servertest"
 	"github.com/bedag/vexplain/internal/apiserver/store"
@@ -51,19 +52,20 @@ func hubWith(t *testing.T, n int) (client.WithWatch, []string) {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	require.NoError(t, fleetv1alpha1.AddToScheme(scheme))
+	require.NoError(t, fleetv1beta1.AddToScheme(scheme))
 	c, err := client.NewWithWatch(servertest.Start(t, server.ModeHub, store.NewMemory(store.Options{History: 100, Buffer: 100})),
 		client.Options{Scheme: scheme})
 	require.NoError(t, err)
-	image := fleetv1alpha1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"}
+	image := fleetv1beta1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"}
 	names := make([]string, n)
 	for i := range names {
-		r := fleetv1alpha1.Result{
+		r := fleetv1beta1.Result{
 			Playbook: playbookName, Subject: image, Finding: map[string]string{"vulnerabilityID": fmt.Sprintf("CVE-2026-%05d", i)},
-			Resource: fleetv1alpha1.ObjectRef{Cluster: ptr.To("cluster-a"), Group: ptr.To("apps"), Kind: "Deployment",
+			Resource: fleetv1beta1.ObjectRef{Cluster: ptr.To("cluster-a"), Group: ptr.To("apps"), Kind: "Deployment",
 				Namespace: ptr.To("team-a"), Name: "shop"},
-			Outcome: fleetv1alpha1.OutcomeWarn, Time: metav1.NewTime(time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)),
+			Outcome: fleetv1beta1.OutcomeWarn, Time: metav1.NewTime(time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)),
 		}
-		r.Name, r.Labels = fleetv1alpha1.ResultName(r.Playbook, r.Subject, r.Finding, r.Resource), r.DerivedLabels()
+		r.Name, r.Labels = fleetv1beta1.ResultName(r.Playbook, r.Subject, r.Finding, r.Resource), r.DerivedLabels()
 		require.NoError(t, c.Create(t.Context(), &r))
 		names[i] = r.Name
 	}
@@ -76,12 +78,12 @@ func TestListResultsReadsInPages(t *testing.T) {
 	hub, want := hubWith(t, PageSize+1)
 	var pages []int
 	var got []string
-	require.NoError(t, ListResults(t.Context(), hub, func(page []fleetv1alpha1.Result) {
+	require.NoError(t, ListResults(t.Context(), hub, func(page []fleetv1beta1.Result) {
 		pages = append(pages, len(page))
 		for _, r := range page {
 			got = append(got, r.Name)
 		}
-	}, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: playbookName}))
+	}, client.MatchingLabels{fleetv1beta1.LabelPlaybook: playbookName}))
 	require.Equal(t, []int{PageSize, 1}, pages)
 	require.ElementsMatch(t, want, got)
 }
@@ -89,7 +91,7 @@ func TestListResultsReadsInPages(t *testing.T) {
 // ListResultsUpTo stops at the most results it was given, and says so only when more were there.
 func TestListResultsUpToCutsWhereAskedTo(t *testing.T) {
 	hub, _ := hubWith(t, PageSize+1)
-	opts := client.MatchingLabels{fleetv1alpha1.LabelPlaybook: playbookName}
+	opts := client.MatchingLabels{fleetv1beta1.LabelPlaybook: playbookName}
 	for name, tc := range map[string]struct {
 		most, want int
 		cut        bool
@@ -102,7 +104,7 @@ func TestListResultsUpToCutsWhereAskedTo(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			n := 0
-			cut, err := ListResultsUpTo(t.Context(), hub, func(page []fleetv1alpha1.Result) { n += len(page) }, tc.most, opts)
+			cut, err := ListResultsUpTo(t.Context(), hub, func(page []fleetv1beta1.Result) { n += len(page) }, tc.most, opts)
 			require.NoError(t, err)
 			require.Equal(t, tc.want, n)
 			require.Equal(t, tc.cut, cut)
@@ -113,8 +115,8 @@ func TestListResultsUpToCutsWhereAskedTo(t *testing.T) {
 // List reads in pages and answers whole, a list of metadata as well: one more result than a page holds takes two.
 func TestListReadsInPagesAndAnswersWhole(t *testing.T) {
 	hub, want := hubWith(t, PageSize+1)
-	var whole fleetv1alpha1.ResultList
-	require.NoError(t, List(t.Context(), hub, &whole, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: playbookName}))
+	var whole fleetv1beta1.ResultList
+	require.NoError(t, List(t.Context(), hub, &whole, client.MatchingLabels{fleetv1beta1.LabelPlaybook: playbookName}))
 	got := make([]string, 0, len(whole.Items))
 	for _, r := range whole.Items {
 		got = append(got, r.Name)
@@ -122,7 +124,7 @@ func TestListReadsInPagesAndAnswersWhole(t *testing.T) {
 	require.ElementsMatch(t, want, got)
 
 	names := &metav1.PartialObjectMetadataList{}
-	names.SetGroupVersionKind(fleetv1alpha1.SchemeGroupVersion.WithKind("ResultList"))
+	names.SetGroupVersionKind(fleetv1beta1.SchemeGroupVersion.WithKind("ResultList"))
 	require.NoError(t, List(t.Context(), hub, names))
 	require.Len(t, names.Items, PageSize+1)
 }
@@ -155,7 +157,7 @@ func (r *recorder) listWatch() *cache.ListWatch {
 			if expire {
 				return nil, apierrors.NewResourceExpired("the continue token is older than the server")
 			}
-			list := &fleetv1alpha1.ResultList{}
+			list := &fleetv1beta1.ResultList{}
 			err := r.hub.List(ctx, list, &client.ListOptions{Raw: &options, Limit: options.Limit, Continue: options.Continue})
 			if err != nil {
 				r.mu.Lock()
@@ -172,7 +174,7 @@ func (r *recorder) listWatch() *cache.ListWatch {
 			if fail {
 				return nil, errors.New("the first watch fails, so that the informer lists again")
 			}
-			return r.hub.Watch(ctx, &fleetv1alpha1.ResultList{}, &client.ListOptions{Raw: &options})
+			return r.hub.Watch(ctx, &fleetv1beta1.ResultList{}, &client.ListOptions{Raw: &options})
 		},
 	}
 }
@@ -180,7 +182,7 @@ func (r *recorder) listWatch() *cache.ListWatch {
 // run runs an informer of the hub's results through lw until the test ends.
 func run(t *testing.T, lw cache.ListerWatcher) cache.SharedIndexInformer {
 	t.Helper()
-	informer := cache.NewSharedIndexInformer(lw, &fleetv1alpha1.Result{}, 0, cache.Indexers{})
+	informer := cache.NewSharedIndexInformer(lw, &fleetv1beta1.Result{}, 0, cache.Indexers{})
 	go informer.RunWithContext(t.Context())
 	return informer
 }
@@ -262,9 +264,9 @@ func TestInPagesListsAgainInPagesAfterAContinueTokenExpired(t *testing.T) {
 func TestOnlyAnAnswerIsHeard(t *testing.T) {
 	var heard atomic.Int32
 	var refuse atomic.Bool // the list's second page is refused
-	page := func(next string) *fleetv1alpha1.ResultList {
-		return &fleetv1alpha1.ResultList{ListMeta: metav1.ListMeta{ResourceVersion: "7", Continue: next},
-			Items: []fleetv1alpha1.Result{{ObjectMeta: metav1.ObjectMeta{Name: "r-" + next}}}}
+	page := func(next string) *fleetv1beta1.ResultList {
+		return &fleetv1beta1.ResultList{ListMeta: metav1.ListMeta{ResourceVersion: "7", Continue: next},
+			Items: []fleetv1beta1.Result{{ObjectMeta: metav1.ObjectMeta{Name: "r-" + next}}}}
 	}
 	var lists atomic.Int32
 	events := watch.NewFakeWithChanSize(3, false)

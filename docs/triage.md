@@ -102,11 +102,37 @@ spec:
   record supports no pass. An expression that is false, fails or runs past its cost limit rejects the proposal with the
   validation's message. **A playbook without any gets no pass and no skip from the agent,** only fail and warn.
 
+**To hold a pass back because of what a record says,** list the record's type under `include`, and ask for both: that
+there is a record, and that none says it. With this validation, the agent can propose no pass and no skip for an image
+that runs in the namespace `shop`:
+
+```yaml
+    evidence:
+      include:
+      - {type: ch.bedag.vexplain.presence.v1}
+    validations:
+    - name: not-in-shop
+      expression: >-
+        ledger.exists(e, e.kind == "Evidence" && !e.stale &&
+          e.type == "ch.bedag.vexplain.presence.v1") &&
+        !ledger.exists(e, e.kind == "Evidence" &&
+          e.type == "ch.bedag.vexplain.presence.v1" &&
+          e.data.workloads.exists(w, w.namespace == "shop"))
+      message: The image runs in the namespace shop, so a pass or a skip can't be proposed.
+```
+
+- **Without the first part,** a type's name that is misspelled or gone lets every pass through, and nothing reports it.
+- **Don't ask for one record that is fine,** `ledger.exists(e, … && !e.data.…)`. An image has a presence record for each
+  cluster that runs it, and one that is fine would be enough.
+- **Under `include`,** all the records that the hub holds are in the case, none of them stale, and a decision stops
+  counting once one of them changes or another comes. Under `onDemand`, the ledger holds only what the agent asked for.
+
 The check of a proposal is code, and no model. It holds for every playbook that a claim cites entries of the run that
 exist and didn't fail, and that a pass or a skip cites at least one fresh record or one result of a tool, since
 context, a stale record and a failed call support nothing. Then the playbook's validations run. A rejected proposal
 goes back to the agent with everything it missed, once; a second rejection ends the run without a verdict, with the
-reason `ValidatorRejected`. A pass that gets through still waits for a Verdict.
+reason `ValidatorRejected`. A pass that gets through still needs a Verdict, and one that already selects it decides it
+at once.
 
 ## Give the agent a model
 
@@ -553,7 +579,9 @@ spec:
   pass, and among equals the Verdict first by name. Both Verdicts report the conflict in `status.assessments.conflicting`.
 - **When the case's evidence changes,** the Assessment is superseded and the agent judges the case again. A Verdict that
   still selects the new Assessment decides it too: it is a standing decision, not a review of one run. A Verdict that
-  selects on the outcome label stops deciding a case when the agent proposes something else.
+  selects on the outcome label stops deciding a case when the agent proposes something else. Nobody looks at a later
+  pass before it counts, so the playbook's validations are then the last check. A Verdict of `Pass` without that label
+  counts even where they rejected the proposal.
 
 ### Overruling
 

@@ -30,6 +30,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
@@ -44,7 +45,7 @@ type run struct {
 	handle     string
 	attempt    int32
 	assessment *triagev1alpha1.Assessment
-	playbook   *configv1alpha1.Playbook
+	playbook   *configv1beta1.Playbook
 	// profile is the AgentProfile that the case was handed out to, and limits are its limits: the runner, the
 	// deadline, the limits and the tools of MCP servers are this profile's, whatever the playbook names by now.
 	profile *configv1alpha1.AgentProfile
@@ -176,7 +177,7 @@ func (s *Server) gate(ctx context.Context, who identity.Caller, handle string) (
 	case disabled:
 		return nil, refusal(answerDisabled)
 	}
-	r.playbook = &configv1alpha1.Playbook{}
+	r.playbook = &configv1beta1.Playbook{}
 	switch err := s.o.Client.Get(ctx, client.ObjectKey{Name: r.assessment.Spec.PlaybookRef.Name}, r.playbook); {
 	case apierrors.IsNotFound(err):
 		return nil, refusal(answerNoPlaybook, handle)
@@ -187,7 +188,7 @@ func (s *Server) gate(ctx context.Context, who identity.Caller, handle string) (
 		return nil, refusal(answerNoTriage, handle)
 	}
 	// A case whose Assessment is being deleted runs no more: its ledger is being deleted, and no entry may follow.
-	if ready := meta.FindStatusCondition(r.assessment.Status.Conditions, configv1alpha1.ConditionReady); ready == nil ||
+	if ready := meta.FindStatusCondition(r.assessment.Status.Conditions, configv1beta1.ConditionReady); ready == nil ||
 		ready.Reason != triagev1alpha1.ReasonRunning || !r.assessment.DeletionTimestamp.IsZero() {
 		return nil, refusal(answerNotRunning, handle)
 	}

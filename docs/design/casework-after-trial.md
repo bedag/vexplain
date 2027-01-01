@@ -673,7 +673,7 @@ before a write. They are hints, which a client believes of a server that it trus
   log either, since the cause can quote the finding. One that doesn't compile still says why, since that error holds no
   data.
 - **The engine:** `internal/playbook/findings.go` and `judge.go` set `reason` on each own result that doesn't pass, and
-  `internal/controller/hub/results.go` on the pass that it holds open; `api/fleet/v1alpha1` names the property beside
+  `internal/controller/hub/results.go` on the pass that it holds open; `api/fleet/v1beta1` names the property beside
   `PropertyUrgency`.
 - **`vexplain-mcp`:**
   - `lookup.go`: the examples spread; `subjectsLeft` and `resourcesLeft`; the cursor and its pages; the overview's

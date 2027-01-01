@@ -28,7 +28,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 )
@@ -152,7 +152,7 @@ func awaitsVerdict(a *triagev1alpha1.Assessment) bool {
 func rowOf(a *triagev1alpha1.Assessment) assessmentRow {
 	row := assessmentRow{Name: a.Name, Playbook: a.Spec.PlaybookRef.Name, Subject: a.Spec.Subject,
 		InForce: reasonOf(a.Status.Conditions, triagev1alpha1.ConditionInForce),
-		Ready:   reasonOf(a.Status.Conditions, configv1alpha1.ConditionReady)}
+		Ready:   reasonOf(a.Status.Conditions, configv1beta1.ConditionReady)}
 	if len(a.Spec.FindingKey) > 0 { // a collector's data
 		f := quote(a.Spec.FindingKey)
 		row.Finding = &f

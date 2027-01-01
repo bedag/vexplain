@@ -42,8 +42,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	"sigs.k8s.io/controller-runtime/pkg/source"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/a2a"
 	"github.com/bedag/vexplain/internal/agent/cases"
@@ -149,10 +149,10 @@ func Register(mgr ctrl.Manager, o Options) (upToDate func() time.Time, err error
 		// The controller's own status writes start no reconcile: a spec that changed, or a deletion, does.
 		For(&triagev1alpha1.Investigation{}, builder.WithPredicates(predicate.Or(
 			predicate.GenerationChangedPredicate{}, predicate.NewPredicateFuncs(deleting)))).
-		Watches(&configv1alpha1.Playbook{}, handler.EnqueueRequestsFromMapFunc(r.investigationsOfPlaybook),
+		Watches(&configv1beta1.Playbook{}, handler.EnqueueRequestsFromMapFunc(r.investigationsOfPlaybook),
 			builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		// The agent's switch is in the OperatorConfig's spec.
-		Watches(&configv1alpha1.OperatorConfig{}, handler.EnqueueRequestsFromMapFunc(r.allInvestigations),
+		Watches(&configv1beta1.OperatorConfig{}, handler.EnqueueRequestsFromMapFunc(r.allInvestigations),
 			builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		// An Assessment that the agent judged, or that someone deleted, changes what its Investigation counts.
 		Watches(&triagev1alpha1.Assessment{}, handler.EnqueueRequestsFromMapFunc(investigationOfAssessment)).
@@ -265,9 +265,9 @@ func (r *reconciler) labelsOf(ctx context.Context, c cases.Case) map[string]stri
 		triagev1alpha1.LabelSubject:  cases.Ref(c.Subject).LabelValue(),
 		triagev1alpha1.LabelCase:     triagev1alpha1.CaseDigest(c.Playbook, c.Subject, c.FindingKey),
 	}
-	maps.Copy(labels, fleetv1alpha1.FindingLabels(c.FindingKey))
+	maps.Copy(labels, fleetv1beta1.FindingLabels(c.FindingKey))
 	for field := range c.FindingKey {
-		if _, ok := labels[fleetv1alpha1.FindingLabelPrefix+field]; !ok {
+		if _, ok := labels[fleetv1beta1.FindingLabelPrefix+field]; !ok {
 			if _, said := r.warned.LoadOrStore(c.Playbook+"/"+field, true); !said {
 				logf.FromContext(ctx).Info("A field of a finding's key is no label key, so its Assessments have no label for it",
 					"playbook", c.Playbook, "field", field)

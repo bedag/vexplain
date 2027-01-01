@@ -41,7 +41,7 @@ import (
 	"k8s.io/apiserver/pkg/warning"
 	"k8s.io/utils/ptr"
 
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/apiserver/registry"
 	"github.com/bedag/vexplain/internal/evidenceschema"
 )
@@ -50,7 +50,7 @@ import (
 const verbGet = "get"
 
 // resource is EvidenceRow's resource.
-var resource = schema.GroupResource{Group: fleetv1alpha1.SchemeGroupVersion.Group, Resource: "evidencerows"}
+var resource = schema.GroupResource{Group: fleetv1beta1.SchemeGroupVersion.Group, Resource: "evidencerows"}
 
 // storage serves EvidenceRow with get and list alone: nobody writes a row.
 type storage struct {
@@ -66,9 +66,9 @@ var (
 	_ rest.SingularNameProvider = (*storage)(nil)
 )
 
-func (*storage) New() runtime.Object { return &fleetv1alpha1.EvidenceRow{} }
+func (*storage) New() runtime.Object { return &fleetv1beta1.EvidenceRow{} }
 
-func (*storage) NewList() runtime.Object { return &fleetv1alpha1.EvidenceRowList{} }
+func (*storage) NewList() runtime.Object { return &fleetv1beta1.EvidenceRowList{} }
 
 func (*storage) Destroy() {}
 
@@ -159,7 +159,7 @@ func (s *storage) List(ctx context.Context, options *metainternalversion.ListOpt
 		return list, nil
 	}
 	p.leave()
-	list := &fleetv1alpha1.EvidenceRowList{Items: []fleetv1alpha1.EvidenceRow{}}
+	list := &fleetv1beta1.EvidenceRowList{Items: []fleetv1beta1.EvidenceRow{}}
 	known := false
 	for _, t := range s.rows.decl.types() {
 		may, err := s.may(ctx, t)
@@ -196,7 +196,7 @@ func (s *storage) List(ctx context.Context, options *metainternalversion.ListOpt
 }
 
 // knowsNothing says whether a summary counts no subject at all.
-func knowsNothing(s fleetv1alpha1.EvidenceRowSummary) bool {
+func knowsNothing(s fleetv1beta1.EvidenceRowSummary) bool {
 	return *s.Current+*s.Partial+*s.Stale+ptr.Deref(s.Missing, 0) == 0
 }
 
@@ -209,7 +209,7 @@ func warnKnowsNothing(ctx context.Context, selector fields.Selector) {
 
 // warnCantSpeakFor warns that a search of a type's entries or values leaves out the subjects that have no record, whose
 // record is only partly there or can't be read, or is stale: it can only find what a record holds.
-func warnCantSpeakFor(ctx context.Context, t declared, s fleetv1alpha1.EvidenceRowSummary) {
+func warnCantSpeakFor(ctx context.Context, t declared, s fleetv1beta1.EvidenceRowSummary) {
 	var parts []string
 	for _, p := range []struct {
 		n    int32
@@ -232,14 +232,14 @@ func warnCantSpeakFor(ctx context.Context, t declared, s fleetv1alpha1.EvidenceR
 }
 
 // row returns the row of c's type, as tx holds it at now: a summary of the subjects that c reaches.
-func (s *storage) row(ctx context.Context, tx *sql.Tx, c choice, now time.Time) (*fleetv1alpha1.EvidenceRow, error) {
+func (s *storage) row(ctx context.Context, tx *sql.Tx, c choice, now time.Time) (*fleetv1beta1.EvidenceRow, error) {
 	c.page.summaryOnly = true
 	r, err := reached(ctx, tx, c, s.rows.decl, now)
 	if err != nil {
 		return nil, s.rows.follower.failed(err)
 	}
 	title, lists := visible(c.typ.table, c.withheld).described()
-	return &fleetv1alpha1.EvidenceRow{ObjectMeta: metav1.ObjectMeta{Name: c.evidenceType}, Type: c.evidenceType,
+	return &fleetv1beta1.EvidenceRow{ObjectMeta: metav1.ObjectMeta{Name: c.evidenceType}, Type: c.evidenceType,
 		Summary: &r.summary, Title: title, Lists: lists}, nil
 }
 
@@ -261,7 +261,7 @@ func (s *storage) authorize(ctx context.Context, evidenceType, subresource strin
 	}
 	// As the handler chain asks: in the version that the request names, and also for a request without a user.
 	user, _ := genericapirequest.UserFrom(ctx)
-	version := fleetv1alpha1.SchemeGroupVersion.Version
+	version := fleetv1beta1.SchemeGroupVersion.Version
 	if info, ok := genericapirequest.RequestInfoFrom(ctx); ok {
 		version = info.APIVersion
 	}
@@ -285,7 +285,7 @@ var table = registry.NewTableConvertor([]registry.Column{
 	{Definition: registry.StringColumn("Each", "The lists of the type's entries that each takes, or - for a type without "+
 		"a schema."), Cell: func(obj runtime.Object, _ time.Time) any {
 		var each []string
-		for _, l := range obj.(*fleetv1alpha1.EvidenceRow).Lists {
+		for _, l := range obj.(*fleetv1beta1.EvidenceRow).Lists {
 			if l.Each != nil {
 				each = append(each, *l.Each)
 			}
@@ -319,7 +319,7 @@ var table = registry.NewTableConvertor([]registry.Column{
 var recordColumns = []registry.Column{
 	{Definition: registry.StringColumn("Subject", "What the record is about, or what has none."),
 		Cell: func(obj runtime.Object, _ time.Time) any {
-			row := obj.(*fleetv1alpha1.EvidenceRow)
+			row := obj.(*fleetv1beta1.EvidenceRow)
 			s := row.Subject
 			if s == nil {
 				return nil
@@ -332,19 +332,19 @@ var recordColumns = []registry.Column{
 		}},
 	{Definition: registry.StringColumn("Resources", "Where the subject runs, as cluster/namespace/Kind/name, and how "+
 		"many more."), Cell: func(obj runtime.Object, _ time.Time) any {
-		return resourcesCell(obj.(*fleetv1alpha1.EvidenceRow))
+		return resourcesCell(obj.(*fleetv1beta1.EvidenceRow))
 	}},
 	{Definition: registry.StringColumn("State", "How far the record can be relied on, or Missing."),
 		Cell: func(obj runtime.Object, _ time.Time) any {
-			return string(ptr.Deref(obj.(*fleetv1alpha1.EvidenceRow).State, ""))
+			return string(ptr.Deref(obj.(*fleetv1beta1.EvidenceRow).State, ""))
 		}},
 	{Definition: priority(registry.StringColumn("Coverage", "How much of the subject the record covers.")),
 		Cell: func(obj runtime.Object, _ time.Time) any {
-			return registry.CoverageCell(obj.(*fleetv1alpha1.EvidenceRow).CoveragePercent)
+			return registry.CoverageCell(obj.(*fleetv1beta1.EvidenceRow).CoveragePercent)
 		}},
 	{Definition: priority(registry.StringColumn("Age", "How long ago the record was made.")),
 		Cell: func(obj runtime.Object, now time.Time) any {
-			if t := obj.(*fleetv1alpha1.EvidenceRow).Time; t != nil {
+			if t := obj.(*fleetv1beta1.EvidenceRow).Time; t != nil {
 				return registry.AgeCell(t.Time, now)
 			}
 			return nil
@@ -358,7 +358,7 @@ func priority(c metav1.TableColumnDefinition) metav1.TableColumnDefinition {
 }
 
 // resourcesCell writes the first resource as cluster/namespace/Kind/name, and how many more the row counts.
-func resourcesCell(row *fleetv1alpha1.EvidenceRow) any {
+func resourcesCell(row *fleetv1beta1.EvidenceRow) any {
 	if len(row.Resources) == 0 {
 		return nil
 	}
@@ -377,7 +377,7 @@ func resourcesCell(row *fleetv1alpha1.EvidenceRow) any {
 }
 
 func (s *storage) ConvertToTable(ctx context.Context, object, options runtime.Object) (*metav1.Table, error) {
-	if l, ok := object.(*fleetv1alpha1.EvidenceRowList); ok && l.Summary != nil {
+	if l, ok := object.(*fleetv1beta1.EvidenceRowList); ok && l.Summary != nil {
 		if columns := s.valueColumns(ctx); columns != nil {
 			return registry.NewTableConvertor(columns).ConvertToTable(ctx, object, options)
 		}
@@ -432,11 +432,11 @@ func (s *storage) valueColumns(ctx context.Context) []registry.Column {
 	}
 	subjects := registry.Column{Definition: count("Subjects", "The subjects that hold the value."),
 		Cell: func(obj runtime.Object, _ time.Time) any {
-			return ptr.Deref(obj.(*fleetv1alpha1.EvidenceRow).SubjectCount, 0)
+			return ptr.Deref(obj.(*fleetv1beta1.EvidenceRow).SubjectCount, 0)
 		}}
 	values := registry.Column{Definition: registry.StringColumn("Values", "How many different values the list's other "+
 		"fields have."), Cell: func(obj runtime.Object, _ time.Time) any {
-		counts := obj.(*fleetv1alpha1.EvidenceRow).ValueCounts
+		counts := obj.(*fleetv1beta1.EvidenceRow).ValueCounts
 		parts := make([]string, 0, len(counts))
 		for _, path := range slices.Sorted(maps.Keys(counts)) {
 			parts = append(parts, fmt.Sprintf("%s=%d", path, counts[path]))
@@ -459,14 +459,14 @@ func count(name, description string) metav1.TableColumnDefinition {
 }
 
 // summaryOf returns the summary of the row obj; an empty one where it has none.
-func summaryOf(obj runtime.Object) fleetv1alpha1.EvidenceRowSummary {
-	return ptr.Deref(obj.(*fleetv1alpha1.EvidenceRow).Summary, fleetv1alpha1.EvidenceRowSummary{})
+func summaryOf(obj runtime.Object) fleetv1beta1.EvidenceRowSummary {
+	return ptr.Deref(obj.(*fleetv1beta1.EvidenceRow).Summary, fleetv1beta1.EvidenceRowSummary{})
 }
 
 // fieldColumns returns the columns of a list of entries: the fields of the list and of the lists that it lies in, the
 // record's first, each as the table says, which the first row names; none for any other list. The columns are the
 // type's, so that every page of an answer has the same.
-func (s *storage) fieldColumns(ctx context.Context, l *fleetv1alpha1.EvidenceRowList) ([]registry.Column, error) {
+func (s *storage) fieldColumns(ctx context.Context, l *fleetv1beta1.EvidenceRowList) ([]registry.Column, error) {
 	if len(l.Items) == 0 || l.Items[0].Each == nil {
 		return nil, nil
 	}
@@ -505,10 +505,10 @@ func columnsOf(shown []evidenceschema.Field, fixed ...string) []registry.Column 
 	for _, f := range shown {
 		titles[strings.ToUpper(f.Title)]++
 	}
-	var lastRow *fleetv1alpha1.EvidenceRow
+	var lastRow *fleetv1beta1.EvidenceRow
 	var lastData map[string]any
 	dataOf := func(obj runtime.Object) map[string]any {
-		row := obj.(*fleetv1alpha1.EvidenceRow)
+		row := obj.(*fleetv1beta1.EvidenceRow)
 		if row != lastRow {
 			lastRow, lastData = row, nil
 			if row.Data != nil {

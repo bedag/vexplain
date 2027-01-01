@@ -28,8 +28,8 @@ import (
 	"k8s.io/utils/ptr"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/evidence"
@@ -40,7 +40,7 @@ const (
 	cluster1     = "cluster-a"
 	findingsType = "ch.bedag.vexplain.vulnerabilities.v1alpha1"
 	sbomType     = "ch.bedag.vexplain.sbom.v1"
-	warn         = fleetv1alpha1.OutcomeWarn
+	warn         = fleetv1beta1.OutcomeWarn
 	// ledgerFinalizer is the finalizer that keeps an Assessment until its ledger entries are deleted.
 	ledgerFinalizer = "triage.vexplain.bedag.ch/ledger"
 	// What the fixtures name: the subjects' group and kind, the playbook of the unit tests, the source of the records, the
@@ -58,40 +58,40 @@ const (
 )
 
 // imageRef is the subject of a playbook that judges images, one per name.
-func imageRef(name string) fleetv1alpha1.ObjectRef {
-	return fleetv1alpha1.ObjectRef{Group: ptr.To(subjectGroup), Kind: subjectKind, Name: name}
+func imageRef(name string) fleetv1beta1.ObjectRef {
+	return fleetv1beta1.ObjectRef{Group: ptr.To(subjectGroup), Kind: subjectKind, Name: name}
 }
 
 // workload is a deployment that runs an image, in the cluster cluster1 and the namespace team-a.
-func workload(name string) fleetv1alpha1.ObjectRef {
-	return fleetv1alpha1.ObjectRef{Cluster: ptr.To(cluster1), Group: ptr.To("apps"), Kind: "Deployment",
+func workload(name string) fleetv1beta1.ObjectRef {
+	return fleetv1beta1.ObjectRef{Cluster: ptr.To(cluster1), Group: ptr.To("apps"), Kind: "Deployment",
 		Namespace: ptr.To("team-a"), Name: name}
 }
 
 // resultOf is the result of the playbook on the resource, about the subject and the finding, with the outcome.
-func resultOf(playbook string, subject fleetv1alpha1.ObjectRef, finding map[string]string,
-	resource fleetv1alpha1.ObjectRef, outcome fleetv1alpha1.Outcome) fleetv1alpha1.Result {
-	return fleetv1alpha1.Result{
+func resultOf(playbook string, subject fleetv1beta1.ObjectRef, finding map[string]string,
+	resource fleetv1beta1.ObjectRef, outcome fleetv1beta1.Outcome) fleetv1beta1.Result {
+	return fleetv1beta1.Result{
 		Playbook: playbook, Subject: subject, Finding: finding, Resource: resource, Outcome: outcome,
 		Time: metav1.Now(),
 	}
 }
 
 // triagePlaybook is a playbook of the name with a triage section without match conditions.
-func triagePlaybook(name string) *configv1alpha1.Playbook {
-	return &configv1alpha1.Playbook{
+func triagePlaybook(name string) *configv1beta1.Playbook {
+	return &configv1beta1.Playbook{
 		ObjectMeta: metav1.ObjectMeta{Name: name},
-		Spec: configv1alpha1.PlaybookSpec{
-			Subject: configv1alpha1.GroupKind{Group: ptr.To(subjectGroup), Kind: subjectKind},
-			Triage: &configv1alpha1.PlaybookTriage{
-				AgentProfileRef: configv1alpha1.AgentProfileReference{Name: "default"},
+		Spec: configv1beta1.PlaybookSpec{
+			Subject: configv1beta1.GroupKind{Group: ptr.To(subjectGroup), Kind: subjectKind},
+			Triage: &configv1beta1.PlaybookTriage{
+				AgentProfileRef: configv1beta1.AgentProfileReference{Name: "default"},
 			},
 		},
 	}
 }
 
 // investigationOf is an Investigation of the playbook with match conditions conditions.
-func investigationOf(conditions ...configv1alpha1.MatchCondition) *triagev1alpha1.Investigation {
+func investigationOf(conditions ...configv1beta1.MatchCondition) *triagev1alpha1.Investigation {
 	return &triagev1alpha1.Investigation{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "soc", Name: "look"},
 		Spec: triagev1alpha1.InvestigationSpec{
@@ -101,7 +101,7 @@ func investigationOf(conditions ...configv1alpha1.MatchCondition) *triagev1alpha
 }
 
 // vulnerabilities holds a findings record: the entries of its list, which the key vulnerabilityID names.
-func findingsRecord(subject fleetv1alpha1.ObjectRef, entries ...map[string]any) evidence.Record {
+func findingsRecord(subject fleetv1beta1.ObjectRef, entries ...map[string]any) evidence.Record {
 	data, _ := json.Marshal(map[string]any{vulnerabilities: entries}) // strings and booleans cannot fail to marshal
 	return evidence.Record{Name: "findings", Type: findingsType, Source: scannerSource, Subject: subject, Data: data}
 }
@@ -120,13 +120,13 @@ func TestAFindingFieldThatIsNoLabelKeyGetsNoLabel(t *testing.T) {
 	for range 2 {
 		got := labelsOf(ctx, c)
 		require.Equal(t, map[string]string{
-			triagev1alpha1.LabelPlaybook:                 "cves",
-			triagev1alpha1.LabelCase:                     triagev1alpha1.CaseDigest("cves", c.Subject, c.FindingKey),
-			triagev1alpha1.LabelSubject:                  cases.Ref(c.Subject).LabelValue(),
-			fleetv1alpha1.FindingLabelPrefix + idField:   cve1,
-			fleetv1alpha1.FindingLabelPrefix + pathField: fleetv1alpha1.LabelValue(long),
+			triagev1alpha1.LabelPlaybook:                "cves",
+			triagev1alpha1.LabelCase:                    triagev1alpha1.CaseDigest("cves", c.Subject, c.FindingKey),
+			triagev1alpha1.LabelSubject:                 cases.Ref(c.Subject).LabelValue(),
+			fleetv1beta1.FindingLabelPrefix + idField:   cve1,
+			fleetv1beta1.FindingLabelPrefix + pathField: fleetv1beta1.LabelValue(long),
 		}, got)
 	}
-	require.NotEqual(t, long, fleetv1alpha1.LabelValue(long))
+	require.NotEqual(t, long, fleetv1beta1.LabelValue(long))
 	require.Equal(t, 1, strings.Count(out.String(), "_internal"), out.String())
 }

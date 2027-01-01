@@ -28,8 +28,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"k8s.io/utils/ptr"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/playbook"
 	"github.com/bedag/vexplain/internal/playbook/playbooktest"
 )
@@ -77,13 +77,13 @@ func listedProps(findings, coverage string) map[string]string {
 
 // because returns the properties with the reason of a subject's own result that doesn't pass.
 func because(reason string, properties map[string]string) map[string]string {
-	out := map[string]string{fleetv1alpha1.PropertyReason: reason}
+	out := map[string]string{fleetv1beta1.PropertyReason: reason}
 	maps.Copy(out, properties)
 	return out
 }
 
 // ownResult is the subject's own result on resource.
-func ownResult(resource playbook.Ref, outcome fleetv1alpha1.Outcome, message string, properties map[string]string) playbook.Verdict {
+func ownResult(resource playbook.Ref, outcome fleetv1beta1.Outcome, message string, properties map[string]string) playbook.Verdict {
 	return playbook.Verdict{Resource: resource, Outcome: outcome, Message: message, Properties: properties}
 }
 
@@ -116,7 +116,7 @@ func TestTheOwnResultSaysWhatWasChecked(t *testing.T) {
 	tests := []struct {
 		coverage, minimum *int32
 		findings          int
-		outcome           fleetv1alpha1.Outcome
+		outcome           fleetv1beta1.Outcome
 		message           string
 	}{
 		{percent(94), percent(90), 224, pass, "Checked: 94%, required: 90%. 224 findings."},
@@ -174,22 +174,22 @@ func TestTheSubjectsOwnResult(t *testing.T) {
 		{"a coverage below the minimum", ptr.To[int32](90),
 			[]playbook.Record{findingsOf(t, scanner, ptr.To[int32](80), one)},
 			ownResult(shop, warn, "Checked: 80%, required: 90%. 1 finding.",
-				because(fleetv1alpha1.ReasonCoverageBelowMinimum, listedProps("1", "80"))), 1},
+				because(fleetv1beta1.ReasonCoverageBelowMinimum, listedProps("1", "80"))), 1},
 		{"no coverage and no minimum", nil, []playbook.Record{findingsOf(t, scanner, nil, one)},
 			ownResult(shop, warn, "Checked: unknown, required: 100%. 1 finding.",
-				because(fleetv1alpha1.ReasonCoverageUnknown, listedProps("1", ""))), 1},
+				because(fleetv1beta1.ReasonCoverageUnknown, listedProps("1", ""))), 1},
 		{"an empty list with a coverage of 0 and a minimum of 0", ptr.To[int32](0),
 			[]playbook.Record{findingsOf(t, scanner, ptr.To[int32](0), `{"vulnerabilities": []}`)},
 			ownResult(shop, pass, "Checked: 0%. No findings.", listedProps("0", "0")), 0},
 		{"no record", nil, nil, ownResult(shop, failure,
 			"no record of example.vulnerable-packages.v1alpha1 is about the subject: the findings source is missing",
-			because(fleetv1alpha1.ReasonFindingsMissing, nil)), 0},
+			because(fleetv1beta1.ReasonFindingsMissing, nil)), 0},
 		{"only stale records, of which the newest is named", nil, []playbook.Record{
 			aged(findingsOf(t, "a", ptr.To[int32](100), one), 3*time.Hour),
 			aged(findingsOf(t, "b", ptr.To[int32](100), one), 2*time.Hour),
 			aged(findingsOf(t, "c", ptr.To[int32](100), one), 4*time.Hour),
 		}, ownResult(shop, failure, "the findings source example.vulnerable-packages.v1alpha1 is stale: its newest record is "+
-			"from 2026-11-28T08:00:00Z, past its maximum age of 1h0m0s", because(fleetv1alpha1.ReasonFindingsStale, nil)), 1},
+			"from 2026-11-28T08:00:00Z, past its maximum age of 1h0m0s", because(fleetv1beta1.ReasonFindingsStale, nil)), 1},
 		// A stale record still lists its findings, but what it covered it could no longer say; the warn names its source
 		// before the coverage below the minimum.
 		{"a stale source beside a fresh one: its findings, not its coverage", ptr.To[int32](90),
@@ -197,14 +197,14 @@ func TestTheSubjectsOwnResult(t *testing.T) {
 				aged(findingsOf(t, "a", ptr.To[int32](100), vulnerabilities(vulnerable(cve2, pkgB))), 2*time.Hour),
 				findingsOf(t, "b", ptr.To[int32](50), one),
 			}, ownResult(shop, warn, "the findings source a is stale: its newest record is from 2026-11-28T08:00:00Z, past "+
-				"its maximum age of 1h0m0s", because(fleetv1alpha1.ReasonSourceStale,
+				"its maximum age of 1h0m0s", because(fleetv1beta1.ReasonSourceStale,
 				missing(playbooktest.VulnerablePackages, listedProps("2", "50")))), 2},
 		{"a stale source named by its newest copy", nil, []playbook.Record{
 			findingsOf(t, "a", ptr.To[int32](100), one),
 			from(clusterA, aged(findingsOf(t, "b", ptr.To[int32](100), one), 3*time.Hour)),
 			from(clusterB, aged(findingsOf(t, "b", ptr.To[int32](100), one), 2*time.Hour)),
 		}, ownResult(shop, warn, "the findings source b is stale: its newest record is from 2026-11-28T08:00:00Z, past its "+
-			"maximum age of 1h0m0s", because(fleetv1alpha1.ReasonSourceStale,
+			"maximum age of 1h0m0s", because(fleetv1beta1.ReasonSourceStale,
 			missing(playbooktest.VulnerablePackages, listedProps("1", "100")))), 1},
 		{"the highest coverage of the fresh records, one without it as 0", ptr.To[int32](90),
 			[]playbook.Record{findingsOf(t, "a", nil, one), findingsOf(t, "b", ptr.To[int32](95), one)},
@@ -253,7 +253,7 @@ func TestAFindingsSourceDatedAhead(t *testing.T) {
 	require.Equal(t, playbook.Judgement{
 		Verdicts: []playbook.Verdict{ownResult(shop, failure, "the findings source "+
 			"example.vulnerable-packages.v1alpha1 is stale: its newest record is dated ahead, at 2026-11-28T11:00:00Z",
-			because(fleetv1alpha1.ReasonFindingsStale, nil))},
+			because(fleetv1beta1.ReasonFindingsStale, nil))},
 		NextExpiry: now.Add(55 * time.Minute),
 	}, f.judge(t, ev, image, shop))
 }
@@ -265,7 +265,7 @@ func TestStaleRecordsListTheirFindingsHeldOpen(t *testing.T) {
 	shop, canary := deploymentRef(clusterA, "shop"), deploymentRef(clusterA, "shop-canary")
 	f := cves()
 	f.catalog.SetMaxAge(playbooktest.VulnerablePackages, time.Hour)
-	f.pb.Spec.Rules = append(f.pb.Spec.Rules, configv1alpha1.PlaybookRule{Rule: notedRule})
+	f.pb.Spec.Rules = append(f.pb.Spec.Rules, configv1beta1.PlaybookRule{Rule: notedRule})
 	f.rules[playbooktest.MitigatedByConfig].Spec.PropertiesExpression = propertiesOf(
 		property("vex.status", "'not_affected'"))
 	f.rules[notedRule] = noteOf(nil, "true", property("note", "'kept'"))
@@ -299,7 +299,7 @@ func TestStaleRecordsListTheirFindingsHeldOpen(t *testing.T) {
 			stale(findingsOf(t, "scanner-b", ptr.To[int32](100), vulnerabilities(vulnerable(cve1, pkgA), vulnerable(cve9, pkgZ)))))
 		own := "the findings source scanner-b is stale: its newest record is from 2026-11-28T08:00:00Z, past its maximum " +
 			"age of 1h0m0s"
-		why := because(fleetv1alpha1.ReasonSourceStale, missing(playbooktest.VulnerablePackages, listedProps("2", "100")))
+		why := because(fleetv1beta1.ReasonSourceStale, missing(playbooktest.VulnerablePackages, listedProps("2", "100")))
 		require.Equal(t, []playbook.Verdict{ownResult(shop, warn, own, why), ownResult(canary, warn, own, why),
 			mitigated, affected(cve1, pkgA),
 			heldOpen, affected(cve9, pkgZ),
@@ -326,20 +326,20 @@ func TestFindingsOfSeveralSourcesAddUp(t *testing.T) {
 	f := cves()
 	f.catalog.SetMaxAge(playbooktest.VulnerablePackages, time.Hour)
 	f.pb.Spec.Rules = entries([]string{"says-fail", "says-warn", "says-error", "says-pass", "says-skip"})
-	for _, outcome := range []configv1alpha1.RuleOutcome{
-		configv1alpha1.RuleOutcomeFail, configv1alpha1.RuleOutcomeWarn, configv1alpha1.RuleOutcomePass,
-		configv1alpha1.RuleOutcomeSkip,
+	for _, outcome := range []configv1beta1.RuleOutcome{
+		configv1beta1.RuleOutcomeFail, configv1beta1.RuleOutcomeWarn, configv1beta1.RuleOutcomePass,
+		configv1beta1.RuleOutcomeSkip,
 	} {
 		says := strings.ToLower(string(outcome))
 		f.rules["says-"+says] = ruleOf(outcome, "finding.outcome == '"+says+"'", "'"+says+", from ' + finding.from")
 	}
-	f.rules["says-error"] = ruleOf(configv1alpha1.RuleOutcomePass,
+	f.rules["says-error"] = ruleOf(configv1beta1.RuleOutcomePass,
 		"finding.outcome == 'error' && finding.noSuchField == 'x'", "'never'")
 	// saying is an entry of the finding id in pkg that says outcome, from the source from.
-	saying := func(id, pkg string, outcome fleetv1alpha1.Outcome, from string) string {
+	saying := func(id, pkg string, outcome fleetv1beta1.Outcome, from string) string {
 		return fmt.Sprintf(`{"vulnerabilityID": %q, "packageID": %q, "outcome": %q, "from": %q}`, id, pkg, outcome, from)
 	}
-	said := func(id, pkg string, outcome fleetv1alpha1.Outcome, from string) playbook.Verdict {
+	said := func(id, pkg string, outcome fleetv1beta1.Outcome, from string) playbook.Verdict {
 		return playbook.Verdict{
 			Finding: findingKey(id, pkg), Resource: shop, Outcome: outcome, Rule: "says-" + string(outcome),
 			Message: string(outcome) + ", from " + from,
@@ -386,7 +386,7 @@ func TestFindingsOfSeveralSourcesAddUp(t *testing.T) {
 		Message: "the rule says-error failed: spec.condition: no such key: noSuchField",
 	}
 	for _, tc := range []struct {
-		a, b fleetv1alpha1.Outcome // what the entries of the sources a and b say
+		a, b fleetv1beta1.Outcome // what the entries of the sources a and b say
 		want playbook.Verdict
 	}{
 		{fail, warn, said(cve2, pkgB, fail, "a")},
@@ -460,7 +460,7 @@ func TestAnEntryWithoutItsKeyIsAnErrorNeverASilentPass(t *testing.T) {
 			}
 			ev := &playbooktest.Evidence{}
 			ev.Set(playbooktest.VulnerablePackages, records...)
-			want := []playbook.Verdict{ownResult(shop, failure, tc.message, because(fleetv1alpha1.ReasonFindingsMalformed, nil))}
+			want := []playbook.Verdict{ownResult(shop, failure, tc.message, because(fleetv1beta1.ReasonFindingsMalformed, nil))}
 			for _, judged := range tc.judged {
 				want = append(want, holdsOn(shop, judged[0], judged[1]))
 			}
@@ -473,7 +473,7 @@ func TestAnEntryWithoutItsKeyIsAnErrorNeverASilentPass(t *testing.T) {
 		ev.Set(playbooktest.VulnerablePackages, findingsOf(t, scanner, ptr.To[int32](100), vulnerabilities(`{}`)))
 		require.Equal(t, []playbook.Verdict{ownResult(shop, failure, "vulnerabilities[0] in the record sha256:aa11-scanner of "+
 			"example.vulnerable-packages.v1alpha1, from scanner, lacks a value for the key field vulnerabilityID",
-			because(fleetv1alpha1.ReasonFindingsMalformed, nil))},
+			because(fleetv1beta1.ReasonFindingsMalformed, nil))},
 			cves().judge(t, ev, image, shop).Verdicts)
 	})
 }
@@ -483,7 +483,7 @@ func TestKeyValuesAreText(t *testing.T) {
 	f := cves()
 	f.pb.Spec.Findings.Key = []string{id, fixed}
 	f.pb.Spec.Rules = entries([]string{"listed"})
-	f.rules["listed"] = ruleOf(configv1alpha1.RuleOutcomeFail, "true", "'listed'")
+	f.rules["listed"] = ruleOf(configv1beta1.RuleOutcomeFail, "true", "'listed'")
 	// Each entry is fixed: true beside its id.
 	for _, tc := range []struct {
 		name   string
@@ -513,9 +513,9 @@ func TestAGuardKeyedByTheFindingHoldsOpenWhatItCantCheck(t *testing.T) {
 	shop := deploymentRef(clusterA, "shop")
 	f := cves()
 	f.pb.Spec.Rules = entries([]string{knownExploited, "package-removed"})
-	f.rules[knownExploited] = ruleOf(configv1alpha1.RuleOutcomeWarn, "exploitation.exploited", "'known to be exploited'",
-		configv1alpha1.RuleInput{Name: "exploitation", Type: playbooktest.KnownExploited, Key: ptr.To("finding.vulnerabilityID")})
-	f.rules["package-removed"] = ruleOf(configv1alpha1.RuleOutcomePass, "true",
+	f.rules[knownExploited] = ruleOf(configv1beta1.RuleOutcomeWarn, "exploitation.exploited", "'known to be exploited'",
+		configv1beta1.RuleInput{Name: "exploitation", Type: playbooktest.KnownExploited, Key: ptr.To("finding.vulnerabilityID")})
+	f.rules["package-removed"] = ruleOf(configv1beta1.RuleOutcomePass, "true",
 		"'the vulnerable package ' + finding.packageID + ' is removed in a later layer'")
 	ev := &playbooktest.Evidence{}
 	ev.Set(playbooktest.VulnerablePackages,
@@ -578,7 +578,7 @@ func TestMissingEvidenceSaysWhyItIsMissing(t *testing.T) {
 
 	t.Run("a findings source without a record", func(t *testing.T) {
 		require.Equal(t, ownResult(shop, failure, "no record of example.vulnerable-packages.v1alpha1 is about the subject: "+
-			"the findings source is missing: "+scanFailed, because(fleetv1alpha1.ReasonFindingsMissing, nil)),
+			"the findings source is missing: "+scanFailed, because(fleetv1beta1.ReasonFindingsMissing, nil)),
 			judge(t, cves(), &playbooktest.Evidence{})[0])
 	})
 	t.Run("a findings source of stale records alone", func(t *testing.T) {
@@ -590,16 +590,16 @@ func TestMissingEvidenceSaysWhyItIsMissing(t *testing.T) {
 		ev.Set(playbooktest.VulnerablePackages, findings)
 		require.Equal(t, ownResult(shop, failure, "the findings source example.vulnerable-packages.v1alpha1 is stale: its "+
 			"newest record is from 2026-11-28T08:00:00Z, past its maximum age of 1h0m0s: "+scanFailed,
-			because(fleetv1alpha1.ReasonFindingsStale, nil)), judge(t, f, ev)[0])
+			because(fleetv1beta1.ReasonFindingsStale, nil)), judge(t, f, ev)[0])
 	})
 	t.Run("rules held open by a keyed input and by an input about the resource", func(t *testing.T) {
 		f := cves()
 		f.pb.Spec.Rules = entries([]string{knownExploited, "feature-on", "removed"})
-		f.rules[knownExploited] = ruleOf(configv1alpha1.RuleOutcomeWarn, "kev.exploited", "'known to be exploited'",
-			configv1alpha1.RuleInput{Name: "kev", Type: playbooktest.KnownExploited, Key: ptr.To("finding.vulnerabilityID")})
-		f.rules["feature-on"] = ruleOf(configv1alpha1.RuleOutcomeWarn, "!config.featureDisabled", "'the feature is on'",
-			configv1alpha1.RuleInput{Name: "config", Type: playbooktest.WorkloadConfig})
-		f.rules["removed"] = ruleOf(configv1alpha1.RuleOutcomePass, "true", "'removed in a later layer'")
+		f.rules[knownExploited] = ruleOf(configv1beta1.RuleOutcomeWarn, "kev.exploited", "'known to be exploited'",
+			configv1beta1.RuleInput{Name: "kev", Type: playbooktest.KnownExploited, Key: ptr.To("finding.vulnerabilityID")})
+		f.rules["feature-on"] = ruleOf(configv1beta1.RuleOutcomeWarn, "!config.featureDisabled", "'the feature is on'",
+			configv1beta1.RuleInput{Name: "config", Type: playbooktest.WorkloadConfig})
+		f.rules["removed"] = ruleOf(configv1beta1.RuleOutcomePass, "true", "'removed in a later layer'")
 		ev := &playbooktest.Evidence{}
 		ev.Set(playbooktest.VulnerablePackages, findingsOf(t, scanner, ptr.To[int32](100),
 			vulnerabilities(vulnerable(cve1, pkgA), vulnerable(cve2, pkgB), vulnerable(cve3, pkgC))))
@@ -622,7 +622,7 @@ func TestMissingEvidenceSaysWhyItIsMissing(t *testing.T) {
 func TestRulesOnTheSubjectsEvidenceRunOncePerEntry(t *testing.T) {
 	f := cves()
 	f.pb.Spec.Rules = entries([]string{"present", playbooktest.Affected})
-	f.rules["present"] = noteOf([]configv1alpha1.RuleInput{presenceInput}, "true", property("seen", "'yes'"))
+	f.rules["present"] = noteOf([]configv1beta1.RuleInput{presenceInput}, "true", property("seen", "'yes'"))
 	ev := &playbooktest.Evidence{}
 	ev.Set(playbooktest.Presence, record(t, image, "workloads", `{}`))
 	one := vulnerabilities(vulnerable(cve1, pkgA))
@@ -682,13 +682,13 @@ func TestAWarnFromStaleFindingsIsMarked(t *testing.T) {
 	// The config mitigates shop, so that CVE-2, which only the stale record lists, would pass: it is held open.
 	ev.Set(playbooktest.WorkloadConfig, record(t, shop, "config", `{"featureDisabled": true}`))
 	ev.Set(playbooktest.VulnerablePackages, findingsOf(t, "scanner-a", ptr.To[int32](100), one), stale)
-	waits := map[string]string{fleetv1alpha1.PropertyMissingEvidence: playbooktest.VulnerablePackages}
+	waits := map[string]string{fleetv1beta1.PropertyMissingEvidence: playbooktest.VulnerablePackages}
 	heldCVE2 := 0
 	for _, v := range f.judge(t, ev, image, shop).Verdicts {
-		_, marked := v.Properties[fleetv1alpha1.PropertyMissingEvidence]
+		_, marked := v.Properties[fleetv1beta1.PropertyMissingEvidence]
 		require.Equal(t, v.Outcome == warn, marked, "the warns are marked: %+v", v)
 		if v.Finding == nil {
-			require.Equal(t, playbooktest.VulnerablePackages, v.Properties[fleetv1alpha1.PropertyMissingEvidence])
+			require.Equal(t, playbooktest.VulnerablePackages, v.Properties[fleetv1beta1.PropertyMissingEvidence])
 		} else if v.Finding["vulnerabilityID"] == cve2 {
 			heldCVE2++
 			require.Equal(t, warn, v.Outcome)

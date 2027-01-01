@@ -35,8 +35,8 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/utils/ptr"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/engine"
 	"github.com/bedag/vexplain/internal/playbook"
 	"github.com/bedag/vexplain/internal/playbook/playbooktest"
@@ -71,14 +71,14 @@ type rig struct {
 }
 
 // newRig returns a rig over playbooktest's catalog and places that know no cluster, which holds the plans of pbs.
-func newRig(t *testing.T, pbs ...*configv1alpha1.Playbook) *rig {
+func newRig(t *testing.T, pbs ...*configv1beta1.Playbook) *rig {
 	t.Helper()
 	return newRigWith(t, engine.Options{Places: playbooktest.Places{}}, pbs...)
 }
 
 // newRigWith returns a rig over opts, with the rig's Bodies and Results, and playbooktest's catalog unless opts names
 // one, which holds the plans of pbs.
-func newRigWith(t *testing.T, opts engine.Options, pbs ...*configv1alpha1.Playbook) *rig {
+func newRigWith(t *testing.T, opts engine.Options, pbs ...*configv1beta1.Playbook) *rig {
 	t.Helper()
 	r := &rig{bodies: &Bodies{}, results: &Results{}}
 	opts.Bodies, opts.Results = r.bodies, r.results
@@ -101,7 +101,7 @@ func (r *rig) put(records ...playbook.Record) {
 }
 
 // run runs k at now and returns the results that it stored, requiring that it stored once, for k.
-func (r *rig) run(t *testing.T, k engine.Key) []fleetv1alpha1.Result {
+func (r *rig) run(t *testing.T, k engine.Key) []fleetv1beta1.Result {
 	t.Helper()
 	before := len(r.results.Calls())
 	_, err := r.Run(t.Context(), k, now)
@@ -162,18 +162,18 @@ func configOf(t *testing.T, name string, disabled bool) playbook.Record {
 // in team-a of cluster-a whose LabelValues are given, and about finding.
 func resultMeta(name, pb, subject, resource string, finding map[string]string) metav1.ObjectMeta {
 	derived := map[string]string{
-		fleetv1alpha1.LabelPlaybook: pb, fleetv1alpha1.LabelSubject: subject, fleetv1alpha1.LabelResource: resource,
-		fleetv1alpha1.LabelCluster: clusterA, fleetv1alpha1.LabelNamespace: teamA,
+		fleetv1beta1.LabelPlaybook: pb, fleetv1beta1.LabelSubject: subject, fleetv1beta1.LabelResource: resource,
+		fleetv1beta1.LabelCluster: clusterA, fleetv1beta1.LabelNamespace: teamA,
 	}
 	if len(finding) == 0 {
-		derived[fleetv1alpha1.LabelFinding] = fleetv1alpha1.FindingNone
+		derived[fleetv1beta1.LabelFinding] = fleetv1beta1.FindingNone
 	}
-	maps.Copy(derived, fleetv1alpha1.FindingLabels(finding))
+	maps.Copy(derived, fleetv1beta1.FindingLabels(finding))
 	return metav1.ObjectMeta{
 		Name:   name,
 		Labels: derived,
 		OwnerReferences: []metav1.OwnerReference{{
-			APIVersion: "config.vexplain.bedag.ch/v1alpha1", Kind: "Playbook", Name: pb, UID: types.UID(pb + "-uid"),
+			APIVersion: "config.vexplain.bedag.ch/v1beta1", Kind: "Playbook", Name: pb, UID: types.UID(pb + "-uid"),
 		}},
 	}
 }
@@ -188,10 +188,10 @@ func TestARunStoresOneResultPerPlaybookSubjectFindingAndResource(t *testing.T) {
 		require.NoError(t, err)
 		require.Zero(t, requeueAfter, "no record expires")
 		const digest = "ba39e4dba806ea1ad72cd15494adb4c8ab294d92" // of admin, the subject and the resource
-		require.Equal(t, []Call{{Playbook: roleReview, Subject: admin, Results: []fleetv1alpha1.Result{{
+		require.Equal(t, []Call{{Playbook: roleReview, Subject: admin, Results: []fleetv1beta1.Result{{
 			ObjectMeta: resultMeta("role-review-803b912b6a3f03da0daf783fd35cf6c4ea1c2419", roleReview, digest, digest, nil),
 			Playbook:   roleReview, Subject: admin.ObjectRef(), Resource: admin.ObjectRef(),
-			Outcome: fleetv1alpha1.OutcomePass, Rule: ptr.To(playbooktest.ReadOnly), Message: ptr.To("only get, list and watch"),
+			Outcome: fleetv1beta1.OutcomePass, Rule: ptr.To(playbooktest.ReadOnly), Message: ptr.To("only get, list and watch"),
 			Time: metav1.NewTime(now),
 		}}, Time: now}}, r.results.Calls())
 		require.Equal(t, 1, r.bodies.Calls("Record"), "the grants, read whole once, though both rules read them")
@@ -205,15 +205,15 @@ func TestARunStoresOneResultPerPlaybookSubjectFindingAndResource(t *testing.T) {
 		const imageDigest, shopDigest = "5284d4bcb9029d3664c1c7977a51496609b8725a", "00cbd79fcd9f0b70a5d3c88fe7726eb6dbe0af10"
 		shopRef := deployment(clusterA, shop).ObjectRef()
 		finding := map[string]string{"vulnerabilityID": cve1, "packageID": pkgA}
-		require.Equal(t, []fleetv1alpha1.Result{{
+		require.Equal(t, []fleetv1beta1.Result{{
 			ObjectMeta: resultMeta("cves-52e9db66f0347a8ba62ff2a1fe7ce8517aeb7762", cves, imageDigest, shopDigest, nil),
 			Playbook:   cves, Subject: image.ObjectRef(), Resource: shopRef,
-			Outcome: fleetv1alpha1.OutcomePass, Message: ptr.To("Checked: 100%, required: 90%. 1 finding."),
+			Outcome: fleetv1beta1.OutcomePass, Message: ptr.To("Checked: 100%, required: 90%. 1 finding."),
 			Properties: map[string]string{"findings": "1", "coveragePercent": "100"}, Time: metav1.NewTime(now),
 		}, {
 			ObjectMeta: resultMeta("cves-a77f3c8d7a99f7803e689fab1116909715efd48e", cves, imageDigest, shopDigest, finding),
 			Playbook:   cves, Subject: image.ObjectRef(), Finding: finding,
-			Resource: shopRef, Outcome: fleetv1alpha1.OutcomeFail, Rule: ptr.To(playbooktest.Affected),
+			Resource: shopRef, Outcome: fleetv1beta1.OutcomeFail, Rule: ptr.To(playbooktest.Affected),
 			Message: ptr.To("the image holds " + pkgA), Time: metav1.NewTime(now),
 		}}, r.run(t, imageCVEs))
 	})
@@ -249,8 +249,8 @@ func TestResultNamesAreStableDNSSubdomains(t *testing.T) {
 
 func TestWhatTheAPITakesIsCut(t *testing.T) {
 	// echo passes a Role with the message and the note that its grants hold.
-	echo := &configv1alpha1.Rule{ObjectMeta: metav1.ObjectMeta{Name: "echo"}, Spec: configv1alpha1.RuleSpec{
-		Inputs:               []configv1alpha1.RuleInput{{Name: "role", Type: playbooktest.Grants}},
+	echo := &configv1beta1.Rule{ObjectMeta: metav1.ObjectMeta{Name: "echo"}, Spec: configv1beta1.RuleSpec{
+		Inputs:               []configv1beta1.RuleInput{{Name: "role", Type: playbooktest.Grants}},
 		Condition:            "true",
 		OutcomeExpression:    ptr.To("'Pass'"),
 		MessageExpression:    ptr.To("role.message"),
@@ -258,7 +258,7 @@ func TestWhatTheAPITakesIsCut(t *testing.T) {
 	}}
 	echoes := playbooktest.RoleReview()
 	echoes.Name = "echoes"
-	echoes.Spec.Rules = []configv1alpha1.PlaybookRule{{Rule: echo.Name}}
+	echoes.Spec.Rules = []configv1beta1.PlaybookRule{{Rule: echo.Name}}
 	rules := playbooktest.Rules()
 	rules[echo.Name] = echo
 	plan, err := playbook.Compile(echoes, rules, playbooktest.NewCatalog(), 0, playbooktest.NewKinds())
@@ -267,7 +267,7 @@ func TestWhatTheAPITakesIsCut(t *testing.T) {
 	r.SetPlan(plan)
 	r.MarkSynced()
 	// echoed runs echoes over grants of the Role name that hold message and note, and returns its one result.
-	echoed := func(t *testing.T, name, message, note string) fleetv1alpha1.Result {
+	echoed := func(t *testing.T, name, message, note string) fleetv1beta1.Result {
 		t.Helper()
 		data, err := json.Marshal(map[string]string{"message": message, "note": note})
 		require.NoError(t, err)
@@ -405,10 +405,10 @@ func TestARunReadsWhetherTheCollectorsAreInReachAtItsTime(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		until time.Time
-		want  []fleetv1alpha1.Outcome
+		want  []fleetv1beta1.Outcome
 	}{
-		{"a heartbeat fresh at the run", now, []fleetv1alpha1.Outcome{fleetv1alpha1.OutcomePass}},
-		{"a heartbeat stale at the run", now.Add(-time.Second), []fleetv1alpha1.Outcome{fleetv1alpha1.OutcomeWarn}},
+		{"a heartbeat fresh at the run", now, []fleetv1beta1.Outcome{fleetv1beta1.OutcomePass}},
+		{"a heartbeat stale at the run", now.Add(-time.Second), []fleetv1beta1.Outcome{fleetv1beta1.OutcomeWarn}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRigWith(t, engine.Options{Places: playbooktest.Places{},
@@ -416,7 +416,7 @@ func TestARunReadsWhetherTheCollectorsAreInReachAtItsTime(t *testing.T) {
 			r.put(grantsOf(t, "admin", readOnlyGrants))
 			r.MarkSynced()
 			results := r.run(t, adminReview)
-			outcomes := make([]fleetv1alpha1.Outcome, len(results))
+			outcomes := make([]fleetv1beta1.Outcome, len(results))
 			for i, result := range results {
 				outcomes[i] = result.Outcome
 			}
@@ -433,7 +433,7 @@ func TestABodyThatIsGoneCountsAsMissing(t *testing.T) {
 		r.MarkSynced()
 		results := r.run(t, imageCVEs)
 		require.Len(t, results, 1, "the image's own result alone")
-		require.Equal(t, fleetv1alpha1.OutcomeError, results[0].Outcome)
+		require.Equal(t, fleetv1beta1.OutcomeError, results[0].Outcome)
 		require.Nil(t, results[0].Rule, "no rule decided it")
 		require.Equal(t,
 			"no record of example.vulnerable-packages.v1alpha1 is about the subject: the findings source is missing",
@@ -449,7 +449,7 @@ func TestABodyThatIsGoneCountsAsMissing(t *testing.T) {
 		r.MarkSynced()
 		results := r.run(t, imageCVEs)
 		require.Len(t, results, 2, "the image's own result and its finding")
-		require.Equal(t, fleetv1alpha1.OutcomeFail, results[1].Outcome, "never a pass on another workload's config")
+		require.Equal(t, fleetv1beta1.OutcomeFail, results[1].Outcome, "never a pass on another workload's config")
 		require.Equal(t, playbooktest.Affected, *results[1].Rule)
 	})
 	t.Run("a record that has moved to a workload of the same name in another namespace", func(t *testing.T) {
@@ -461,7 +461,7 @@ func TestABodyThatIsGoneCountsAsMissing(t *testing.T) {
 		r.MarkSynced()
 		results := r.run(t, imageCVEs)
 		require.Len(t, results, 2, "the image's own result and its finding")
-		require.Equal(t, fleetv1alpha1.OutcomeFail, results[1].Outcome, "never a pass on team-b's config")
+		require.Equal(t, fleetv1beta1.OutcomeFail, results[1].Outcome, "never a pass on team-b's config")
 		require.Equal(t, playbooktest.Affected, *results[1].Rule)
 	})
 	t.Run("a keyed record that has moved to another key", func(t *testing.T) {
@@ -471,7 +471,7 @@ func TestABodyThatIsGoneCountsAsMissing(t *testing.T) {
 		r.MarkSynced()
 		results := r.run(t, imageCVEs)
 		require.Len(t, results, 2, "the image's own result and its finding")
-		require.Equal(t, fleetv1alpha1.OutcomeFail, results[1].Outcome, "never held open by CVE-2's record")
+		require.Equal(t, fleetv1beta1.OutcomeFail, results[1].Outcome, "never held open by CVE-2's record")
 		require.Equal(t, playbooktest.Affected, *results[1].Rule)
 	})
 }
@@ -514,7 +514,7 @@ func TestARecordThatLandsDuringARunQueuesIt(t *testing.T) {
 
 		results := r.run(t, imageCVEs)
 		require.Contains(t, landed.Keys, imageCVEs)
-		require.Equal(t, fleetv1alpha1.OutcomeFail, results[2].Outcome, "shop's finding, judged before its config landed")
+		require.Equal(t, fleetv1beta1.OutcomeFail, results[2].Outcome, "shop's finding, judged before its config landed")
 	})
 	t.Run("a second config, as it reads the first that the same lookup found", func(t *testing.T) {
 		r := newRig(t, playbooktest.CVEs())
@@ -538,7 +538,7 @@ func TestARecordThatLandsDuringARunQueuesIt(t *testing.T) {
 func TestARunReportsOnTheResourcesWithinMatch(t *testing.T) {
 	prod := labels.Set{"env": "prod"}
 	inProduction := playbooktest.CVEs()
-	inProduction.Spec.Match = &configv1alpha1.PlaybookMatch{Clusters: &metav1.LabelSelector{MatchLabels: prod}}
+	inProduction.Spec.Match = &configv1beta1.PlaybookMatch{Clusters: &metav1.LabelSelector{MatchLabels: prod}}
 	r := newRigWith(t, engine.Options{Places: playbooktest.Places{Clusters: map[string]labels.Set{
 		clusterA: prod, clusterB: {},
 	}}}, inProduction)
@@ -561,7 +561,7 @@ func TestARunHoldsOpenAWaitingSubjectOnlyWhenNoRecordIsCurrent(t *testing.T) {
 	for name, inReach := range map[string]bool{"only a stale record": false, "a current record": true} {
 		t.Run(name, func(t *testing.T) {
 			inProduction := playbooktest.RoleReview()
-			inProduction.Spec.Match = &configv1alpha1.PlaybookMatch{Clusters: &metav1.LabelSelector{MatchLabels: prod}}
+			inProduction.Spec.Match = &configv1beta1.PlaybookMatch{Clusters: &metav1.LabelSelector{MatchLabels: prod}}
 			catalog := playbooktest.NewCatalog()
 			catalog.SetFresh("test", clusterB, inReach)
 			// cluster-b's labels aren't known yet.
@@ -593,7 +593,7 @@ func TestARunHoldsOpenAWaitingResourceThatOnlyStaleRecordsList(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			inProduction := playbooktest.CVEs()
-			inProduction.Spec.Match = &configv1alpha1.PlaybookMatch{Clusters: &metav1.LabelSelector{MatchLabels: prod}}
+			inProduction.Spec.Match = &configv1beta1.PlaybookMatch{Clusters: &metav1.LabelSelector{MatchLabels: prod}}
 			catalog := playbooktest.NewCatalog()
 			catalog.SetFresh("test", clusterB, tc.inReach)
 			r := newRigWith(t, engine.Options{Catalog: catalog,
@@ -626,7 +626,7 @@ var production = labels.Set{"tier": "live"}
 func TestAKeptResourceNamesItsStaleType(t *testing.T) {
 	prod := production
 	inProduction := playbooktest.CVEs()
-	inProduction.Spec.Match = &configv1alpha1.PlaybookMatch{Clusters: &metav1.LabelSelector{MatchLabels: prod}}
+	inProduction.Spec.Match = &configv1beta1.PlaybookMatch{Clusters: &metav1.LabelSelector{MatchLabels: prod}}
 	catalog := playbooktest.NewCatalog()
 	catalog.SetFresh("test", clusterB, false)
 	r := newRigWith(t, engine.Options{Catalog: catalog,
@@ -654,7 +654,7 @@ func TestAResourceReadsItsOwnRecordsAlone(t *testing.T) {
 	r.MarkSynced()
 
 	results := r.run(t, imageCVEs)
-	require.Equal(t, fleetv1alpha1.OutcomePass, results[1].Outcome, "by shop's config in cluster-a, never cluster-b's")
+	require.Equal(t, fleetv1beta1.OutcomePass, results[1].Outcome, "by shop's config in cluster-a, never cluster-b's")
 	require.Equal(t, 2, r.bodies.Calls("Record"), "the findings and shop's config in cluster-a; not cluster-b's")
 }
 
@@ -671,8 +671,8 @@ func guardedRig(t *testing.T) *rig {
 // guardedRigWith returns a rig over opts, as newRigWith does, that holds what guardedRig's holds.
 func guardedRigWith(t *testing.T, opts engine.Options) *rig {
 	t.Helper()
-	guard := &configv1alpha1.Rule{ObjectMeta: metav1.ObjectMeta{Name: exploited}, Spec: configv1alpha1.RuleSpec{
-		Inputs: []configv1alpha1.RuleInput{
+	guard := &configv1beta1.Rule{ObjectMeta: metav1.ObjectMeta{Name: exploited}, Spec: configv1beta1.RuleSpec{
+		Inputs: []configv1beta1.RuleInput{
 			{Name: "kev", Type: playbooktest.KnownExploited, Key: ptr.To("finding.vulnerabilityID")},
 		},
 		Condition:         "kev.exploited",
@@ -680,7 +680,7 @@ func guardedRigWith(t *testing.T, opts engine.Options) *rig {
 		MessageExpression: ptr.To("'known to be exploited'"),
 	}}
 	guarded := playbooktest.CVEs()
-	guarded.Spec.Rules = slices.Concat([]configv1alpha1.PlaybookRule{{Rule: exploited}}, guarded.Spec.Rules)
+	guarded.Spec.Rules = slices.Concat([]configv1beta1.PlaybookRule{{Rule: exploited}}, guarded.Spec.Rules)
 	rules := playbooktest.Rules()
 	rules[exploited] = guard
 	plan, err := playbook.Compile(guarded, rules, playbooktest.NewCatalog(), 0, playbooktest.NewKinds())
@@ -705,7 +705,7 @@ func TestAKeyedInputReadsTheRecordsOfItsKey(t *testing.T) {
 	r.MarkSynced()
 
 	results := r.run(t, imageCVEs)
-	require.Equal(t, fleetv1alpha1.OutcomeWarn, results[1].Outcome)
+	require.Equal(t, fleetv1beta1.OutcomeWarn, results[1].Outcome)
 	require.Equal(t, exploited, *results[1].Rule)
 	require.Equal(t, "known to be exploited", *results[1].Message)
 	require.Equal(t, []engine.Key{imageCVEs}, r.Put(kev).Keys, "a change of the record that the key named")
@@ -842,10 +842,10 @@ func TestARunLabelsWhatNeedsAction(t *testing.T) {
 	r.MarkSynced()
 	gotLabels := map[string]string{}
 	for _, res := range r.run(t, imageCVEs) {
-		gotLabels[res.Finding["vulnerabilityID"]+" on "+res.Resource.Name] = res.Labels[fleetv1alpha1.LabelNeedsAction]
+		gotLabels[res.Finding["vulnerabilityID"]+" on "+res.Resource.Name] = res.Labels[fleetv1beta1.LabelNeedsAction]
 		require.Equal(t, res.DerivedLabels(), res.Labels)
 		if res.Finding["vulnerabilityID"] == "CVE-2" && res.Resource.Name == "shop" {
-			require.Equal(t, fleetv1alpha1.OutcomeFail, res.Outcome, "a finding that can wait is open all the same")
+			require.Equal(t, fleetv1beta1.OutcomeFail, res.Outcome, "a finding that can wait is open all the same")
 		}
 	}
 	require.Equal(t, map[string]string{

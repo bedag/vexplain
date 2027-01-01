@@ -29,8 +29,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
-	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	clusterv1beta1 "github.com/bedag/vexplain/api/cluster/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/apitest"
 )
 
@@ -42,7 +42,7 @@ func (l lastResource) List(ctx context.Context, list client.ObjectList, opts ...
 	if err := l.FleetReader.List(ctx, list, opts...); err != nil {
 		return err
 	}
-	if results := list.(*fleetv1alpha1.ResultList); results.Continue == "" {
+	if results := list.(*fleetv1beta1.ResultList); results.Continue == "" {
 		last := l.Fleet.Result(0, 0)
 		last.Resource.Kind, last.Resource.Namespace = "StatefulSet", ptr.To("zz-last")
 		results.Items = append(results.Items, last)
@@ -70,7 +70,7 @@ func peakOfComparison(t testing.TB, workloads int) (peak uint64, results int) {
 	fleet := apitest.Fleet{Playbook: "container-cves", Images: 300, FindingsPerImage: 250,
 		Clusters: []apitest.FleetCluster{{Name: clusterA, Workloads: workloads}}}
 	scheme := runtime.NewScheme()
-	require.NoError(t, clusterv1alpha1.AddToScheme(scheme))
+	require.NoError(t, clusterv1beta1.AddToScheme(scheme))
 	live := apitest.NewLive()
 	created := 0
 	spoke := interceptor.NewClient(fake.NewClientBuilder().WithScheme(scheme).WithRESTMapper(mapper()).Build(),

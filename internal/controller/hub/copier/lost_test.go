@@ -24,15 +24,15 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	clusterv1beta1 "github.com/bedag/vexplain/api/cluster/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/controller/hub/copier"
 )
 
 // loses has the reply lost to the next write of a copy that has the digest of the record of, or to its delete: it lands,
 // and answers an error once the channel closes.
-func (e *env) loses(of *clusterv1alpha1.SpokeEvidence) chan struct{} {
+func (e *env) loses(of *clusterv1beta1.SpokeEvidence) chan struct{} {
 	e.hubSpy.mu.Lock()
 	defer e.hubSpy.mu.Unlock()
 	e.hubSpy.loses, e.hubSpy.lost = of.Annotations[records.AnnotationDigest], make(chan struct{})
@@ -41,9 +41,9 @@ func (e *env) loses(of *clusterv1alpha1.SpokeEvidence) chan struct{} {
 
 // says waits until the copy of image A's presence copies the record of, with what it says, and requires that it is still
 // the one with uid.
-func (e *env) says(of *clusterv1alpha1.SpokeEvidence, uid types.UID) {
+func (e *env) says(of *clusterv1beta1.SpokeEvidence, uid types.UID) {
 	e.t.Helper()
-	var got fleetv1alpha1.HubEvidence
+	var got fleetv1beta1.HubEvidence
 	require.Eventually(e.t, func() bool {
 		return e.hub.Get(e.t.Context(), client.ObjectKey{Name: imageAName}, &got) == nil &&
 			got.Annotations[copier.AnnotationCopyOf] == of.Name &&

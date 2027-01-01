@@ -26,7 +26,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/conditions"
 	"github.com/bedag/vexplain/internal/rules"
 	"github.com/bedag/vexplain/internal/text"
@@ -50,16 +50,16 @@ type RuleReconciler struct {
 //
 // A deleted Rule needs no work: the playbooks that name it report it missing.
 func (r *RuleReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	var rule configv1alpha1.Rule
+	var rule configv1beta1.Rule
 	if err := r.Get(ctx, req.NamespacedName, &rule); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	ready := metav1.Condition{
-		Status: metav1.ConditionTrue, Reason: configv1alpha1.ReasonValid, Message: "The rule compiles.",
+		Status: metav1.ConditionTrue, Reason: configv1beta1.ReasonValid, Message: "The rule compiles.",
 		ObservedGeneration: rule.Generation,
 	}
 	if _, err := rules.Compile(rule.Spec, rules.Declarations{Finding: true}); err != nil {
-		ready.Status, ready.Reason = metav1.ConditionFalse, configv1alpha1.ReasonInvalid
+		ready.Status, ready.Reason = metav1.ConditionFalse, configv1beta1.ReasonInvalid
 		ready.Message = text.TruncateBytes(err.Error())
 	}
 	// Ready is False only for a rule that doesn't compile, which needs a change of the spec: the controller is stalled.
@@ -72,7 +72,7 @@ func (r *RuleReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		// Only a new object or a changed spec needs a reconcile. The controller's own status writes must not start
 		// another one.
-		For(&configv1alpha1.Rule{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		For(&configv1beta1.Rule{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Named("config-rule").
 		Complete(r)
 }

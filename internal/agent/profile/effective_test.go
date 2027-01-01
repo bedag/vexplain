@@ -35,6 +35,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/agent/profile"
 	"github.com/bedag/vexplain/internal/agent/prompt"
 )
@@ -72,7 +73,7 @@ func ready(name string, spec configv1alpha1.AgentProfileSpec) *configv1alpha1.Ag
 		ObjectMeta: metav1.ObjectMeta{Name: name, Generation: 2},
 		Spec:       spec,
 		Status: configv1alpha1.AgentProfileStatus{Conditions: []metav1.Condition{{
-			Type: configv1alpha1.ConditionReady, Status: metav1.ConditionTrue, Reason: configv1alpha1.ReasonValid,
+			Type: configv1beta1.ConditionReady, Status: metav1.ConditionTrue, Reason: configv1beta1.ReasonValid,
 			ObservedGeneration: 2,
 		}}},
 	}
@@ -83,6 +84,7 @@ func newScheme(t *testing.T) *runtime.Scheme {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	require.NoError(t, configv1alpha1.AddToScheme(scheme))
+	require.NoError(t, configv1beta1.AddToScheme(scheme))
 	require.NoError(t, corev1.AddToScheme(scheme))
 	return scheme
 }
@@ -136,8 +138,8 @@ func TestResolveKeepsTheLimitsAndMCPServersThatTheProfileSets(t *testing.T) {
 
 func TestResolveReadsTheInstructionsFromTheirConfigMapInTheOperatorsNamespace(t *testing.T) {
 	const text = "Look at the SBOM first."
-	p := ready("custom", configv1alpha1.AgentProfileSpec{Instructions: &configv1alpha1.Instructions{
-		ConfigMapKeyRef: &configv1alpha1.ConfigMapKeyRef{Name: configMapName, Key: configMapKey},
+	p := ready("custom", configv1alpha1.AgentProfileSpec{Instructions: &configv1beta1.Instructions{
+		ConfigMapKeyRef: &configv1beta1.ConfigMapKeyRef{Name: configMapName, Key: configMapKey},
 	}})
 	configMap := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: configMapName},
 		Data: map[string]string{configMapKey: text}}
@@ -152,7 +154,7 @@ func TestResolveReadsTheInstructionsFromTheirConfigMapInTheOperatorsNamespace(t 
 
 func TestResolveTakesInlineInstructions(t *testing.T) {
 	const text = "Name the advisory that you rely on."
-	p := ready("inline", configv1alpha1.AgentProfileSpec{Instructions: &configv1alpha1.Instructions{Inline: ptr.To(text)}})
+	p := ready("inline", configv1alpha1.AgentProfileSpec{Instructions: &configv1beta1.Instructions{Inline: ptr.To(text)}})
 
 	got, err := profile.Resolve(context.Background(), reader(t, p, model(ptr.To[int32](200000))), namespace, "inline")
 
@@ -182,7 +184,7 @@ func TestARunnerWithItsOwnModelNeedsNoModelConfig(t *testing.T) {
 	for name, runner := range map[string]configv1alpha1.AgentRunner{
 		"External": {Type: configv1alpha1.RunnerExternal, External: &configv1alpha1.ExternalRunner{
 			URL: "https://agent.example/a2a", Audience: "agent-a",
-			ServiceAccountRef: configv1alpha1.ServiceAccountReference{Namespace: "team-a", Name: "triage"}}},
+			ServiceAccountRef: configv1beta1.ServiceAccountReference{Namespace: "team-a", Name: "triage"}}},
 		"Interactive": {Type: configv1alpha1.RunnerInteractive},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -199,7 +201,7 @@ func TestARunnerWithItsOwnModelNeedsNoModelConfig(t *testing.T) {
 			require.NoError(t, err)
 			var got configv1alpha1.AgentProfile
 			require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: profileName}, &got))
-			require.True(t, meta.IsStatusConditionTrue(got.Status.Conditions, configv1alpha1.ConditionReady), "%v",
+			require.True(t, meta.IsStatusConditionTrue(got.Status.Conditions, configv1beta1.ConditionReady), "%v",
 				got.Status.Conditions)
 			effective, err := profile.Resolve(context.Background(), c, namespace, profileName)
 			require.NoError(t, err)
@@ -212,8 +214,8 @@ func TestARunnerWithItsOwnModelNeedsNoModelConfig(t *testing.T) {
 
 // Load is what the controller sets the Ready condition from. Each problem carries the reason of the condition.
 func TestLoadNamesWhyAProfileCantBeUsed(t *testing.T) {
-	inConfigMap := &configv1alpha1.Instructions{
-		ConfigMapKeyRef: &configv1alpha1.ConfigMapKeyRef{Name: configMapName, Key: configMapKey}}
+	inConfigMap := &configv1beta1.Instructions{
+		ConfigMapKeyRef: &configv1beta1.ConfigMapKeyRef{Name: configMapName, Key: configMapKey}}
 	tests := map[string]struct {
 		spec      configv1alpha1.AgentProfileSpec
 		objs      []client.Object
@@ -221,45 +223,45 @@ func TestLoadNamesWhyAProfileCantBeUsed(t *testing.T) {
 		inMessage string
 	}{
 		"no window": {
-			objs: []client.Object{model(nil)}, reason: configv1alpha1.ReasonContextWindowUnknown, inMessage: modelName,
+			objs: []client.Object{model(nil)}, reason: configv1beta1.ReasonContextWindowUnknown, inMessage: modelName,
 		},
-		"no ModelConfig": {reason: configv1alpha1.ReasonModelConfigMissing, inMessage: modelName},
+		"no ModelConfig": {reason: configv1beta1.ReasonModelConfigMissing, inMessage: modelName},
 		"no ConfigMap": {
 			spec: configv1alpha1.AgentProfileSpec{Instructions: inConfigMap},
-			objs: []client.Object{model(ptr.To[int32](200000))}, reason: configv1alpha1.ReasonInstructionsMissing,
+			objs: []client.Object{model(ptr.To[int32](200000))}, reason: configv1beta1.ReasonInstructionsMissing,
 			inMessage: namespace + "/" + configMapName,
 		},
 		"a ConfigMap without the key": {
 			spec: configv1alpha1.AgentProfileSpec{Instructions: inConfigMap},
 			objs: []client.Object{model(ptr.To[int32](200000)), &corev1.ConfigMap{
 				ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: configMapName}, Data: map[string]string{"other": "x"}}},
-			reason: configv1alpha1.ReasonInstructionsMissing, inMessage: `"` + configMapKey + `"`,
+			reason: configv1beta1.ReasonInstructionsMissing, inMessage: `"` + configMapKey + `"`,
 		},
 		"a ConfigMap with only blanks under the key": {
 			spec: configv1alpha1.AgentProfileSpec{Instructions: inConfigMap},
 			objs: []client.Object{model(ptr.To[int32](200000)), &corev1.ConfigMap{
 				ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: configMapName}, Data: map[string]string{configMapKey: " \n"}}},
-			reason: configv1alpha1.ReasonInstructionsMissing, inMessage: `"` + configMapKey + `"`,
+			reason: configv1beta1.ReasonInstructionsMissing, inMessage: `"` + configMapKey + `"`,
 		},
 		"a ConfigMap of the same name in another namespace": {
 			spec: configv1alpha1.AgentProfileSpec{Instructions: inConfigMap},
 			objs: []client.Object{model(ptr.To[int32](200000)), &corev1.ConfigMap{
 				ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: configMapName}, Data: map[string]string{configMapKey: "x"}}},
-			reason: configv1alpha1.ReasonInstructionsMissing, inMessage: namespace + "/" + configMapName,
+			reason: configv1beta1.ReasonInstructionsMissing, inMessage: namespace + "/" + configMapName,
 		},
 		"a type of runner that this version doesn't know": {
 			spec: configv1alpha1.AgentProfileSpec{Runner: configv1alpha1.AgentRunner{Type: "Hosted"}},
-			objs: []client.Object{model(ptr.To[int32](200000))}, reason: configv1alpha1.ReasonUnknownValue,
+			objs: []client.Object{model(ptr.To[int32](200000))}, reason: configv1beta1.ReasonUnknownValue,
 			inMessage: "Hosted",
 		},
 		"a Builtin runner without its member": {
 			spec: configv1alpha1.AgentProfileSpec{Runner: configv1alpha1.AgentRunner{Type: configv1alpha1.RunnerBuiltin}},
-			objs: []client.Object{model(ptr.To[int32](200000))}, reason: configv1alpha1.ReasonInvalid,
+			objs: []client.Object{model(ptr.To[int32](200000))}, reason: configv1beta1.ReasonInvalid,
 			inMessage: "spec.runner.builtin",
 		},
 		"an External runner without its member": {
 			spec:   configv1alpha1.AgentProfileSpec{Runner: configv1alpha1.AgentRunner{Type: configv1alpha1.RunnerExternal}},
-			reason: configv1alpha1.ReasonInvalid, inMessage: "spec.runner.external",
+			reason: configv1beta1.ReasonInvalid, inMessage: "spec.runner.external",
 		},
 	}
 	for name, tt := range tests {

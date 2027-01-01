@@ -29,9 +29,9 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/utils/ptr"
 
-	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	clusterv1beta1 "github.com/bedag/vexplain/api/cluster/v1beta1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 )
 
 const (
@@ -52,20 +52,20 @@ const maxReadable = 242
 
 // caution is the order in which a report past its limits keeps its rows, the most cautious first, as the engine ranks
 // outcomes.
-var caution = []clusterv1alpha1.Result{
-	clusterv1alpha1.ResultFail, clusterv1alpha1.ResultWarn, clusterv1alpha1.ResultError, clusterv1alpha1.ResultPass,
-	clusterv1alpha1.ResultSkip,
+var caution = []clusterv1beta1.Result{
+	clusterv1beta1.ResultFail, clusterv1beta1.ResultWarn, clusterv1beta1.ResultError, clusterv1beta1.ResultPass,
+	clusterv1beta1.ResultSkip,
 }
 
 // urgencies lists the steps of a result's urgency from the most urgent, and last none, as the engine ranks them.
-var urgencies = []configv1alpha1.RuleUrgency{
-	configv1alpha1.RuleUrgencyImmediate, configv1alpha1.RuleUrgencyOutOfCycle, configv1alpha1.RuleUrgencyScheduled,
-	configv1alpha1.RuleUrgencyDefer, "",
+var urgencies = []configv1beta1.RuleUrgency{
+	configv1beta1.RuleUrgencyImmediate, configv1beta1.RuleUrgencyOutOfCycle, configv1beta1.RuleUrgencyScheduled,
+	configv1beta1.RuleUrgencyDefer, "",
 }
 
 // UrgencyRank returns the place of step in urgencies. A step that isn't known counts as none, as the engine counts it.
 func UrgencyRank(step string) int {
-	if i := slices.Index(urgencies, configv1alpha1.RuleUrgency(step)); i >= 0 {
+	if i := slices.Index(urgencies, configv1beta1.RuleUrgency(step)); i >= 0 {
 		return i
 	}
 	return len(urgencies) - 1
@@ -89,7 +89,7 @@ func Name(group, kind, name string) string {
 
 // Subject writes a result's subject as a report's row names it: Kind.group/namespace/name, without the group or the
 // namespace where it has none, and without its cluster, which is the report's.
-func Subject(r fleetv1alpha1.ObjectRef) string {
+func Subject(r fleetv1beta1.ObjectRef) string {
 	s := schema.GroupKind{Group: ptr.Deref(r.Group, ""), Kind: r.Kind}.String()
 	if r.Namespace != nil {
 		s += "/" + *r.Namespace
@@ -99,17 +99,17 @@ func Subject(r fleetv1alpha1.ObjectRef) string {
 
 // Content is what a report says about its resource, in a Report or a ClusterReport alike.
 type Content struct {
-	Scope   clusterv1alpha1.ReportScope
-	Summary clusterv1alpha1.ReportSummary
-	Results []clusterv1alpha1.ReportResult
+	Scope   clusterv1beta1.ReportScope
+	Summary clusterv1beta1.ReportSummary
+	Results []clusterv1beta1.ReportResult
 	// Urgency is the most urgent step of the results that neither pass nor skip, which the report's label
-	// clusterv1alpha1.LabelUrgency holds, on a report that holds its error row in their place too; empty without one.
+	// clusterv1beta1.LabelUrgency holds, on a report that holds its error row in their place too; empty without one.
 	Urgency string
 }
 
 // row is a report's row, with what orders it and what it takes.
 type row struct {
-	clusterv1alpha1.ReportResult
+	clusterv1beta1.ReportResult
 	subject string // the subject, as the row names it
 	finding string // the JSON of the finding; empty for the subject's own result, which comes before its findings
 	urgency string // the result's own property urgency, which a field of its finding can hide in the row's properties
@@ -126,7 +126,7 @@ type row struct {
 // and the summary and the urgency still count every result, so that a report cut short says so by its arithmetic and
 // keeps the step of a row that it leaves out. The content shares no pointer with the results, since a client that
 // decodes a server's reply into a report writes through the report's pointers.
-func Build(resource fleetv1alpha1.ObjectRef, apiVersion string, results []fleetv1alpha1.Result) Content {
+func Build(resource fleetv1beta1.ObjectRef, apiVersion string, results []fleetv1beta1.Result) Content {
 	rows := make([]row, 0, len(results))
 	for _, r := range results {
 		rows = append(rows, newRow(r))
@@ -136,8 +136,8 @@ func Build(resource fleetv1alpha1.ObjectRef, apiVersion string, results []fleetv
 
 // build returns what Build does, from the rows of the resource's results, whose order it changes. It encodes each row
 // here, so that rows waiting for their report don't hold their JSON as well.
-func build(resource fleetv1alpha1.ObjectRef, apiVersion string, rows []row) Content {
-	counts := map[clusterv1alpha1.Result]int32{}
+func build(resource fleetv1beta1.ObjectRef, apiVersion string, rows []row) Content {
+	counts := map[clusterv1beta1.Result]int32{}
 	for i := range rows {
 		counts[rows[i].Result]++
 		// A row can't fail to marshal.
@@ -154,15 +154,15 @@ func build(resource fleetv1alpha1.ObjectRef, apiVersion string, rows []row) Cont
 		return cmp.Compare(a.encoded, b.encoded)
 	})
 	return Content{
-		Scope: clusterv1alpha1.ReportScope{
+		Scope: clusterv1beta1.ReportScope{
 			APIVersion: apiVersion, Kind: resource.Kind, Namespace: clone(resource.Namespace), Name: resource.Name,
 		},
-		Summary: clusterv1alpha1.ReportSummary{
-			Pass:  ptr.To(counts[clusterv1alpha1.ResultPass]),
-			Fail:  ptr.To(counts[clusterv1alpha1.ResultFail]),
-			Warn:  ptr.To(counts[clusterv1alpha1.ResultWarn]),
-			Error: ptr.To(counts[clusterv1alpha1.ResultError]),
-			Skip:  ptr.To(counts[clusterv1alpha1.ResultSkip]),
+		Summary: clusterv1beta1.ReportSummary{
+			Pass:  ptr.To(counts[clusterv1beta1.ResultPass]),
+			Fail:  ptr.To(counts[clusterv1beta1.ResultFail]),
+			Warn:  ptr.To(counts[clusterv1beta1.ResultWarn]),
+			Error: ptr.To(counts[clusterv1beta1.ResultError]),
+			Skip:  ptr.To(counts[clusterv1beta1.ResultSkip]),
 		},
 		Results: mostCautious(rows),
 		Urgency: mostUrgent(rows),
@@ -174,7 +174,7 @@ func build(resource fleetv1alpha1.ObjectRef, apiVersion string, rows []row) Cont
 func mostUrgent(rows []row) string {
 	urgency := UrgencyRank("")
 	for _, r := range rows {
-		if r.Result != clusterv1alpha1.ResultPass && r.Result != clusterv1alpha1.ResultSkip {
+		if r.Result != clusterv1beta1.ResultPass && r.Result != clusterv1beta1.ResultSkip {
 			urgency = min(urgency, UrgencyRank(r.urgency))
 		}
 	}
@@ -183,36 +183,36 @@ func mostUrgent(rows []row) string {
 
 // reportResult names a result's outcome in a report row's words. A word it doesn't know is an error rather than a
 // pass, so that a value one API gains and the other lacks can't read as fine.
-func reportResult(o fleetv1alpha1.Outcome) clusterv1alpha1.Result {
+func reportResult(o fleetv1beta1.Outcome) clusterv1beta1.Result {
 	switch o {
-	case fleetv1alpha1.OutcomePass:
-		return clusterv1alpha1.ResultPass
-	case fleetv1alpha1.OutcomeFail:
-		return clusterv1alpha1.ResultFail
-	case fleetv1alpha1.OutcomeWarn:
-		return clusterv1alpha1.ResultWarn
-	case fleetv1alpha1.OutcomeSkip:
-		return clusterv1alpha1.ResultSkip
+	case fleetv1beta1.OutcomePass:
+		return clusterv1beta1.ResultPass
+	case fleetv1beta1.OutcomeFail:
+		return clusterv1beta1.ResultFail
+	case fleetv1beta1.OutcomeWarn:
+		return clusterv1beta1.ResultWarn
+	case fleetv1beta1.OutcomeSkip:
+		return clusterv1beta1.ResultSkip
 	}
-	return clusterv1alpha1.ResultError
+	return clusterv1beta1.ResultError
 }
 
 // newRow returns the row of r, without its JSON, which build adds. Its properties are r's own, then the fields of r's
 // finding over them, then the subject over both, so that no property of a rule makes the row lie about which finding or
 // subject it is.
-func newRow(r fleetv1alpha1.Result) row {
+func newRow(r fleetv1beta1.Result) row {
 	subject := Subject(r.Subject)
 	properties := make(map[string]string, len(r.Properties)+len(r.Finding)+1)
 	maps.Copy(properties, r.Properties)
 	maps.Copy(properties, r.Finding)
 	properties["subject"] = subject
 	out := row{
-		ReportResult: clusterv1alpha1.ReportResult{
+		ReportResult: clusterv1beta1.ReportResult{
 			Source: Source, Policy: r.Playbook, Rule: clone(r.Rule), Result: reportResult(r.Outcome),
 			Message: clone(r.Message), Properties: properties, Timestamp: &metav1.Timestamp{Seconds: r.Time.Unix()},
 		},
 		subject: subject,
-		urgency: r.Properties[fleetv1alpha1.PropertyUrgency],
+		urgency: r.Properties[fleetv1beta1.PropertyUrgency],
 	}
 	// A map of strings can't fail to marshal.
 	if len(r.Finding) > 0 {
@@ -233,7 +233,7 @@ func clone[T any](p *T) *T {
 // mostCautious returns the rows that fit a report's limits, in row order. It takes them in the order of caution, each
 // outcome in row order, and stops at the first that doesn't fit: a smaller row after it would show while a more
 // cautious one, or an earlier one of its outcome, is left out.
-func mostCautious(rows []row) []clusterv1alpha1.ReportResult {
+func mostCautious(rows []row) []clusterv1beta1.ReportResult {
 	for i := range rows {
 		rows[i].at = i
 	}
@@ -249,7 +249,7 @@ func mostCautious(rows []row) []clusterv1alpha1.ReportResult {
 		}
 	}
 	slices.SortFunc(rows, func(a, b row) int { return cmp.Compare(a.at, b.at) })
-	kept := make([]clusterv1alpha1.ReportResult, len(rows))
+	kept := make([]clusterv1beta1.ReportResult, len(rows))
 	for i, r := range rows {
 		kept[i] = r.ReportResult
 	}

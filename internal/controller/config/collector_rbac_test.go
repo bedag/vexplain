@@ -31,7 +31,7 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/collector/certs"
 	configcontroller "github.com/bedag/vexplain/internal/controller/config"
 	"github.com/bedag/vexplain/internal/settings"
@@ -112,7 +112,7 @@ func declaring(rules ...*collectorv1beta1.PolicyRule) *fakeCollector {
 
 // running creates a Collector of spec, serves f as its collector and makes its Deployment available. It returns the
 // Collector's name.
-func running(spec configv1alpha1.CollectorSpec, f *fakeCollector) string {
+func running(spec configv1beta1.CollectorSpec, f *fakeCollector) string {
 	GinkgoHelper()
 	name := newCollector(spec)
 	serveFake(name, f)
@@ -216,11 +216,11 @@ func setRules(name string, rules []rbacv1.PolicyRule) {
 
 // setPolicy creates the OperatorConfig with the policy of the collectors' permissions, and deletes it when the spec
 // ends.
-func setPolicy(policy configv1alpha1.CollectorPolicy) {
+func setPolicy(policy configv1beta1.CollectorPolicy) {
 	GinkgoHelper()
-	createObject(&configv1alpha1.OperatorConfig{
+	createObject(&configv1beta1.OperatorConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: settings.ConfigName},
-		Spec:       configv1alpha1.OperatorConfigSpec{Collectors: &policy},
+		Spec:       configv1beta1.OperatorConfigSpec{Collectors: &policy},
 	})
 }
 
@@ -246,13 +246,13 @@ var _ = Describe("Granting a collector's permissions", func() {
 		Expect(g.binding.Subjects).To(ConsistOf(account))
 
 		// envtest has no garbage collector, so the owner reference is what deletes the grant with its Collector.
-		var owner configv1alpha1.Collector
+		var owner configv1beta1.Collector
 		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, &owner)).To(Succeed())
 		for _, obj := range g.objects() {
 			Expect(obj.GetLabels()).To(HaveKeyWithValue(collectorLabel, name), kindOf(obj))
 			Expect(metav1.IsControlledBy(obj, &owner)).To(BeTrue(), kindOf(obj))
 		}
-		expectReady(name, metav1.ConditionTrue, configv1alpha1.ReasonHealthy)
+		expectReady(name, metav1.ConditionTrue, configv1beta1.ReasonHealthy)
 	})
 
 	It("writes the rules once, whatever order the collector answers them in, and reviews them", func() {
@@ -279,7 +279,7 @@ var _ = Describe("Granting a collector's permissions", func() {
 		name := running(helloSpec(""), f)
 
 		grantOf(name)
-		expectReady(name, metav1.ConditionTrue, configv1alpha1.ReasonHealthy)
+		expectReady(name, metav1.ConditionTrue, configv1beta1.ReasonHealthy)
 		written := versions(name)(Default)
 		Consistently(versions(name), "3s", deployPoll).Should(Equal(written))
 	})
@@ -304,7 +304,7 @@ var _ = Describe("Granting a collector's permissions", func() {
 		serveFake(name, f)
 		makeAvailable(name, runningDigest)
 
-		expectReady(name, metav1.ConditionTrue, configv1alpha1.ReasonHealthy)
+		expectReady(name, metav1.ConditionTrue, configv1beta1.ReasonHealthy)
 	})
 
 	It("drops a rule that the collector no longer declares, and deletes the role and the binding that hold no rule", func() {
@@ -322,17 +322,17 @@ var _ = Describe("Granting a collector's permissions", func() {
 		var role rbacv1.ClusterRole
 		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: certs.ServiceName(name)}, &role)).To(Succeed())
 		Expect(role.Rules).To(Equal([]rbacv1.PolicyRule{{APIGroups: []string{groupApps}, Resources: []string{resourceDeployments}, Verbs: []string{verbList}}}))
-		expectReady(name, metav1.ConditionTrue, configv1alpha1.ReasonHealthy)
+		expectReady(name, metav1.ConditionTrue, configv1beta1.ReasonHealthy)
 	})
 
 	It("binds the service account that a runtime config gives the collector's Deployment", func() {
 		const account = "collector-identity"
-		config := &configv1alpha1.CollectorRuntimeConfig{ObjectMeta: metav1.ObjectMeta{Name: apiName("runtime")}}
+		config := &configv1beta1.CollectorRuntimeConfig{ObjectMeta: metav1.ObjectMeta{Name: apiName("runtime")}}
 		config.Spec.DeploymentTemplate = &runtime.RawExtension{Raw: []byte(
 			`{"spec": {"template": {"spec": {"serviceAccountName": "` + account + `"}}}}`)}
 		createObject(config)
 		spec := helloSpec("")
-		spec.RuntimeConfigRef = &configv1alpha1.RuntimeConfigReference{Name: config.Name}
+		spec.RuntimeConfigRef = &configv1beta1.RuntimeConfigReference{Name: config.Name}
 
 		name := running(spec, declaring(listDeployments(), getPodLogs()))
 
@@ -340,7 +340,7 @@ var _ = Describe("Granting a collector's permissions", func() {
 		bound := rbacv1.Subject{Kind: rbacv1.ServiceAccountKind, Name: account, Namespace: operatorNamespace}
 		Expect(g.clusterBinding.Subjects).To(ConsistOf(bound))
 		Expect(g.binding.Subjects).To(ConsistOf(bound))
-		expectReady(name, metav1.ConditionTrue, configv1alpha1.ReasonHealthy)
+		expectReady(name, metav1.ConditionTrue, configv1beta1.ReasonHealthy)
 	})
 
 	It("grants a rule of the collector's own namespace that the ceiling of the whole cluster covers", func() {
@@ -350,14 +350,14 @@ var _ = Describe("Granting a collector's permissions", func() {
 		name := running(helloSpec(""), declaring(inItsNamespace))
 
 		Eventually(granted(name), deployTimeout, deployPoll).Should(ConsistOf(kindRole, kindBinding))
-		expectReady(name, metav1.ConditionTrue, configv1alpha1.ReasonHealthy)
+		expectReady(name, metav1.ConditionTrue, configv1beta1.ReasonHealthy)
 	})
 
 	DescribeTable("refuses a rule that it may not grant, naming the rule and what refuses it, and grants none of the collector's rules",
 		func(rules []*collectorv1beta1.PolicyRule, refusedRule, guard string) {
 			name := running(helloSpec(""), declaring(rules...))
 
-			_, ready := expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonPermissionsNotAllowed)
+			_, ready := expectReady(name, metav1.ConditionFalse, configv1beta1.ReasonPermissionsNotAllowed)
 			Expect(ready.Message).To(And(ContainSubstring(refusedRule), ContainSubstring(guard)))
 			Expect(ready.Message).NotTo(ContainSubstring(resourceDeployments), "the rules that the ceiling allows aren't named")
 			Consistently(granted(name), "2s", deployPoll).Should(BeEmpty())
@@ -379,13 +379,13 @@ var _ = Describe("Granting a collector's permissions", func() {
 
 		By("narrowing the ceiling of the whole cluster")
 		setRules(ceilingName, clusterCeiling[1:])
-		_, ready := expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonPermissionsNotAllowed)
+		_, ready := expectReady(name, metav1.ConditionFalse, configv1beta1.ReasonPermissionsNotAllowed)
 		Expect(ready.Message).To(And(ContainSubstring("list, watch deployments.apps across the cluster"), ContainSubstring("ceiling")))
 		Eventually(granted(name), deployTimeout, deployPoll).Should(BeEmpty())
 
 		By("widening it again")
 		setRules(ceilingName, clusterCeiling)
-		expectReady(name, metav1.ConditionTrue, configv1alpha1.ReasonHealthy)
+		expectReady(name, metav1.ConditionTrue, configv1beta1.ReasonHealthy)
 		Eventually(granted(name), deployTimeout, deployPoll).Should(ConsistOf(kindClusterRole, kindClusterBinding, kindRole, kindBinding))
 	})
 
@@ -398,10 +398,10 @@ var _ = Describe("Granting a collector's permissions", func() {
 		f.answer(func(info *collectorv1beta1.GetInfoResponse, _ *collectorv1beta1.GetCapabilitiesResponse) {
 			info.ApiVersions = []string{"v0"}
 		})
-		expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonUnsupportedAPIVersion)
+		expectReady(name, metav1.ConditionFalse, configv1beta1.ReasonUnsupportedAPIVersion)
 
 		By("denying what the collector was granted")
-		setPolicy(configv1alpha1.CollectorPolicy{DeniedPermissions: []configv1alpha1.PermissionRule{
+		setPolicy(configv1beta1.CollectorPolicy{DeniedPermissions: []configv1beta1.PermissionRule{
 			{APIGroups: []string{groupApps}, Resources: []string{resourceDeployments}, Verbs: []string{verbWatch}},
 		}})
 		Eventually(granted(name), deployTimeout, deployPoll).Should(BeEmpty())
@@ -411,10 +411,10 @@ var _ = Describe("Granting a collector's permissions", func() {
 		name := running(helloSpec(""), declaring(listDeployments(), getPodLogs()))
 		grantOf(name)
 
-		setPolicy(configv1alpha1.CollectorPolicy{Permissions: ptr.To(configv1alpha1.PermissionsModeCheck)})
+		setPolicy(configv1beta1.CollectorPolicy{Permissions: ptr.To(configv1beta1.PermissionsModeCheck)})
 
 		Eventually(granted(name), deployTimeout, deployPoll).Should(BeEmpty())
-		_, ready := expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonMissingPermissions)
+		_, ready := expectReady(name, metav1.ConditionFalse, configv1beta1.ReasonMissingPermissions)
 		Expect(ready.Message).To(And(
 			ContainSubstring("list deployments.apps across the cluster"),
 			ContainSubstring("get pods/log in "+operatorNamespace),
@@ -422,7 +422,7 @@ var _ = Describe("Granting a collector's permissions", func() {
 
 		By("installing another collector, which gets nothing")
 		other := running(helloSpec(""), declaring(listDeployments()))
-		expectReady(other, metav1.ConditionFalse, configv1alpha1.ReasonMissingPermissions)
+		expectReady(other, metav1.ConditionFalse, configv1beta1.ReasonMissingPermissions)
 		Expect(granted(other)(Default)).To(BeEmpty())
 	})
 })
@@ -468,7 +468,7 @@ func TestAGrantThatTheAPIServerRefusesIsPermissionsNotAllowed(t *testing.T) {
 			ready := e.reconcile(r)
 
 			require.Equal(t, metav1.ConditionFalse, ready.Status)
-			require.Equal(t, configv1alpha1.ReasonPermissionsNotAllowed, ready.Reason)
+			require.Equal(t, configv1beta1.ReasonPermissionsNotAllowed, ready.Reason)
 			require.Contains(t, ready.Message, "is attempting to grant RBAC permissions not currently held")
 			e.refuse = nil
 			for _, obj := range grantKeys(graceCollector).objects() {
@@ -501,7 +501,7 @@ func grantAndReview(e *graceEnv, r *configcontroller.CollectorReconciler) {
 	result, err := r.Reconcile(e.t.Context(), e.request)
 	require.NoError(e.t, err)
 	require.Equal(e.t, configcontroller.GrantReview, result.RequeueAfter)
-	require.Equal(e.t, configv1alpha1.ReasonHealthy, e.reconcile(r).Reason)
+	require.Equal(e.t, configv1beta1.ReasonHealthy, e.reconcile(r).Reason)
 }
 
 // The reconcile that changes a grant sets no Ready on the strength of the change: it writes nothing of what it found,
@@ -511,7 +511,7 @@ func TestTheReconcileThatChangesAGrantSetsNoReadyAndChecksAgainSoon(t *testing.T
 	e := newGraceEnv(t)
 	declareUnderACeiling(e)
 	r := e.start()
-	require.Equal(t, configv1alpha1.ReasonProgressing, e.reconcile(r).Reason)
+	require.Equal(t, configv1beta1.ReasonProgressing, e.reconcile(r).Reason)
 	e.makeAvailable()
 	e.serve()
 	written := e.collectorObject().ResourceVersion
@@ -522,10 +522,10 @@ func TestTheReconcileThatChangesAGrantSetsNoReadyAndChecksAgainSoon(t *testing.T
 	require.Equal(t, configcontroller.GrantReview, result.RequeueAfter, "it checks again in a moment")
 	require.Less(t, configcontroller.GrantReview, 30*time.Second, "sooner than the resync")
 	require.Equal(t, written, e.collectorObject().ResourceVersion, "nothing of the check is written")
-	require.Equal(t, configv1alpha1.ReasonProgressing, e.collectorReady().Reason)
+	require.Equal(t, configv1beta1.ReasonProgressing, e.collectorReady().Reason)
 	var role rbacv1.ClusterRole
 	require.NoError(t, e.client.Get(t.Context(), client.ObjectKey{Name: certs.ServiceName(graceCollector)}, &role),
 		"the grant was written")
 
-	require.Equal(t, configv1alpha1.ReasonHealthy, e.reconcile(r).Reason, "the next reconcile reviews the grant")
+	require.Equal(t, configv1beta1.ReasonHealthy, e.reconcile(r).Reason, "the next reconcile reviews the grant")
 }

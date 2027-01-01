@@ -42,7 +42,7 @@ import (
 	"k8s.io/apiserver/pkg/cel/environment"
 	"k8s.io/apiserver/pkg/cel/lazy"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/evidenceschema"
 )
 
@@ -80,10 +80,10 @@ type Value struct {
 // Evaluation is what an evaluation of a rule gives.
 type Evaluation struct {
 	Held       bool
-	Outcome    configv1alpha1.RuleOutcome // when held; "" for a note
-	Message    string                     // when held and the rule has a messageExpression
-	Properties map[string]string          // when held
-	Urgency    configv1alpha1.RuleUrgency // when held; "" when the rule can't say, or has no urgencyExpression
+	Outcome    configv1beta1.RuleOutcome // when held; "" for a note
+	Message    string                    // when held and the rule has a messageExpression
+	Properties map[string]string         // when held
+	Urgency    configv1beta1.RuleUrgency // when held; "" when the rule can't say, or has no urgencyExpression
 }
 
 // Rule is a compiled Rule.
@@ -123,7 +123,7 @@ type named struct {
 }
 
 // Compile compiles a rule's expressions as a ValidatingAdmissionPolicy compiles its own. Its error is one line.
-func Compile(spec configv1alpha1.RuleSpec, decls Declarations) (*Rule, error) {
+func Compile(spec configv1beta1.RuleSpec, decls Declarations) (*Rule, error) {
 	if spec.Outcome != nil { //nolint:staticcheck // refusing the field is its use
 		return nil, errors.New("spec.outcome is replaced by spec.outcomeExpression: remove spec.outcome")
 	}
@@ -247,12 +247,12 @@ func Compile(spec configv1alpha1.RuleSpec, decls Declarations) (*Rule, error) {
 // ConstantOutcome returns the outcome of a rule whose outcomeExpression is one string literal, such as 'Fail', and
 // true; "" and true for a rule without an outcomeExpression; "" and false for any other. It only parses the
 // expression, so it answers for a rule that doesn't compile too.
-func ConstantOutcome(spec configv1alpha1.RuleSpec) (configv1alpha1.RuleOutcome, bool) {
+func ConstantOutcome(spec configv1beta1.RuleSpec) (configv1beta1.RuleOutcome, bool) {
 	if spec.OutcomeExpression == nil {
 		return "", true
 	}
 	outcome, ok := literal(*spec.OutcomeExpression)
-	return configv1alpha1.RuleOutcome(outcome), ok
+	return configv1beta1.RuleOutcome(outcome), ok
 }
 
 // literal returns the text of an expression that is one string literal, and whether it is one.
@@ -275,9 +275,9 @@ func literal(expression string) (string, bool) {
 
 // checkOutcome refuses what isn't an outcome. The empty one is a note.
 func checkOutcome(e expression, got string) error {
-	switch configv1alpha1.RuleOutcome(got) {
-	case "", configv1alpha1.RuleOutcomePass, configv1alpha1.RuleOutcomeFail, configv1alpha1.RuleOutcomeSkip,
-		configv1alpha1.RuleOutcomeWarn:
+	switch configv1beta1.RuleOutcome(got) {
+	case "", configv1beta1.RuleOutcomePass, configv1beta1.RuleOutcomeFail, configv1beta1.RuleOutcomeSkip,
+		configv1beta1.RuleOutcomeWarn:
 		return nil
 	}
 	return fmt.Errorf("%s: gives %s, not one of Pass, Fail, Skip, Warn or ''", e.field, e.quoted(got))
@@ -285,9 +285,9 @@ func checkOutcome(e expression, got string) error {
 
 // checkUrgency refuses what isn't a step. The empty one says nothing.
 func checkUrgency(e expression, got string) error {
-	switch configv1alpha1.RuleUrgency(got) {
-	case "", configv1alpha1.RuleUrgencyImmediate, configv1alpha1.RuleUrgencyOutOfCycle,
-		configv1alpha1.RuleUrgencyScheduled, configv1alpha1.RuleUrgencyDefer:
+	switch configv1beta1.RuleUrgency(got) {
+	case "", configv1beta1.RuleUrgencyImmediate, configv1beta1.RuleUrgencyOutOfCycle,
+		configv1beta1.RuleUrgencyScheduled, configv1beta1.RuleUrgencyDefer:
 		return nil
 	}
 	return fmt.Errorf("%s: gives %s, not one of Immediate, OutOfCycle, Scheduled, Defer or ''", e.field, e.quoted(got))
@@ -403,7 +403,7 @@ func (r *Rule) Evaluate(ctx context.Context, finding any, bound map[string]Value
 		if err := checkOutcome(*r.outcome, o); err != nil {
 			return Evaluation{}, err
 		}
-		out.Outcome = configv1alpha1.RuleOutcome(o)
+		out.Outcome = configv1beta1.RuleOutcome(o)
 	}
 	if r.message != nil {
 		if out.Message, err = ev.text(*r.message); err != nil {
@@ -423,7 +423,7 @@ func (r *Rule) Evaluate(ctx context.Context, finding any, bound map[string]Value
 		if err := checkUrgency(*r.urgency, u); err != nil {
 			return Evaluation{}, err
 		}
-		out.Urgency = configv1alpha1.RuleUrgency(u)
+		out.Urgency = configv1beta1.RuleUrgency(u)
 	}
 	return out, nil
 }

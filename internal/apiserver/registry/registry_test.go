@@ -38,8 +38,8 @@ import (
 	"k8s.io/apiserver/pkg/registry/rest"
 	"k8s.io/utils/ptr"
 
-	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	clusterv1beta1 "github.com/bedag/vexplain/api/cluster/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/apiserver/cluster"
 	"github.com/bedag/vexplain/internal/apiserver/fleet"
 	"github.com/bedag/vexplain/internal/apiserver/registry"
@@ -60,12 +60,14 @@ var groups = []struct {
 	gv      schema.GroupVersion
 	install func(*runtime.Scheme) error
 	kinds   []registry.Kind
-	scopes  map[string]bool // resource: namespaced
+	scopes  map[string]bool // version/resource: namespaced
 }{
-	{clusterv1alpha1.SchemeGroupVersion, cluster.Install, cluster.Kinds(),
-		map[string]bool{"spokeevidences": false, "resourcereports": true, "clusterresourcereports": false}},
-	{fleetv1alpha1.SchemeGroupVersion, fleet.Install, fleet.Kinds(),
-		map[string]bool{"hubevidences": false, "results": false, "ledgerentries": false, "collectorheartbeats": false}},
+	{clusterv1beta1.SchemeGroupVersion, cluster.Install, cluster.Kinds(),
+		map[string]bool{"v1beta1/spokeevidences": false, "v1beta1/resourcereports": true,
+			"v1beta1/clusterresourcereports": false}},
+	{fleetv1beta1.SchemeGroupVersion, fleet.Install, fleet.Kinds(),
+		map[string]bool{"v1beta1/hubevidences": false, "v1beta1/results": false, "v1alpha1/ledgerentries": false,
+			"v1alpha1/collectorheartbeats": false}},
 }
 
 // kindOf returns the kind, of either group, that obj is.
@@ -83,15 +85,15 @@ func kindOf(t *testing.T, obj runtime.Object) registry.Kind {
 }
 
 // evidence returns a valid Evidence of the cluster group.
-func evidence() *clusterv1alpha1.SpokeEvidence {
-	deployment := clusterv1alpha1.ObjectRef{Group: ptr.To("apps"), Kind: "Deployment", Namespace: ptr.To(teamA), Name: shop}
-	e := &clusterv1alpha1.SpokeEvidence{
+func evidence() *clusterv1beta1.SpokeEvidence {
+	deployment := clusterv1beta1.ObjectRef{Group: ptr.To("apps"), Kind: "Deployment", Namespace: ptr.To(teamA), Name: shop}
+	e := &clusterv1beta1.SpokeEvidence{
 		Type:            sbomType,
 		Source:          workloads,
 		Time:            metav1.NewTime(time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)),
 		CoveragePercent: ptr.To[int32](100),
 		Subject:         deployment,
-		Resources:       []clusterv1alpha1.ObjectRef{deployment},
+		Resources:       []clusterv1beta1.ObjectRef{deployment},
 		Data:            runtime.RawExtension{Raw: []byte(`{"packages":[]}`)},
 	}
 	e.Identify()
@@ -107,12 +109,12 @@ type record struct {
 // evidenceOfEachGroup returns a valid Evidence of each group, whose data is raw.
 func evidenceOfEachGroup(raw []byte) []record {
 	c := evidence()
-	f := &fleetv1alpha1.HubEvidence{
+	f := &fleetv1beta1.HubEvidence{
 		Cluster: ptr.To("cluster-a"),
 		Type:    c.Type,
 		Source:  c.Source,
 		Time:    c.Time,
-		Subject: fleetv1alpha1.ObjectRef{
+		Subject: fleetv1beta1.ObjectRef{
 			Cluster: ptr.To("cluster-a"), Group: c.Subject.Group, Kind: c.Subject.Kind, Namespace: c.Subject.Namespace, Name: c.Subject.Name,
 		},
 	}
@@ -122,39 +124,39 @@ func evidenceOfEachGroup(raw []byte) []record {
 }
 
 // report returns a valid report in team-a about the Deployment shop there.
-func report() *clusterv1alpha1.ResourceReport {
-	return &clusterv1alpha1.ResourceReport{
+func report() *clusterv1beta1.ResourceReport {
+	return &clusterv1beta1.ResourceReport{
 		ObjectMeta: metav1.ObjectMeta{Name: "deployment-shop", Namespace: teamA},
-		Scope:      clusterv1alpha1.ReportScope{APIVersion: "apps/v1", Kind: "Deployment", Namespace: ptr.To(teamA), Name: shop},
-		Summary: clusterv1alpha1.ReportSummary{
+		Scope:      clusterv1beta1.ReportScope{APIVersion: "apps/v1", Kind: "Deployment", Namespace: ptr.To(teamA), Name: shop},
+		Summary: clusterv1beta1.ReportSummary{
 			Pass: ptr.To[int32](1), Fail: ptr.To[int32](0), Warn: ptr.To[int32](0), Error: ptr.To[int32](0), Skip: ptr.To[int32](0),
 		},
-		Results: []clusterv1alpha1.ReportResult{{Source: "vexplain", Policy: "container-cves", Result: clusterv1alpha1.ResultPass}},
+		Results: []clusterv1beta1.ReportResult{{Source: "vexplain", Policy: "container-cves", Result: clusterv1beta1.ResultPass}},
 	}
 }
 
 func TestValidateRefusesWhatTheOpenAPIRefuses(t *testing.T) {
 	for _, tc := range []struct {
 		change  string
-		mutate  func(*clusterv1alpha1.SpokeEvidence)
+		mutate  func(*clusterv1beta1.SpokeEvidence)
 		errType field.ErrorType
 		field   string
 	}{
-		{"none", func(*clusterv1alpha1.SpokeEvidence) {}, "", ""},
-		{"source of 64 characters", func(e *clusterv1alpha1.SpokeEvidence) { e.Source = strings.Repeat("s", 64) },
+		{"none", func(*clusterv1beta1.SpokeEvidence) {}, "", ""},
+		{"source of 64 characters", func(e *clusterv1beta1.SpokeEvidence) { e.Source = strings.Repeat("s", 64) },
 			field.ErrorTypeTooLong, "source"},
-		{"no type", func(e *clusterv1alpha1.SpokeEvidence) { e.Type = "" }, field.ErrorTypeRequired, "type"},
-		{"type Not.A.Type", func(e *clusterv1alpha1.SpokeEvidence) { e.Type = "Not.A.Type" }, field.ErrorTypeInvalid, "type"},
-		{"coveragePercent 101", func(e *clusterv1alpha1.SpokeEvidence) { e.CoveragePercent = ptr.To[int32](101) },
+		{"no type", func(e *clusterv1beta1.SpokeEvidence) { e.Type = "" }, field.ErrorTypeRequired, "type"},
+		{"type Not.A.Type", func(e *clusterv1beta1.SpokeEvidence) { e.Type = "Not.A.Type" }, field.ErrorTypeInvalid, "type"},
+		{"coveragePercent 101", func(e *clusterv1beta1.SpokeEvidence) { e.CoveragePercent = ptr.To[int32](101) },
 			field.ErrorTypeInvalid, "coveragePercent"},
-		{"4097 resources", func(e *clusterv1alpha1.SpokeEvidence) { e.Resources = slices.Repeat(e.Resources, 4097) },
+		{"4097 resources", func(e *clusterv1beta1.SpokeEvidence) { e.Resources = slices.Repeat(e.Resources, 4097) },
 			field.ErrorTypeTooMany, "resources"},
-		{"a zero time", func(e *clusterv1alpha1.SpokeEvidence) { e.Time = metav1.Time{} }, field.ErrorTypeRequired, "time"},
-		{"no data", func(e *clusterv1alpha1.SpokeEvidence) { e.Data = runtime.RawExtension{} }, field.ErrorTypeRequired, "data"},
-		{"data text", func(e *clusterv1alpha1.SpokeEvidence) { e.Data.Raw = []byte(`"text"`) }, field.ErrorTypeTypeInvalid, "data"},
-		{"subject.kind empty", func(e *clusterv1alpha1.SpokeEvidence) { e.Subject.Kind = "" },
+		{"a zero time", func(e *clusterv1beta1.SpokeEvidence) { e.Time = metav1.Time{} }, field.ErrorTypeRequired, "time"},
+		{"no data", func(e *clusterv1beta1.SpokeEvidence) { e.Data = runtime.RawExtension{} }, field.ErrorTypeRequired, "data"},
+		{"data text", func(e *clusterv1beta1.SpokeEvidence) { e.Data.Raw = []byte(`"text"`) }, field.ErrorTypeTypeInvalid, "data"},
+		{"subject.kind empty", func(e *clusterv1beta1.SpokeEvidence) { e.Subject.Kind = "" },
 			field.ErrorTypeRequired, "subject.kind"},
-		{"name Shop_1", func(e *clusterv1alpha1.SpokeEvidence) { e.Name = "Shop_1" }, field.ErrorTypeInvalid, "metadata.name"},
+		{"name Shop_1", func(e *clusterv1beta1.SpokeEvidence) { e.Name = "Shop_1" }, field.ErrorTypeInvalid, "metadata.name"},
 	} {
 		t.Run(tc.change, func(t *testing.T) {
 			e := evidence()
@@ -246,10 +248,7 @@ func TestInstallRegistersTheExternalAndTheInternalKinds(t *testing.T) {
 		for _, k := range g.kinds {
 			for _, obj := range []runtime.Object{k.New(), k.NewList()} {
 				name := reflect.TypeOf(obj).Elem().Name()
-				want := []schema.GroupVersionKind{g.gv.WithKind(name), internal.WithKind(name)}
-				if k.Beta {
-					want = append(want, schema.GroupVersionKind{Group: g.gv.Group, Version: registry.BetaVersion, Kind: name})
-				}
+				want := []schema.GroupVersionKind{{Group: g.gv.Group, Version: k.Version, Kind: name}, internal.WithKind(name)}
 				gvks, _, err := scheme.ObjectKinds(obj)
 				require.NoError(t, err, name)
 				require.ElementsMatch(t, want, gvks, name)
@@ -258,35 +257,22 @@ func TestInstallRegistersTheExternalAndTheInternalKinds(t *testing.T) {
 	}
 }
 
-func TestAPIGroupInfoServesEachKindAtItsVersions(t *testing.T) {
+func TestAPIGroupInfoServesEachKindAtItsVersion(t *testing.T) {
 	for _, g := range groups {
 		scheme := runtime.NewScheme()
 		require.NoError(t, g.install(scheme))
 		codecs := serializer.NewCodecFactory(scheme)
 		options := storage.RESTOptionsGetter{Store: store.NewMemory(store.Options{History: 100, Buffer: 100}),
 			Codec: codecs.LegacyCodec(g.gv)}
-		info, err := registry.APIGroupInfo(g.gv, g.kinds, nil, scheme, codecs, options)
+		info, err := registry.APIGroupInfo(g.gv.Group, g.kinds, scheme, codecs, options)
 		require.NoError(t, err)
 		scopes := map[string]bool{}
-		for resource, s := range info.VersionedResourcesStorageMap[g.gv.Version] {
-			scopes[resource] = s.(rest.Scoper).NamespaceScoped()
+		for version, resources := range info.VersionedResourcesStorageMap {
+			for resource, s := range resources {
+				scopes[version+"/"+resource] = s.(rest.Scoper).NamespaceScoped()
+			}
 		}
 		require.Equal(t, g.scopes, scopes, g.gv.String())
-		// Both versions share a kind's one storage, with its watches and its bounds. DeepEqual never takes two for the
-		// same, since they hold functions.
-		for _, k := range g.kinds {
-			var want rest.Storage
-			if k.Beta {
-				want = info.VersionedResourcesStorageMap[g.gv.Version][k.Resource.Resource]
-			}
-			got := info.VersionedResourcesStorageMap[registry.BetaVersion][k.Resource.Resource]
-			require.True(t, reflect.DeepEqual(want, got), k.Resource)
-		}
-
-		// Another storage under a kind's resource would hide one of the two.
-		_, err = registry.APIGroupInfo(g.gv, g.kinds, map[string]rest.Storage{g.kinds[0].Resource.Resource: nil}, scheme,
-			codecs, options)
-		require.ErrorContains(t, err, "served twice")
 	}
 }
 
@@ -296,7 +282,7 @@ func TestNewStoreValidatesOnCreateAndUpdate(t *testing.T) {
 	scheme := runtime.NewScheme()
 	require.NoError(t, cluster.Install(scheme))
 	options := storage.RESTOptionsGetter{Store: store.NewMemory(store.Options{History: 100, Buffer: 100}),
-		Codec: serializer.NewCodecFactory(scheme).LegacyCodec(clusterv1alpha1.SchemeGroupVersion)}
+		Codec: serializer.NewCodecFactory(scheme).LegacyCodec(clusterv1beta1.SchemeGroupVersion)}
 	reports, err := registry.NewStore(kindOf(t, report()), scheme, options)
 	require.NoError(t, err)
 	ctx := genericapirequest.WithNamespace(t.Context(), teamA)
@@ -331,24 +317,24 @@ func TestNewStoreValidatesOnCreateAndUpdate(t *testing.T) {
 	listed, err := reports.List(genericapirequest.WithNamespace(t.Context(), metav1.NamespaceAll),
 		&metainternalversion.ListOptions{FieldSelector: fields.OneTermEqualSelector("metadata.namespace", teamA)})
 	require.NoError(t, err)
-	items := listed.(*clusterv1alpha1.ResourceReportList).Items
+	items := listed.(*clusterv1beta1.ResourceReportList).Items
 	require.Len(t, items, 1)
 	require.Equal(t, map[string]string{appLabel: shop}, items[0].Labels)
 }
 
 func TestTheEvidenceTableShowsItsColumns(t *testing.T) {
-	image := clusterv1alpha1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"}
+	image := clusterv1beta1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"}
 	fresh := metav1.NewTime(time.Now().Add(-5 * time.Minute))
-	clusterEvidence := func(coverage *int32) *clusterv1alpha1.SpokeEvidence {
+	clusterEvidence := func(coverage *int32) *clusterv1beta1.SpokeEvidence {
 		e := evidence()
 		e.Subject, e.Time, e.CoveragePercent = image, fresh, coverage
 		e.Identify()
 		return e
 	}
-	fleetEvidence := func(coverage *int32) *fleetv1alpha1.HubEvidence {
-		e := &fleetv1alpha1.HubEvidence{
+	fleetEvidence := func(coverage *int32) *fleetv1beta1.HubEvidence {
+		e := &fleetv1beta1.HubEvidence{
 			Cluster: ptr.To("local"), Type: sbomType, Source: workloads, Time: fresh, CoveragePercent: coverage,
-			Subject: fleetv1alpha1.ObjectRef{Group: image.Group, Kind: image.Kind, Name: image.Name},
+			Subject: fleetv1beta1.ObjectRef{Group: image.Group, Kind: image.Kind, Name: image.Name},
 		}
 		e.Identify()
 		return e
@@ -363,12 +349,12 @@ func TestTheEvidenceTableShowsItsColumns(t *testing.T) {
 		headers []string
 		cells   []any
 	}{
-		{"cluster", cluster.Install, clusterv1alpha1.SchemeGroupVersion, clusterEvidence(ptr.To[int32](100)), clusterEvidence(nil),
-			&clusterv1alpha1.SpokeEvidenceList{Items: []clusterv1alpha1.SpokeEvidence{*clusterEvidence(nil), *clusterEvidence(nil)}},
+		{"cluster", cluster.Install, clusterv1beta1.SchemeGroupVersion, clusterEvidence(ptr.To[int32](100)), clusterEvidence(nil),
+			&clusterv1beta1.SpokeEvidenceList{Items: []clusterv1beta1.SpokeEvidence{*clusterEvidence(nil), *clusterEvidence(nil)}},
 			[]string{nameColumn, "Type", "Subject", "Source", "Coverage", "Age"},
 			[]any{sbomType, "Image.vexplain.bedag.ch/sha256:aa11", workloads, "100%", "5m"}},
-		{"fleet", fleet.Install, fleetv1alpha1.SchemeGroupVersion, fleetEvidence(ptr.To[int32](100)), fleetEvidence(nil),
-			&fleetv1alpha1.HubEvidenceList{Items: []fleetv1alpha1.HubEvidence{*fleetEvidence(nil), *fleetEvidence(nil)}},
+		{"fleet", fleet.Install, fleetv1beta1.SchemeGroupVersion, fleetEvidence(ptr.To[int32](100)), fleetEvidence(nil),
+			&fleetv1beta1.HubEvidenceList{Items: []fleetv1beta1.HubEvidence{*fleetEvidence(nil), *fleetEvidence(nil)}},
 			[]string{nameColumn, "Type", "Subject", "Source", "Cluster", "Coverage", "Age"},
 			[]any{sbomType, "Image.vexplain.bedag.ch/sha256:aa11", workloads, "local", "100%", "5m"}},
 	} {
@@ -408,7 +394,7 @@ func TestTheEvidenceTableShowsItsColumns(t *testing.T) {
 	scheme := runtime.NewScheme()
 	require.NoError(t, cluster.Install(scheme))
 	options := storage.RESTOptionsGetter{Store: store.NewMemory(store.Options{History: 100, Buffer: 100}),
-		Codec: serializer.NewCodecFactory(scheme).LegacyCodec(clusterv1alpha1.SchemeGroupVersion)}
+		Codec: serializer.NewCodecFactory(scheme).LegacyCodec(clusterv1beta1.SchemeGroupVersion)}
 	k := kindOf(t, report())
 	k.Columns = nil
 	reports, err := registry.NewStore(k, scheme, options)
@@ -426,7 +412,7 @@ func TestACreateOnlyKindRefusesAnUpdate(t *testing.T) {
 	ctx := genericapirequest.WithNamespace(t.Context(), teamA)
 	for _, createOnly := range []bool{true, false} {
 		options := storage.RESTOptionsGetter{Store: store.NewMemory(store.Options{History: 100, Buffer: 100}),
-			Codec: serializer.NewCodecFactory(scheme).LegacyCodec(clusterv1alpha1.SchemeGroupVersion)}
+			Codec: serializer.NewCodecFactory(scheme).LegacyCodec(clusterv1beta1.SchemeGroupVersion)}
 		k := kindOf(t, report())
 		k.CreateOnly = createOnly
 		reports, err := registry.NewStore(k, scheme, options)
@@ -444,7 +430,7 @@ func TestACreateOnlyKindRefusesAnUpdate(t *testing.T) {
 		}
 		require.True(t, apierrors.IsInvalid(err), err)
 		require.ErrorContains(t, err, "is written once")
-		for _, changed := range []*clusterv1alpha1.ResourceReport{report(), labelled} {
+		for _, changed := range []*clusterv1beta1.ResourceReport{report(), labelled} {
 			require.Equal(t, field.ErrorList{field.Forbidden(nil, "is written once")},
 				reports.UpdateStrategy.ValidateUpdate(ctx, changed, report()))
 		}
@@ -465,7 +451,7 @@ func TestAWriteOnceObjectAlwaysFinishesDeleting(t *testing.T) {
 	for _, createOnly := range []bool{true, false} {
 		for _, collected := range []bool{false, true} {
 			options := storage.RESTOptionsGetter{Store: store.NewMemory(store.Options{History: 100, Buffer: 100}),
-				Codec: serializer.NewCodecFactory(scheme).LegacyCodec(clusterv1alpha1.SchemeGroupVersion)}
+				Codec: serializer.NewCodecFactory(scheme).LegacyCodec(clusterv1beta1.SchemeGroupVersion)}
 			k := kindOf(t, report())
 			k.CreateOnly = createOnly
 			reports, err := registry.NewStore(k, scheme, options)

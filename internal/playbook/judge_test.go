@@ -29,8 +29,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"k8s.io/utils/ptr"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/playbook"
 	"github.com/bedag/vexplain/internal/playbook/playbooktest"
 )
@@ -47,11 +47,11 @@ const (
 
 // The outcomes, as a verdict holds them.
 const (
-	pass    = fleetv1alpha1.OutcomePass
-	fail    = fleetv1alpha1.OutcomeFail
-	warn    = fleetv1alpha1.OutcomeWarn
-	skip    = fleetv1alpha1.OutcomeSkip
-	failure = fleetv1alpha1.OutcomeError
+	pass    = fleetv1beta1.OutcomePass
+	fail    = fleetv1beta1.OutcomeFail
+	warn    = fleetv1beta1.OutcomeWarn
+	skip    = fleetv1beta1.OutcomeSkip
+	failure = fleetv1beta1.OutcomeError
 )
 
 // digest names the image of the fixtures.
@@ -135,16 +135,16 @@ func viewerEvidence(t *testing.T) *playbooktest.Evidence {
 }
 
 // ruleOf is a Rule towards outcome over inputs.
-func ruleOf(outcome configv1alpha1.RuleOutcome, condition, message string, inputs ...configv1alpha1.RuleInput) *configv1alpha1.Rule {
-	return &configv1alpha1.Rule{Spec: configv1alpha1.RuleSpec{
+func ruleOf(outcome configv1beta1.RuleOutcome, condition, message string, inputs ...configv1beta1.RuleInput) *configv1beta1.Rule {
+	return &configv1beta1.Rule{Spec: configv1beta1.RuleSpec{
 		Inputs: inputs, Condition: condition, OutcomeExpression: ptr.To("'" + string(outcome) + "'"),
 		MessageExpression: &message,
 	}}
 }
 
 // noteOf is a note over inputs that sets properties when condition holds.
-func noteOf(inputs []configv1alpha1.RuleInput, condition string, properties ...string) *configv1alpha1.Rule {
-	return &configv1alpha1.Rule{Spec: configv1alpha1.RuleSpec{
+func noteOf(inputs []configv1beta1.RuleInput, condition string, properties ...string) *configv1beta1.Rule {
+	return &configv1beta1.Rule{Spec: configv1beta1.RuleSpec{
 		Inputs: inputs, Condition: condition, PropertiesExpression: propertiesOf(properties...),
 	}}
 }
@@ -161,13 +161,13 @@ func propertiesOf(entries ...string) *string {
 
 // The inputs of the rules below.
 var (
-	grantsInput   = configv1alpha1.RuleInput{Name: "role", Type: playbooktest.Grants}
-	attestInput   = configv1alpha1.RuleInput{Name: "attest", Type: playbooktest.Attest}
-	presenceInput = configv1alpha1.RuleInput{Name: "presence", Type: playbooktest.Presence}
+	grantsInput   = configv1beta1.RuleInput{Name: "role", Type: playbooktest.Grants}
+	attestInput   = configv1beta1.RuleInput{Name: "attest", Type: playbooktest.Attest}
+	presenceInput = configv1beta1.RuleInput{Name: "presence", Type: playbooktest.Presence}
 	// answersInput is about a host, and needs key or keys.
-	answersInput = configv1alpha1.RuleInput{Name: answersName, Type: playbooktest.HostAnswers}
+	answersInput = configv1beta1.RuleInput{Name: answersName, Type: playbooktest.HostAnswers}
 	// exploitationInput is the record about the vulnerability that the grants name as their advisory.
-	exploitationInput = configv1alpha1.RuleInput{
+	exploitationInput = configv1beta1.RuleInput{
 		Name: "exploitation", Type: playbooktest.KnownExploited, Key: ptr.To("role.advisory"),
 	}
 )
@@ -197,31 +197,31 @@ const (
 
 // testRules are playbooktest's Rules and those of these tests, by name. None reads the finding, since the playbooks
 // here have no findings line: affected is one that doesn't.
-func testRules() map[string]*configv1alpha1.Rule {
+func testRules() map[string]*configv1beta1.Rule {
 	all := playbooktest.Rules()
-	maps.Copy(all, map[string]*configv1alpha1.Rule{
-		playbooktest.Affected: ruleOf(configv1alpha1.RuleOutcomeFail, "true", "'affected'"),
-		readsSecrets: ruleOf(configv1alpha1.RuleOutcomeFail, "role.rules.exists(r, 'secrets' in r.resources)",
+	maps.Copy(all, map[string]*configv1beta1.Rule{
+		playbooktest.Affected: ruleOf(configv1beta1.RuleOutcomeFail, "true", "'affected'"),
+		readsSecrets: ruleOf(configv1beta1.RuleOutcomeFail, "role.rules.exists(r, 'secrets' in r.resources)",
 			"'reads secrets'", grantsInput),
-		broken:      ruleOf(configv1alpha1.RuleOutcomePass, "role.noSuchField == 'x'", "'never'", grantsInput),
-		attested:    ruleOf(configv1alpha1.RuleOutcomePass, "attest.verdict == 'good'", "'attested'", attestInput),
-		attestedBad: ruleOf(configv1alpha1.RuleOutcomeFail, "attest.verdict == 'bad'", "'attested as bad'", attestInput),
-		underReview: ruleOf(configv1alpha1.RuleOutcomeWarn, "attest.verdict == 'pending'", "'under review'", attestInput),
-		attestedAndReadOnly: ruleOf(configv1alpha1.RuleOutcomePass,
+		broken:      ruleOf(configv1beta1.RuleOutcomePass, "role.noSuchField == 'x'", "'never'", grantsInput),
+		attested:    ruleOf(configv1beta1.RuleOutcomePass, "attest.verdict == 'good'", "'attested'", attestInput),
+		attestedBad: ruleOf(configv1beta1.RuleOutcomeFail, "attest.verdict == 'bad'", "'attested as bad'", attestInput),
+		underReview: ruleOf(configv1beta1.RuleOutcomeWarn, "attest.verdict == 'pending'", "'under review'", attestInput),
+		attestedAndReadOnly: ruleOf(configv1beta1.RuleOutcomePass,
 			"attest.verdict == 'good' && role.rules.all(r, r.verbs.all(v, v in ['get', 'list']))", "'attested, read only'",
 			attestInput, grantsInput),
-		allVerbs: ruleOf(configv1alpha1.RuleOutcomeFail, "role.rules.exists(r, '*' in r.verbs)",
+		allVerbs: ruleOf(configv1beta1.RuleOutcomeFail, "role.rules.exists(r, '*' in r.verbs)",
 			"'every verb, from ' + meta.role.source", grantsInput),
-		knownExploited: ruleOf(configv1alpha1.RuleOutcomeWarn, "true", "'known to be exploited'"),
-		exploited: ruleOf(configv1alpha1.RuleOutcomeWarn, "exploitation.exploited",
+		knownExploited: ruleOf(configv1beta1.RuleOutcomeWarn, "true", "'known to be exploited'"),
+		exploited: ruleOf(configv1beta1.RuleOutcomeWarn, "exploitation.exploited",
 			"'advisory ' + role.advisory + ' is exploited'", grantsInput, exploitationInput),
-		outOfScope: ruleOf(configv1alpha1.RuleOutcomeSkip, "true", "'out of scope'"),
+		outOfScope: ruleOf(configv1beta1.RuleOutcomeSkip, "true", "'out of scope'"),
 		urgent:     noteOf(nil, "true", property(mood, "'high'")),
 		calm:       noteOf(nil, "true", property(mood, "'low'"), property(team, "'a'")),
 		quiet:      noteOf(nil, "false", property("owner", "'nobody'")),
 		// Its outcome reads evidence: the verdict that the grants hold, when they hold one.
-		fromVerdict: {Spec: configv1alpha1.RuleSpec{
-			Inputs: []configv1alpha1.RuleInput{grantsInput}, Condition: "has(role.verdict)",
+		fromVerdict: {Spec: configv1beta1.RuleSpec{
+			Inputs: []configv1beta1.RuleInput{grantsInput}, Condition: "has(role.verdict)",
 			OutcomeExpression:    ptr.To("role.verdict"),
 			MessageExpression:    ptr.To("'the verdict of ' + meta.role.source"),
 			PropertiesExpression: propertiesOf(property("verdict.source", "meta.role.source")),
@@ -245,7 +245,7 @@ func verdictEvidence(t *testing.T, verdict string) *playbooktest.Evidence {
 }
 
 // fromVerdictGives is what from-verdict gives as outcome, from the grants of source.
-func fromVerdictGives(outcome fleetv1alpha1.Outcome, source string) playbook.Verdict {
+func fromVerdictGives(outcome fleetv1beta1.Outcome, source string) playbook.Verdict {
 	return playbook.Verdict{
 		Resource: viewer, Outcome: outcome, Rule: fromVerdict, Message: "the verdict of " + source,
 		Properties: map[string]string{"verdict.source": source},
@@ -257,7 +257,7 @@ const notedRule = "noted"
 
 // missing is the property that marks a warn held open for a record of evidenceType, beside the properties given.
 func missing(evidenceType string, properties ...map[string]string) map[string]string {
-	marked := map[string]string{fleetv1alpha1.PropertyMissingEvidence: evidenceType}
+	marked := map[string]string{fleetv1beta1.PropertyMissingEvidence: evidenceType}
 	for _, p := range properties {
 		maps.Copy(marked, p)
 	}
@@ -268,7 +268,7 @@ func missing(evidenceType string, properties ...map[string]string) map[string]st
 var fromVerdictCantRun = playbook.Verdict{
 	Resource: viewer, Outcome: warn, Rule: fromVerdict,
 	Message:    "held open: from-verdict couldn't run: no fresh record of example.grants.v1alpha1",
-	Properties: map[string]string{fleetv1alpha1.PropertyMissingEvidence: playbooktest.Grants},
+	Properties: map[string]string{fleetv1beta1.PropertyMissingEvidence: playbooktest.Grants},
 }
 
 // urgentThenCalm is what the notes urgent and then calm set: each key with its first value.
@@ -290,10 +290,10 @@ func imageReview(names ...string) fixtures {
 	return f
 }
 
-func entries(names []string) []configv1alpha1.PlaybookRule {
-	out := make([]configv1alpha1.PlaybookRule, len(names))
+func entries(names []string) []configv1beta1.PlaybookRule {
+	out := make([]configv1beta1.PlaybookRule, len(names))
 	for i, name := range names {
-		out[i] = configv1alpha1.PlaybookRule{Rule: name}
+		out[i] = configv1beta1.PlaybookRule{Rule: name}
 	}
 	return out
 }
@@ -359,7 +359,7 @@ func TestAFailingNoteEndsTheWalkAndKeepsOnlyTheNotesProperties(t *testing.T) {
 	f.rules[playbooktest.ReadOnly].Spec.PropertiesExpression = propertiesOf(
 		property("vex.status", "'not_affected'"), property(team, "'platform'"),
 	)
-	f.rules["broken-note"] = noteOf([]configv1alpha1.RuleInput{grantsInput}, "role.noSuchField == 'x'",
+	f.rules["broken-note"] = noteOf([]configv1beta1.RuleInput{grantsInput}, "role.noSuchField == 'x'",
 		property("never", "'set'"))
 	require.Equal(t, playbook.Verdict{
 		Resource: viewer, Outcome: failure, Rule: "broken-note",
@@ -373,14 +373,14 @@ func TestAFailingNoteEndsTheWalkAndKeepsOnlyTheNotesProperties(t *testing.T) {
 func TestTooManyPropertiesAreAnError(t *testing.T) {
 	names := []string{playbooktest.ReadOnly}
 	f := review(names...)
-	for i := range fleetv1alpha1.MaxResultProperties/32 + 1 { // 17 notes of 32 keys each, none alike
+	for i := range fleetv1beta1.MaxResultProperties/32 + 1 { // 17 notes of 32 keys each, none alike
 		entries := make([]string, 32)
 		for k := range entries {
 			entries[k] = property(fmt.Sprintf("note%d.key%d", i, k), "'x'")
 		}
 		name := fmt.Sprintf("note-%d", i)
 		f.rules[name] = noteOf(nil, "true", entries...)
-		f.pb.Spec.Rules = append(f.pb.Spec.Rules, configv1alpha1.PlaybookRule{Rule: name})
+		f.pb.Spec.Rules = append(f.pb.Spec.Rules, configv1beta1.PlaybookRule{Rule: name})
 	}
 	got := f.verdict(t, viewerEvidence(t), viewer)
 	require.Equal(t, failure, got.Outcome)
@@ -740,9 +740,9 @@ func TestAKeyLiteralThatLeavesOutAFieldMatchesNoCase(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f.rules[triageRule] = &configv1alpha1.Rule{Spec: configv1alpha1.RuleSpec{
-				Inputs: []configv1alpha1.RuleInput{{Name: "triage", Type: triageType}},
-				Variables: []configv1alpha1.RuleVariable{{
+			f.rules[triageRule] = &configv1beta1.Rule{Spec: configv1beta1.RuleSpec{
+				Inputs: []configv1beta1.RuleInput{{Name: "triage", Type: triageType}},
+				Variables: []configv1beta1.RuleVariable{{
 					Name:       "mine",
 					Expression: "triage.cases.filter(c, c.playbook == 'p' && c.findingKey == " + tc.key + ")",
 				}},
@@ -791,7 +791,7 @@ func TestTooManyCombinationsIsAnErrorThatNamesTheLimit(t *testing.T) {
 	// doesn't undo it.
 	t.Run("before a later input that every combination lacks", func(t *testing.T) {
 		f := review("grants-then-attest")
-		f.rules["grants-then-attest"] = ruleOf(configv1alpha1.RuleOutcomePass, "true", "'never'", grantsInput, attestInput)
+		f.rules["grants-then-attest"] = ruleOf(configv1beta1.RuleOutcomePass, "true", "'never'", grantsInput, attestInput)
 		ev := &playbooktest.Evidence{}
 		ev.Set(playbooktest.Grants, records(playbooktest.Grants, playbook.MaxCombinations+1, viewerGrants)...)
 		require.Equal(t, playbook.Verdict{
@@ -803,7 +803,7 @@ func TestTooManyCombinationsIsAnErrorThatNamesTheLimit(t *testing.T) {
 	byHosts := answersInput
 	byHosts.Keys = ptr.To("role.hosts")
 	hostsAnswered := review("hosts-answered")
-	hostsAnswered.rules["hosts-answered"] = ruleOf(configv1alpha1.RuleOutcomePass, "true", "'never'", grantsInput, byHosts)
+	hostsAnswered.rules["hosts-answered"] = ruleOf(configv1beta1.RuleOutcomePass, "true", "'never'", grantsInput, byHosts)
 	tooManyAnswered := playbook.Verdict{
 		Resource: viewer, Outcome: failure, Rule: "hosts-answered",
 		Message: "the rule hosts-answered hit the limit of 256 combinations of records",
@@ -855,7 +855,7 @@ func TestTooManyCombinationsIsAnErrorThatNamesTheLimit(t *testing.T) {
 
 func TestTheCostLimitIsAnErrorThatNamesIt(t *testing.T) {
 	f := review("costly")
-	f.rules["costly"] = ruleOf(configv1alpha1.RuleOutcomePass,
+	f.rules["costly"] = ruleOf(configv1beta1.RuleOutcomePass,
 		"role.items.all(a, role.items.all(b, role.items.all(c, a + b + c >= 0)))", "'never'", grantsInput)
 	items := make([]any, 1000)
 	for i := range items {
@@ -884,7 +884,7 @@ func TestRulesOnTheSubjectsEvidenceRunOncePerFinding(t *testing.T) {
 
 	t.Run("evaluated once, for every resource", func(t *testing.T) {
 		f := imageReview("seen", playbooktest.MitigatedByConfig, playbooktest.Affected)
-		f.rules["seen"] = noteOf([]configv1alpha1.RuleInput{presenceInput}, "true", property("seen", "'yes'"))
+		f.rules["seen"] = noteOf([]configv1beta1.RuleInput{presenceInput}, "true", property("seen", "'yes'"))
 		ev := &playbooktest.Evidence{}
 		ev.Set(playbooktest.Presence, record(t, image, "workloads", `{}`))
 		ev.Set(playbooktest.WorkloadConfig, configs(true, false, false)...)
@@ -899,7 +899,7 @@ func TestRulesOnTheSubjectsEvidenceRunOncePerFinding(t *testing.T) {
 
 	t.Run("not before a walk reaches it", func(t *testing.T) {
 		f := imageReview(playbooktest.MitigatedByConfig, "runs")
-		f.rules["runs"] = ruleOf(configv1alpha1.RuleOutcomeFail, "true", "'the image runs'", presenceInput)
+		f.rules["runs"] = ruleOf(configv1beta1.RuleOutcomeFail, "true", "'the image runs'", presenceInput)
 		ev := &playbooktest.Evidence{}
 		ev.Set(playbooktest.Presence, record(t, image, "workloads", `{}`))
 		ev.Set(playbooktest.WorkloadConfig, configs(true, true, true)...)
@@ -923,8 +923,8 @@ func TestResourceAndNamespaceInputsBindTheirOwnRecords(t *testing.T) {
 		admin := roleRef("admin")
 		f := review("namespace-approved", playbooktest.Affected)
 		f.pb.Spec.Report = append(f.pb.Spec.Report, playbooktest.APIKind(playbooktest.ClusterRole))
-		f.rules["namespace-approved"] = ruleOf(configv1alpha1.RuleOutcomePass, "policy.approved", "'the namespace is approved'",
-			configv1alpha1.RuleInput{Name: "policy", Type: playbooktest.NamespacePolicy})
+		f.rules["namespace-approved"] = ruleOf(configv1beta1.RuleOutcomePass, "policy.approved", "'the namespace is approved'",
+			configv1beta1.RuleInput{Name: "policy", Type: playbooktest.NamespacePolicy})
 		ev := &playbooktest.Evidence{}
 		namespace := playbook.Ref{Cluster: clusterA, Kind: "Namespace", Name: teamA}
 		ev.Set(playbooktest.NamespacePolicy, record(t, namespace, "policies", `{"approved": true}`))
@@ -949,12 +949,12 @@ func TestKeysBindTheRecordsTheyName(t *testing.T) {
 	}
 	byHosts := answersInput
 	byHosts.Keys = ptr.To("exposure.hosts")
-	hosts := []configv1alpha1.RuleInput{{Name: exposureName, Type: exposure}, byHosts}
+	hosts := []configv1beta1.RuleInput{{Name: exposureName, Type: exposure}, byHosts}
 	f := imageReview("exposed", "counted")
 	f.catalog.SetType(exposure, about(playbooktest.Deployment))
-	f.rules["exposed"] = ruleOf(configv1alpha1.RuleOutcomeFail, "answers.exists(a, a.internet)",
+	f.rules["exposed"] = ruleOf(configv1beta1.RuleOutcomeFail, "answers.exists(a, a.internet)",
 		"'a host answers the internet'", hosts...)
-	f.rules["counted"] = ruleOf(configv1alpha1.RuleOutcomePass, "true", "'answers: ' + string(answers.size())", hosts...)
+	f.rules["counted"] = ruleOf(configv1beta1.RuleOutcomePass, "true", "'answers: ' + string(answers.size())", hosts...)
 	counted := func(n int) playbook.Verdict {
 		return playbook.Verdict{Resource: shop, Outcome: pass, Rule: "counted", Message: fmt.Sprintf("answers: %d", n)}
 	}
@@ -995,12 +995,12 @@ func TestATypeOfSeveralSubjectKindsBindsEachResourcesRecord(t *testing.T) {
 	db := playbook.Ref{
 		Cluster: clusterA, Group: playbooktest.StatefulSet.Group, Kind: playbooktest.StatefulSet.Kind, Namespace: teamA, Name: "db",
 	}
-	exposed := configv1alpha1.RuleInput{Name: "exposure", Type: exposure}
+	exposed := configv1beta1.RuleInput{Name: "exposure", Type: exposure}
 	f := imageReview("internet-facing", "internal")
 	f.pb.Spec.Report = append(f.pb.Spec.Report, playbooktest.APIKind(playbooktest.StatefulSet))
 	f.catalog.SetType(exposure, about(playbooktest.Deployment, playbooktest.StatefulSet))
-	f.rules["internet-facing"] = ruleOf(configv1alpha1.RuleOutcomeFail, "exposure.internet", "'internet-facing'", exposed)
-	f.rules["internal"] = ruleOf(configv1alpha1.RuleOutcomePass, "!exposure.internet", "'internal'", exposed)
+	f.rules["internet-facing"] = ruleOf(configv1beta1.RuleOutcomeFail, "exposure.internet", "'internet-facing'", exposed)
+	f.rules["internal"] = ruleOf(configv1beta1.RuleOutcomePass, "!exposure.internet", "'internal'", exposed)
 	ev := &playbooktest.Evidence{}
 	ev.Set(exposure, record(t, shop, "network", `{"internet": false}`), record(t, db, "network", `{"internet": true}`))
 	require.Equal(t, []playbook.Verdict{
@@ -1046,14 +1046,14 @@ func TestStaleReasonNamesCollectorClusterAndSince(t *testing.T) {
 			ev := &playbooktest.Evidence{}
 			ev.Set(playbooktest.VulnerablePackages, findings)
 			require.Equal(t, []playbook.Verdict{ownResult(shop, failure, tc.message,
-				because(fleetv1alpha1.ReasonFindingsStale, nil))}, f.judge(t, ev, image, shop).Verdicts)
+				because(fleetv1beta1.ReasonFindingsStale, nil))}, f.judge(t, ev, image, shop).Verdicts)
 		})
 	}
 }
 
 func TestARuleReadsTheEnvelopeOfItsRecords(t *testing.T) {
 	f := review("envelope")
-	f.rules["envelope"] = noteOf([]configv1alpha1.RuleInput{grantsInput}, "true",
+	f.rules["envelope"] = noteOf([]configv1beta1.RuleInput{grantsInput}, "true",
 		property("subject", "meta.role.subject.cluster + '/' + meta.role.subject.namespace + '/' + meta.role.subject.name"),
 		property("source", "meta.role.source"),
 		property("time", "string(meta.role.time)"),
@@ -1093,8 +1093,8 @@ func TestANotReadyPlaybookGivesEachResourceOneError(t *testing.T) {
 	require.NoError(t, err)
 	message := "the playbook isn't Ready: the Rule read-only doesn't exist"
 	require.Equal(t, playbook.Judgement{Verdicts: []playbook.Verdict{
-		ownResult(admin, failure, message, because(fleetv1alpha1.ReasonPlaybookNotReady, nil)),
-		ownResult(adminB, failure, message, because(fleetv1alpha1.ReasonPlaybookNotReady, nil)),
+		ownResult(admin, failure, message, because(fleetv1beta1.ReasonPlaybookNotReady, nil)),
+		ownResult(adminB, failure, message, because(fleetv1beta1.ReasonPlaybookNotReady, nil)),
 	}}, got)
 	require.Zero(t, ev.AboutCalls(playbooktest.Grants))
 }
@@ -1120,7 +1120,7 @@ func TestAnEvidenceErrorFailsTheJudgement(t *testing.T) {
 		byName := answersInput
 		byName.Key = ptr.To("'a.example'")
 		f := review("internal")
-		f.rules["internal"] = ruleOf(configv1alpha1.RuleOutcomePass, "!answers.internet", "'internal'", byName)
+		f.rules["internal"] = ruleOf(configv1beta1.RuleOutcomePass, "!answers.internet", "'internal'", byName)
 		ev := &playbooktest.Evidence{}
 		ev.Fail(errDown)
 		_, err := f.compile(t).Judge(t.Context(), f.input(ev, viewer, viewer))
@@ -1168,13 +1168,13 @@ func TestACancelledJudgementGivesNoVerdict(t *testing.T) {
 }
 
 func TestOutcomeMapsEachWordAndAnUnknownOneToError(t *testing.T) {
-	for in, want := range map[configv1alpha1.RuleOutcome]fleetv1alpha1.Outcome{
-		configv1alpha1.RuleOutcomePass: fleetv1alpha1.OutcomePass,
-		configv1alpha1.RuleOutcomeFail: fleetv1alpha1.OutcomeFail,
-		configv1alpha1.RuleOutcomeWarn: fleetv1alpha1.OutcomeWarn,
-		configv1alpha1.RuleOutcomeSkip: fleetv1alpha1.OutcomeSkip,
-		"Unknown":                      fleetv1alpha1.OutcomeError,
-		"":                             fleetv1alpha1.OutcomeError,
+	for in, want := range map[configv1beta1.RuleOutcome]fleetv1beta1.Outcome{
+		configv1beta1.RuleOutcomePass: fleetv1beta1.OutcomePass,
+		configv1beta1.RuleOutcomeFail: fleetv1beta1.OutcomeFail,
+		configv1beta1.RuleOutcomeWarn: fleetv1beta1.OutcomeWarn,
+		configv1beta1.RuleOutcomeSkip: fleetv1beta1.OutcomeSkip,
+		"Unknown":                     fleetv1beta1.OutcomeError,
+		"":                            fleetv1beta1.OutcomeError,
 	} {
 		require.Equal(t, want, playbook.Outcome(in), string(in))
 	}
@@ -1182,25 +1182,25 @@ func TestOutcomeMapsEachWordAndAnUnknownOneToError(t *testing.T) {
 
 func TestTheEngineKeyWinsOverARulesProperty(t *testing.T) {
 	f := review(attestedBad, fromVerdict)
-	f.rules[notedRule] = noteOf(nil, "1 == 1", property(fleetv1alpha1.PropertyMissingEvidence, "'x'"))
-	f.pb.Spec.Rules = append(f.pb.Spec.Rules, configv1alpha1.PlaybookRule{Rule: notedRule})
+	f.rules[notedRule] = noteOf(nil, "1 == 1", property(fleetv1beta1.PropertyMissingEvidence, "'x'"))
+	f.pb.Spec.Rules = append(f.pb.Spec.Rules, configv1beta1.PlaybookRule{Rule: notedRule})
 	held := f.verdict(t, verdictEvidence(t, "Pass"), viewer)
 	require.Equal(t, warn, held.Outcome)
-	require.Equal(t, playbooktest.Attest, held.Properties[fleetv1alpha1.PropertyMissingEvidence])
+	require.Equal(t, playbooktest.Attest, held.Properties[fleetv1beta1.PropertyMissingEvidence])
 
 	g := review(fromVerdict, playbooktest.ReadOnly)
 	g.rules[notedRule] = f.rules[notedRule]
-	g.pb.Spec.Rules = append(g.pb.Spec.Rules, configv1alpha1.PlaybookRule{Rule: notedRule})
+	g.pb.Spec.Rules = append(g.pb.Spec.Rules, configv1beta1.PlaybookRule{Rule: notedRule})
 	settled := g.verdict(t, verdictEvidence(t, "Fail"), viewer)
 	require.Equal(t, fail, settled.Outcome)
-	require.NotContains(t, settled.Properties, fleetv1alpha1.PropertyMissingEvidence)
+	require.NotContains(t, settled.Properties, fleetv1beta1.PropertyMissingEvidence)
 }
 
 func TestATriageRuleWithoutAProducerHoldsEveryPassOpen(t *testing.T) {
 	const triageType = "example.triage.v1alpha1"
 	f := review(playbooktest.ReadOnly)
-	f.rules["triaged"] = &configv1alpha1.Rule{Spec: configv1alpha1.RuleSpec{
-		Inputs:    []configv1alpha1.RuleInput{{Name: "triage", Type: triageType}},
+	f.rules["triaged"] = &configv1beta1.Rule{Spec: configv1beta1.RuleSpec{
+		Inputs:    []configv1beta1.RuleInput{{Name: "triage", Type: triageType}},
 		Condition: "1 == 1", OutcomeExpression: ptr.To("triage.verdict"),
 	}}
 	f.pb.Spec.Rules = entries([]string{"triaged", playbooktest.ReadOnly})
@@ -1209,5 +1209,5 @@ func TestATriageRuleWithoutAProducerHoldsEveryPassOpen(t *testing.T) {
 	ev.Set(playbooktest.Grants, record(t, viewer, "a", viewerGrants))
 	got := f.verdict(t, ev, viewer)
 	require.Equal(t, warn, got.Outcome)
-	require.Equal(t, triageType, got.Properties[fleetv1alpha1.PropertyMissingEvidence])
+	require.Equal(t, triageType, got.Properties[fleetv1beta1.PropertyMissingEvidence])
 }

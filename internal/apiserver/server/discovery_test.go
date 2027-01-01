@@ -20,10 +20,12 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/discovery"
 
-	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
+	clusterv1beta1 "github.com/bedag/vexplain/api/cluster/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/apiserver/server"
 )
 
@@ -39,25 +41,27 @@ type served struct {
 func TestDiscoveryNamesEachKindOnce(t *testing.T) {
 	for _, tc := range []struct {
 		mode server.Mode
-		gv   string
+		gv   schema.GroupVersion
 		want map[string]served
 	}{
-		{server.ModeSpoke, clusterv1alpha1.SchemeGroupVersion.String(), map[string]served{
+		{server.ModeSpoke, clusterv1beta1.SchemeGroupVersion, map[string]served{
 			"spokeevidences":       {"spokeevidence", []string{"sev"}, "SpokeEvidence"},
 			resourceReports:        {"resourcereport", []string{"rr"}, "ResourceReport"},
 			clusterResourceReports: {"clusterresourcereport", []string{"crr"}, "ClusterResourceReport"},
 		}},
-		{server.ModeHub, fleetv1alpha1.SchemeGroupVersion.String(), map[string]served{
-			"hubevidences":  {"hubevidence", []string{"hev"}, "HubEvidence"},
-			results:         {"result", nil, "Result"},
+		{server.ModeHub, fleetv1beta1.SchemeGroupVersion, map[string]served{
+			"hubevidences": {"hubevidence", []string{"hev"}, "HubEvidence"},
+			results:        {"result", nil, "Result"},
+			evidenceRows:   {"evidencerow", []string{"er"}, "EvidenceRow"},
+		}},
+		{server.ModeHub, fleetv1alpha1.SchemeGroupVersion, map[string]served{
 			"ledgerentries": {"ledgerentry", nil, "LedgerEntry"},
 			heartbeats:      {"collectorheartbeat", nil, "CollectorHeartbeat"},
-			evidenceRows:    {"evidencerow", []string{"er"}, "EvidenceRow"},
 		}},
 	} {
-		t.Run(string(tc.mode), func(t *testing.T) {
+		t.Run(tc.gv.String(), func(t *testing.T) {
 			_, config := start(t, tc.mode, newSQLite(t))
-			list, err := discovery.NewDiscoveryClientForConfigOrDie(config).ServerResourcesForGroupVersion(tc.gv)
+			list, err := discovery.NewDiscoveryClientForConfigOrDie(config).ServerResourcesForGroupVersion(tc.gv.String())
 			require.NoError(t, err)
 			got := map[string]served{}
 			for _, r := range list.APIResources {

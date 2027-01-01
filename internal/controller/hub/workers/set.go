@@ -32,7 +32,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/controller/hub/clusters"
 	"github.com/bedag/vexplain/internal/controller/hub/copier"
 	"github.com/bedag/vexplain/internal/controller/hub/heartbeats"
@@ -49,13 +49,13 @@ const stopWait = 30 * time.Second
 // alone keeps it running.
 type credential struct {
 	secret    string
-	inCluster configv1alpha1.ServiceAccountReference
+	inCluster configv1beta1.ServiceAccountReference
 	expires   int64 // status.tokenExpirationTime in Unix seconds, which the API keeps whole; 0 where it is absent
 	clusterID string
 }
 
 // credentialOf returns the credential of spoke.
-func credentialOf(spoke *configv1alpha1.Spoke) credential {
+func credentialOf(spoke *configv1beta1.Spoke) credential {
 	c := credential{secret: spoke.Spec.CredentialsSecretRef.Name, inCluster: spoke.Spec.InCluster.ServiceAccountRef,
 		clusterID: ptr.Deref(spoke.Status.ClusterID, "")}
 	if t := spoke.Status.TokenExpirationTime; t != nil {
@@ -114,9 +114,9 @@ func (r *Reconciler) workersOf(name string, clients remote.Clients) []worker {
 		{"reports", clusters.PartReports, reports.New(reports.Options{Results: r.Hub, Cluster: name,
 			Client: clients.Cluster})},
 		{"heartbeats", "", heartbeats.New(heartbeats.Options{Collectors: clients.Kube, Hub: r.Hub, HubReader: r.Hub,
-			Cluster: func(context.Context) (string, error) { return name, nil }, Role: configv1alpha1.CollectorRoleSpoke,
-			Note: func(cluster, collector string, c *configv1alpha1.Collector) {
-				r.Registry.SetCollector(cluster, configv1alpha1.CollectorRoleSpoke, collector, c)
+			Cluster: func(context.Context) (string, error) { return name, nil }, Role: configv1beta1.CollectorRoleSpoke,
+			Note: func(cluster, collector string, c *configv1beta1.Collector) {
+				r.Registry.SetCollector(cluster, configv1beta1.CollectorRoleSpoke, collector, c)
 			},
 			Queue: "heartbeats-" + name})},
 		{"namespaces", clusters.PartEvidence, &namespaces{cluster: name, kube: clients.Kube, registry: r.Registry,
@@ -129,7 +129,7 @@ func (r *Reconciler) workersOf(name string, clients remote.Clients) []worker {
 // otherwise stops the set, and starts one once the cluster proves to be the one that the Spoke recorded. A set reads the
 // Spoke's Secrets anew, which can reach another cluster by now: it doesn't start then, and the Spoke is tried again
 // after identityRetry, by when its own check has found the other cluster and turned it IdentityChanged.
-func (r *Reconciler) run(ctx, parent context.Context, spoke *configv1alpha1.Spoke) (ctrl.Result, error) {
+func (r *Reconciler) run(ctx, parent context.Context, spoke *configv1beta1.Spoke) (ctrl.Result, error) {
 	key := credentialOf(spoke)
 	r.mu.Lock()
 	s := r.sets[spoke.Name]
@@ -156,7 +156,7 @@ func (r *Reconciler) run(ctx, parent context.Context, spoke *configv1alpha1.Spok
 
 // sameCluster says, with an error, when the cluster that kube reaches isn't the one that spoke recorded at its first
 // contact, by the UID of its kube-system namespace, or can't say which it is.
-func sameCluster(ctx context.Context, kube client.Reader, spoke *configv1alpha1.Spoke) error {
+func sameCluster(ctx context.Context, kube client.Reader, spoke *configv1beta1.Spoke) error {
 	id, err := ctrlutil.Within(remote.Quiet(ctx), func(ctx context.Context) (string, error) {
 		return settings.ClusterID(ctx, kube)
 	})
@@ -243,7 +243,7 @@ func (r *Reconciler) retry(parent context.Context, name string, delay time.Durat
 		return
 	}
 	select {
-	case r.ended <- event.GenericEvent{Object: &configv1alpha1.Spoke{ObjectMeta: metav1.ObjectMeta{Name: name}}}:
+	case r.ended <- event.GenericEvent{Object: &configv1beta1.Spoke{ObjectMeta: metav1.ObjectMeta{Name: name}}}:
 	case <-parent.Done():
 	}
 }

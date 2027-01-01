@@ -35,6 +35,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	hubconfig "github.com/bedag/vexplain/internal/controller/hub/config"
 	"github.com/bedag/vexplain/internal/playbook/playbooktest"
 	"github.com/bedag/vexplain/internal/rules"
@@ -50,8 +51,9 @@ func newFakeClient(t *testing.T, objs ...client.Object) client.Client {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	require.NoError(t, configv1alpha1.AddToScheme(scheme))
+	require.NoError(t, configv1beta1.AddToScheme(scheme))
 	builder := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).
-		WithStatusSubresource(&configv1alpha1.Rule{}, &configv1alpha1.Playbook{})
+		WithStatusSubresource(&configv1beta1.Rule{}, &configv1beta1.Playbook{})
 	return hubconfig.WithRuleIndex(builder).Build()
 }
 
@@ -73,26 +75,26 @@ func requestFor(name string) ctrl.Request {
 // readyIn returns the Ready condition of conds, which must hold one.
 func readyIn(t *testing.T, conds []metav1.Condition) *metav1.Condition {
 	t.Helper()
-	ready := meta.FindStatusCondition(conds, configv1alpha1.ConditionReady)
+	ready := meta.FindStatusCondition(conds, configv1beta1.ConditionReady)
 	require.NotNil(t, ready, "a Ready condition")
 	return ready
 }
 
 // newRule returns the Rule name of the fixtures at generation 1, as the API server holds a new object.
-func newRule(name string) *configv1alpha1.Rule {
+func newRule(name string) *configv1beta1.Rule {
 	rule := playbooktest.Rules()[name]
 	rule.Generation = 1
 	return rule
 }
 
 // reconcileRule reconciles the Rule name, and returns it as c holds it then.
-func reconcileRule(t *testing.T, c client.Client, name string) *configv1alpha1.Rule {
+func reconcileRule(t *testing.T, c client.Client, name string) *configv1beta1.Rule {
 	t.Helper()
 	r := &hubconfig.RuleReconciler{Client: c, Scheme: c.Scheme()}
 	result, err := r.Reconcile(t.Context(), requestFor(name))
 	require.NoError(t, err)
 	require.Zero(t, result)
-	var got configv1alpha1.Rule
+	var got configv1beta1.Rule
 	require.NoError(t, c.Get(t.Context(), client.ObjectKey{Name: name}, &got))
 	return &got
 }
@@ -106,7 +108,7 @@ func TestARuleThatCompilesIsReady(t *testing.T) {
 
 			ready := readyIn(t, got.Status.Conditions)
 			require.Equal(t, metav1.ConditionTrue, ready.Status)
-			require.Equal(t, configv1alpha1.ReasonValid, ready.Reason)
+			require.Equal(t, configv1beta1.ReasonValid, ready.Reason)
 			require.Equal(t, "The rule compiles.", ready.Message)
 			require.Equal(t, int64(1), ready.ObservedGeneration)
 			require.Equal(t, ptr.To[int64](1), got.Status.ObservedGeneration)
@@ -123,11 +125,11 @@ func TestARuleThatDoesntCompileIsStalled(t *testing.T) {
 
 	ready := readyIn(t, got.Status.Conditions)
 	require.Equal(t, metav1.ConditionFalse, ready.Status)
-	require.Equal(t, configv1alpha1.ReasonInvalid, ready.Reason)
+	require.Equal(t, configv1beta1.ReasonInvalid, ready.Reason)
 	require.Contains(t, ready.Message, "spec.condition: ")
 	require.Contains(t, ready.Message, "undeclared reference to 'missing'")
 	require.NotContains(t, ready.Message, "\n", "a condition's message is read on one line")
-	require.True(t, meta.IsStatusConditionTrue(got.Status.Conditions, configv1alpha1.ConditionStalled))
+	require.True(t, meta.IsStatusConditionTrue(got.Status.Conditions, configv1beta1.ConditionStalled))
 	require.Equal(t, status.FailedStatus, kstatus(t, got))
 
 	// CEL shows each error with the expression, so an expression that fails all along gives a long error.
@@ -140,7 +142,7 @@ func TestARuleThatDoesntCompileIsStalled(t *testing.T) {
 		got := reconcileRule(t, newFakeClient(t, rule), rule.Name)
 
 		ready := readyIn(t, got.Status.Conditions)
-		require.Equal(t, configv1alpha1.ReasonInvalid, ready.Reason)
+		require.Equal(t, configv1beta1.ReasonInvalid, ready.Reason)
 		require.LessOrEqual(t, len(ready.Message), messageLimit)
 		require.True(t, strings.HasSuffix(ready.Message, "..."), ready.Message)
 		require.True(t, strings.HasPrefix(compiled.Error(), strings.TrimSuffix(ready.Message, "...")))
@@ -149,7 +151,7 @@ func TestARuleThatDoesntCompileIsStalled(t *testing.T) {
 
 func TestAnUnchangedRuleIsNotWrittenAgain(t *testing.T) {
 	c := newFakeClient(t, newRule(playbooktest.ReadOnly))
-	var before configv1alpha1.Rule
+	var before configv1beta1.Rule
 	require.NoError(t, c.Get(t.Context(), client.ObjectKey{Name: playbooktest.ReadOnly}, &before))
 
 	first := reconcileRule(t, c, playbooktest.ReadOnly)
@@ -180,7 +182,7 @@ func TestTheShippedRulesAreReady(t *testing.T) {
 		data, err := os.ReadFile(file)
 		require.NoError(t, err)
 		for doc := range strings.SplitSeq(string(data), "\n---\n") {
-			var rule configv1alpha1.Rule
+			var rule configv1beta1.Rule
 			require.NoError(t, yaml.UnmarshalStrict([]byte(doc), &rule))
 			t.Run(rule.Name, func(t *testing.T) {
 				rule.Generation = 1

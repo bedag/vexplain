@@ -27,7 +27,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
+	clusterv1beta1 "github.com/bedag/vexplain/api/cluster/v1beta1"
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/sdk/collector"
 )
@@ -70,8 +70,8 @@ func (spokeStore) Name(source, evidenceType string, subject collector.Ref) strin
 }
 
 func (s spokeStore) Held(ctx context.Context, source string) (map[string]string, error) {
-	return ListDigests(ctx, s.reader, clusterv1alpha1.SchemeGroupVersion.WithKind("SpokeEvidenceList"),
-		client.MatchingLabels{clusterv1alpha1.LabelSource: source})
+	return ListDigests(ctx, s.reader, clusterv1beta1.SchemeGroupVersion.WithKind("SpokeEvidenceList"),
+		client.MatchingLabels{clusterv1beta1.LabelSource: source})
 }
 
 func (s spokeStore) Put(ctx context.Context, source string, r collector.Record, held string,
@@ -92,7 +92,7 @@ func (s spokeStore) Put(ctx context.Context, source string, r collector.Record, 
 }
 
 func (s spokeStore) Delete(ctx context.Context, name string) error {
-	return client.IgnoreNotFound(s.c.Delete(ctx, &clusterv1alpha1.SpokeEvidence{ObjectMeta: metav1.ObjectMeta{Name: name}}))
+	return client.IgnoreNotFound(s.c.Delete(ctx, &clusterv1beta1.SpokeEvidence{ObjectMeta: metav1.ObjectMeta{Name: name}}))
 }
 
 func (spokeStore) Limit() int { return collector.RecordLimit(collector.RoleSpoke) }

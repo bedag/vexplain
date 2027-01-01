@@ -33,6 +33,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 )
 
@@ -79,10 +80,10 @@ func expectKstatus[T client.Object](obj T, key client.ObjectKey, want status.Sta
 func expectConsistentConditions(generation, observed int64, conditions []metav1.Condition) {
 	GinkgoHelper()
 	Expect(observed).To(Equal(generation), "status.observedGeneration")
-	ready := meta.FindStatusCondition(conditions, configv1alpha1.ConditionReady)
+	ready := meta.FindStatusCondition(conditions, configv1beta1.ConditionReady)
 	Expect(ready).NotTo(BeNil())
-	reconciling := meta.FindStatusCondition(conditions, configv1alpha1.ConditionReconciling)
-	stalled := meta.FindStatusCondition(conditions, configv1alpha1.ConditionStalled)
+	reconciling := meta.FindStatusCondition(conditions, configv1beta1.ConditionReconciling)
+	stalled := meta.FindStatusCondition(conditions, configv1beta1.ConditionStalled)
 	Expect(reconciling == nil || stalled == nil).To(BeTrue(), "never both Reconciling and Stalled")
 	for _, c := range []*metav1.Condition{reconciling, stalled} {
 		if c == nil {
@@ -110,27 +111,27 @@ var _ = Describe("kstatus", func() {
 			key := client.ObjectKey{Name: name}
 			serveFake(name, f)
 
-			got, _ := expectReady(name, metav1.ConditionUnknown, configv1alpha1.ReasonProgressing)
+			got, _ := expectReady(name, metav1.ConditionUnknown, configv1beta1.ReasonProgressing)
 			Expect(kstatusOf(got)).To(Equal(status.InProgressStatus), "during the rollout")
 			expectConsistentConditions(got.Generation, ptr.Deref(got.Status.ObservedGeneration, 0), got.Status.Conditions)
-			Expect(meta.IsStatusConditionTrue(got.Status.Conditions, configv1alpha1.ConditionReconciling)).To(BeTrue())
+			Expect(meta.IsStatusConditionTrue(got.Status.Conditions, configv1beta1.ConditionReconciling)).To(BeTrue())
 
 			makeAvailable(name, runningDigest)
-			got, _ = expectReady(name, metav1.ConditionUnknown, configv1alpha1.ReasonNoData)
+			got, _ = expectReady(name, metav1.ConditionUnknown, configv1beta1.ReasonNoData)
 			Expect(kstatusOf(got)).To(Equal(status.InProgressStatus), "in the grace for health")
 			expectConsistentConditions(got.Generation, ptr.Deref(got.Status.ObservedGeneration, 0), got.Status.Conditions)
-			Expect(meta.IsStatusConditionTrue(got.Status.Conditions, configv1alpha1.ConditionReconciling)).To(BeTrue())
+			Expect(meta.IsStatusConditionTrue(got.Status.Conditions, configv1beta1.ConditionReconciling)).To(BeTrue())
 
 			f.serve(true)
-			got = expectKstatus(&configv1alpha1.Collector{}, key, status.CurrentStatus)
+			got = expectKstatus(&configv1beta1.Collector{}, key, status.CurrentStatus)
 			expectConsistentConditions(got.Generation, ptr.Deref(got.Status.ObservedGeneration, 0), got.Status.Conditions)
-			Expect(meta.IsStatusConditionTrue(got.Status.Conditions, configv1alpha1.ConditionReady)).To(BeTrue())
+			Expect(meta.IsStatusConditionTrue(got.Status.Conditions, configv1beta1.ConditionReady)).To(BeTrue())
 
 			By("changing the spec, which the deployer hasn't acted on when the API server answers")
 			got.Spec.Settings = &runtime.RawExtension{Raw: []byte(`{"greeting": "hi"}`)}
 			Expect(k8sClient.Update(ctx, got)).To(Succeed())
 			Expect(kstatusOf(got)).To(Equal(status.InProgressStatus))
-			expectKstatus(&configv1alpha1.Collector{}, key, status.CurrentStatus)
+			expectKstatus(&configv1beta1.Collector{}, key, status.CurrentStatus)
 		})
 
 		It("is Failed, and Stalled, once its health check has failed for longer than the grace", func() {
@@ -139,15 +140,15 @@ var _ = Describe("kstatus", func() {
 			name := newCollector(helloSpec(""))
 			serveFake(name, f)
 			makeAvailable(name, runningDigest)
-			got, _ := expectReady(name, metav1.ConditionUnknown, configv1alpha1.ReasonNoData)
+			got, _ := expectReady(name, metav1.ConditionUnknown, configv1beta1.ReasonNoData)
 			Expect(kstatusOf(got)).To(Equal(status.InProgressStatus), "within the grace")
 
 			clock.advance(3 * time.Minute)
-			got, ready := expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonCollectorFailing)
+			got, ready := expectReady(name, metav1.ConditionFalse, configv1beta1.ReasonCollectorFailing)
 
 			Expect(kstatusOf(got)).To(Equal(status.FailedStatus))
 			expectConsistentConditions(got.Generation, ptr.Deref(got.Status.ObservedGeneration, 0), got.Status.Conditions)
-			Expect(meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionStalled)).To(
+			Expect(meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionStalled)).To(
 				HaveField("Message", ready.Message))
 		})
 
@@ -160,11 +161,11 @@ var _ = Describe("kstatus", func() {
 			serveFake(name, f)
 			makeAvailable(name, runningDigest)
 
-			got, ready := expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonPackageInvalid)
+			got, ready := expectReady(name, metav1.ConditionFalse, configv1beta1.ReasonPackageInvalid)
 
 			Expect(kstatusOf(got)).To(Equal(status.FailedStatus))
 			expectConsistentConditions(got.Generation, ptr.Deref(got.Status.ObservedGeneration, 0), got.Status.Conditions)
-			stalled := meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionStalled)
+			stalled := meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionStalled)
 			Expect(stalled).NotTo(BeNil())
 			Expect(stalled.Reason).To(Equal(ready.Reason))
 		})
@@ -177,30 +178,30 @@ var _ = Describe("kstatus", func() {
 
 		BeforeEach(func() {
 			DeferCleanup(func() {
-				Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, &configv1alpha1.OperatorConfig{
+				Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, &configv1beta1.OperatorConfig{
 					ObjectMeta: metav1.ObjectMeta{Name: singletonName},
 				}))).To(Succeed())
 				Eventually(func() error {
-					return k8sClient.Get(ctx, key, &configv1alpha1.OperatorConfig{})
+					return k8sClient.Get(ctx, key, &configv1beta1.OperatorConfig{})
 				}, deployTimeout, deployPoll).Should(Satisfy(apierrors.IsNotFound))
 			})
 		})
 
 		It("is Current once Ready, InProgress for a new generation, and Failed with an invalid scope", func() {
-			Expect(k8sClient.Create(ctx, &configv1alpha1.OperatorConfig{
+			Expect(k8sClient.Create(ctx, &configv1beta1.OperatorConfig{
 				ObjectMeta: metav1.ObjectMeta{Name: singletonName},
 			})).To(Succeed())
-			got := expectKstatus(&configv1alpha1.OperatorConfig{}, key, status.CurrentStatus)
+			got := expectKstatus(&configv1beta1.OperatorConfig{}, key, status.CurrentStatus)
 			expectConsistentConditions(got.Generation, ptr.Deref(got.Status.ObservedGeneration, 0), got.Status.Conditions)
 
-			got.Spec.Scope = &configv1alpha1.Scope{IncludeNamespaces: badSelector()}
+			got.Spec.Scope = &configv1beta1.Scope{IncludeNamespaces: badSelector()}
 			Expect(k8sClient.Update(ctx, got)).To(Succeed())
 			Expect(kstatusOf(got)).To(Equal(status.InProgressStatus), "before the controller has acted")
 
-			got = expectKstatus(&configv1alpha1.OperatorConfig{}, key, status.FailedStatus)
+			got = expectKstatus(&configv1beta1.OperatorConfig{}, key, status.FailedStatus)
 			expectConsistentConditions(got.Generation, ptr.Deref(got.Status.ObservedGeneration, 0), got.Status.Conditions)
-			Expect(meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionStalled)).To(
-				HaveField("Reason", configv1alpha1.ReasonInvalid))
+			Expect(meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionStalled)).To(
+				HaveField("Reason", configv1beta1.ReasonInvalid))
 		})
 	})
 
@@ -220,8 +221,8 @@ var _ = Describe("kstatus", func() {
 
 			got = expectKstatus(&configv1alpha1.ModelConfig{}, key, status.FailedStatus)
 			expectConsistentConditions(got.Generation, ptr.Deref(got.Status.ObservedGeneration, 0), got.Status.Conditions)
-			Expect(meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionStalled)).To(
-				HaveField("Reason", configv1alpha1.ReasonSecretNotFound))
+			Expect(meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionStalled)).To(
+				HaveField("Reason", configv1beta1.ReasonSecretNotFound))
 		})
 
 		// A failure that the controller retries is Reconciling while it has lasted less than a grace, and Stalled
@@ -239,8 +240,8 @@ var _ = Describe("kstatus", func() {
 			got := expectKstatus(&configv1alpha1.ModelConfig{}, key, status.InProgressStatus)
 			Eventually(func(g Gomega) {
 				g.Expect(k8sClient.Get(ctx, key, got)).To(Succeed())
-				g.Expect(meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionReconciling)).To(
-					HaveField("Reason", configv1alpha1.ReasonEndpointUnreachable))
+				g.Expect(meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionReconciling)).To(
+					HaveField("Reason", configv1beta1.ReasonEndpointUnreachable))
 			}, deployTimeout, deployPoll).Should(Succeed())
 			expectConsistentConditions(got.Generation, ptr.Deref(got.Status.ObservedGeneration, 0), got.Status.Conditions)
 
@@ -255,8 +256,8 @@ var _ = Describe("kstatus", func() {
 
 			got = expectKstatus(&configv1alpha1.ModelConfig{}, key, status.FailedStatus)
 			expectConsistentConditions(got.Generation, ptr.Deref(got.Status.ObservedGeneration, 0), got.Status.Conditions)
-			Expect(meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionStalled)).To(
-				HaveField("Reason", configv1alpha1.ReasonEndpointUnreachable))
+			Expect(meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionStalled)).To(
+				HaveField("Reason", configv1beta1.ReasonEndpointUnreachable))
 		})
 	})
 })

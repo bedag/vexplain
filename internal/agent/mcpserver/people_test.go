@@ -46,6 +46,7 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/evidence"
 	"github.com/bedag/vexplain/internal/agent/identity"
@@ -654,7 +655,7 @@ func TestAPersonsLedgerHoldsNoOwnerValuesAndNoOutputThatCantBeShown(t *testing.T
 	grant(t, user(t), right{verbList, fleetGroup, resLedgerEntries})
 	name := s.Assessment.Name
 	record := func(evidenceType string) *evidence.Record {
-		return &evidence.Record{Type: evidenceType, Source: "workloads", Subject: fleetv1alpha1.ObjectRef{
+		return &evidence.Record{Type: evidenceType, Source: "workloads", Subject: fleetv1beta1.ObjectRef{
 			Group: ptr.To(imageGroup), Kind: imageKind, Name: "sha256:aa11"}, Time: mcpservertest.Start}
 	}
 	for _, e := range []ledger.Entry{
@@ -1170,7 +1171,7 @@ func TestASearchOverRecordsWithLargeEnvelopesFitsWholeRecords(t *testing.T) {
 			r.Cluster = ptr.To(fmt.Sprintf("cluster-%02d", i))
 			r.Resources = nil
 			for j := range 32 {
-				r.Resources = append(r.Resources, fleetv1alpha1.ObjectRef{Cluster: r.Cluster, Group: ptr.To("apps"),
+				r.Resources = append(r.Resources, fleetv1beta1.ObjectRef{Cluster: r.Cluster, Group: ptr.To("apps"),
 					Kind: "Deployment", Namespace: ptr.To("shop"), Name: fmt.Sprintf("deployment-%02d", j)})
 			}
 			r.Data = json.RawMessage(`{"packages":[{"name":"libssl3"},{"name":"libssl-dev"}]}`)

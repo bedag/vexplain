@@ -29,8 +29,8 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/identity"
@@ -64,12 +64,12 @@ const (
 
 // withRules gives the default playbook its rules, the triage rule ranked after exposed and before the others.
 func withRules(c *mcpservertest.Setup) {
-	c.Playbook.Spec.Rules = []configv1alpha1.PlaybookRule{{Rule: fixAvailable},
+	c.Playbook.Spec.Rules = []configv1beta1.PlaybookRule{{Rule: fixAvailable},
 		{Rule: exploited, Priority: ptr.To(int32(20))}, {Rule: triageRule, Priority: ptr.To(int32(30))},
 		{Rule: exposed, Priority: ptr.To(int32(40))}}
-	rule := func(name, evidenceType string) *configv1alpha1.Rule {
-		return &configv1alpha1.Rule{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: configv1alpha1.RuleSpec{
-			Inputs: []configv1alpha1.RuleInput{{Name: "input", Type: evidenceType}}}}
+	rule := func(name, evidenceType string) *configv1beta1.Rule {
+		return &configv1beta1.Rule{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: configv1beta1.RuleSpec{
+			Inputs: []configv1beta1.RuleInput{{Name: "input", Type: evidenceType}}}}
 	}
 	c.Objects = append(c.Objects, rule(triageRule, triagev1alpha1.TriageType),
 		rule(exposed, mcpservertest.PresenceType), rule(exploited, mcpservertest.FindingsType),
@@ -80,7 +80,7 @@ func withRules(c *mcpservertest.Setup) {
 // triage controller labels it, whose proposal waits for a Verdict.
 func proposedFor(imageName string, outcome triagev1alpha1.Outcome) *triagev1alpha1.Assessment {
 	subject, key := imageSubject(imageName), keyOf(lookedUp)
-	labels := fleetv1alpha1.FindingLabels(key)
+	labels := fleetv1beta1.FindingLabels(key)
 	labels[triagev1alpha1.LabelPlaybook] = mcpservertest.Playbook
 	labels[triagev1alpha1.LabelSubject] = cases.Ref(subject).LabelValue()
 	labels[triagev1alpha1.LabelCase] = triagev1alpha1.CaseDigest(mcpservertest.Playbook, subject, key)
@@ -93,7 +93,7 @@ func proposedFor(imageName string, outcome triagev1alpha1.Outcome) *triagev1alph
 		Status: triagev1alpha1.AssessmentStatus{Attempt: ptr.To(int32(1)),
 			Proposal: &triagev1alpha1.Proposal{Outcome: outcome, Message: "Proposed."},
 			Conditions: []metav1.Condition{
-				{Type: configv1alpha1.ConditionReady, Status: metav1.ConditionTrue, Reason: triagev1alpha1.ReasonJudged,
+				{Type: configv1beta1.ConditionReady, Status: metav1.ConditionTrue, Reason: triagev1alpha1.ReasonJudged,
 					LastTransitionTime: at},
 				{Type: triagev1alpha1.ConditionInForce, Status: metav1.ConditionFalse,
 					Reason: triagev1alpha1.ReasonAwaitingVerdict, LastTransitionTime: at}}},
@@ -104,16 +104,16 @@ func proposedFor(imageName string, outcome triagev1alpha1.Outcome) *triagev1alph
 // rule fails one of the workloads, and another needs action at once. Beside them is a case whose proposal is Skip.
 func threeProposed(c *mcpservertest.Setup) {
 	key := keyOf(lookedUp)
-	now := map[string]string{fleetv1alpha1.PropertyUrgency: string(configv1alpha1.RuleUrgencyImmediate)}
+	now := map[string]string{fleetv1beta1.PropertyUrgency: string(configv1beta1.RuleUrgencyImmediate)}
 	c.Objects = append(c.Objects,
-		found(mcpservertest.Playbook, "sha256:0001", key, fleetv1alpha1.OutcomeWarn, "web", now),
-		found(mcpservertest.Playbook, "sha256:0001", key, fleetv1alpha1.OutcomeWarn, "api", nil),
-		found(mcpservertest.Playbook, "sha256:0002", key, fleetv1alpha1.OutcomeWarn, "shop", nil),
-		ruled(found(mcpservertest.Playbook, "sha256:0002", key, fleetv1alpha1.OutcomeFail, "cart", nil), fixAvailable),
-		found(mcpservertest.Playbook, "sha256:0003", key, fleetv1alpha1.OutcomeWarn, "search", nil),
+		found(mcpservertest.Playbook, "sha256:0001", key, fleetv1beta1.OutcomeWarn, "web", now),
+		found(mcpservertest.Playbook, "sha256:0001", key, fleetv1beta1.OutcomeWarn, "api", nil),
+		found(mcpservertest.Playbook, "sha256:0002", key, fleetv1beta1.OutcomeWarn, "shop", nil),
+		ruled(found(mcpservertest.Playbook, "sha256:0002", key, fleetv1beta1.OutcomeFail, "cart", nil), fixAvailable),
+		found(mcpservertest.Playbook, "sha256:0003", key, fleetv1beta1.OutcomeWarn, "search", nil),
 		proposedFor("sha256:0001", triagev1alpha1.OutcomePass), proposedFor("sha256:0002", triagev1alpha1.OutcomePass),
 		proposedFor("sha256:0003", triagev1alpha1.OutcomePass),
-		found(mcpservertest.Playbook, "sha256:0005", key, fleetv1alpha1.OutcomeWarn, "web", nil),
+		found(mcpservertest.Playbook, "sha256:0005", key, fleetv1beta1.OutcomeWarn, "web", nil),
 		proposedFor("sha256:0005", triagev1alpha1.OutcomeSkip))
 }
 
@@ -195,11 +195,11 @@ func TestARuleFailIsTakenAlong(t *testing.T) {
 	key := keyOf(lookedUp)
 	s := verdictsOf(t, func(c *mcpservertest.Setup) {
 		c.Objects = append(c.Objects,
-			found(mcpservertest.Playbook, "sha256:0001", key, fleetv1alpha1.OutcomeWarn, "web", nil),
-			ruled(found(mcpservertest.Playbook, "sha256:0001", key, fleetv1alpha1.OutcomeFail, "api", nil), fixAvailable),
-			found(mcpservertest.Playbook, "sha256:0002", key, fleetv1alpha1.OutcomeWarn, "shop", nil),
-			ruled(found(mcpservertest.Playbook, "sha256:0002", key, fleetv1alpha1.OutcomeFail, "cart", nil), exposed),
-			found(mcpservertest.Playbook, "sha256:0003", key, fleetv1alpha1.OutcomeWarn, "search", nil),
+			found(mcpservertest.Playbook, "sha256:0001", key, fleetv1beta1.OutcomeWarn, "web", nil),
+			ruled(found(mcpservertest.Playbook, "sha256:0001", key, fleetv1beta1.OutcomeFail, "api", nil), fixAvailable),
+			found(mcpservertest.Playbook, "sha256:0002", key, fleetv1beta1.OutcomeWarn, "shop", nil),
+			ruled(found(mcpservertest.Playbook, "sha256:0002", key, fleetv1beta1.OutcomeFail, "cart", nil), exposed),
+			found(mcpservertest.Playbook, "sha256:0003", key, fleetv1beta1.OutcomeWarn, "search", nil),
 			proposedFor("sha256:0001", triagev1alpha1.OutcomePass), proposedFor("sha256:0002", triagev1alpha1.OutcomePass),
 			proposedFor("sha256:0003", triagev1alpha1.OutcomePass))
 	})
@@ -229,9 +229,9 @@ func TestLaterOnesWhenAsked(t *testing.T) {
 	written := verdictsIn(t)
 	require.Len(t, written, 1)
 	require.Equal(t, metav1.LabelSelector{MatchLabels: map[string]string{
-		triagev1alpha1.LabelPlaybook:                       mcpservertest.Playbook,
-		triagev1alpha1.LabelOutcome:                        pass,
-		fleetv1alpha1.FindingLabelPrefix + vulnerabilityID: lookedUp,
+		triagev1alpha1.LabelPlaybook:                      mcpservertest.Playbook,
+		triagev1alpha1.LabelOutcome:                       pass,
+		fleetv1beta1.FindingLabelPrefix + vulnerabilityID: lookedUp,
 	}}, written[0].Spec.AssessmentSelector)
 
 	require.Contains(t, refused(t, session, recordVerdict, map[string]any{argAssessments: []any{"a"}, argLater: true,
@@ -331,7 +331,7 @@ func TestAnotherCaseBehindTheSameNumberAsksAgain(t *testing.T) {
 
 	require.NoError(t, s.Client.Delete(t.Context(), proposedFor("sha256:0003", triagev1alpha1.OutcomePass)))
 	for _, o := range []client.Object{
-		found(mcpservertest.Playbook, "sha256:0006", keyOf(lookedUp), fleetv1alpha1.OutcomeWarn, "search", nil),
+		found(mcpservertest.Playbook, "sha256:0006", keyOf(lookedUp), fleetv1beta1.OutcomeWarn, "search", nil),
 		proposedFor("sha256:0006", triagev1alpha1.OutcomePass),
 	} {
 		require.NoError(t, s.Client.Create(t.Context(), o))

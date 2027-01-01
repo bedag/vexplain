@@ -21,7 +21,7 @@ limitations under the License.
 package v1alpha1
 
 import (
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	"github.com/bedag/vexplain/api/config/v1beta1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 )
@@ -466,7 +466,7 @@ func (in *InvestigationSpec) DeepCopyInto(out *InvestigationSpec) {
 	}
 	if in.MatchConditions != nil {
 		in, out := &in.MatchConditions, &out.MatchConditions
-		*out = make([]configv1alpha1.MatchCondition, len(*in))
+		*out = make([]v1beta1.MatchCondition, len(*in))
 		copy(*out, *in)
 	}
 	if in.Trigger != nil {

@@ -24,18 +24,18 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/utils/ptr"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
 func TestADeclarationHoldsWhatTheCollectorDeclaresAndTheSpecOverrides(t *testing.T) {
-	c := &configv1alpha1.Collector{}
+	c := &configv1beta1.Collector{}
 	c.Name = "workloads"
 	grace := int32(600)
 	c.Spec.GraceSeconds = &grace
 	const agedType, ageless = "com.example.aged.v1alpha1", "com.example.ageless.v1alpha1"
-	c.Spec.Produces = []configv1alpha1.ProducedTypeOverride{
+	c.Spec.Produces = []configv1beta1.ProducedTypeOverride{
 		{Type: presenceType, MaxAgeSeconds: 7200}, // longer than declared
 		{Type: agedType, MaxAgeSeconds: 1800},     // shorter
 		{Type: plainType, MaxAgeSeconds: 900},     // none declared
@@ -95,7 +95,7 @@ func TestAnUnsetOnChangeIsAskInTheDeclaration(t *testing.T) {
 		}},
 	}}
 
-	decl := records.DeclarationOf(&configv1alpha1.Collector{}, d, records.Stream{State: "None"})
+	decl := records.DeclarationOf(&configv1beta1.Collector{}, d, records.Stream{State: "None"})
 
-	require.Equal(t, configv1alpha1.OnChangeAsk, decl.Operations[0].Consumes[0].OnChange)
+	require.Equal(t, configv1beta1.OnChangeAsk, decl.Operations[0].Consumes[0].OnChange)
 }

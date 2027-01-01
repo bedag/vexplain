@@ -24,7 +24,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 )
 
 // Paged returns c, whose lists of the hub API server's kinds fail unless they carry a limit, lists of metadata
@@ -34,7 +34,7 @@ func Paged(c client.WithWatch) client.WithWatch {
 	return interceptor.NewClient(c, interceptor.Funcs{
 		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
 			gvk, err := apiutil.GVKForObject(list, c.Scheme())
-			if err == nil && gvk.Group == fleetv1alpha1.SchemeGroupVersion.Group &&
+			if err == nil && gvk.Group == fleetv1beta1.SchemeGroupVersion.Group &&
 				(&client.ListOptions{}).ApplyOptions(opts).Limit <= 0 {
 				return fmt.Errorf("a list of %s without a limit", gvk.Kind)
 			}

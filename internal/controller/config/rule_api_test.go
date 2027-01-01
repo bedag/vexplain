@@ -28,7 +28,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 )
 
 // samplesOf reads the documents of a file of config/samples, each decoded strictly into into(), which
@@ -50,23 +50,23 @@ func samplesOf[T any](file string) []T {
 // rules of its CEL fields.
 var _ = Describe("Rule API", func() {
 	// ruleNamed returns a rule that the schema accepts.
-	ruleNamed := func(name string) *configv1alpha1.Rule {
-		return &configv1alpha1.Rule{
+	ruleNamed := func(name string) *configv1beta1.Rule {
+		return &configv1beta1.Rule{
 			ObjectMeta: metav1.ObjectMeta{Name: name},
-			Spec: configv1alpha1.RuleSpec{
-				Inputs:    []configv1alpha1.RuleInput{{Name: "contents", Type: contentsType}},
+			Spec: configv1beta1.RuleSpec{
+				Inputs:    []configv1beta1.RuleInput{{Name: "contents", Type: contentsType}},
 				Condition: "contents.removedPackages.exists(p, p == finding.packageName)",
 			},
 		}
 	}
 
 	It("accepts the sample rules, as config/samples holds them", func() {
-		samples := samplesOf[configv1alpha1.Rule]("config_v1beta1_rule.yaml")
+		samples := samplesOf[configv1beta1.Rule]("config_v1beta1_rule.yaml")
 		Expect(samples).To(HaveLen(7))
 		for _, want := range samples {
 			createObject(want.DeepCopy())
 
-			var got configv1alpha1.Rule
+			var got configv1beta1.Rule
 			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(&want), &got)).To(Succeed())
 			Expect(got.Spec).To(Equal(want.Spec))
 		}
@@ -74,7 +74,7 @@ var _ = Describe("Rule API", func() {
 
 	It("accepts an input that names its records by keys", func() {
 		rule := ruleNamed(apiName("keys"))
-		rule.Spec.Inputs = []configv1alpha1.RuleInput{
+		rule.Spec.Inputs = []configv1beta1.RuleInput{
 			{Name: "exposure", Type: exposureType},
 			{Name: "answers", Type: "example.reverse-proxy.answer.v1alpha1", Keys: ptr.To("exposure.external.entryPoints.map(e, e.host)")},
 		}
@@ -128,7 +128,7 @@ var _ = Describe("Rule API", func() {
 
 	It("refuses a variable named twice", func() {
 		rule := ruleNamed(apiName("variables"))
-		rule.Spec.Variables = []configv1alpha1.RuleVariable{{Name: "a", Expression: "1"}, {Name: "a", Expression: "2"}}
+		rule.Spec.Variables = []configv1beta1.RuleVariable{{Name: "a", Expression: "1"}, {Name: "a", Expression: "2"}}
 		Expect(k8sClient.Create(ctx, rule)).To(refusedWith("spec.variables[1]", "Duplicate value"))
 	})
 })

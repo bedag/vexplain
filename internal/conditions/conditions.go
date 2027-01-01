@@ -24,7 +24,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 )
 
 // Progress says what a Ready condition that isn't True means: that the controller is still at work, that
@@ -56,17 +56,17 @@ const (
 //
 // It leaves every other condition as it is, and returns whether it changed any.
 func SetReady(conditions *[]metav1.Condition, ready metav1.Condition, progress Progress) bool {
-	ready.Type = configv1alpha1.ConditionReady
+	ready.Type = configv1beta1.ConditionReady
 	changed := meta.SetStatusCondition(conditions, ready)
 	present := ""
 	switch {
 	case ready.Status == metav1.ConditionTrue || progress == None:
 	case progress == Stalled && ready.Status == metav1.ConditionFalse:
-		present = configv1alpha1.ConditionStalled
+		present = configv1beta1.ConditionStalled
 	default:
-		present = configv1alpha1.ConditionReconciling
+		present = configv1beta1.ConditionReconciling
 	}
-	for _, conditionType := range []string{configv1alpha1.ConditionReconciling, configv1alpha1.ConditionStalled} {
+	for _, conditionType := range []string{configv1beta1.ConditionReconciling, configv1beta1.ConditionStalled} {
 		if conditionType != present {
 			changed = meta.RemoveStatusCondition(conditions, conditionType) || changed
 			continue

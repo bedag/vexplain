@@ -59,7 +59,7 @@ func (h *held) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 // write sends a request of the method whose Content-Length is size, and returns its status.
 func write(t *testing.T, h http.Handler, method string, size int64) int {
 	t.Helper()
-	req := httptest.NewRequest(method, "/apis/fleet.vexplain.bedag.ch/v1alpha1/hubevidences", strings.NewReader(""))
+	req := httptest.NewRequest(method, "/apis/fleet.vexplain.bedag.ch/v1beta1/hubevidences", strings.NewReader(""))
 	req.ContentLength = size
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -107,7 +107,7 @@ func TestALargeWriteWithoutRoomGets429(t *testing.T) {
 	go write(t, budget, http.MethodPost, 40*mib)
 	eventually(t, func() bool { return h.in.Load() == 1 })
 
-	req := httptest.NewRequest(http.MethodPatch, "/apis/fleet.vexplain.bedag.ch/v1alpha1/hubevidences/a", strings.NewReader(""))
+	req := httptest.NewRequest(http.MethodPatch, "/apis/fleet.vexplain.bedag.ch/v1beta1/hubevidences/a", strings.NewReader(""))
 	req.ContentLength = 30 * mib
 	rec := httptest.NewRecorder()
 	budget.ServeHTTP(rec, req)
@@ -158,7 +158,7 @@ func TestABudgetOfZeroSetsNoBound(t *testing.T) {
 // reading returns a request that its RequestInfo calls verb, of an object unless resource is false, as for the
 // server's health checks.
 func reading(verb string, resource bool) *http.Request {
-	req := httptest.NewRequest(http.MethodGet, "/apis/fleet.vexplain.bedag.ch/v1alpha1/results", nil)
+	req := httptest.NewRequest(http.MethodGet, "/apis/fleet.vexplain.bedag.ch/v1beta1/results", nil)
 	return req.WithContext(genericapirequest.WithRequestInfo(req.Context(),
 		&genericapirequest.RequestInfo{IsResourceRequest: resource, Verb: verb}))
 }
@@ -166,7 +166,7 @@ func reading(verb string, resource bool) *http.Request {
 // counting returns a request for a list of rows that searches by a part of a value, which takes a place of its own.
 func counting() *http.Request {
 	req := httptest.NewRequest(http.MethodGet,
-		"/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows?fieldSelector=type%3Da,contains.c%3Dx", nil)
+		"/apis/fleet.vexplain.bedag.ch/v1beta1/evidencerows?fieldSelector=type%3Da,contains.c%3Dx", nil)
 	info, err := genericapiserver.NewRequestInfoResolver(&genericapiserver.Config{}).NewRequestInfo(req)
 	if err != nil {
 		panic(err)
@@ -314,7 +314,7 @@ func TestAMemberOfSystemMastersPassesAFullBudgetAtOnce(t *testing.T) {
 	writes := writeBudget(h, 50*mib, wait)
 	go func() { codes <- write(t, writes, http.MethodPost, 40*mib) }()
 	eventually(t, func() bool { return h.in.Load() == 1 })
-	req := asMaster(httptest.NewRequest(http.MethodPost, "/apis/fleet.vexplain.bedag.ch/v1alpha1/hubevidences",
+	req := asMaster(httptest.NewRequest(http.MethodPost, "/apis/fleet.vexplain.bedag.ch/v1beta1/hubevidences",
 		strings.NewReader("")))
 	req.ContentLength = 40 * mib
 	go func() { codes <- serve(writes, req).Code }()

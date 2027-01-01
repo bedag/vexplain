@@ -28,7 +28,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/utils/ptr"
 
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 )
 
@@ -89,15 +89,15 @@ func (c Case) Object() map[string]any {
 }
 
 // Ref returns the subject as the hub names it in evidence and results.
-func Ref(s triagev1alpha1.Subject) fleetv1alpha1.ObjectRef {
-	return fleetv1alpha1.ObjectRef{
+func Ref(s triagev1alpha1.Subject) fleetv1beta1.ObjectRef {
+	return fleetv1beta1.ObjectRef{
 		Cluster: present(ptr.Deref(s.Cluster, "")), Group: present(s.Group), Kind: s.Kind,
 		Namespace: present(ptr.Deref(s.Namespace, "")), Name: s.Name,
 	}
 }
 
 // subjectOf returns the subject that r names, Ref's inverse.
-func subjectOf(r fleetv1alpha1.ObjectRef) triagev1alpha1.Subject {
+func subjectOf(r fleetv1beta1.ObjectRef) triagev1alpha1.Subject {
 	return triagev1alpha1.Subject{
 		Group: ptr.Deref(r.Group, ""), Kind: r.Kind, Cluster: present(ptr.Deref(r.Cluster, "")),
 		Namespace: present(ptr.Deref(r.Namespace, "")), Name: r.Name,
@@ -153,14 +153,14 @@ func (g *Groups) intern(s string) string {
 }
 
 // Group returns the cases of the playbook's results: one per subject and finding, in the order of their names.
-func Group(playbook string, results []fleetv1alpha1.Result) []Case {
+func Group(playbook string, results []fleetv1beta1.Result) []Case {
 	g := NewGroups(playbook)
 	g.Add(results)
 	return g.Cases()
 }
 
 // Add counts the results into their cases.
-func (g *Groups) Add(results []fleetv1alpha1.Result) {
+func (g *Groups) Add(results []fleetv1beta1.Result) {
 	for _, r := range results {
 		c := Case{Playbook: g.playbook, Subject: subjectOf(r.Subject), FindingKey: r.Finding}
 		if len(c.FindingKey) == 0 {
@@ -172,19 +172,19 @@ func (g *Groups) Add(results []fleetv1alpha1.Result) {
 			g.byName[c.Name()] = k
 		}
 		switch r.Outcome {
-		case fleetv1alpha1.OutcomePass:
+		case fleetv1beta1.OutcomePass:
 			k.Results.Pass++
-		case fleetv1alpha1.OutcomeFail:
+		case fleetv1beta1.OutcomeFail:
 			k.Results.Fail++
-		case fleetv1alpha1.OutcomeWarn:
+		case fleetv1beta1.OutcomeWarn:
 			k.Results.Warn++
-			if _, waits := r.Properties[fleetv1alpha1.PropertyMissingEvidence]; waits {
+			if _, waits := r.Properties[fleetv1beta1.PropertyMissingEvidence]; waits {
 				k.Results.WaitingForEvidence++
 			}
 			if k.Since.IsZero() || r.Time.Time.Before(k.Since) {
 				k.Since = r.Time.Time
 			}
-		case fleetv1alpha1.OutcomeSkip:
+		case fleetv1beta1.OutcomeSkip:
 			k.Results.Skip++
 		default: // error, and an outcome this version doesn't know, which must never count as a pass
 			k.Results.Error++

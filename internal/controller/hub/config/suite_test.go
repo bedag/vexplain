@@ -45,6 +45,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/apiserver/server"
 	"github.com/bedag/vexplain/internal/apiserver/server/servertest"
 	"github.com/bedag/vexplain/internal/apiserver/store"
@@ -105,7 +106,7 @@ var _ = BeforeSuite(func() {
 	klog.SetLogger(logger)
 
 	By("starting a hub API server in the process")
-	mapper := meta.NewDefaultRESTMapper([]schema.GroupVersion{fleetv1alpha1.SchemeGroupVersion})
+	mapper := meta.NewDefaultRESTMapper([]schema.GroupVersion{fleetv1beta1.SchemeGroupVersion})
 	mapper.Add(fleetv1alpha1.SchemeGroupVersion.WithKind("CollectorHeartbeat"), meta.RESTScopeRoot)
 	var err error
 	hub, err = fleetclient.New(servertest.Start(suiteT, server.ModeHub,

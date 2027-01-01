@@ -35,7 +35,7 @@ import (
 	"k8s.io/apiserver/pkg/warning"
 	"k8s.io/utils/ptr"
 
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	"github.com/bedag/vexplain/internal/evidenceschema"
 	"github.com/bedag/vexplain/internal/playbook"
 )
@@ -103,8 +103,8 @@ func gapKey(r playbook.Ref) string {
 }
 
 // objectRef is r as the API names it: what is empty is left out.
-func objectRef(r playbook.Ref) fleetv1alpha1.ObjectRef {
-	o := fleetv1alpha1.ObjectRef{Kind: r.Kind, Name: r.Name}
+func objectRef(r playbook.Ref) fleetv1beta1.ObjectRef {
+	o := fleetv1beta1.ObjectRef{Kind: r.Kind, Name: r.Name}
 	for p, v := range map[**string]string{&o.Cluster: r.Cluster, &o.Group: r.Group, &o.Namespace: r.Namespace} {
 		if v != "" {
 			*p = ptr.To(v)
@@ -124,7 +124,7 @@ func (b bounds) passed() error {
 // snapshot: a page of at most limit rows after the continue token, whole where there is no limit. A list that doesn't
 // fit b without a limit is an error.
 func answer(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now time.Time, limit int64, token string,
-	b bounds) (*fleetv1alpha1.EvidenceRowList, error) {
+	b bounds) (*fleetv1beta1.EvidenceRowList, error) {
 	pos, err := readPosition(token, len(c.by) > 0)
 	if err != nil {
 		return nil, err
@@ -174,8 +174,8 @@ func answer(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now time
 	}
 	defer nm.close()
 	p := &asking{ctx: ctx, c: c, tr: tr, base: base, names: nm, pos: pos, size: size, bytes: b.bytes,
-		list: &fleetv1alpha1.EvidenceRowList{Items: []fleetv1alpha1.EvidenceRow{}, Summary: &r.summary}}
-	p.runs = func(record, subject int64) ([]fleetv1alpha1.ObjectRef, int32, error) {
+		list: &fleetv1beta1.EvidenceRowList{Items: []fleetv1beta1.EvidenceRow{}, Summary: &r.summary}}
+	p.runs = func(record, subject int64) ([]fleetv1beta1.ObjectRef, int32, error) {
 		return runsOf(ctx, stmt, c, record, subject)
 	}
 	if err := p.fill(r); err != nil {
@@ -397,7 +397,7 @@ func (p *asking) fill(r reach) error {
 			return nil
 		}
 	}
-	if c.each == "" && len(c.data) == 0 && (c.state == nil || c.state(fleetv1alpha1.EvidenceMissing)) {
+	if c.each == "" && len(c.data) == 0 && (c.state == nil || c.state(fleetv1beta1.EvidenceMissing)) {
 		for _, g := range r.missing {
 			if err := p.gap(g); err != nil {
 				return err
@@ -429,7 +429,7 @@ type asking struct {
 	pos   position // where the page after it began
 	size  int      // the most rows
 	bytes int      // the most bytes of text in the rows
-	list  *fleetv1alpha1.EvidenceRowList
+	list  *fleetv1beta1.EvidenceRowList
 	used  int
 	last  position // where the last row listed was
 	more  bool     // more rows follow: the page is full
@@ -442,7 +442,7 @@ func (p *asking) full() bool {
 }
 
 // push lists row, which is at, unless the bytes of the answer are used up, and then says that the page is full.
-func (p *asking) push(row fleetv1alpha1.EvidenceRow, at position) error {
+func (p *asking) push(row fleetv1beta1.EvidenceRow, at position) error {
 	n, err := json.Marshal(row)
 	if err != nil {
 		return err
@@ -568,20 +568,20 @@ func baseOf(ctx context.Context, stmt *sql.Stmt, record, subject int64) ([]playb
 }
 
 // runs returns the resources of a record and of its subject that the choice reaches, the first of them, and how many.
-type runs func(record, subject int64) ([]fleetv1alpha1.ObjectRef, int32, error)
+type runs func(record, subject int64) ([]fleetv1beta1.ObjectRef, int32, error)
 
 // row is the row of a record, with the resources that run its subject.
-func (s standing) row(runs runs) (fleetv1alpha1.EvidenceRow, error) {
+func (s standing) row(runs runs) (fleetv1beta1.EvidenceRow, error) {
 	refs, count, err := runs(s.id, s.subjectID)
 	if err != nil {
-		return fleetv1alpha1.EvidenceRow{}, err
+		return fleetv1beta1.EvidenceRow{}, err
 	}
 	return s.head(refs, count), nil
 }
 
 // head is the row of a record without its data, with the resources that run its subject and how many there are.
-func (s standing) head(refs []fleetv1alpha1.ObjectRef, count int32) fleetv1alpha1.EvidenceRow {
-	row := fleetv1alpha1.EvidenceRow{ObjectMeta: metav1.ObjectMeta{Name: s.name}, Type: s.evidenceType,
+func (s standing) head(refs []fleetv1beta1.ObjectRef, count int32) fleetv1beta1.EvidenceRow {
+	row := fleetv1beta1.EvidenceRow{ObjectMeta: metav1.ObjectMeta{Name: s.name}, Type: s.evidenceType,
 		Subject: ptr.To(objectRef(s.subject)), Source: ptr.To(s.source), State: ptr.To(s.state),
 		Time: ptr.To(metav1.NewTime(s.made.UTC())), CoveragePercent: s.coverage, ResourceCount: &count, Resources: refs}
 	if s.cluster != "" {
@@ -592,15 +592,15 @@ func (s standing) head(refs []fleetv1alpha1.ObjectRef, count int32) fleetv1alpha
 
 // row is the row of a subject without a record of evidenceType: named after the subject, with its resources and the
 // state alone.
-func (g gap) row(evidenceType string) func(runs) (fleetv1alpha1.EvidenceRow, error) {
-	return func(runs runs) (fleetv1alpha1.EvidenceRow, error) {
+func (g gap) row(evidenceType string) func(runs) (fleetv1beta1.EvidenceRow, error) {
+	return func(runs runs) (fleetv1beta1.EvidenceRow, error) {
 		refs, count, err := runs(0, g.id)
 		if err != nil {
-			return fleetv1alpha1.EvidenceRow{}, err
+			return fleetv1beta1.EvidenceRow{}, err
 		}
 		subject := objectRef(g.Ref)
-		return fleetv1alpha1.EvidenceRow{ObjectMeta: metav1.ObjectMeta{Name: "missing-" + subject.LabelValue()},
-			Type: evidenceType, Subject: &subject, State: ptr.To(fleetv1alpha1.EvidenceMissing), ResourceCount: &count,
+		return fleetv1beta1.EvidenceRow{ObjectMeta: metav1.ObjectMeta{Name: "missing-" + subject.LabelValue()},
+			Type: evidenceType, Subject: &subject, State: ptr.To(fleetv1beta1.EvidenceMissing), ResourceCount: &count,
 			Resources: refs}, nil
 	}
 }
@@ -623,7 +623,7 @@ const runsSQL = `SELECT w.cluster, w.api_group, w.kind, w.namespace, w.name, cou
 	WHERE ` + resourceChosen + ` AND ` + runningAt + `
 	ORDER BY w.cluster, w.api_group, w.kind, w.namespace, w.name LIMIT ?8`
 
-func runsOf(ctx context.Context, stmt *sql.Stmt, c choice, record, subject int64) ([]fleetv1alpha1.ObjectRef, int32,
+func runsOf(ctx context.Context, stmt *sql.Stmt, c choice, record, subject int64) ([]fleetv1beta1.ObjectRef, int32,
 	error) {
 	rows, err := stmt.QueryContext(ctx, record, subject, opt(c.resource.cluster), opt(c.resource.namespace),
 		opt(c.resource.kind), opt(c.resource.name), c.resource.somewhere, maxResources)
@@ -632,7 +632,7 @@ func runsOf(ctx context.Context, stmt *sql.Stmt, c choice, record, subject int64
 	}
 	defer func() { _ = rows.Close() }()
 	var (
-		refs  []fleetv1alpha1.ObjectRef
+		refs  []fleetv1beta1.ObjectRef
 		total int32
 	)
 	for rows.Next() {

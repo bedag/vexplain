@@ -31,7 +31,7 @@ import (
 	"k8s.io/utils/ptr"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/evidence"
@@ -41,7 +41,7 @@ import (
 
 // named returns the entry of the playbook's triage evidence that names the type, under include or onDemand. Any other
 // type is not the agent's to read, whatever the hub holds of it.
-func named(p *configv1alpha1.Playbook, evidenceType string) (configv1alpha1.TriageEvidenceType, error) {
+func named(p *configv1beta1.Playbook, evidenceType string) (configv1beta1.TriageEvidenceType, error) {
 	if e := p.Spec.Triage.Evidence; e != nil {
 		for _, t := range slices.Concat(e.Include, e.OnDemand) {
 			if t.Type == evidenceType {
@@ -49,13 +49,13 @@ func named(p *configv1alpha1.Playbook, evidenceType string) (configv1alpha1.Tria
 			}
 		}
 	}
-	return configv1alpha1.TriageEvidenceType{}, gateway.Refuse("the playbook's triage names no type %q", evidenceType)
+	return configv1beta1.TriageEvidenceType{}, gateway.Refuse("the playbook's triage names no type %q", evidenceType)
 }
 
 // records returns the hub's records of the type t that the case may read: those about the case's subject, or, when t
 // has a key, those about the one subject that the key names for the case. key is the name that a caller gave, "" for
 // none: it may only be the name that t's key gives.
-func (s *Server) records(ctx context.Context, c cases.Case, t configv1alpha1.TriageEvidenceType, key string) (
+func (s *Server) records(ctx context.Context, c cases.Case, t configv1beta1.TriageEvidenceType, key string) (
 	[]evidence.Record, error) {
 	records, err := cases.Records(ctx, s.o.Evidence, c, t, key)
 	err = s.explained(ctx, err)
