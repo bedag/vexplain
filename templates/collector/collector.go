@@ -30,8 +30,8 @@ import (
 
 const (
 	// recordType is the type of the records that this collector produces. It is named in reverse-DNS by whoever
-	// defines it, which is you: use a domain of your own, and a version. A change that breaks the shape of the
-	// data needs a new version, such as v1alpha2.
+	// defines it, which is you: use a domain of your own, and a version. Its number counts the type's schemas: it
+	// changes when a rule that reads the type would break.
 	recordType = "com.example.hello.v1alpha1"
 	// defaultGreeting and defaultNamespace are what the collector says, and about which Namespace, when its
 	// settings don't say otherwise.

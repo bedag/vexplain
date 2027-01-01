@@ -121,8 +121,8 @@ has version numbers of its own.
   the others do. That is the newest one, since a version only adds to a type. So the promise to rules holds for later
   releases too.
 - **When the cluster follows, the hub keeps its copy.** The cluster's record comes under the new name before the one
-  under the former name goes, and both are one record on the hub. Once the former one is gone, the copy goes on as that
-  of the new one, so no finding is missing in between.
+  under the former name goes, and both are one record on the hub. While the cluster holds both, the hub copies the one
+  under the new name. When one of them goes, the copy goes on as that of the other, so no finding is missing in between.
 - **What is kept from before stays readable:** `vexplain-mcp` shows a ledger entry whose record has a former name, and
   what a decision was based on has the same hash as before, so decisions go on counting.
 - **Rules, playbooks, roles and conditions name the new types.** A playbook whose findings have a former name turns not
@@ -142,9 +142,9 @@ has version numbers of its own.
   minutes ahead of the hub's clock is out of date. This covers a cluster whose clock runs ahead, which passes its own
   check, and one that isn't upgraded yet. The hub still copies such a record, since refusing it there would take away
   all evidence of a cluster whose clock is wrong.
-- **Without a maximum age, a record is taken whatever its date.** The built-in types have none, so their date plays no
-  part in a judgement. Refusing them would take away every image of a cluster, with its open findings, because one clock
-  is wrong.
+- **Without a maximum age, a record is taken whatever its date.** The built-in types have none, so vexplain
+  doesn't judge them by their date. Refusing them would take away every image of a cluster, with its open findings,
+  because one clock is wrong.
 - **The clocks still have to agree.** Once the hub's clock has reached such a date, the record counts by it, so it stays
   current too long by as much as the cluster's clock is wrong. The guide for remote clusters says so.
 - **A collector's sign of life that is dated ahead counts from when the hub hears of it.** The built-in types have no
@@ -167,11 +167,15 @@ A description is what vexplain promises, so these get corrected before the promi
 | A report's `timestamp` | When the result last changed |
 | An EvidenceRow's `state`; the `reason` of a subject's own result | More values may follow. `outcome`, and `result` in a report, stay closed: they are OpenReports' five words |
 | OperatorConfig, `ownerAttribution.workloadLabels`; presence, `labels` | A Job's labels are those of its own object |
-| presence, `pods` | Finished pods count too, and one that is gone may still be listed. At most 16 of a workload are, or one of each platform where it runs on more |
-| presence, the type | A record's resources name the first 4096 workloads; `workloads` lists all |
+| presence, `pods` | The pods that run or ran the digest, or name the image where `digestKind` is `Reference`. Finished ones can count too, and one that is gone may still be listed. At most 16 are listed, among them one of each platform, and more only on more than 16 platforms |
+| presence, the type and `workloads` | Every workload in vexplain's scope that runs the digest. One whose pods have finished can be listed too. A record's resources name the first 4096; `workloads` lists all |
 | exposure, `external.unchecked` | More values may follow |
-| vulnerable-packages, `cvss` | The vectors that the source gives; absent where it gives none |
-| vulnerable-packages, `packageID` | It changes with the package's version and its place, so it doesn't name a package across images |
+| exposure, an entry point's `protocol` | Absent without a port, and where the collector doesn't know the listener's |
+| exposure, a widening's `reason` | A text for people, which may change |
+| config-secrets, `detectors` | They can change with gitleaks' version |
+| vulnerable-packages, `cvss` | The vulnerability's vectors; absent where vexplain knows none |
+| vulnerable-packages, `packageID` | It changes with the package's version and its place, and can change with the scanner's version, so it names no package across images or scans |
+| vulnerable-packages, `packageType` | The producer's type of the package |
 | vulnerable-packages, the coverage | The SBOM's |
 | sbom, the coverage | What it measures: for the scanner, the share of the image's program files that its packages own, 100 without any. Another producer may measure otherwise |
 | The lists of `digestKind` and a container's `kind` (presence), `internalReach`, `unseen` and `protocol` (exposure), `via` (config-secrets) and `format` (sbom) | More values may follow |
@@ -184,17 +188,22 @@ A description is what vexplain promises, so these get corrected before the promi
 1. **Before:** build your own collectors with the new SDK, and roll them out. They answer to the old and the new
    vexplain. A collector that isn't rebuilt can't be used after the upgrade of its cluster, and its evidence goes out of
    date. One that takes or delivers one of the six types names it, so it goes together with the hub, and on another
-   cluster after it. Switch the agent off, and on again after the scans: a case that it takes while the findings are
-   gone in step 2 can end without a verdict. Then look through section 7.
+   cluster after it. Switch the agent off, and on again after the scans: a case that an agent works on while the
+   findings are gone in step 2 can end without a verdict. Then look through section 7.
 2. **The hub first,** with the new type names in its rules, its playbooks, the `spec.produces` of its Collectors and the
    roles that name a type, and with the new dashboards. Its manager stands still until the new rules are there, or it
    would judge them with the old program and write every result twice. The CRDs go before the rules, on their own, since
-   the release's rules say `v1beta1`. Rules, playbooks, Investigations, Assessments, Verdicts and the ledger stay as
-   they are. The scanner looks at every image again under the new names. Until it has, a report shows an error for the
-   image in place of its findings. What needs action is counted too low until then, and what is overdue for three days
-   more. The findings come back as new results, so how long each has been there starts over. An image that its registry
-   no longer has can't be scanned again: its workload runs on, and has no findings until it gets another image. A case
-   that waits for a person's agent keeps its place.
+   the release's rules say `v1beta1`. A GitOps tool that applies the manifests is paused before the manager is stopped,
+   and runs again once Git holds the new release and the renamed manifests. Otherwise it starts the earlier manager on
+   the new rules. A patch or a replacement of an overlay whose `target` or `select` names `v1alpha1` is left out without
+   an error, and the cluster's name, for example, is `local` again. Without a version it fits both releases, as in the
+   guide for remote clusters. A patch of a beta kind that is written as an object has to say `v1beta1`, and fails
+   otherwise. Rules, playbooks, Investigations, Assessments, Verdicts and the ledger stay as they are. The scanner looks
+   at every image again under the new names. Until it has, a report shows an error for the image in place of its
+   findings. What needs action is counted too low until then, and what is overdue for three days more. The findings come
+   back as new results, so how long each has been there starts over. An image that its registry no longer has can't be
+   scanned again: its workload runs on, and has no findings until it gets another image. A case that waits for a
+   person's agent keeps its place.
 3. **The other clusters,** at any time after it.
 4. **When it suits you:** write `v1beta1` in your own manifests of the beta kinds.
 5. **At the end,** delete what the hub's collectors stored under the former names, which nothing reads any more. There
@@ -203,22 +212,26 @@ A description is what vexplain promises, so these get corrected before the promi
 **The way back** is the files of the version before, with the rules and the dashboards of then. The clusters that are
 upgraded already go back first, since the earlier hub doesn't know the new names. While step 5 waits, the earlier SBOMs
 are still there, so nothing is scanned again. What was stored under the new names goes as in step 5. Applying files
-deletes nothing, so the two new APIServices go by hand: the version before doesn't serve them, Kubernetes takes them for
-broken, and the deletion of a namespace waits for them:
+deletes nothing, so the two new APIServices go by hand, on each cluster that has them: the version before doesn't serve
+them, Kubernetes takes them for broken, and the deletion of a namespace can wait for them:
 
 ```sh
-kubectl delete apiservices v1beta1.cluster.vexplain.bedag.ch v1beta1.fleet.vexplain.bedag.ch
+kubectl delete apiservices --ignore-not-found v1beta1.cluster.vexplain.bedag.ch v1beta1.fleet.vexplain.bedag.ch
 ```
 
 An object that server-side apply has written as `v1beta1`, the install's own among them, refuses the next apply once an
-install no longer serves that version, until the record of it is cleared. The apply after that needs
-`--force-conflicts`, since nobody owns the fields any more. The commands name the version, since `kubectl` remembers the
-newer one for a while:
+install no longer serves that version, until its list of who set which field names the earlier one. Emptying the list
+would do too, but then the next apply drops what was set by hand, such as the agent's switch, or keeps what only the
+newer manifest had. The commands name the version, since `kubectl` remembers the newer one for a while:
 
 ```sh
 for kind in collectors collectorruntimeconfigs operatorconfigs playbooks rules spokes; do
-  kubectl patch $kind.v1alpha1.config.vexplain.bedag.ch --type=merge -p '{"metadata":{"managedFields":[{}]}}' \
-    $(kubectl get $kind.v1alpha1.config.vexplain.bedag.ch -o jsonpath='{.items[*].metadata.name}')
+  kind=$kind.v1alpha1.config.vexplain.bedag.ch
+  for name in $(kubectl get $kind -o jsonpath='{.items[*].metadata.name}'); do
+    fields=$(kubectl get $kind $name --show-managed-fields -o jsonpath='{.metadata.managedFields}' |
+      sed 's#vexplain.bedag.ch/v1beta1#vexplain.bedag.ch/v1alpha1#g')
+    kubectl patch $kind $name --type=merge -p '{"metadata":{"managedFields":'"$fields"'}}'
+  done
 done
 ```
 

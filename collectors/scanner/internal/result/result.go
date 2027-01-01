@@ -41,11 +41,11 @@ const SchemaVersion = 2
 // EvidenceType is the type of the scanner's own record about an image, its image contents: the data is the JSON of
 // ImageContents, and the coverage is the lowest of the platforms that ran the image. A scan delivers the image's SBOM
 // beside it, as a record of the core type sbom (evidence.TypeSBOM), with the same coverage.
-const EvidenceType = "ch.bedag.vexplain.scanner.image-contents.v1alpha1"
+const EvidenceType = "ch.bedag.vexplain.scanner.image-contents.v1"
 
 // schema is the JSON Schema of the data of EvidenceType.
 //
-//go:embed schema/ch.bedag.vexplain.scanner.image-contents.v1alpha1.json
+//go:embed schema/ch.bedag.vexplain.scanner.image-contents.v1.json
 var schema []byte
 
 // Schema returns the JSON Schema of the data of the scanner's evidence: the JSON of ImageContents,

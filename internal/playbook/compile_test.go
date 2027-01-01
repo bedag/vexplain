@@ -170,6 +170,11 @@ func TestReadiness(t *testing.T) {
 			func(f fixtures) { f.catalog.RemoveType(playbooktest.VulnerablePackages) },
 			false, configv1alpha1.ReasonFindingsNotProduced,
 			"nothing produces the findings type example.vulnerable-packages.v1alpha1"},
+		{"a findings type by its former name", cves,
+			func(f fixtures) { f.pb.Spec.Findings.Type = "ch.bedag.vexplain.vulnerable-packages.v1alpha1" },
+			false, configv1alpha1.ReasonFindingsNotProduced,
+			"nothing produces the findings type ch.bedag.vexplain.vulnerable-packages.v1alpha1, which is now " +
+				"ch.bedag.vexplain.vulnerable-packages.v1"},
 		{"a findings type about another kind than the subject", cves,
 			func(f fixtures) {
 				f.catalog.SetType(playbooktest.VulnerablePackages, about(playbooktest.Deployment))

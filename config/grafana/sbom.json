@@ -195,7 +195,7 @@
       "params": [
        {
         "key": "fieldSelector",
-        "value": "type=ch.bedag.vexplain.sbom.v1alpha1,resource.cluster!=${namespaceField}"
+        "value": "type=ch.bedag.vexplain.sbom.v1,resource.cluster!=${namespaceField}"
        },
        {
         "key": "limit",
@@ -262,7 +262,7 @@
       "params": [
        {
         "key": "fieldSelector",
-        "value": "type=ch.bedag.vexplain.sbom.v1alpha1,each=platforms${namespaceField}"
+        "value": "type=ch.bedag.vexplain.sbom.v1,each=platforms${namespaceField}"
        }
       ]
      }
@@ -427,7 +427,7 @@
       "params": [
        {
         "key": "fieldSelector",
-        "value": "type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,by=packages.type,contains.packages.name${partIs},resource.cluster!=${namespaceField}"
+        "value": "type=ch.bedag.vexplain.sbom.v1,each=packages,by=packages.type,contains.packages.name${partIs},resource.cluster!=${namespaceField}"
        }
       ]
      }
@@ -567,7 +567,7 @@
       "params": [
        {
         "key": "fieldSelector",
-        "value": "type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,by=packages.name,by=packages.type,contains.packages.name${partIs},resource.cluster!=${typeField}${namespaceField}"
+        "value": "type=ch.bedag.vexplain.sbom.v1,each=packages,by=packages.name,by=packages.type,contains.packages.name${partIs},resource.cluster!=${typeField}${namespaceField}"
        },
        {
         "key": "limit",
@@ -760,7 +760,7 @@
       "params": [
        {
         "key": "fieldSelector",
-        "value": "type=ch.bedag.vexplain.sbom.v1alpha1,each=platforms${namespaceField}"
+        "value": "type=ch.bedag.vexplain.sbom.v1,each=platforms${namespaceField}"
        }
       ]
      }
@@ -1045,7 +1045,7 @@
       "params": [
        {
         "key": "fieldSelector",
-        "value": "type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,subject.name=${image},contains.packages.name${partIs}${typeField}${namespaceField}"
+        "value": "type=ch.bedag.vexplain.sbom.v1,each=packages,subject.name=${image},contains.packages.name${partIs}${typeField}${namespaceField}"
        }
       ]
      }
@@ -1200,7 +1200,7 @@
       "params": [
        {
         "key": "fieldSelector",
-        "value": "type=ch.bedag.vexplain.sbom.v1alpha1,state=Missing${namespaceField}"
+        "value": "type=ch.bedag.vexplain.sbom.v1,state=Missing${namespaceField}"
        }
       ]
      }
@@ -1394,7 +1394,7 @@
        "params": [
         {
          "key": "fieldSelector",
-         "value": "type=ch.bedag.vexplain.presence.v1alpha1"
+         "value": "type=ch.bedag.vexplain.presence.v1"
         }
        ]
       }
@@ -1538,7 +1538,7 @@
        "params": [
         {
          "key": "fieldSelector",
-         "value": "type=ch.bedag.vexplain.presence.v1alpha1,each=workloads"
+         "value": "type=ch.bedag.vexplain.presence.v1,each=workloads"
         }
        ]
       }

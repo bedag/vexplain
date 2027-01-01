@@ -964,7 +964,7 @@
       "params": [
        {
         "key": "fieldSelector",
-        "value": "type=ch.bedag.vexplain.presence.v1alpha1,each=workloads${clusterField}${namespaceField}"
+        "value": "type=ch.bedag.vexplain.presence.v1,each=workloads${clusterField}${namespaceField}"
        }
       ]
      }
@@ -1383,7 +1383,7 @@
       "params": [
        {
         "key": "fieldSelector",
-        "value": "type=ch.bedag.vexplain.presence.v1alpha1,each=workloads${clusterField}${namespaceField}"
+        "value": "type=ch.bedag.vexplain.presence.v1,each=workloads${clusterField}${namespaceField}"
        }
       ]
      }
@@ -2171,7 +2171,7 @@
        "params": [
         {
          "key": "fieldSelector",
-         "value": "type=ch.bedag.vexplain.presence.v1alpha1,each=workloads"
+         "value": "type=ch.bedag.vexplain.presence.v1,each=workloads"
         }
        ]
       }

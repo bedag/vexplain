@@ -7,7 +7,7 @@ metadata:
 spec:
   description: A value of the ConfigMap matches a known credential format, by one of gitleaks' default rules.
   inputs:
-  - {name: secrets, type: ch.bedag.vexplain.config-secrets.v1alpha1}
+  - {name: secrets, type: ch.bedag.vexplain.config-secrets.v1}
   condition: secrets.keys.exists(k, size(k.detectors) > 0)
   outcomeExpression: "'Fail'"
   messageExpression: >-
@@ -22,7 +22,7 @@ metadata:
 spec:
   description: A key of the ConfigMap is named like a credential, whatever its value.
   inputs:
-  - {name: secrets, type: ch.bedag.vexplain.config-secrets.v1alpha1}
+  - {name: secrets, type: ch.bedag.vexplain.config-secrets.v1}
   condition: secrets.keys.exists(k, k.suspiciousName)
   outcomeExpression: "'Warn'"
   messageExpression: >-
@@ -37,7 +37,7 @@ spec:
     The collector read every key of the ConfigMap, and no value nor key name looks like a credential. A ConfigMap with
     keys of binaryData, which the collector doesn't read, is never clean.
   inputs:
-  - {name: secrets, type: ch.bedag.vexplain.config-secrets.v1alpha1}
+  - {name: secrets, type: ch.bedag.vexplain.config-secrets.v1}
   condition: meta.secrets.coveragePercent == 100 && size(secrets.keys) == 0
   outcomeExpression: "'Pass'"
   messageExpression: "'no value or key name looks like a credential'"

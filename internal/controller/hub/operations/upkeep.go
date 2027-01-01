@@ -516,6 +516,23 @@ func (r *Runtime) deadlinesOf(op catalog.Operation, subject playbook.Ref) (renew
 	return renew, expires
 }
 
+// discontinued says whether the answer rec is of a type that its collector gives no more, as one under a type's former
+// name: the collector declares operations, and none of them produces the type. One that is away declares none, which
+// says nothing of its answers.
+func discontinued(ops []catalog.Operation, rec playbook.Record) bool {
+	declares := false
+	for _, op := range ops {
+		if op.Collector != rec.Source {
+			continue
+		}
+		if slices.Contains(op.Produces, rec.Type) {
+			return false
+		}
+		declares = true
+	}
+	return declares
+}
+
 // isAnswer says whether rec is the answer of an operation: from the hub, and stamped with the digest of its inputs.
 func isAnswer(rec playbook.Record) bool {
 	_, stamped := rec.Annotations[records.AnnotationInputs]
@@ -531,8 +548,9 @@ func earliest(a, b time.Time) time.Time {
 }
 
 // Built returns, for each collector with a feed that says when it was built, when the oldest was that an answer in
-// use rests on. An answer about a subject that no stream names any more isn't in use. One without the stamp counts
-// from its own time, and a collector without answers from its current feed.
+// use rests on. An answer about a subject that no stream names any more isn't in use, and neither is one of a type that
+// its collector gives no more. One without the stamp counts from its own time, and a collector without answers from its
+// current feed.
 //
 // A collector counts as having such a feed when the deployer's report or Feed says so, or when an answer of it carries
 // the stamp, so that a restarted manager says it before the deployer reports the collector. Until the hub has loaded
@@ -551,7 +569,7 @@ func (r *Runtime) Built() map[string]time.Time {
 	oldest := map[string]time.Time{} // of the answers in use, by collector
 	stamped := map[string]bool{}
 	for _, rec := range r.records {
-		if !isAnswer(rec) {
+		if !isAnswer(rec) || discontinued(ops, rec) {
 			continue
 		}
 		used, seen := inUse[rec.Subject]

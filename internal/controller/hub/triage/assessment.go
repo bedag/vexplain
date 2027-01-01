@@ -85,8 +85,10 @@ type assessments struct {
 func registerAssessments(mgr ctrl.Manager, o Options, q *queues) error {
 	events := make(chan event.GenericEvent)
 	r := &assessments{Client: mgr.GetClient(), reader: mgr.GetAPIReader(), opts: o, handouts: newHandouts()}
-	r.wake = func(name string) {
-		events <- event.GenericEvent{Object: &triagev1alpha1.Assessment{ObjectMeta: metav1.ObjectMeta{Name: name}}}
+	var untilStopped manager.Runnable
+	r.wake, untilStopped = wakeOver(events)
+	if err := mgr.Add(untilStopped); err != nil {
+		return fmt.Errorf("add the end of the wakes: %w", err)
 	}
 	if err := mgr.Add(r.ticker(events)); err != nil {
 		return fmt.Errorf("add the look at the running cases: %w", err)
@@ -121,6 +123,22 @@ func registerAssessments(mgr ctrl.Manager, o Options, q *queues) error {
 		WithOptions(controller.Options{MaxConcurrentReconciles: 1, NewQueue: q.newQueue}).
 		Named(assessmentController).
 		Complete(r)
+}
+
+// wakeOver returns a wake that sends on events, and the runnable that ends it with the manager: nothing reads events
+// once the controller has stopped, and a wake that waited on would hold the manager's stop.
+func wakeOver(events chan<- event.GenericEvent) (wake func(name string), untilStopped manager.Runnable) {
+	stopped := make(chan struct{})
+	return func(name string) {
+			select {
+			case events <- event.GenericEvent{Object: &triagev1alpha1.Assessment{ObjectMeta: metav1.ObjectMeta{Name: name}}}:
+			case <-stopped:
+			}
+		}, manager.RunnableFunc(func(ctx context.Context) error {
+			<-ctx.Done()
+			close(stopped)
+			return nil
+		})
 }
 
 // ticker returns the runnable that, every lookEvery of the clock, asks for the looks.

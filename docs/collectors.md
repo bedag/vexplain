@@ -183,7 +183,7 @@ type, subject and source replaces it. Its fields keep the names of the standards
 
 | Field | Is |
 |---|---|
-| `type` | The type, reverse-DNS and versioned, one that the collector declares, such as `ch.bedag.vexplain.presence.v1alpha1`. |
+| `type` | The type, reverse-DNS and versioned, one that the collector declares, such as `ch.bedag.vexplain.presence.v1`. |
 | `subject` | What the record is about, of one of the type's subject kinds: `group`, `kind`, `namespace` and `name`. |
 | `resources` | The Kubernetes objects that the fact concerns, of the type's resource kinds, in the same shape: at most 4096. They are how a subject's results reach reports: an image's reach the workloads that run it. |
 | `time` | When the collector observed the fact. Required, and where the type declares a maximum age, at most 5 minutes ahead of the clock of the vexplain that takes the record. |
@@ -440,8 +440,11 @@ What the collectors declare reaches the hub as their heartbeats, and becomes the
 ### Types
 
 - **A type is named in reverse-DNS** by whoever defines it, with a version, such as `com.example.hello.v1alpha1`:
-  `evidence.TypePattern` is the pattern, and `evidence.ValidType` checks a name against it. A change that breaks the
-  shape of the data takes a new version, as Kubernetes serves a new API version beside the old.
+  `evidence.TypePattern` is the pattern, and `evidence.ValidType` checks a name against it.
+- **The number at the end of the name counts the type's schemas.** It changes when a rule that reads the type would
+  break. A new optional field or a text doesn't change it. A type of your own may start at `v1`.
+- **Six built-in types have new names** ([the new names](upgrading.md#the-new-names)). A collector that takes or
+  delivers one of them names the new one, and goes together with the hub.
 - **Each type declares** its subject kinds, one or more when its facts take one shape about each, such as exposure
   about every kind of workload; its resource kinds; the JSON Schema 2020-12 of its data, without which it is read
   untyped; and its maximum age, 0 for current until replaced, else from a minute to 30 days in whole seconds. A type
@@ -634,6 +637,7 @@ A Rule states what it concludes as CEL: `outcomeExpression` gives `Pass`, `Fail`
   read from evidence is dynamic, so it needs `string(...)` beside the literal strings. Inputs with a schema are typed.
 - **A property key is 1 to 63 letters, digits, `-`, `_` or `.`,** starting and ending with a letter or digit. A key
   outside that, a value that isn't a string, or more than 32 entries fails the rule.
+- **vexplain may add properties of its own.** It never uses a name with a dot, so give yours one, such as `vex.status`.
 - **A warn that the engine holds open for missing or stale evidence** carries the property `missingEvidence`, with the
   type whose record is missing or stale. The key is the engine's: a rule's value for it is dropped or
   overwritten.
@@ -674,7 +678,7 @@ finding of `Immediate` or `OutOfCycle` that doesn't pass or skip carries the lab
   the new rules run, such as `'high' in case.results.propertyValues.urgency`.
 - Whoever filters reports or results by `urgency: high` finds nothing.
 
-Apply the new sample rules and playbook together with the release.
+Take the new sample rules and playbook, and apply them in the order that [upgrading](upgrading.md) gives.
 
 ## Limits
 
@@ -842,11 +846,11 @@ vexplain ships six collectors, in `collectors/`, each with a `Dockerfile` of its
 
 | Collector | Role | Delivers | By |
 |---|---|---|---|
-| `workloads` | Spoke | `ch.bedag.vexplain.presence.v1alpha1` about each image that runs: its workloads | a stream |
-| `network-reach` | Spoke | `ch.bedag.vexplain.exposure.v1alpha1` about each workload: how far it can be reached | a stream |
-| `config-secrets` | Spoke | `ch.bedag.vexplain.config-secrets.v1alpha1` about each ConfigMap: the keys that look like credentials | a stream |
-| `scanner` | Hub | `ch.bedag.vexplain.sbom.v1alpha1` and `ch.bedag.vexplain.scanner.image-contents.v1alpha1` about each image | the operation `scan`, `EverySubject` |
-| `vulnerabilities` | Hub | `ch.bedag.vexplain.vulnerable-packages.v1alpha1` about each image | the operation `match`, `EverySubject` |
+| `workloads` | Spoke | `ch.bedag.vexplain.presence.v1` about each image that runs: its workloads | a stream |
+| `network-reach` | Spoke | `ch.bedag.vexplain.exposure.v1` about each workload: how far it can be reached | a stream |
+| `config-secrets` | Spoke | `ch.bedag.vexplain.config-secrets.v1` about each ConfigMap: the keys that look like credentials | a stream |
+| `scanner` | Hub | `ch.bedag.vexplain.sbom.v1` and `ch.bedag.vexplain.scanner.image-contents.v1` about each image | the operation `scan`, `EverySubject` |
+| `vulnerabilities` | Hub | `ch.bedag.vexplain.vulnerable-packages.v1` about each image | the operation `match`, `EverySubject` |
 | `triage` | Hub | `ch.bedag.vexplain.triage.v1alpha1` about each subject of a playbook with a triage section: its triage cases | an operation `cases-<kind>` per subject kind, `EverySubject` |
 
 `sdk/evidence` holds the data and the schemas of presence, sbom, vulnerable-packages and exposure; the types of
@@ -942,8 +946,8 @@ maximum age.
   spec:
     description: The image runs on a platform that its SBOM didn't scan.
     inputs:
-    - {name: sbom, type: ch.bedag.vexplain.sbom.v1alpha1}
-    - {name: presence, type: ch.bedag.vexplain.presence.v1alpha1}
+    - {name: sbom, type: ch.bedag.vexplain.sbom.v1}
+    - {name: presence, type: ch.bedag.vexplain.presence.v1}
     condition: >-
       presence.workloads.exists(w, has(w.pods) && w.pods.exists(p, has(p.platform) &&
       !sbom.platforms.exists(s, s.platform == p.platform)))

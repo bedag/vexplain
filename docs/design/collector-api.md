@@ -144,7 +144,7 @@ them:
 
 | Field | Follows | |
 |---|---|---|
-| `type` | CloudEvents `type`: reverse-DNS, with a version | `ch.bedag.vexplain.presence.v1alpha1` |
+| `type` | CloudEvents `type`: reverse-DNS, with a version | `ch.bedag.vexplain.presence.v1` |
 | `source` | CloudEvents `source` | the Collector's name, set by vexplain; a collector can't set it |
 | `subject` | CloudEvents `subject` for the meaning, Gateway API's references for the shape | of one of its type's subject kinds: `group`, `kind`, `namespace`, `name`; on the hub also `cluster` |
 | `resources` | OCSF findings and OpenReports results, both `resources` | the Kubernetes objects the fact concerns, in the same shape |
@@ -158,7 +158,7 @@ them:
 - **A time in the future is refused** as `Malformed` where the collector declares a maximum age of the type: one more
   than 5 minutes ahead, by the clock of the manager that takes the record from the collector. Such a record is judged by
   its time and that age, so one that is dated ahead would count for longer than it should, and a pass could stand on it.
-  Without a maximum age, a record is taken whatever its time, which plays no part in a judgement.
+  Without a maximum age, a record is taken whatever its time, since vexplain doesn't judge it by that.
 - **Coverage** is the share of its subject that the collector could look at, as the type defines it: for the scanner,
   the share of an image's executable files that packages account for; for the secrets collector, the share of a
   ConfigMap's keys it could read. It matters wherever "nothing found" depends on how much was looked at. A type that
@@ -220,7 +220,7 @@ sequenceDiagram
     version: 0.3.1
     capabilities:                     # what the collector declares (section 11)
       produces:
-      - type: ch.bedag.vexplain.presence.v1alpha1
+      - type: ch.bedag.vexplain.presence.v1
         subjects: [{group: vexplain.bedag.ch, kind: Image}]
         resources: [{group: apps, kind: Deployment}]
         schema: '{"$schema": "https://json-schema.org/draft/2020-12/schema", …}'
@@ -267,7 +267,7 @@ sequenceDiagram
     graceSeconds: 300
     declaration:                      # the Collector's status.capabilities, schemas included
       produces:
-      - type: ch.bedag.vexplain.presence.v1alpha1
+      - type: ch.bedag.vexplain.presence.v1
         schema: '{…}'
     streams:
     - {role: Spoke, state: Live, since: "2026-12-09T08:00:03Z", renewTime: "2026-12-10T09:12:00Z"}
@@ -322,9 +322,9 @@ sequenceDiagram
   operations:
   - name: scan
     subject: vexplain.bedag.ch/Image
-    produces: [ch.bedag.vexplain.sbom.v1alpha1]
+    produces: [ch.bedag.vexplain.sbom.v1]
     consumes:
-    - {type: ch.bedag.vexplain.presence.v1alpha1, onChange: Ignore}
+    - {type: ch.bedag.vexplain.presence.v1, onChange: Ignore}
     when: EverySubject
     timeoutSeconds: 600
   ```

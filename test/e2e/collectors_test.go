@@ -82,7 +82,7 @@ const (
 	knownExploited    = "known-exploited"
 	urgencyNotExposed = "urgency-not-exposed"
 	urgencyRated      = "urgency"
-	configSecretsType = "ch.bedag.vexplain.config-secrets.v1alpha1"
+	configSecretsType = "ch.bedag.vexplain.config-secrets.v1"
 	// leakyFails is the message of leaky's fail: its key, and the ID of gitleaks' rule that the credential matched.
 	leakyFails = "a value matches a known credential format: AWS_KEY (aws-access-token)"
 )

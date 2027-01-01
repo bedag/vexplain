@@ -20,7 +20,7 @@ import "encoding/json"
 
 // TypeVulnerablePackages is the type of an image's vulnerable packages: it is about an Image, and holds the
 // vulnerabilities of the packages of its SBOM, over every platform that the SBOM scanned.
-const TypeVulnerablePackages = "ch.bedag.vexplain.vulnerable-packages.v1alpha1"
+const TypeVulnerablePackages = "ch.bedag.vexplain.vulnerable-packages.v1"
 
 // VulnerablePackages is the data of a vulnerable-packages record (TypeVulnerablePackages). The record's coverage is
 // the SBOM's: how much of the image the vulnerabilities were looked up in.
@@ -47,13 +47,15 @@ type Match struct {
 	Title string `json:"title,omitempty"`
 	// VulnerabilityID is the CVE where one exists, and else the ID of the advisory.
 	VulnerabilityID string `json:"vulnerabilityID"`
-	// PackageID is the ID of the package in the SBOM that the match was made from, which is how a
-	// rule finds what the scan knows about the package.
+	// PackageID is the ID of the package in the SBOM that the match was made from, which is how a rule finds what the
+	// scan knows about the package. It changes with the package's version and its place in the image, and can change
+	// with the scanner's version, so it names no package across images or scans.
 	PackageID   string `json:"packageID"`
 	PackageName string `json:"packageName"`
 	// PackageVersion is left out for a package that has none.
 	PackageVersion string `json:"packageVersion,omitempty"`
-	PackageType    string `json:"packageType"`
+	// PackageType is the producer's type of the package, such as deb, rpm or go-module.
+	PackageType string `json:"packageType"`
 	// Severity is the source's, such as Critical, High, Medium, Low, Negligible or Unknown.
 	Severity string `json:"severity"`
 	// FixState is the source's, such as fixed, not-fixed, wont-fix or unknown. It is empty when the
@@ -84,7 +86,8 @@ type Match struct {
 	EPSSPermille *int32 `json:"epssPermille,omitempty"`
 	// EPSSDate is the date of the score, as the source writes it. It is left out with the score.
 	EPSSDate string `json:"epssDate,omitempty"`
-	CVSS     []CVSS `json:"cvss,omitempty"`
+	// CVSS holds the vulnerability's CVSS vectors, and is left out where vexplain knows none.
+	CVSS []CVSS `json:"cvss,omitempty"`
 }
 
 // CVSS is one score of a vulnerability, as the vector that it is calculated from.

@@ -120,7 +120,7 @@ spec:
   report:
   - {group: apps, kind: Deployment}
   findings:
-    type: ch.bedag.vexplain.vulnerable-packages.v1alpha1
+    type: ch.bedag.vexplain.vulnerable-packages.v1
     each: vulnerabilities
     key: [vulnerabilityID, packageID]
   rules:
@@ -131,17 +131,17 @@ spec:
       configMapKeyRef: {name: e2e-triage-instructions, key: instructions.md}
     evidence:
       include:
-      - {type: ch.bedag.vexplain.sbom.v1alpha1}
+      - {type: ch.bedag.vexplain.sbom.v1}
       onDemand:
-      - {type: ch.bedag.vexplain.presence.v1alpha1}
+      - {type: ch.bedag.vexplain.presence.v1}
     validations:
     - name: a-fresh-sbom
       expression: >-
-        ledger.exists(e, e.kind == "Evidence" && !e.stale && e.type == "ch.bedag.vexplain.sbom.v1alpha1")
+        ledger.exists(e, e.kind == "Evidence" && !e.stale && e.type == "ch.bedag.vexplain.sbom.v1")
       message: The case holds no fresh SBOM, so a pass or a skip can't be proposed.
     - name: pass-cites-the-sbom-and-an-advisory
       expression: >-
-        proposal.cited.exists(e, e.kind == "Evidence" && !e.stale && e.type == "ch.bedag.vexplain.sbom.v1alpha1") &&
+        proposal.cited.exists(e, e.kind == "Evidence" && !e.stale && e.type == "ch.bedag.vexplain.sbom.v1") &&
         proposal.cited.exists(e, e.kind == "ToolResult" && e.ok && e.tool == "e2e-advisories__fetch")
       message: A pass must cite the SBOM and an advisory page.
 ---
@@ -154,7 +154,7 @@ spec:
   report:
   - {group: apps, kind: Deployment}
   findings:
-    type: ch.bedag.vexplain.vulnerable-packages.v1alpha1
+    type: ch.bedag.vexplain.vulnerable-packages.v1
     each: vulnerabilities
     key: [vulnerabilityID, packageID]
   rules:
@@ -163,7 +163,7 @@ spec:
     agentProfileRef: {name: e2e-steps}
     evidence:
       include:
-      - {type: ch.bedag.vexplain.sbom.v1alpha1}
+      - {type: ch.bedag.vexplain.sbom.v1}
 ---
 apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Playbook
@@ -174,7 +174,7 @@ spec:
   report:
   - {group: apps, kind: Deployment}
   findings:
-    type: ch.bedag.vexplain.vulnerable-packages.v1alpha1
+    type: ch.bedag.vexplain.vulnerable-packages.v1
     each: vulnerabilities
     key: [vulnerabilityID, packageID]
   rules:
@@ -183,7 +183,7 @@ spec:
     agentProfileRef: {name: e2e-foreign}
     evidence:
       include:
-      - {type: ch.bedag.vexplain.sbom.v1alpha1}
+      - {type: ch.bedag.vexplain.sbom.v1}
 ---
 # The sample's triage rule, copied for e2e-triage-people with its name and key.
 apiVersion: config.vexplain.bedag.ch/v1beta1
@@ -213,7 +213,7 @@ spec:
   report:
   - {group: apps, kind: Deployment}
   findings:
-    type: ch.bedag.vexplain.vulnerable-packages.v1alpha1
+    type: ch.bedag.vexplain.vulnerable-packages.v1
     each: vulnerabilities
     key: [vulnerabilityID, packageID]
   rules:
@@ -226,11 +226,11 @@ spec:
       inline: Judge whether the image is affected by the finding's vulnerability. Read the SBOM.
     evidence:
       include:
-      - {type: ch.bedag.vexplain.sbom.v1alpha1}
+      - {type: ch.bedag.vexplain.sbom.v1}
       onDemand:
-      - {type: ch.bedag.vexplain.presence.v1alpha1}
+      - {type: ch.bedag.vexplain.presence.v1}
     validations:
     - name: pass-cites-a-fresh-sbom
       expression: >-
-        proposal.cited.exists(e, e.kind == "Evidence" && !e.stale && e.type == "ch.bedag.vexplain.sbom.v1alpha1")
+        proposal.cited.exists(e, e.kind == "Evidence" && !e.stale && e.type == "ch.bedag.vexplain.sbom.v1")
       message: A pass must cite a fresh SBOM.

@@ -74,7 +74,7 @@ const (
 	waitPoll    = 50 * time.Millisecond
 	// quietFor is how long a spec watches that something doesn't happen.
 	quietFor     = 3 * time.Second
-	presenceType = "ch.bedag.vexplain.presence.v1alpha1"
+	presenceType = "ch.bedag.vexplain.presence.v1"
 	workloads    = "workloads"
 	teamA        = "team-a"
 	imageKind    = "Image"

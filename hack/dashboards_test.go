@@ -80,7 +80,7 @@ const searchFilter = "__searchFilter"
 // otherName is what the two pages of packages say where a search finds nothing, and behind their fields' (i).
 const otherName = "A product's package can have another name: OpenSSL's library is libssl3 on Alpine."
 
-const packagesOf = "type=ch.bedag.vexplain.sbom.v1alpha1,each=packages"
+const packagesOf = "type=ch.bedag.vexplain.sbom.v1,each=packages"
 
 // The two pages of packages, by file, and the title of their tile and table of images.
 const (
@@ -117,7 +117,7 @@ var packageRequests = map[string]map[string][3]string{packagePage: {
 		"", itemsRoot},
 }, sbomPage: {
 	"Images that run, by their SBOM": {
-		"type=ch.bedag.vexplain.sbom.v1alpha1,resource.cluster!=${namespaceField}", "1", summaryRoot},
+		"type=ch.bedag.vexplain.sbom.v1,resource.cluster!=${namespaceField}", "1", summaryRoot},
 	"Packages by type": {packagesOf +
 		",by=packages.type,contains.packages.name${partIs},resource.cluster!=${namespaceField}", "", itemsRoot},
 	"Find a package: the 1,000 in the most images": {packagesOf + ",by=packages.name,by=packages.type," +

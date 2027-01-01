@@ -17,10 +17,13 @@ limitations under the License.
 package hub
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -145,6 +148,115 @@ func TestReplaceAdoptsAResultThatItsListMissed(t *testing.T) {
 
 			require.NoError(t, newResults(c, c, &counts{}).Replace(t.Context(), cves, image, []fleetv1alpha1.Result{want}, nil, made), "the retry")
 			require.Equal(t, said(want), said(held(t, c)...))
+		})
+	}
+}
+
+// ownOn is the image's own result on the resource, one without a finding, with the outcome.
+func ownOn(resource string, outcome fleetv1alpha1.Outcome) fleetv1alpha1.Result {
+	r := result(cves, image, cve1, outcome)
+	r.Finding, r.Resource.Name = nil, resource
+	r.Name, r.Labels = fleetv1alpha1.ResultName(cves, r.Subject, nil, r.Resource), r.DerivedLabels()
+	return r
+}
+
+// byName sorts rs by name.
+func byName(rs ...fleetv1alpha1.Result) []fleetv1alpha1.Result {
+	slices.SortFunc(rs, func(a, b fleetv1alpha1.Result) int { return cmp.Compare(a.Name, b.Name) })
+	return rs
+}
+
+// noting is c, and notes in written each write and the name of its object.
+func noting(c client.WithWatch, written *[]string) client.WithWatch {
+	return interceptor.NewClient(c, interceptor.Funcs{
+		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			*written = append(*written, "create "+obj.GetName())
+			return c.Create(ctx, obj, opts...)
+		},
+		Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+			*written = append(*written, "update "+obj.GetName())
+			return c.Update(ctx, obj, opts...)
+		},
+		Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+			*written = append(*written, "delete "+obj.GetName())
+			return c.Delete(ctx, obj, opts...)
+		},
+	})
+}
+
+// The subject's own results, those without a finding, are written after the results of its findings, each group in name
+// order, and before the deletes: an own result that says that the findings are listed never stands before they do.
+func TestReplaceWritesTheSubjectsOwnResultsLast(t *testing.T) {
+	own := byName(ownOn("shop", pass), ownOn("shop-canary", pass))
+	found := byName(result(cves, image, cve1, warn), result(cves, image, cve2, warn), result(cves, image, cve3, warn))
+	gone := result(cves, image, cve4, warn)
+	require.Less(t, own[0].Name, found[len(found)-1].Name, "in name order, an own result would come before a finding's")
+	c := newHub(t)
+	require.NoError(t, newResults(c, c, &counts{}).Replace(t.Context(), cves, image, []fleetv1alpha1.Result{gone}, nil, made))
+	var written []string
+
+	require.NoError(t, newResults(c, noting(c, &written), &counts{}).Replace(t.Context(), cves, image,
+		slices.Concat(own, found), nil, made))
+
+	want := make([]string, 0, len(found)+len(own)+1)
+	for _, r := range slices.Concat(found, own) {
+		want = append(want, "create "+r.Name)
+	}
+	require.Equal(t, append(want, "delete "+gone.Name), written)
+}
+
+// Of the subject's own results on several resources, the one that takes a pass back is written before the findings'
+// results, and the others, a new pass and one that stays among them, after them.
+func TestReplaceTakesAPassBackFirstAmongOwnResults(t *testing.T) {
+	own := byName(ownOn("shop", pass), ownOn("shop-canary", pass), ownOn("shop-jobs", pass))
+	fresh, stays, back := own[0], own[1], own[2] // back comes last by name
+	was := fresh
+	was.Outcome = fleetv1alpha1.OutcomeError
+	c := newHub(t)
+	require.NoError(t, newResults(c, c, &counts{}).Replace(t.Context(), cves, image,
+		[]fleetv1alpha1.Result{was, stays, back}, nil, made))
+	stays.Message, back.Outcome = ptr.To("no finding is open"), warn
+	found := result(cves, image, cve1, warn)
+	var written []string
+
+	require.NoError(t, newResults(c, noting(c, &written), &counts{}).Replace(t.Context(), cves, image,
+		[]fleetv1alpha1.Result{fresh, stays, back, found}, nil, made))
+
+	require.Equal(t, []string{"update " + back.Name, "create " + found.Name, "update " + fresh.Name,
+		"update " + stays.Name}, written)
+}
+
+// While the write of a finding's result fails at every try, the subject's own result is no pass: a stored pass that no
+// longer holds is taken back before that write, and a new pass waits for it.
+func TestReplaceLeavesNoOwnPassWhileAFindingsWriteFails(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		from, to fleetv1alpha1.Outcome
+		want     fleetv1alpha1.Outcome
+	}{
+		{name: "a pass that becomes an error", from: pass, to: fleetv1alpha1.OutcomeError,
+			want: fleetv1alpha1.OutcomeError},
+		{name: "a pass that becomes a warn", from: pass, to: warn, want: warn},
+		{name: "an error that becomes a pass", from: fleetv1alpha1.OutcomeError, to: pass,
+			want: fleetv1alpha1.OutcomeError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newHub(t)
+			require.NoError(t, newResults(c, c, &counts{}).Replace(t.Context(), cves, image,
+				[]fleetv1alpha1.Result{ownOn("shop", tc.from)}, nil, made))
+			refuses := interceptor.NewClient(c, interceptor.Funcs{
+				Create: func(context.Context, client.WithWatch, client.Object, ...client.CreateOption) error {
+					return errors.New("the finding's result can't be written")
+				},
+			})
+
+			require.ErrorContains(t, newResults(c, refuses, &counts{}).Replace(t.Context(), cves, image,
+				[]fleetv1alpha1.Result{result(cves, image, cve1, warn), ownOn("shop", tc.to)}, nil, made),
+				"the finding's result can't be written")
+
+			var own fleetv1alpha1.Result
+			require.NoError(t, c.Get(t.Context(), client.ObjectKey{Name: ownOn("shop", tc.to).Name}, &own))
+			require.Equal(t, tc.want, own.Outcome)
 		})
 	}
 }

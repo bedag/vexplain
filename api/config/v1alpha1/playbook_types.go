@@ -43,7 +43,7 @@ type GroupKind struct {
 // each names, in the data of the evidence of the type, is a finding, which the fields of key identify.
 type PlaybookFindings struct {
 	// type is the type of the evidence that holds the findings, named in reverse-DNS with a version,
-	// such as ch.bedag.vexplain.vulnerable-packages.v1alpha1.
+	// such as ch.bedag.vexplain.vulnerable-packages.v1.
 	// +required
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
@@ -186,7 +186,7 @@ type TriageEvidence struct {
 
 // TriageEvidenceType names the records of one type that the agent may read, as a rule's input names them.
 type TriageEvidenceType struct {
-	// type is the type of the evidence, named in reverse-DNS with a version, such as ch.bedag.vexplain.sbom.v1alpha1.
+	// type is the type of the evidence, named in reverse-DNS with a version, such as ch.bedag.vexplain.sbom.v1.
 	// +required
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253

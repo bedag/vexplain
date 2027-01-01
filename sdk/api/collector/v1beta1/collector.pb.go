@@ -459,7 +459,7 @@ func (x *ObjectReference) GetName() string {
 type Record struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// type is the CloudEvents type: reverse-DNS, with a version, such as
-	// ch.bedag.vexplain.presence.v1alpha1.
+	// ch.bedag.vexplain.presence.v1.
 	Type string `protobuf:"bytes,1,opt,name=type,proto3" json:"type,omitempty"`
 	// subject is what the record is about, of one of the type's subject kinds.
 	Subject *ObjectReference `protobuf:"bytes,2,opt,name=subject,proto3" json:"subject,omitempty"`
@@ -852,7 +852,7 @@ func (x *IntroducedKind) GetScope() KindScope {
 // EvidenceType is a type of record that a collector produces.
 type EvidenceType struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// type is the record type, such as ch.bedag.vexplain.exposure.v1alpha1.
+	// type is the record type, such as ch.bedag.vexplain.exposure.v1.
 	Type string `protobuf:"bytes,1,opt,name=type,proto3" json:"type,omitempty"`
 	// subjects are the kinds that the records are about, one or more when they take one shape about
 	// each.

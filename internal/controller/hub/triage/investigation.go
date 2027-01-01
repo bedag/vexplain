@@ -229,10 +229,11 @@ func (r *reconciler) pass(ctx context.Context, inv *triagev1alpha1.Investigation
 	return nil
 }
 
-// count writes what a pass counted of the matched cases into the Investigation's status, and the impact.
+// count writes what a pass counted of the matched cases into the Investigation's status, with the queued ones that it
+// didn't match, and the impact.
 func count(status *triagev1alpha1.InvestigationStatus, selected selection.Selection, t tally) {
 	status.Cases.Matched = ptr.To(int32(len(selected.Cases)))
-	status.Cases.Queued = ptr.To(t.queued)
+	status.Cases.Queued = ptr.To(t.queued + t.unmatched)
 	status.Cases.Reused = ptr.To(t.reused)
 	status.Cases.Charged = ptr.To(t.charged)
 	status.Impact = &selected.Impact
@@ -271,8 +272,9 @@ func (r *reconciler) sum(ctx context.Context, inv *triagev1alpha1.Investigation,
 	return nil
 }
 
-// summaryOf says in a line what a pass found and did, what it skipped, and how many cases wait for evidence, so that a
-// count of no matched cases during a collector's outage says why.
+// summaryOf says in a line what a pass found and did, what it skipped, how many cases wait in the queue though the pass
+// didn't match them, and how many wait for evidence, so that a count of no matched cases during a collector's outage
+// says why.
 func summaryOf(inv *triagev1alpha1.Investigation, selected selection.Selection, t tally) string {
 	summary := fmt.Sprintf("%d cases matched: %d queued, %d reused, %d of at most %d handed out", len(selected.Cases),
 		t.queued, t.reused, t.charged, inv.Spec.MaxCases)
@@ -284,6 +286,9 @@ func summaryOf(inv *triagev1alpha1.Investigation, selected selection.Selection, 
 	}
 	if total > 0 {
 		summary += fmt.Sprintf("; %d skipped: %s", total, strings.Join(reasons, ", "))
+	}
+	if t.unmatched > 0 {
+		summary += fmt.Sprintf("; %d more queued, but not matched now", t.unmatched)
 	}
 	if len(selected.Waiting) > 0 {
 		summary += fmt.Sprintf("; %d wait for evidence", len(selected.Waiting))
@@ -390,12 +395,15 @@ func onDemand(pb *configv1alpha1.Playbook) []configv1alpha1.TriageEvidenceType {
 // tally is what a pass found of the matched cases' Assessments.
 type tally struct {
 	queued, reused, charged int32
+	// unmatched counts the cases that the Investigation queued and that the pass didn't match, as while the findings of
+	// their subject can't be listed.
+	unmatched int32
 	// skipped counts the cases that wait for their evidence or can't be given it, by the reason, which skipReason names.
 	skipped map[string]int32
 	// left counts the matched cases that hold no Assessment on their current evidence, whether for want of evidence, of
 	// the cap, or of a run.
 	left int
-	// inProgress says that an Assessment of a matched case waits or runs.
+	// inProgress says that an Assessment of a matched case, or another that the Investigation queued, waits or runs.
 	inProgress bool
 }
 
@@ -488,6 +496,7 @@ func (r *reconciler) plan(ctx context.Context, inv *triagev1alpha1.Investigation
 
 	for _, c := range selected.Cases {
 		a := held[c.Name()]
+		delete(held, c.Name()) // what is left in the end wasn't matched
 		switch phaseOf(a) {
 		case absent:
 			if !canQueue() {
@@ -539,17 +548,28 @@ func (r *reconciler) plan(ctx context.Context, inv *triagev1alpha1.Investigation
 	for _, a := range settled {
 		steps = append(steps, step{a: a, withdraw: true})
 	}
+	// A case that the selection doesn't hold now, as while its finding can't be listed, is still the Investigation's.
+	for _, a := range held {
+		ref := a.Status.InvestigationRef
+		switch {
+		case queuedBy(a, inv) && !slices.Contains(settled, a):
+			t.unmatched++
+			t.inProgress = true
+		case ref != nil && ref.UID == string(inv.UID) && phaseOf(a) == runningPhase:
+			t.inProgress = true
+		}
+	}
 	return t, steps, nil
 }
 
 // settled returns the queued Assessments of the Investigation whose cases none of the playbook's results hold open any
-// more, when people's agents take the playbook's cases: such a case may wait for weeks, and would be taken for nothing.
-// A model's runner takes a case soon, and finds it settled itself. A case that the selection holds stays, and so does
-// one that still has a warn: its evidence may only be missing, or a condition can't tell for now, as while the record
-// of its finding is gone.
+// more, as closed says, when people's agents take the playbook's cases: such a case may wait for weeks, and would be
+// taken for nothing. A model's runner takes a case soon, and finds it settled itself. A case that the selection holds
+// stays.
 //
-// shortcut: one list of results for each queued case that the selection doesn't hold; cases that wait for weeks in
-// large numbers would make it many lists each pass, and then the selection could say which of them it read as settled.
+// shortcut: one to three lists of results for each queued case that the selection doesn't hold; cases that wait for
+// weeks in large numbers would make it many lists each pass, and then the selection could say which of them it read as
+// settled.
 func (r *reconciler) settled(ctx context.Context, inv *triagev1alpha1.Investigation, pb *configv1alpha1.Playbook,
 	selected selection.Selection, held []triagev1alpha1.Assessment) ([]*triagev1alpha1.Assessment, error) {
 	var p configv1alpha1.AgentProfile
@@ -572,20 +592,67 @@ func (r *reconciler) settled(ctx context.Context, inv *triagev1alpha1.Investigat
 	var out []*triagev1alpha1.Assessment
 	for i := range held {
 		a := &held[i]
-		if ref := a.Status.InvestigationRef; ref == nil || ref.UID != string(inv.UID) || phaseOf(a) != queuedPhase ||
-			kept[a.Name] {
+		if !queuedBy(a, inv) || kept[a.Name] {
 			continue
 		}
-		groups := cases.NewGroups(pb.Name)
-		c := cases.Case{Playbook: pb.Name, Subject: a.Spec.Subject, FindingKey: a.Spec.FindingKey}
-		if err := selection.ReadCase(ctx, r.opts.Hub, groups, c); err != nil {
+		switch closed, err := r.closed(ctx, a); {
+		case err != nil:
 			return nil, err
-		}
-		if !slices.ContainsFunc(groups.Cases(), func(c cases.Case) bool { return c.Results.Warn > 0 }) {
+		case closed:
 			out = append(out, a)
 		}
 	}
 	return out, nil
+}
+
+// queuedBy says whether the Assessment waits in the queue for the Investigation.
+func queuedBy(a *triagev1alpha1.Assessment, inv *triagev1alpha1.Investigation) bool {
+	ref := a.Status.InvestigationRef
+	return ref != nil && ref.UID == string(inv.UID) && phaseOf(a) == queuedPhase
+}
+
+// closed says whether the results say that the case of the Assessment is no longer open. One with a warn or an error
+// among its results isn't closed: the warn's evidence may only be missing, or a condition can't tell for now, as while
+// the record of its finding is gone, and an error settles nothing. The case of a finding isn't closed either while the
+// subject's own result is an error: its findings can't be listed in full, as while an image is scanned again, or the
+// playbook isn't Ready, so the finding may be a warn where it has no result now.
+//
+// The results are written while they are read here, a subject's own after those of its findings. So those of a finding
+// are read once more after the own result: an own result that is no error may be newer than the first look, and the
+// finding's results are then there.
+func (r *reconciler) closed(ctx context.Context, a *triagev1alpha1.Assessment) (bool, error) {
+	key := a.Spec.FindingKey
+	holds := func(found cases.Results) bool { return found.Warn > 0 || found.Error > 0 }
+	found, err := r.resultsOf(ctx, a, key)
+	if err != nil || holds(found) {
+		return false, err
+	}
+	if len(key) == 0 {
+		return true, nil
+	}
+	own, err := r.resultsOf(ctx, a, nil)
+	if err != nil || own.Error > 0 {
+		return false, err
+	}
+	found, err = r.resultsOf(ctx, a, key)
+	return err == nil && !holds(found), err
+}
+
+// resultsOf counts the results of the Assessment's playbook about its subject and the finding of the key, or the
+// subject's own for a nil key.
+func (r *reconciler) resultsOf(ctx context.Context, a *triagev1alpha1.Assessment, key map[string]string) (
+	cases.Results, error) {
+	c := cases.Case{Playbook: a.Spec.PlaybookRef.Name, Subject: a.Spec.Subject, FindingKey: key}
+	groups := cases.NewGroups(c.Playbook)
+	if err := selection.ReadCase(ctx, r.opts.Hub, groups, c); err != nil {
+		return cases.Results{}, err
+	}
+	for _, read := range groups.Cases() {
+		if read.Name() == c.Name() {
+			return read.Results, nil
+		}
+	}
+	return cases.Results{}, nil
 }
 
 // reserve writes into the Investigation's status the charge of n hand-outs, and, for the start of a Schedule's run, the

@@ -46,7 +46,7 @@ const TaskLabel = "vexplain.bedag.ch/task"
 // digestPattern matches a sha256 digest: the algorithm, a colon and 64 lowercase hex digits.
 var digestPattern = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 
-// The kinds of container that an image runs in.
+// The kinds of container that an image runs in. More values may follow.
 const (
 	// ContainerKindContainer is a regular container.
 	ContainerKindContainer = "Container"

@@ -74,7 +74,7 @@ metadata:
 spec:
   description: A value of the ConfigMap matches a known credential format.
   inputs:
-  - {name: secrets, type: ch.bedag.vexplain.config-secrets.v1alpha1}
+  - {name: secrets, type: ch.bedag.vexplain.config-secrets.v1}
   condition: secrets.keys.exists(k, size(k.detectors) > 0)
   outcomeExpression: "'Fail'"
   messageExpression: "'a value matches a known credential format'"
@@ -142,7 +142,7 @@ spec:
     Nothing outside the cluster reaches the workload. OutOfCycle for a vulnerability that is known to be exploited,
     else Scheduled.
   inputs:
-  - {name: exposure, type: ch.bedag.vexplain.exposure.v1alpha1}
+  - {name: exposure, type: ch.bedag.vexplain.exposure.v1}
   condition: "!exposure.external.exposed"
   urgencyExpression: "finding.knownExploited ? 'OutOfCycle' : 'Scheduled'"
 ---
@@ -241,7 +241,7 @@ metadata:
 spec:
   description: The site's reverse proxy publishes none of the workload's addresses to the internet.
   inputs:
-  - {name: exposure, type: ch.bedag.vexplain.exposure.v1alpha1}
+  - {name: exposure, type: ch.bedag.vexplain.exposure.v1}
   - name: answers                          # one for each address of the workload
     type: example.reverse-proxy.answer.v1alpha1
     keys: exposure.external.entryPoints.map(e, e.addresses).flatten()
@@ -271,7 +271,7 @@ metadata:
 spec:
   description: The shop doesn't use the vulnerable function. Look at it again by March 2027.
   inputs:
-  - {name: exposure, type: ch.bedag.vexplain.exposure.v1alpha1}    # its record says which workload it is
+  - {name: exposure, type: ch.bedag.vexplain.exposure.v1}    # its record says which workload it is
   variables:
   - {name: workload, expression: meta.exposure.subject}
   condition: >-
@@ -393,7 +393,7 @@ result, so it has no urgency. It needs a list of its own, since it can hide an e
 ## 10. Since when, and what raises an alert
 
 - **An exploited vulnerability says since when it is known to be.** The type
-  `ch.bedag.vexplain.vulnerable-packages.v1alpha1` gets one more optional field, `knownExploitedSince`: the day on
+  `ch.bedag.vexplain.vulnerable-packages.v1` gets one more optional field, `knownExploitedSince`: the day on
   which CISA's catalog listed the vulnerability, the earliest of several. Grype's output has it as `dateAdded`, and
   the vulnerabilities collector drops it today. The note `vulnerability-facts` hands it on as the property
   `known-exploited-since`, on exploited vulnerabilities alone. No rollout restarts that day, so a long list can be

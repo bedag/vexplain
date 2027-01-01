@@ -43,9 +43,9 @@ import (
 
 // The types of the fixtures.
 const (
-	presence           = "ch.bedag.vexplain.presence.v1alpha1"
-	sbom               = "ch.bedag.vexplain.sbom.v1alpha1"
-	vulnerablePackages = "ch.bedag.vexplain.vulnerable-packages.v1alpha1"
+	presence           = "ch.bedag.vexplain.presence.v1"
+	sbom               = "ch.bedag.vexplain.sbom.v1"
+	vulnerablePackages = "ch.bedag.vexplain.vulnerable-packages.v1"
 	grants             = "example.grants.v1alpha1"
 )
 
@@ -512,6 +512,7 @@ func TestARuleFailsOverARecordOfTheClusterBehind(t *testing.T) {
 		`"rules": {"type": "array", "items": {"type": "string"}}}}`, 0, role), t0)
 	got, ok := c.Type(grants)
 	require.True(t, ok)
+	require.NotNil(t, got.Schema, "typed: the evaluation of an untyped rule fails in the same words")
 	rule, err := rules.Compile(configv1alpha1.RuleSpec{
 		Inputs:    []configv1alpha1.RuleInput{{Name: input, Type: grants}},
 		Condition: "role.advisory == ''",

@@ -129,9 +129,9 @@ instructions:
   configMapKeyRef: {name: container-cves-instructions, key: instructions.md}
 evidence:
   include:
-  - {type: ch.bedag.vexplain.sbom.v1alpha1}
+  - {type: ch.bedag.vexplain.sbom.v1}
   onDemand:
-  - {type: ch.bedag.vexplain.presence.v1alpha1}
+  - {type: ch.bedag.vexplain.presence.v1}
 matchConditions:
 - name: only-open
   expression: case.results.warn > 0
@@ -139,11 +139,11 @@ validations:
 - name: sbom-covers-the-image
   expression: >-
     ledger.exists(e, e.kind == "Evidence" && !e.stale &&
-      e.type == "ch.bedag.vexplain.sbom.v1alpha1" && e.coveragePercent >= 90)
+      e.type == "ch.bedag.vexplain.sbom.v1" && e.coveragePercent >= 90)
   message: The SBOM covers less than 90% of the image, so a pass or a skip can't be proposed.
 - name: pass-cites-the-sbom-and-an-advisory
   expression: >-
-    proposal.cited.exists(e, e.kind == "Evidence" && e.type == "ch.bedag.vexplain.sbom.v1alpha1") &&
+    proposal.cited.exists(e, e.kind == "Evidence" && e.type == "ch.bedag.vexplain.sbom.v1") &&
     proposal.cited.exists(e, e.kind == "ToolResult" && e.tool == "advisories__fetch")
   message: A pass must cite the SBOM and an advisory page.
 `
@@ -171,7 +171,7 @@ var _ = Describe("What an admin sets for the triage plane", func() {
 	})
 
 	It("refuses a type under include and onDemand at once", func() {
-		sbom := configv1alpha1.TriageEvidenceType{Type: "ch.bedag.vexplain.sbom.v1alpha1"}
+		sbom := configv1alpha1.TriageEvidenceType{Type: "ch.bedag.vexplain.sbom.v1"}
 		obj := playbook(&configv1alpha1.PlaybookTriage{
 			AgentProfileRef: configv1alpha1.AgentProfileReference{Name: defaultName},
 			Evidence: &configv1alpha1.TriageEvidence{Include: []configv1alpha1.TriageEvidenceType{sbom},

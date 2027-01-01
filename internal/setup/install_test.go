@@ -1940,7 +1940,7 @@ func TestDashboardsReadTheBuiltInTypesButConfigSecrets(t *testing.T) {
 		files, err := filepath.Glob(pattern)
 		require.NoError(t, err)
 		for _, file := range files {
-			if name := strings.TrimSuffix(filepath.Base(file), ".json"); name != "ch.bedag.vexplain.config-secrets.v1alpha1" {
+			if name := strings.TrimSuffix(filepath.Base(file), ".json"); name != "ch.bedag.vexplain.config-secrets.v1" {
 				types = append(types, name)
 			}
 		}

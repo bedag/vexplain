@@ -62,16 +62,16 @@ func fieldsOf(tb evidenceschema.Table, list string) map[string]evidenceschema.Fi
 func TestTheBuiltInSchemasReadAsTables(t *testing.T) {
 	const platforms = "platforms"
 	for file, want := range map[string][]string{
-		"../../sdk/evidence/schemas/ch.bedag.vexplain.presence.v1alpha1.json": {
+		"../../sdk/evidence/schemas/ch.bedag.vexplain.presence.v1.json": {
 			"", "workloads", "workloads.pods", "workloads.pods.containers"},
-		"../../sdk/evidence/schemas/ch.bedag.vexplain.exposure.v1alpha1.json": {"", "external.entryPoints", "widenedBy"},
-		"../../sdk/evidence/schemas/ch.bedag.vexplain.sbom.v1alpha1.json": {
+		"../../sdk/evidence/schemas/ch.bedag.vexplain.exposure.v1.json": {"", "external.entryPoints", "widenedBy"},
+		"../../sdk/evidence/schemas/ch.bedag.vexplain.sbom.v1.json": {
 			"", "packages", platforms, platforms + ".catalogerFailures"},
-		"../../sdk/evidence/schemas/ch.bedag.vexplain.vulnerable-packages.v1alpha1.json": {
+		"../../sdk/evidence/schemas/ch.bedag.vexplain.vulnerable-packages.v1.json": {
 			"", "vulnerabilities", "vulnerabilities.cvss"},
-		"../../collectors/config-secrets/internal/secrets/schema/ch.bedag.vexplain.config-secrets.v1alpha1.json": {
+		"../../collectors/config-secrets/internal/secrets/schema/ch.bedag.vexplain.config-secrets.v1.json": {
 			"", "keys", "keys.readBy"},
-		"../../collectors/scanner/internal/result/schema/ch.bedag.vexplain.scanner.image-contents.v1alpha1.json": {
+		"../../collectors/scanner/internal/result/schema/ch.bedag.vexplain.scanner.image-contents.v1.json": {
 			"", platforms, platforms + ".packages", platforms + ".libraries"},
 		"../../collectors/triage/internal/server/schema/ch.bedag.vexplain.triage.v1alpha1.json": {"", "cases"},
 	} {

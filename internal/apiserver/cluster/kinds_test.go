@@ -101,7 +101,7 @@ apiVersion: cluster.vexplain.bedag.ch/v1alpha1
 kind: SpokeEvidence
 metadata:
   name: 3f9c
-type: ch.bedag.vexplain.presence.v1alpha1
+type: ch.bedag.vexplain.presence.v1
 source: workloads
 time: "2026-11-27T10:00:00Z"
 coveragePercent: 100
