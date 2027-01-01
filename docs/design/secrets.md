@@ -2,8 +2,8 @@
 
 - **Status:** approved by the owner on 2026-12-30. Statements marked **[call]** were the designer's proposals. The owner
   approved them with the design, so they stand, and they are the first candidates to revisit. Section 6 came later: the
-  owner picked it on 2027-01-01. That a collector notices by itself when it can't read came last. It waits
-  for the owner, and the [plan](../plans/2027-01-01-secrets.md) and decision 0058 don't have it yet.
+  owner picked it on 2027-01-01, and agreed the same day that each collector notices by itself when it can't read. The
+  [plan](../plans/2027-01-01-secrets.md) builds it all.
 - **Part of:** the [architecture](architecture.md). It adds a namespace to those of decision
   [0012](../decisions/0012-hub-and-spoke.md).
 - **Covers:** which program of vexplain can read which Secrets, the namespace of `vexplain-mcp`, `vexplain-agent` and
@@ -257,9 +257,9 @@ address that people use stays, since the Ingress keeps its host name.
 | **Whoever installs a collector binds its permissions** | vexplain holds none of them; an admin can read them in one file; fewer settings | that file has to be applied at an update too | the owner's pick |
 | vexplain grants them, without the deny list | a collector needs no file for it | any collector gets what a built-in one has, and both managers hold it all | dropped |
 | vexplain binds roles that the install brings | the same | both managers hold all of it, or may bind it to any account, their own too | dropped |
-| **A collector notices by itself that it can't read,** at its start and while it runs | sees a missing permission, a refused token and a broken network; an author lists nothing | an author can leave it out | proposed; the owner wants the collector to do it |
+| **A collector notices by itself that it can't read,** at its start and while it runs | sees a missing permission, a refused token and a broken network; an author lists nothing | an author can leave it out | the owner's pick |
 | The manager compares what a collector declares with what its account holds | it needs no help from the collector | it sees no token and no network, and no permission that an author forgot to declare; some 80 questions to the API server every 30 seconds | the owner found it too much |
-| A check at the collector's start alone | the least work | a permission or the network can also go while the collector runs, and then an old pass stands | not proposed |
+| A check at the collector's start alone | the least work | a permission or the network can also go while the collector runs, and then an old pass stands | dropped |
 | **The permission on pull secrets, bound to the scanner by the install** | nothing to add for teams' images; both managers lose it | the permission no longer follows the Collector | the owner's idea, chosen |
 | A scanner that uses only the admin's logins | no permission on other namespaces at all | every private image on the hub's cluster loses its findings until an admin adds a login for it | dropped; an admin can still choose it |
 | The managers keep the permission | nothing changes | a mistake in either can read every Secret of the cluster | dropped |
