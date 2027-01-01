@@ -366,8 +366,8 @@ kubectl delete investigations --all --all-namespaces
 kubectl delete assessments --all
 kubectl delete spokes --all
 kubectl delete collectors --all
-kubectl delete apiservices v1alpha1.cluster.vexplain.bedag.ch v1beta1.cluster.vexplain.bedag.ch \
-  v1alpha1.fleet.vexplain.bedag.ch v1beta1.fleet.vexplain.bedag.ch
+kubectl delete apiservices v1beta1.cluster.vexplain.bedag.ch v1alpha1.fleet.vexplain.bedag.ch \
+  v1beta1.fleet.vexplain.bedag.ch
 kubectl delete -k my-vexplain/
 ```
 
@@ -380,8 +380,7 @@ A remote cluster has no Investigations and no Assessments. Delete its `Spoke` on
 
 ```sh
 kubectl --context cluster-b delete collectors --all
-kubectl --context cluster-b delete apiservices v1alpha1.cluster.vexplain.bedag.ch \
-  v1beta1.cluster.vexplain.bedag.ch
+kubectl --context cluster-b delete apiservices v1beta1.cluster.vexplain.bedag.ch
 kubectl --context cluster-b delete -k cluster-b/
 ```
 

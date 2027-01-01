@@ -82,9 +82,8 @@ contract and the built-in collectors.
   In `Hub` it also runs the controllers of `Spoke`, `Rule`, `Playbook` and `AgentProfile`, the workers of each Spoke,
   the engine, the collectors' operations and the triage controller, with the role `manager-hub` besides.
   `manager-role` grants nothing on the `fleet` and `triage` groups, nor on Rules, Playbooks, Spokes, ModelConfigs and
-  AgentProfiles, and gets and patches the APIServices `v1alpha1.cluster.vexplain.bedag.ch` and
-  `v1beta1.cluster.vexplain.bedag.ch` alone; `manager-hub` gets and patches `v1alpha1.fleet.vexplain.bedag.ch` and
-  `v1beta1.fleet.vexplain.bedag.ch`.
+  AgentProfiles, and gets and patches the APIService `v1beta1.cluster.vexplain.bedag.ch` alone; `manager-hub` gets
+  and patches `v1alpha1.fleet.vexplain.bedag.ch` and `v1beta1.fleet.vexplain.bedag.ch`.
 - A `Rule` reports Ready once it compiles, and a `Playbook` once the engine has loaded the hub's evidence and compiled
   it.
 

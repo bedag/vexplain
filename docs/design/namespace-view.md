@@ -235,11 +235,11 @@ The draft's code and samples stay in its branch's history.
 
 ## 10. What changes in vexplain
 
-- **`api/cluster/v1alpha1`:** the label's key, `LabelUrgency`.
+- **`api/cluster/v1beta1`:** the label's key, `LabelUrgency`.
 - **The report builder:** the step over all of a report's results, the label on every report that it writes, the step
   of the results on a report that holds an error row in their place, and the label in what it compares.
 - **The spoke API server:** the columns of `resourcereports` and `clusterresourcereports`.
-- **`api/fleet/v1alpha1`:** the label `fleet.vexplain.bedag.ch/namespace` in `Result.DerivedLabels` (0045).
+- **`api/fleet/v1beta1`:** the label `fleet.vexplain.bedag.ch/namespace` in `Result.DerivedLabels` (0045).
 - **The data plane's design:** the label and the columns in section 7.1, the namespace among a Result's labels in
   section 6.2.
 - **The README:** its lines on reading reports get the label and the columns, and its lines on reading results the
