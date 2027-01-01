@@ -302,6 +302,22 @@ func TestEachResourceIsRatedByItsOwnEvidence(t *testing.T) {
 	}, got)
 }
 
+// A CronJob that runs the image is reported on, and rated by its own exposure as any workload is.
+func TestTheSampleReportsOnACronJob(t *testing.T) {
+	f := containerCVEs(t)
+	nightly := playbook.Ref{Cluster: clusterA, Group: playbooktest.CronJob.Group, Kind: playbooktest.CronJob.Kind,
+		Namespace: teamA, Name: "nightly"}
+	covered, _ := f.compile(t).ResourcesOf(image, []playbook.Record{{Resources: []playbook.Ref{nightly}}},
+		playbooktest.Places{})
+	require.Equal(t, []playbook.Ref{nightly}, covered)
+
+	ev := imageWith(t, facts{true, "", automatable}, "")
+	ev.Set(evidence.TypeExposure, exposureOf(t, nightly, "false"))
+	got := f.judge(t, ev, image, covered...).Verdicts[1]
+	require.Equal(t, warn, got.Outcome, got.Message)
+	require.Equal(t, by(outOfCycle, "urgency-not-exposed"), urgencyOf(got))
+}
+
 // Every rule of the sample says what it is for, since find_cases hands that to whoever reads which rule spoke.
 func TestEverySampleRuleSaysWhatItIsFor(t *testing.T) {
 	for name, rule := range containerCVEs(t).rules {

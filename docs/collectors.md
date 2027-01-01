@@ -906,6 +906,18 @@ maximum age.
     ```
 - It takes no settings: what it reports follows the context's scope and owner attribution.
 
+#### CronJobs
+
+A CronJob has findings from its first run until it is deleted, also while none of its pods exist. They are those
+of the image that ran last.
+
+- **After a fix,** the findings go with the next run. To see it sooner, start one: `kubectl create job
+  --from=cronjob/<name> <name>-now`. This really runs the job, such as a backup, a cleanup or a mailing, with all
+  its effects. Waiting for the next run is fine.
+- **A suspended CronJob keeps its findings.** They go with one run of a newer image, or when it is deleted.
+- **A CronJob that never ran has no findings,** since nothing says which image its tag stands for. The gauge
+  `vexplain_cronjobs_without_image` counts them, and the collector's log names them.
+
 ### network-reach
 
 - It delivers exposure about each workload, of any of `evidence.WorkloadKinds`, with the workload as its one resource:

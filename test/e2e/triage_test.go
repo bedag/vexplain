@@ -1113,7 +1113,7 @@ func triageDeployment(name, digest string) *appsv1.Deployment {
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{Labels: labels},
 				Spec: corev1.PodSpec{Containers: []corev1.Container{{
-					Name: "workload", Image: registry + "/linked@" + digest, Command: []string{"sleep", "86400"},
+					Name: "workload", Image: registry + "/linked@" + digest, Command: []string{sleep, "86400"},
 					Env: []corev1.EnvVar{{Name: "E2E_SECRET", ValueFrom: &corev1.EnvVarSource{
 						SecretKeyRef: &corev1.SecretKeySelector{
 							LocalObjectReference: corev1.LocalObjectReference{Name: "e2e-triage-secret"}, Key: secretKey}}}},
