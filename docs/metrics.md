@@ -145,8 +145,10 @@ kubectl --context <cluster> get collectors
 ```
 
 A Spoke or a Collector that isn't Ready is told by [VexplainNotReady](#vexplainnotready) and not here, so a cluster
-that is shut down alerts once. If the cluster is fine, the part that the text names is the one that hangs. The table
-above says what each part waits for.
+that is shut down alerts once. If only some of the hub's checks of a cluster fail, its data can get old while
+VexplainNotReady stays quiet; then this alert fires, and the connection to the cluster is the first thing to look at.
+If the cluster is fine, the part that the text names is the one that hangs. The table above says what each part waits
+for.
 
 If the evidence is out of date and the log says `Not copying a collector's records until the hub holds its heartbeat`,
 the cluster holds records of the collector that the line names, and the hub has no heartbeat of it with what it

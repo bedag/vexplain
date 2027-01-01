@@ -265,7 +265,7 @@ One of them, as it ships:
       )
       unless on (cluster, name) max by (cluster, name) (vexplain_ready{kind="Collector"}) == 0
     ) > 10 * 60
-    unless on (cluster) max by (cluster) (vexplain_ready{kind="Spoke"}) == 0
+    unless on (cluster) max by (cluster) (max_over_time(vexplain_ready{kind="Spoke"}[5m])) == 0
   for: 5m
   labels:
     severity: warning
