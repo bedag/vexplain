@@ -3,12 +3,15 @@ name: E2E Tests
 on:
   push:
     branches: [main]
+    # A push that changes only these files can't change the result.
+    paths-ignore: ['docs/**', '*.md', .gitignore, .worktreeinclude]
   pull_request:
 
-# A new push to a pull request cancels the run of the one before; runs on main never cancel each other.
+# A new push to a pull request cancels the run of the one before. On main, a run that has started ends, and of those that
+# wait for it, only the newest stays.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions: {}
 
@@ -41,7 +44,7 @@ jobs:
         run: |
           if [ "$GITHUB_EVENT_NAME" = pull_request ] &&
             files=$(git diff --name-only --no-renames HEAD^1 HEAD) &&
-            ! grep -qvE '^(docs/|[^/]+\.md$)' <<<"$files"; then
+            ! grep -qvE '^(docs/|[^/]+\.md$|\.gitignore$|\.worktreeinclude$)' <<<"$files"; then
             echo "Only documentation changes."
           else
             echo "run=true" | tee -a "$GITHUB_OUTPUT"

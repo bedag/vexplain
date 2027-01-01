@@ -147,8 +147,8 @@ overview counts, and who may read which type.
 
 CI publishes the eleven images to `ghcr.io/bedag/vexplain/<name>`, for amd64: `manager`, `apiserver`, `mcp`, `agent`,
 `advisories`, `workloads`, `scanner`, `vulnerabilities`, `network-reach`, `config-secrets` and `triage`. A push to
-`main` tags `main` and `sha-<short sha>`, and a tag `v*` tags its version. To install a release, apply the
-`install.yaml` that the release carries; it names that version's images:
+`main` tags `main` and `sha-<short sha>`, unless it changes only documentation, and a tag `v*` tags its version. To
+install a release, apply the `install.yaml` that the release carries; it names that version's images:
 
 ```sh
 kubectl apply -f https://github.com/bedag/vexplain/releases/download/<version>/install.yaml
