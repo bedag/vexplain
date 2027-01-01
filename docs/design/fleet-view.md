@@ -814,8 +814,8 @@ cluster-a   Deployment/registry/calendar-sync   pass      container-cves-triage 
      its namespace;
    - the rows of presence and of config-secrets are made again once, at the first new heartbeat, and lists of the types
      about Image and of config-secrets wait, or ask to try again, until then;
-   - collectors and hub may be upgraded in either order: a record is checked against the schema of the collector that
-     wrote it, and an older record stays valid, as `namespace` is not required.
+   - this change asks for no order between collectors and hub: a record is checked against the schema of the collector
+     that wrote it, and an older record stays valid, as `namespace` is not required.
 6. **The event `NoSchema`** in the Collector controller.
 7. **The documents:** this design's changes in the [data plane](data-plane.md), the [architecture](architecture.md) and
    the [collector API](collector-api.md); in [`docs/collectors.md`](../collectors.md), how a schema becomes a table and
