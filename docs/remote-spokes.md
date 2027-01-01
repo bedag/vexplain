@@ -371,6 +371,10 @@ kubectl delete apiservices v1alpha1.cluster.vexplain.bedag.ch v1beta1.cluster.ve
 kubectl delete -k my-vexplain/
 ```
 
+For an install without an overlay, run `kubectl delete -f <the install.yaml that you applied>` in place of the last
+command. If `monitoring.yaml` was applied, delete it the same way before that: its two ClusterRoleBindings are in no
+namespace, and stay behind otherwise.
+
 A remote cluster has no Investigations and no Assessments. Delete its `Spoke` on the hub first. On the cluster,
 `make undeploy DEPLOY_CONFIG=../cluster-b` in the checkout does the rest, or by hand:
 
@@ -380,6 +384,9 @@ kubectl --context cluster-b delete apiservices v1alpha1.cluster.vexplain.bedag.c
   v1beta1.cluster.vexplain.bedag.ch
 kubectl --context cluster-b delete -k cluster-b/
 ```
+
+If `monitoring.yaml` was applied there too, delete it with `kubectl --context cluster-b` before `make undeploy`, or
+before the last command.
 
 **A `Spoke` that won't go,** because the hub's manager is gone for good, as when the hub was uninstalled first, keeps
 its finalizer. Remove it by hand:

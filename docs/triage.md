@@ -99,14 +99,19 @@ spec:
 - **`validations`** say what a pass or a skip needs. Each is CEL over `case`, `proposal` (what was submitted, and
   `cited`, the entries that its claims cite) and `ledger` (every entry of the run, with `id`, `kind`, `tool`, `ok`,
   `stale` and, for a record, its envelope and `data`). Write them to ask for fresh records, with `!e.stale`: a stale
-  record supports no pass. An expression that is false, fails or runs past its cost limit rejects the proposal with the
+  record supports no pass. Ask for a record that says what you need, `ledger.exists(e, … && !e.data.…)`, and not for
+  none that says otherwise, `!ledger.exists(…)`. The second form is also true when the agent didn't read the record, or
+  when the type's name is misspelled or gone, and nothing reports it. List a type that a validation reads under
+  `include`: then its records are in every case, and a decision stops counting when one of them changes. A record under
+  `onDemand` gives neither. An expression that is false, fails or runs past its cost limit rejects the proposal with the
   validation's message. **A playbook without any gets no pass and no skip from the agent,** only fail and warn.
 
 The check of a proposal is code, and no model. It holds for every playbook that a claim cites entries of the run that
 exist and didn't fail, and that a pass or a skip cites at least one fresh record or one result of a tool, since
 context, a stale record and a failed call support nothing. Then the playbook's validations run. A rejected proposal
 goes back to the agent with everything it missed, once; a second rejection ends the run without a verdict, with the
-reason `ValidatorRejected`. A pass that gets through still waits for a Verdict.
+reason `ValidatorRejected`. A pass that gets through still needs a Verdict, and one that already selects it decides it
+at once.
 
 ## Give the agent a model
 
@@ -553,7 +558,8 @@ spec:
   pass, and among equals the Verdict first by name. Both Verdicts report the conflict in `status.assessments.conflicting`.
 - **When the case's evidence changes,** the Assessment is superseded and the agent judges the case again. A Verdict that
   still selects the new Assessment decides it too: it is a standing decision, not a review of one run. A Verdict that
-  selects on the outcome label stops deciding a case when the agent proposes something else.
+  selects on the outcome label stops deciding a case when the agent proposes something else. Nobody looks at a later
+  pass that it selects before it counts, so the playbook's validations are then the last check.
 
 ### Overruling
 

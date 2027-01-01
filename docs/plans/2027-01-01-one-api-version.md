@@ -57,7 +57,7 @@ would be code that no install runs.
 |---|---|---|
 | A kind in two versions, served over the same objects | Once a beta kind gets its `v1` | 45 lines in four files of the API servers, tried on 2027-01-01 with a `v1` beside `v1beta1` on the end state of this plan: three of `main`'s four tests on it pass, and of the servers' other tests only those fail that hold one version. The fourth wants the newer version first, and in the release that brings `v1` the older one has to stay first in `SetVersionPriority`, which also decides what is stored. Each API server needs one more APIService. For the CRDs it gets easier: the generator writes both versions from two packages, where `main` copies one with a patch. Where the fields differ, a conversion comes on top, which `main` doesn't have either |
 | The second name of the collector API in the SDK | Once the contract gets its next version | 44 lines and their test. They serve a newer collector under an older vexplain. The promise needs the other way round, and `main` doesn't have that either |
-| The translation of the types' names, and the copier's hand-over | Not by the design: the next version of a type is a type of its own, which a collector gives beside the older one. The hub then holds such a record twice for a while, such as an SBOM | About 180 lines and 700 of tests, from the history. The fix of bedag/vexplain#96 (2dfc39af) belongs to them |
+| The translation of the types' names, and the copier's hand-over | Not by the design: the next version of a type is a type of its own, which a collector gives beside the older one. The hub then holds such a record twice, until an admin deletes the older one, such as an SBOM | About 180 lines and 700 of tests, from the history. The fix of bedag/vexplain#96 (2dfc39af) belongs to them |
 | The steps of an upgrade in `docs/upgrading.md` | With version 1 | Written anew, for the Helm chart |
 
 **Nothing of the hub's database goes.** When a server opens a file, it still adds the tables that are missing and fills
@@ -72,9 +72,9 @@ them (`fill` in `internal/apiserver/sqlstore/sqlstore.go`).
   version rolls out.
 - **The copier's repairs that have nothing to do with names:** of a write or a delete whose reply was lost, and of a
   sweep that lists while a worker writes. Their tests are `listing_test.go` and `TestARecordChangesAfterAReplyWasLost`.
-- **An answer goes once its collector gives its type no more** (`discontinued` in
+- **An answer isn't used any more once its collector gives its type no more** (`discontinued` in
   `internal/controller/hub/operations/upkeep.go`). It came with the new names, and it also holds where a site replaces a
-  collector of its own by one that gives a type less.
+  collector of its own by one that gives a type less. Its record stays until an admin deletes it.
 - **`spec.outcome` and `spec.properties` of a Rule, refused.** People apply their old rules again after a new install.
   Without the two fields in the schema, the API server would drop them without a word, and another rule could pass a
   finding that the old one was meant to hold.

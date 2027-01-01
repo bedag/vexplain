@@ -21,8 +21,8 @@ change all of them.
 - **A type keeps its fields for the rules while clusters declare different schemas of it:** the schema counts that holds
   all that the others do ([0022](0022-collector-status-and-hub-heartbeats.md)). Without this, a rule could stop
   compiling while a collector's new version rolls out.
-- **Rules, playbooks, roles and conditions name a type in full.** One that names a type that nothing delivers finds no
-  evidence, which never passes anything.
+- **Rules, playbooks, roles and conditions name a type in full.** One whose input, findings or `evidence` name a
+  type that nothing delivers passes nothing. vexplain can't see a name inside a condition or a validation.
 
 ## Consequences
 

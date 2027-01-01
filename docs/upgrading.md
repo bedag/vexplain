@@ -12,7 +12,7 @@ role or an APIService, stays behind, and where a kind's version keeps its name, 
 | What | In the new install |
 |---|---|
 | Evidence, results and reports | They come back by themselves. The scanner looks at every image again, which takes hours where there are hundreds. How long a finding has been there starts over |
-| What you made: rules, playbooks, Spokes, the OperatorConfig, Investigations, agent profiles, models, Secrets and so on | You apply it again from your files. Tokens have to be new: each cluster's for the hub and, if you use it, [the dashboards' fallback token](dashboards.md#the-token) |
+| What you made: rules, playbooks, Spokes, the OperatorConfig, Investigations, agent profiles, models, Secrets and so on | You apply it again from your files. Tokens have to be new: each cluster's for the hub and, if you use it, [the dashboards' fallback token](dashboards.md#the-token). An Ingress controller that checks `vexplain-mcp`'s certificate needs the new authority, from the ConfigMap `vexplain-ca` |
 | Assessments, Verdicts and the ledger | They don't come back. Keep a backup if you need them as a record |
 
 An image that its registry no longer has can't be scanned again. Its workload counts as not checked until it gets an
@@ -46,7 +46,8 @@ image that can be pulled.
 4. **Change your files:**
    - Write the names and fields of the new release into them. Search their conditions and validations for names that are
      gone, since vexplain can't report one there:
-     `!ledger.exists(e, e.kind == "Evidence" && e.type == "<old name>")` is always true.
+     `!ledger.exists(e, e.kind == "Evidence" && e.type == "<old name>")` is always true, so it no longer holds back a
+     pass that the agent proposes.
    - Point your overlays at the new release: its URL and its images, or the checkout that they name, which moves to the
      release's tag.
    - In an overlay, take the version out of each `target` and `select`. One that names a version which the kind no
