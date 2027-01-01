@@ -40,7 +40,6 @@ import (
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/controller/hub/reports"
-	"github.com/bedag/vexplain/internal/evidenceschema"
 	"github.com/bedag/vexplain/internal/fleetclient"
 )
 
@@ -342,14 +341,12 @@ func heartbeatOf(c *configv1alpha1.Collector, cluster string, held *fleetv1alpha
 		h.GraceSeconds = *c.Spec.GraceSeconds
 	}
 	if declaration != nil {
-		h.Declaration = currentTypes(declaration)
-		// Only a shorter age, or one where none is declared: an operator that stays behind lets a longer one through. The
-		// type can have its former name on either side, while the cluster or its admin is behind.
+		h.Declaration = declaration.DeepCopy()
+		// Only a shorter age, or one where none is declared: an operator that stays behind lets a longer one through.
 		for i := range h.Declaration.Produces {
 			p := &h.Declaration.Produces[i]
 			for _, o := range c.Spec.Produces {
-				if evidenceschema.CurrentType(o.Type) == p.Type &&
-					(p.MaxAgeSeconds == nil || o.MaxAgeSeconds < *p.MaxAgeSeconds) {
+				if o.Type == p.Type && (p.MaxAgeSeconds == nil || o.MaxAgeSeconds < *p.MaxAgeSeconds) {
 					p.MaxAgeSeconds = ptr.To(o.MaxAgeSeconds)
 				}
 			}
@@ -362,24 +359,6 @@ func heartbeatOf(c *configv1alpha1.Collector, cluster string, held *fleetv1alpha
 		h.Streams = append(h.Streams, *s.DeepCopy())
 	}
 	return h
-}
-
-// currentTypes returns a copy of d that names each type as it is named now: a cluster that stays behind declares the
-// former names.
-func currentTypes(d *configv1alpha1.CollectorCapabilities) *configv1alpha1.CollectorCapabilities {
-	d = d.DeepCopy()
-	for i := range d.Produces {
-		d.Produces[i].Type = evidenceschema.CurrentType(d.Produces[i].Type)
-	}
-	for _, o := range d.Operations {
-		for i := range o.Produces {
-			o.Produces[i] = evidenceschema.CurrentType(o.Produces[i])
-		}
-		for i := range o.Consumes {
-			o.Consumes[i].Type = evidenceschema.CurrentType(o.Consumes[i].Type)
-		}
-	}
-	return d
 }
 
 // lastRenewal returns the newest renewal of streams, or the zero time for none.

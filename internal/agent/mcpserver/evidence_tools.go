@@ -37,7 +37,6 @@ import (
 	"github.com/bedag/vexplain/internal/agent/evidence"
 	"github.com/bedag/vexplain/internal/agent/gateway"
 	"github.com/bedag/vexplain/internal/agent/ledger"
-	"github.com/bedag/vexplain/internal/evidenceschema"
 )
 
 // named returns the entry of the playbook's triage evidence that names the type, under include or onDemand. Any other
@@ -89,8 +88,7 @@ func (s *Server) explained(ctx context.Context, err error) error {
 }
 
 // holds says whether e is the record r: the same envelope, the same data, and as fresh or as stale. An entry keeps no
-// record's name, and its time is cut to the second, so neither tells. An entry under the type's former name isn't the
-// record: a playbook's validation asks for the name of now, which the cited entry has to have.
+// record's name, and its time is cut to the second, so neither tells.
 func holds(e ledger.Entry, r evidence.Record) bool {
 	return e.Kind == fleetv1alpha1.LedgerEntryEvidence && e.OK && e.Record != nil && partOf(e).Part != partFinding &&
 		e.Record.Type == r.Type && e.Record.Source == r.Source &&
@@ -202,8 +200,7 @@ func (s *Server) searchEvidence(_ context.Context, r *run, arguments json.RawMes
 	}{Matches: []match{}}
 	held := false
 	for _, e := range r.entries {
-		if e.Kind != fleetv1alpha1.LedgerEntryEvidence || e.Record == nil ||
-			evidenceschema.CurrentType(e.Record.Type) != args.Type {
+		if e.Kind != fleetv1alpha1.LedgerEntryEvidence || e.Record == nil || e.Record.Type != args.Type {
 			continue
 		}
 		held = true

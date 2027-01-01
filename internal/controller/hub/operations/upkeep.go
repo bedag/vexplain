@@ -516,9 +516,8 @@ func (r *Runtime) deadlinesOf(op catalog.Operation, subject playbook.Ref) (renew
 	return renew, expires
 }
 
-// discontinued says whether the answer rec is of a type that its collector gives no more, as one under a type's former
-// name: the collector declares operations, and none of them produces the type. One that is away declares none, which
-// says nothing of its answers.
+// discontinued says whether the answer rec is of a type that its collector gives no more: the collector declares
+// operations, and none of them produces the type. One that is away declares none, which says nothing of its answers.
 func discontinued(ops []catalog.Operation, rec playbook.Record) bool {
 	declares := false
 	for _, op := range ops {
