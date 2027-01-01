@@ -342,7 +342,7 @@ func heartbeatOf(c *configv1alpha1.Collector, cluster string, held *fleetv1alpha
 	}
 	if declaration != nil {
 		h.Declaration = declaration.DeepCopy()
-		// Only a shorter age, or one where none is declared: an operator that stays behind lets a longer one through.
+		// Only a shorter age, or one where none is declared: the hub doesn't rely on the cluster's own check of it.
 		for i := range h.Declaration.Produces {
 			p := &h.Declaration.Produces[i]
 			for _, o := range c.Spec.Produces {

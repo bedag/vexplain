@@ -81,6 +81,9 @@ func TestTheHashFollowsDataCoverageAndSource(t *testing.T) {
 	require.NotEqual(t, base, hash(t, other, map[string][]evidence.Record{sbom: {r}}), "the finding's key")
 	require.NotEqual(t, base, hash(t, key, map[string][]evidence.Record{sbom: {r, sbomOf("cluster-b", `{}`)}}),
 		"another record")
+
+	r.Type = presence
+	require.NotEqual(t, base, hash(t, key, map[string][]evidence.Record{presence: {r}}), "the type")
 }
 
 // A case is given its records without their details, so a change inside a detail alone changes nothing of its input.
