@@ -119,9 +119,11 @@ func TestAValidationThatWantsSomethingAbsent(t *testing.T) {
 	recordless.Record = nil
 	renamed := web
 	renamed.Output = []byte(`{"places":[{"namespace":"shop"}]}`)
+	unstated := sbom(ev2, 0)
+	unstated.Record.CoveragePercent = nil
 	for _, tc := range []struct {
 		name, expression string
-		presence         []ledger.Entry
+		others           []ledger.Entry // beside an SBOM that covers 95%
 		finding          string
 		want             string // "": the pass is let through
 	}{
@@ -136,8 +138,10 @@ func TestAValidationThatWantsSomethingAbsent(t *testing.T) {
 		{"the finding alone is there", notInShop, []ledger.Entry{web}, ev2, failed},
 		{"the field has another name", notInShop, []ledger.Entry{renamed}, "",
 			refused + " (the validation's expression failed: there is no field workloads)"},
+		{"a record states no coverage", `!evidence.sbom.exists(r, r.coveragePercent < 90)`, []ledger.Entry{unstated}, "",
+			refused + " (the validation's expression failed: there is no field coveragePercent)"},
 	} {
-		entries := append([]ledger.Entry{sbom(ev1, 95)}, tc.presence...)
+		entries := append([]ledger.Entry{sbom(ev1, 95)}, tc.others...)
 		require.Equal(t, tc.want, problemOf(t, tc.expression, entries, tc.finding, ev1), tc.name)
 	}
 }

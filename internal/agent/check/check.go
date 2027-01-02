@@ -103,8 +103,8 @@ var recordType = rules.ObjectType("vexplain.Record", map[string]*apiservercel.De
 })
 
 // Compile compiles the validations of a playbook's triage section over case, proposal and evidence.<name>, the list of
-// the run's records of each type under include. Its error is one line, which names the validation that doesn't compile
-// or gives no boolean.
+// the run's records of each type under include. The error of a validation that doesn't compile or gives no boolean is
+// one line, which names it.
 func Compile(t *configv1beta1.PlaybookTriage) (*Validations, error) {
 	out := &Validations{names: map[string]string{}}
 	variables := []cel.EnvOption{cel.Variable("proposal", cel.DynType)}
@@ -135,7 +135,7 @@ func Compile(t *configv1beta1.PlaybookTriage) (*Validations, error) {
 		}
 		program, err := env.Program(ast)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", name, err)
+			return nil, fmt.Errorf("%s: %s", name, rules.OneLine(err.Error()))
 		}
 		v := validation{name: tv.Name, message: tv.Message, fields: map[string]bool{}, program: program}
 		visitFields(ast, func(s celast.SelectExpr) { v.fields[s.FieldName()] = true })
