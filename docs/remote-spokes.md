@@ -316,7 +316,8 @@ kubectl create clusterrolebinding scanner-pull-secrets \
   --clusterrole=vexplain-scanner-pull-secrets --serviceaccount=vexplain-hub:<account>
 ```
 
-Leave out the binding that the install brings, with the patch above, since nothing uses its account any more.
+If no scanner runs under the install's own account any more, leave out the binding that the install brings, with the
+patch above.
 
 An image that was never scanned and that the scanner can't pull has no findings. In a playbook that lists findings, each
 workload that runs it then has an error as its result. What was scanned before stays. A login in `adminPullSecrets`, as
