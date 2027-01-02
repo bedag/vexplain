@@ -152,8 +152,10 @@ func (r *PlaybookReconciler) checkTriage(ctx context.Context, pb *configv1beta1.
 	}
 	*pb = *next
 	if turnedFalse {
+		// The events API limits a note in bytes, and the condition's message is cut in characters.
+		message := meta.FindStatusCondition(pb.Status.Conditions, configv1beta1.ConditionTriageValid).Message
 		r.Recorder.Eventf(pb, nil, corev1.EventTypeWarning, eventReasonPlaybookTriageInvalid, eventActionReconcile, "%s",
-			meta.FindStatusCondition(pb.Status.Conditions, configv1beta1.ConditionTriageValid).Message)
+			text.TruncateBytes(message))
 	}
 	return nil
 }

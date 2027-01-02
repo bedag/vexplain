@@ -508,6 +508,13 @@ func TestALongMessageOfTheTriageConditionIsCut(t *testing.T) {
 	c := meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionTriageValid)
 	require.NotNil(t, c)
 	require.Equal(t, messageLimit, utf8.RuneCountInString(c.Message))
+	// The events API counts the bytes of a note, and refuses the event of a longer one.
+	told := e.told()
+	require.Len(t, told, 1)
+	note, found := strings.CutPrefix(told[0], "Warning PlaybookTriageInvalid ")
+	require.True(t, found, told[0])
+	require.LessOrEqual(t, len(note), messageLimit)
+	require.True(t, utf8.ValidString(note))
 }
 
 // The check needs the playbook's text alone. A catalog that hasn't loaded, or a cluster that the hub can't reach, holds
