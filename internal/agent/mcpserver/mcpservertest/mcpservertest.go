@@ -69,6 +69,9 @@ const (
 	SBOMType     = "ch.bedag.vexplain.sbom.v1"
 	PresenceType = "ch.bedag.vexplain.presence.v1"
 	Source       = "scanner"
+	// SBOMName and PresenceName are what the playbook calls the two types.
+	SBOMName     = "sbom"
+	PresenceName = "presence"
 	// Context is the note of the case's Investigation.
 	Context = "Only images that serve HTTP/2 are affected."
 )
@@ -132,8 +135,8 @@ func Default() *Setup {
 					AgentProfileRef: configv1beta1.AgentProfileReference{Name: Profile},
 					Instructions:    &configv1beta1.Instructions{Inline: ptr.To("Check whether the fix is installed.")},
 					Evidence: &configv1beta1.TriageEvidence{
-						Include:  []configv1beta1.TriageEvidenceType{{Type: SBOMType}},
-						OnDemand: []configv1beta1.TriageEvidenceType{{Type: PresenceType}},
+						Include:  []configv1beta1.TriageEvidenceType{{Name: SBOMName, Type: SBOMType}},
+						OnDemand: []configv1beta1.TriageEvidenceType{{Name: PresenceName, Type: PresenceType}},
 					},
 					Validations: []configv1beta1.TriageValidation{{
 						Name:       "pass-cites-the-sbom",
@@ -172,11 +175,12 @@ func Default() *Setup {
 				Data: json.RawMessage(`{"vulnerabilities":[{"vulnerabilityID":"CVE-2026-0001",` +
 					`"packageID":"pkg:deb/debian/libbrotli1@1.0.9","fixedVersion":"1.0.9-2+deb12u2",` +
 					`"sources":["https://security.example/CVE-2026-0001"]}]}`)},
-			{Name: "sbom", Type: SBOMType, Source: Source, Subject: ref, Time: Start, CoveragePercent: ptr.To(int32(100)),
+			{Name: SBOMName, Type: SBOMType, Source: Source, Subject: ref, Time: Start, CoveragePercent: ptr.To(int32(100)),
 				Data: json.RawMessage(`{"distribution":"debian-12","packages":[{"name":"base-files","version":"12.4"},` +
 					`{"name":"libc6","version":"2.36-9"},{"name":"zlib1g","version":"1:1.2.13"},` +
 					`{"name":"libbrotli1","version":"1.0.9-2+deb12u2"}]}`)},
-			{Name: "presence", Type: PresenceType, Source: "workloads", Cluster: ptr.To("cluster-a"), Subject: ref, Time: Start,
+			{Name: PresenceName, Type: PresenceType, Source: "workloads", Cluster: ptr.To("cluster-a"), Subject: ref,
+				Time: Start,
 				Data: json.RawMessage(`{"workloads":[{"namespace":"shop","name":"web","labels":{"owner":"team-a"}}]}`)},
 		},
 		Types: map[string]evidence.Type{

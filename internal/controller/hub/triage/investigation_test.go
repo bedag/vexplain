@@ -54,6 +54,12 @@ type scene struct {
 	types    []string // the types that the playbook includes
 }
 
+// entry is an entry under evidence for the type, named by the last part of the type's name before its version.
+func entry(t string) configv1beta1.TriageEvidenceType {
+	parts := strings.Split(t, ".")
+	return configv1beta1.TriageEvidenceType{Name: parts[len(parts)-2], Type: t}
+}
+
 // newScene creates a playbook that includes the types, serves them, and removes what the spec leaves behind.
 func newScene(configure func(*configv1beta1.Playbook), types ...string) *scene {
 	GinkgoHelper()
@@ -64,7 +70,7 @@ func newScene(configure func(*configv1beta1.Playbook), types ...string) *scene {
 	if len(types) > 0 {
 		pb.Spec.Triage.Evidence = &configv1beta1.TriageEvidence{}
 		for _, t := range types {
-			pb.Spec.Triage.Evidence.Include = append(pb.Spec.Triage.Evidence.Include, configv1beta1.TriageEvidenceType{Type: t})
+			pb.Spec.Triage.Evidence.Include = append(pb.Spec.Triage.Evidence.Include, entry(t))
 			s.fake.Serve(t, evidence.Type{Subjects: []schema.GroupKind{{Group: subjectGroup, Kind: subjectKind}}})
 		}
 	}
@@ -136,7 +142,7 @@ func (s *scene) hash(image string) string {
 	GinkgoHelper()
 	include := make([]configv1beta1.TriageEvidenceType, 0, len(s.types))
 	for _, t := range s.types {
-		include = append(include, configv1beta1.TriageEvidenceType{Type: t})
+		include = append(include, entry(t))
 	}
 	c := cases.Case{Playbook: s.playbook, Subject: triagev1alpha1.Subject{Group: subjectGroup, Kind: subjectKind, Name: image}}
 	records, err := cases.Included(ctx, s.fake, include, c)

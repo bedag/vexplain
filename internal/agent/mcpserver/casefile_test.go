@@ -223,7 +223,8 @@ func TestOwnerValuesNeverReachWhatIsShown(t *testing.T) {
 			c.Types[mcpservertest.PresenceType] = evidence.Type{
 				Subjects: c.Types[mcpservertest.PresenceType].Subjects, Withheld: []string{"/workloads/0/labels"}}
 			c.Playbook.Spec.Triage.Evidence = &configv1beta1.TriageEvidence{Include: []configv1beta1.TriageEvidenceType{
-				{Type: mcpservertest.SBOMType}, {Type: mcpservertest.PresenceType}}}
+				{Name: mcpservertest.SBOMName, Type: mcpservertest.SBOMType},
+				{Name: mcpservertest.PresenceName, Type: mcpservertest.PresenceType}}}
 		})
 	session := s.Session(t, mcpservertest.BuiltinRunner)
 
@@ -363,7 +364,7 @@ func TestTheCaseIsCutToItsLimit(t *testing.T) {
 		withLimits(configv1alpha1.AgentLimits{CaseFileMaxTokens: ptr.To(int32(1000))}),
 		func(c *mcpservertest.Setup) {
 			c.Playbook.Spec.Triage.Evidence.Include = append(c.Playbook.Spec.Triage.Evidence.Include,
-				configv1beta1.TriageEvidenceType{Type: mcpservertest.PresenceType})
+				configv1beta1.TriageEvidenceType{Name: mcpservertest.PresenceName, Type: mcpservertest.PresenceType})
 		})
 	file := readCase(t, s, s.Session(t, mcpservertest.BuiltinRunner))
 
@@ -442,7 +443,7 @@ func TestWhatAFindingWithholdsDoesntFollowThePlaybook(t *testing.T) {
 					Subjects: c.Types[mcpservertest.FindingsType].Subjects, Withheld: []string{"/vulnerabilities/*/sources"}}
 				// The findings record is in the case too, so that a search reaches both its entry and the finding's.
 				c.Playbook.Spec.Triage.Evidence.Include = append(c.Playbook.Spec.Triage.Evidence.Include,
-					configv1beta1.TriageEvidenceType{Type: mcpservertest.FindingsType})
+					configv1beta1.TriageEvidenceType{Name: "vulnerablePackages", Type: mcpservertest.FindingsType})
 			})
 			session := s.Session(t, mcpservertest.BuiltinRunner)
 			readCase(t, s, session)

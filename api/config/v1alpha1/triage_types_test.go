@@ -131,9 +131,9 @@ instructions:
   configMapKeyRef: {name: container-cves-instructions, key: instructions.md}
 evidence:
   include:
-  - {type: ch.bedag.vexplain.sbom.v1}
+  - {name: sbom, type: ch.bedag.vexplain.sbom.v1}
   onDemand:
-  - {type: ch.bedag.vexplain.presence.v1}
+  - {name: presence, type: ch.bedag.vexplain.presence.v1}
 matchConditions:
 - name: only-open
   expression: case.results.warn > 0
@@ -172,16 +172,37 @@ var _ = Describe("What an admin sets for the triage plane", func() {
 			"instructions are inline or from a ConfigMap, not both"))
 	})
 
-	It("refuses a type under include and onDemand at once", func() {
-		sbom := configv1beta1.TriageEvidenceType{Type: "ch.bedag.vexplain.sbom.v1"}
-		obj := playbook(&configv1beta1.PlaybookTriage{
+	// named is an entry under evidence, of one of two types.
+	named := func(name, typ string) configv1beta1.TriageEvidenceType {
+		return configv1beta1.TriageEvidenceType{Name: name, Type: "ch.bedag.vexplain." + typ + ".v1"}
+	}
+	withEvidence := func(include, onDemand []configv1beta1.TriageEvidenceType) *configv1beta1.Playbook {
+		return playbook(&configv1beta1.PlaybookTriage{
 			AgentProfileRef: configv1beta1.AgentProfileReference{Name: defaultName},
-			Evidence: &configv1beta1.TriageEvidence{Include: []configv1beta1.TriageEvidenceType{sbom},
-				OnDemand: []configv1beta1.TriageEvidenceType{sbom}},
+			Evidence:        &configv1beta1.TriageEvidence{Include: include, OnDemand: onDemand},
 		})
-		Expect(k8sClient.Create(ctx, obj)).To(refusedWith("spec.triage.evidence",
-			"a type is named once across include and onDemand"))
-	})
+	}
+	type types = []configv1beta1.TriageEvidenceType
+
+	DescribeTable("refuses evidence that uses a type or a name twice, or has no good name",
+		func(include, onDemand types, field, message string) {
+			Expect(k8sClient.Create(ctx, withEvidence(include, onDemand))).To(refusedWith(field, message))
+		},
+		Entry("a type under include and onDemand", types{named("a", "sbom")}, types{named("b", "sbom")},
+			"spec.triage.evidence", "a type and a name are used once across include and onDemand"),
+		Entry("a name under include and onDemand", types{named("a", "sbom")}, types{named("a", "presence")},
+			"spec.triage.evidence", "a type and a name are used once across include and onDemand"),
+		Entry("a type twice under include", types{named("a", "sbom"), named("b", "sbom")}, nil,
+			"spec.triage.evidence.include", "a type and a name are used once across include and onDemand"),
+		Entry("a name twice under include", types{named("a", "sbom"), named("a", "presence")}, nil,
+			"spec.triage.evidence.include[1]", "Duplicate value"),
+		Entry("no name", types{named("", "sbom")}, nil,
+			"spec.triage.evidence.include[0].name", "Required value"),
+		Entry("a name in capitals", types{named("SBOM", "sbom")}, nil,
+			"spec.triage.evidence.include[0].name", "should match"),
+		Entry("a name with a hyphen", types{named("a-b", "sbom")}, nil,
+			"spec.triage.evidence.include[0].name", "should match"),
+	)
 
 	DescribeTable("refuses a runner whose member doesn't match its type",
 		func(runner configv1alpha1.AgentRunner) {

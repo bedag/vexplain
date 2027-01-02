@@ -104,7 +104,7 @@ func (s *scene) hashOf(c cases.Case) string {
 	GinkgoHelper()
 	include := make([]configv1beta1.TriageEvidenceType, 0, len(s.types))
 	for _, t := range s.types {
-		include = append(include, configv1beta1.TriageEvidenceType{Type: t})
+		include = append(include, entry(t))
 	}
 	records, err := cases.Included(ctx, s.fake, include, c)
 	Expect(err).NotTo(HaveOccurred())
@@ -318,7 +318,7 @@ var _ = Describe("Verdicts", func() {
 		s.record(findingsType, "a", `{"vulnerabilities":[]}`)
 		editPlaybook(func(pb *configv1beta1.Playbook) {
 			pb.Spec.Triage.Evidence.Include = append(pb.Spec.Triage.Evidence.Include,
-				configv1beta1.TriageEvidenceType{Type: findingsType})
+				entry(findingsType))
 		})
 		countsAs(name, triagev1alpha1.ReasonSuperseded, nil)
 		Expect(inForce(assessment(Default, name)).Message).To(ContainSubstring("changed"))
@@ -426,7 +426,7 @@ func newVerdictWorld(t *testing.T, proposed map[string]triagev1alpha1.Outcome) *
 	w := &verdictWorld{names: map[string]string{}, evidence: &unreadable{Fake: &evidence.Fake{}}}
 	w.evidence.Serve(sbomType, evidence.Type{Subjects: []schema.GroupKind{{Group: subjectGroup, Kind: subjectKind}}})
 	pb := triagePlaybook(playbookName)
-	include := []configv1beta1.TriageEvidenceType{{Type: sbomType}}
+	include := []configv1beta1.TriageEvidenceType{{Name: "sbom", Type: sbomType}}
 	pb.Spec.Triage.Evidence = &configv1beta1.TriageEvidence{Include: include}
 	objects := make([]client.Object, 0, 1+len(proposed))
 	objects = append(objects, pb)

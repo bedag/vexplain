@@ -166,26 +166,34 @@ type PlaybookTriage struct {
 	Validations []TriageValidation `json:"validations,omitempty"`
 }
 
-// TriageEvidence lists the types of the records, which the hub already holds, that the agent may read. A type is named
-// once across both lists.
-// +kubebuilder:validation:XValidation:rule="!has(self.include) || !has(self.onDemand) || self.include.all(i, !self.onDemand.exists(o, o.type == i.type))",message="a type is named once across include and onDemand"
+// TriageEvidence lists the types of the records, which the hub already holds, that the agent may read. A type and a
+// name are used once across both lists.
+// +kubebuilder:validation:XValidation:rule="!has(self.include) || !has(self.onDemand) || self.include.all(i, !self.onDemand.exists(o, o.type == i.type || o.name == i.name))",message="a type and a name are used once across include and onDemand"
 type TriageEvidence struct {
 	// include lists the types whose records are in the case from the start.
 	// +optional
-	// +listType=atomic
+	// +listType=map
+	// +listMapKey=name
 	// +kubebuilder:validation:MaxItems=16
-	// +kubebuilder:validation:XValidation:rule="self.all(x, self.exists_one(y, y.type == x.type))",message="a type is named once across include and onDemand"
+	// +kubebuilder:validation:XValidation:rule="self.all(x, self.exists_one(y, y.type == x.type))",message="a type and a name are used once across include and onDemand"
 	Include []TriageEvidenceType `json:"include,omitempty"`
 	// onDemand lists the types whose records the agent may read when it wants them.
 	// +optional
-	// +listType=atomic
+	// +listType=map
+	// +listMapKey=name
 	// +kubebuilder:validation:MaxItems=16
-	// +kubebuilder:validation:XValidation:rule="self.all(x, self.exists_one(y, y.type == x.type))",message="a type is named once across include and onDemand"
+	// +kubebuilder:validation:XValidation:rule="self.all(x, self.exists_one(y, y.type == x.type))",message="a type and a name are used once across include and onDemand"
 	OnDemand []TriageEvidenceType `json:"onDemand,omitempty"`
 }
 
 // TriageEvidenceType names the records of one type that the agent may read, as a rule's input names them.
 type TriageEvidenceType struct {
+	// name is what the validations call the type: evidence.<name> is the list of its records.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z][a-zA-Z0-9]{0,62}$`
+	Name string `json:"name,omitempty"`
 	// type is the type of the evidence, named in reverse-DNS with a version, such as ch.bedag.vexplain.sbom.v1.
 	// +required
 	// +kubebuilder:validation:MinLength=1

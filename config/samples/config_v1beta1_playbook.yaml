@@ -38,9 +38,9 @@ spec:
       configMapKeyRef: {name: container-cves-instructions, key: instructions.md}
     evidence:                                           # all the evidence that the agent gets
       include:                                          # in the case from the start
-      - {type: ch.bedag.vexplain.sbom.v1}
+      - {name: sbom, type: ch.bedag.vexplain.sbom.v1}
       onDemand:                                         # the agent may ask for it
-      - {type: ch.bedag.vexplain.presence.v1}
+      - {name: presence, type: ch.bedag.vexplain.presence.v1}
     matchConditions:                                    # narrow the playbook's cases for every Investigation
     - name: only-open
       expression: case.results.warn > 0

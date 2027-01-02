@@ -35,6 +35,7 @@ import (
 const (
 	sbom     = "ch.bedag.vexplain.sbom.v1"
 	presence = "ch.bedag.vexplain.presence.v1"
+	sbomName = "sbom"
 )
 
 // sbomOf returns an SBOM of the design's image from cluster, with data.
@@ -90,8 +91,8 @@ func TestTheHashFollowsDataCoverageAndSource(t *testing.T) {
 func TestTheHashIgnoresAChangeInsideADetail(t *testing.T) {
 	const was = `{"packages": ["libbrotli1"], "platforms": [{"platform": "linux/amd64", "document": {"content": 1}}]}`
 	hashOf := func(data string) string {
-		include, err := cases.Included(t.Context(), detailed(data), []configv1beta1.TriageEvidenceType{{Type: sbom}},
-			caseOfImage())
+		include, err := cases.Included(t.Context(), detailed(data),
+			[]configv1beta1.TriageEvidenceType{{Name: sbomName, Type: sbom}}, caseOfImage())
 		require.NoError(t, err)
 		return hash(t, key, include)
 	}
