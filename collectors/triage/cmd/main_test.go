@@ -275,6 +275,10 @@ func TestTheHealthCheckFailsWhileTheCollectorCantReadItsCluster(t *testing.T) {
 	conn, err := r.dial(t.Context())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
-	_, err = healthpb.NewHealthClient(conn).Check(t.Context(), &healthpb.HealthCheckRequest{}, grpc.WaitForReady(true))
-	require.ErrorContains(t, err, "playbooks.config.vexplain.bedag.ch is forbidden")
+	check := func() error {
+		_, err := healthpb.NewHealthClient(conn).Check(t.Context(), &healthpb.HealthCheckRequest{}, grpc.WaitForReady(true))
+		return err
+	}
+	require.Eventually(t, func() bool { return check() != nil }, wait, 50*time.Millisecond)
+	require.ErrorContains(t, check(), "playbooks.config.vexplain.bedag.ch is forbidden")
 }

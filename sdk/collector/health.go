@@ -47,7 +47,7 @@ var apiServices = []string{
 const sourceTimeout = 5 * time.Second
 
 // healthService is the standard gRPC health service, whose check also fails while the collector can't
-// read its source.
+// read its source. Its Watch and List don't ask the source: vexplain calls Check alone.
 type healthService struct {
 	*health.Server
 	// source is CheckSource of the options, or nil.

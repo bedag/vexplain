@@ -112,8 +112,9 @@ type Options struct {
 	// CheckSource, when set, says whether the collector can read what its records rest on, and after a
 	// failure whether it has read that again. The server calls it at each health check, for 5 seconds at
 	// most, and fails that with its error, so that vexplain doesn't take old records for current ones. Its
-	// error reaches the Collector's status. For a collector that watches Kubernetes objects it is
-	// kubeaccess.Check.
+	// error reaches the Collector's status. It has to end when its context does. vexplain asks the
+	// collector for nothing while it fails, so the collector has to go on reading by itself. For a
+	// collector that watches Kubernetes objects it is kubeaccess.Check.
 	CheckSource func(ctx context.Context) error
 }
 

@@ -48,6 +48,10 @@ const metadataOnly = "application/json;as=PartialObjectMetadataList;g=meta.k8s.i
 // selectors that they asked with, and only its metadata. It returns the first error. After a request of an informer
 // failed, it also fails until the informer has asked again, since the collector holds its old state until then. A kind
 // that the cluster doesn't serve any more is left out until an informer asks for it again.
+//
+// It is meant for a collector whose informers stay the same. A path that no informer asks for any more is read until
+// the cluster answers 404, so a permission that is taken away for it later fails the check. A get of a single object
+// with a resourceVersion would count as a list.
 func Check(cfg *rest.Config) func(context.Context) error {
 	// Both are made before cfg gets the transport that follows the informers, so the check doesn't follow itself.
 	own := metadata.ConfigFor(cfg)

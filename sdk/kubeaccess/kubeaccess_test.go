@@ -199,15 +199,27 @@ func TestTheCheckWaitsUntilTheInformerHasReadAgain(t *testing.T) {
 				return nil, req.Context().Err()
 			})
 			cfg, check := cluster(t, &respond)
-			ctx, cancel := context.WithCancel(t.Context())
-			time.AfterFunc(time.Second, cancel)
-			require.ErrorIs(t, ask(ctx, t, cfg, watched), context.Canceled)
-			canceled := respond
+			hangs := respond
+			cancelOne := func() {
+				t.Helper()
+				ctx, cancel := context.WithCancel(t.Context())
+				time.AfterFunc(time.Second, cancel)
+				respond = hangs
+				require.ErrorIs(t, ask(ctx, t, cfg, watched), context.Canceled)
+			}
+			cancelOne()
 			respond = serves
 			require.NoError(t, check())
 
+			// So a failure before it stays one: the informer hasn't read anything since.
+			respond = refuses
+			require.NoError(t, ask(t.Context(), t, cfg, watched))
+			cancelOne()
+			respond = serves
+			require.EqualError(t, check(), waits)
+
 			// One that took too long does.
-			respond = canceled
+			respond = hangs
 			late, cancelLate := context.WithTimeout(t.Context(), time.Second)
 			defer cancelLate()
 			require.ErrorIs(t, ask(late, t, cfg, watched), context.DeadlineExceeded)
