@@ -124,8 +124,8 @@ type Options struct {
 	// reports.
 	Name, Version string
 	// Image finds the collector's own image, which its scan Jobs run. A scan asks for it once it holds a slot, and
-	// before it reads anything else: the collector starts without its permissions, which vexplain grants once it has
-	// read them, so the image can't be read as the collector starts. An error fails that scan alone.
+	// before it reads anything else: the collector can start before its permissions are bound, so the image can't
+	// always be read as the collector starts. An error fails that scan alone.
 	Image func(ctx context.Context) (string, error)
 	// Namespace is the collector's namespace, where its scan Jobs run.
 	Namespace string

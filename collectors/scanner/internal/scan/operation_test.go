@@ -797,9 +797,9 @@ func TestScanReturnsAnErrorOfTheJobRunner(t *testing.T) {
 	require.False(t, isStatus, "it reaches vexplain as unknown")
 }
 
-// The collector finds its own image, which its scan Jobs run, when a scan needs it: it starts without its permissions,
-// which vexplain grants once it has read them. A scan whose image can't be found fails with an error
-// that says so, before it reads a pod or a pull secret, and runs no Job. The next scan asks for the image again.
+// The collector finds its own image, which its scan Jobs run, when a scan needs it, since it can start before its
+// permissions are bound. A scan whose image can't be found fails with an error that says so, before it reads a pod or a
+// pull secret, and runs no Job. The next scan asks for the image again.
 func TestAScanThatCantFindTheCollectorsImageFailsAlone(t *testing.T) {
 	refused := errors.New(`pods "vexplain-collector-scanner-5d8f9-x2k4p" is forbidden`)
 	asked := 0

@@ -69,6 +69,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 	"github.com/prometheus/client_golang/prometheus"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/kubernetes"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
@@ -160,9 +161,9 @@ func serveMain(ctx context.Context, args []string, getenv func(string) string) i
 // without a cache: it reads a few objects per scan, by name, and must never hold the Secrets of the cluster. Its scan
 // Jobs run the image of its own pod, in its namespace, with the environment that its settings' scanPod.env give them,
 // and the pull secrets that the admin provides are in that namespace too, the operator's. It reads nothing of the
-// cluster before it serves: the collector starts without its permissions, which vexplain grants once it has read them,
-// and only a scan, which comes once the collector is Ready, reads with them. /metrics serves the
-// scanner's metrics with the SDK's.
+// cluster before it serves, since whoever installs the collector may bind its permissions later: its health check fails
+// while it can't list the scan Jobs, since it can't scan at all then. Without the teams' pull secrets alone it is
+// healthy, as it can still scan images that need none of them. /metrics serves the scanner's metrics with the SDK's.
 func serve(ctx context.Context, cfg *rest.Config, opts collector.Options, getenv func(string) string) error {
 	namespace := getenv(namespaceVariable)
 	if namespace == "" {
@@ -190,6 +191,19 @@ func serve(ctx context.Context, cfg *rest.Config, opts collector.Options, getenv
 		return fmt.Errorf("register the scanner's metrics: %w", err)
 	}
 	opts.Registry = registry
+	// The check has no limit on its requests: behind those of the running scans, it could wait until it fails.
+	unlimited := rest.CopyConfig(cfg)
+	unlimited.QPS = -1
+	checking, err := kubernetes.NewForConfig(unlimited)
+	if err != nil {
+		return fmt.Errorf("build the client of the health check: %w", err)
+	}
+	opts.CheckSource = func(ctx context.Context) error {
+		if _, err := checking.BatchV1().Jobs(namespace).List(ctx, metav1.ListOptions{Limit: 1}); err != nil {
+			return fmt.Errorf("list the scan Jobs in the namespace %s: %w", namespace, err)
+		}
+		return nil
+	}
 	return collector.Serve(ctx, scan.New(scan.Options{
 		Name:        collectorName,
 		Version:     version,
@@ -204,8 +218,7 @@ func serve(ctx context.Context, cfg *rest.Config, opts collector.Options, getenv
 
 // ownImageOnce returns how the scans find the collector's own image, which their Jobs run: the first scan that needs it
 // reads it from the collector's pod, and the image is kept from then on. A read that fails, such as one that the API
-// server refuses before vexplain has granted the collector its permissions, fails that scan alone, and the next scan
-// reads again.
+// server refuses, fails that scan alone, and the next scan reads again.
 func ownImageOnce(c client.Reader, namespace, pod string) func(context.Context) (string, error) {
 	var mu sync.Mutex
 	var found string
