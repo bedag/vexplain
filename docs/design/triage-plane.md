@@ -1138,10 +1138,8 @@ Its revision of 2026-12-13, the way back into reports (section 10), changes thes
   [0017](../decisions/0017-generic-verdicts.md)** gain a note in their status line: 0027 refines the first two, 0028
   the third.
 - **The Assessment's `status.verdict`** gains the deciding Verdict's message and the properties that count.
-- **The triage collector's permissions,** get, list and watch on Playbooks and Assessments, go into a ceiling of the
-  hub's alone, beside the scanner's in `config/rbac/scanner`, which the spoke's install leaves out, so the spoke's
-  manager gains nothing on the `triage` group. The hub's manager, which grants them, holds them already through
-  `manager-hub`.
+- **The triage collector's permissions,** list and watch on Playbooks and Assessments, are in a role of the hub's
+  part, which the spoke's install leaves out.
 - **`AGENTS.md`, [`docs/triage.md`](../triage.md) and the samples:** the triage collector, its Collector in the hub's
   install, and the triage rule in the sample playbook, with the guide's warning against listing the triage type under
   `triage.evidence.include`.

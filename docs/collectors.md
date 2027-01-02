@@ -61,12 +61,12 @@ read the catalog.
 | Service | Call | Does |
 |---|---|---|
 | Identity | `GetInfo` | The collector's name, its version, the versions of the API that it speaks, and its feeds with their versions. |
-| Identity | `GetCapabilities` | What the collector does: its roles, the kinds that it introduces, the types that it produces with their schemas, whether it watches, its operations, its schedules, the schema of its settings and the Kubernetes permissions that it needs. |
+| Identity | `GetCapabilities` | What the collector does: its roles, the kinds that it introduces, the types that it produces with their schemas, whether it watches, its operations, its schedules and the schema of its settings. |
 | Identity | `ValidateSettings` | What is wrong with settings beyond what their schema finds. Nothing means that they are valid. |
 | Evidence | `Watch` | The collector's stream: its current records, then each change, its bookmarks and its feeds' changes. |
 | Evidence | `Invoke` | One operation for one subject: the records of its answer, or a failure as the call's gRPC status. |
 | Evidence | `Fire` | One of the collector's schedules, now. It answers within 10 seconds. |
-| Health | `grpc.health.v1` | `SERVING` or not. |
+| Health | `grpc.health.v1` | `SERVING` while the collector can read its source ([the health check](#the-health-check)). |
 
 The services and their messages are defined in
 [`sdk/proto/vexplain/collector/v1beta1/collector.proto`](../sdk/proto/vexplain/collector/v1beta1/collector.proto): a
@@ -125,8 +125,8 @@ the age; `-o wide` adds the last success and the package.
 - **`Ready`** is True with `Healthy` while the collector answers its health check, and Unknown with `Progressing`
   while its Deployment rolls out, or `NoData` while a check fails within the grace after a start. False says why the
   collector can't be used: `CollectorFailing`, `PackageInvalid`, `UnsupportedAPIVersion`, `WrongRole`,
-  `SettingsInvalid`, `TriggersInvalid`, `ProducesInvalid`, `PermissionsNotAllowed`, `MissingPermissions` or
-  `RuntimeConfigInvalid`, with a message. vexplain streams from and asks only a collector that is Ready.
+  `SettingsInvalid`, `TriggersInvalid`, `ProducesInvalid` or `RuntimeConfigInvalid`, with a message. vexplain streams
+  from and asks only a collector that is Ready.
 - **`Conflicted`** is True with `TypeConflict` while a type that the collector declares is declared by a Collector of
   another name too, or a kind that it introduces is introduced with another key or scope, and its message says which
   ([the catalog](#the-catalog)). It is False with `NoConflict` otherwise. A Collector in conflict stays Ready. Only the
@@ -147,26 +147,87 @@ the age; `-o wide` adds the last success and the package.
 
 ### Permissions
 
-- **A collector declares what it needs from the Kubernetes API** in its capabilities, as RBAC rules: API groups,
-  resources and verbs, and whether they hold only in its own namespace, vexplain's. Declare what it needs and no more.
-  Reads of workloads stay get, list and watch.
-- **The OperatorConfig's `spec.collectors.permissions` says what vexplain does with them.** `Grant`, the default,
-  grants them to the collector's service account, through a ClusterRole, a Role and their bindings named
-  `vexplain-collector-<name>`, within the admin's ceilings and outside the deny list. `Check` grants nothing, and
-  checks that the service account holds them, for a cluster whose RBAC is managed elsewhere.
-- **The ceilings** are aggregated ClusterRoles: `vexplain-collector` for the whole cluster, and
-  `vexplain-collector-namespaced` for vexplain's namespace. An admin extends one with a ClusterRole that carries the
-  label `rbac.vexplain.bedag.ch/aggregate-to-collector: "true"`, or
-  `rbac.vexplain.bedag.ch/aggregate-to-collector-namespaced: "true"`. The install's defaults hold exactly what the
-  built-in collectors declare, and vexplain's manager holds both ceilings, since Kubernetes lets it grant only what it
-  holds.
-- **The deny list,** `spec.collectors.deniedPermissions`, wins over the ceilings. Unless it says otherwise, it denies
-  list and watch on Secrets.
-- **A rule outside the ceilings, or one that the deny list refuses,** makes the Collector `PermissionsNotAllowed`, and
-  vexplain grants none of its rules. One that the service account lacks makes it `MissingPermissions`.
-- **A collector starts without its permissions,** since vexplain learns them from `GetCapabilities`. So answer
-  `GetInfo` and `GetCapabilities` before you use any, and let a read that is refused fail that piece of work, never
-  the collector.
+- **vexplain grants a collector nothing.** One that reads the Kubernetes API needs a role, and whoever installs the
+  collector binds it to its service account, `vexplain-collector-<name>`, in the namespace of its manager:
+  `vexplain-system` for the role `Spoke`, and `vexplain-hub` for `Hub`. For the built-in collectors, the install
+  does it.
+- **Ship your collector as one file,** so that an admin can read what it may do before they apply it. This one is
+  for the role `Spoke`, the default:
+
+  ```yaml
+  apiVersion: config.vexplain.bedag.ch/v1beta1
+  kind: Collector
+  metadata:
+    name: hello
+  spec:
+    package: artifacts.example/collectors/hello:0.1.0
+  ---
+  apiVersion: rbac.authorization.k8s.io/v1
+  kind: ClusterRole
+  metadata:
+    name: vexplain-collector-hello
+  rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list, watch]
+  ---
+  apiVersion: rbac.authorization.k8s.io/v1
+  kind: ClusterRoleBinding
+  metadata:
+    name: vexplain-collector-hello
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: vexplain-collector-hello
+  subjects:
+  - kind: ServiceAccount
+    name: vexplain-collector-hello
+    namespace: vexplain-system
+  ```
+
+  For the role `Hub`, or where an install names its namespaces differently, the binding's `namespace` is another
+  one. What the collector needs in its own namespace alone goes into a Role and a RoleBinding there. A collector
+  that reads nothing of the Kubernetes API needs only the `Collector`.
+- **Give it what it uses and no more.** Reads of workloads stay get, list and watch. A kind that it watches needs
+  `list` and `watch`.
+- **A collector can start before its role is bound.** So answer `GetInfo` and `GetCapabilities` before you read
+  anything, and let a read that is refused fail that piece of work, never the collector. **A refused read must never
+  look like nothing found:** in a `Watch`, send `initial_events_end` only once every list has succeeded, and end the
+  stream with `UNAVAILABLE` otherwise.
+- **Update with the whole file,** not with a new `package` alone, since the new version may need more.
+  `kubectl delete -f` with the file removes the collector and its permissions. Deleting the `Collector` alone leaves
+  the role and the binding. If a runtime config gives the collector another service account, bind the role to that
+  one.
+
+### The health check
+
+**A collector's health check has to fail while it can't read its source,** because its role is gone, its token is
+refused or the network is cut, for example, and after that until it has read everything again. Otherwise vexplain
+takes its old records for current ones, and a pass that rests on them stands. vexplain can't tell whether your
+collector does this.
+
+- **A collector that watches Kubernetes objects** needs one line, before it makes its first client from `cfg`:
+
+  ```go
+  opts.CheckSource = kubeaccess.Check(cfg)
+  ```
+
+  `kubeaccess` is a package of [the SDK](#the-go-sdk). At each health check it reads one object of each kind that
+  the collector's informers list and watch, and only its metadata. After a failure it also waits until they have
+  read again.
+- **For another source,** such as a repository, give `CheckSource` a function of your own. The simplest returns the
+  error of the last read, and nil if that worked. It has 5 seconds. The error ends up in the Collector's status, so
+  it must hold no password and no token.
+- **A collector that reads only to answer a call can do without,** since that call then fails. Its earlier answers
+  count until their maximum age, if they have one. The scanner is such a collector. It has a check all the same, which
+  fails only when the API server refuses it the Jobs that it scans with: without the check, a missing role would show
+  only in the error of each image, and the collector would stay Ready.
+- **In another language,** answer `grpc.health.v1.Health/Check` with the status `UNAVAILABLE` and a message that
+  says why.
+- **vexplain asks every 30 seconds.** While the check fails, the Collector is `CollectorFailing` with that message,
+  or `NoData` in the first two minutes after it was created or its manager started. vexplain opens no stream from it
+  and asks it for nothing. Its last records count until its grace is over ([the heartbeat](#the-heartbeat)). From
+  then on they are out of date, and the findings that rest on them are held open.
 
 ## The record
 
@@ -694,6 +755,7 @@ dependencies. It has version numbers of its own, and the promise of the API that
 | `sdk/evidence` | The built-in types: their names, their data as Go types, and their schemas (`evidence.Schema`), with `TypePattern`, `KindImage` and `WorkloadKinds`. |
 | `sdk/conformance`, `sdk/cmd/vexplain-conformance` | The conformance kit and its command (below). |
 | `sdk/scope`, `sdk/attribution`, `sdk/workloads` | What the built-in collectors share: which pods vexplain's scope analyses, the allowlists of owner attribution, and what a pod runs and who owns it. |
+| `sdk/kubeaccess` | The [health check](#the-health-check) of a collector that watches Kubernetes objects. |
 | `sdk/podtemplate`, `sdk/jobs` | The standard template of the pods that a collector creates itself, and a throwaway Job that prints one line, as the scanner's scans do. |
 
 **You write what the collector does.** Every collector implements `collector.Collector`: `Info`, its name and version,
@@ -843,10 +905,10 @@ vexplain ships six collectors, in `collectors/`, each with a `Dockerfile` of its
 
 `sdk/evidence` holds the data and the schemas of presence, sbom, vulnerable-packages and exposure; the types of
 config-secrets, of the scanner's image contents and of triage are the collectors' own. The default install deploys all
-six, a hub's install leaves out the three that read the cluster itself, and a spoke's install has only those three.
-The defaults of the ceilings hold what they declare, the scanner's and the triage collector's apart in
-`config/rbac/scanner` and `config/rbac/triage`, which a spoke's install leaves out. None of their stream types has a
-maximum age.
+six, a hub's install leaves out the three that read the cluster itself, and a spoke's install has only those three. The
+install binds their permissions, with a file for each in `config/rbac/spoke-collectors` and
+`config/rbac/hub-collectors`. The vulnerabilities collector reads nothing of the Kubernetes API. None of their stream
+types has a maximum age.
 
 ### workloads
 
@@ -1033,7 +1095,8 @@ only while a pod exists.
 - [ ] A field that holds an owner's value is marked `x-vexplain-withheld`, so that an agent doesn't see it.
 - [ ] A failure is a gRPC status with a message that says why.
 - [ ] The settings have a schema that stands alone, and no setting is a secret.
-- [ ] The permissions are what the collector needs, and no more.
+- [ ] The role in its file gives what the collector uses, and no more.
+- [ ] Its health check fails while it can't read its source.
 - [ ] The conformance test passes, with invalid settings and an invocation of each operation.
 - [ ] The image runs as non-root with a read-only root filesystem, and `GetInfo` reports its version.
 

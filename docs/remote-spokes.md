@@ -71,9 +71,16 @@ kubectl logs -n vexplain-hub deployment/vexplain-hub-controller-manager | grep "
 
 - **Three, by default:** `vexplain-hub` for the hub, `vexplain-triage` for `vexplain-mcp`, `vexplain-agent` and the
   advisories server with the Secrets that you write for them, and `vexplain-system` for the spoke. On the hub's cluster
-  the spoke's manager can still `get` any Secret by name, the hub's among them, in either layout: both managers hold the
-  collectors' ceiling `vexplain-collector`, which takes in the scanner's `get` on Secrets there. A cluster with the
-  spoke alone runs no scanner, and its ceiling grants nothing on Secrets.
+  no manager can read a Secret of another namespace, but for the three certificates that the hub's manager writes in
+  `vexplain-triage`. Of vexplain's other parts only the scanner can, to pull images with the pull secrets of their pods.
+  Each of these answers `no`, unless a binding of your own gives the permission:
+
+  ```sh
+  for manager in vexplain-hub:vexplain-hub-controller-manager vexplain-system:vexplain-controller-manager; do
+    kubectl auth can-i get secrets -A --as system:serviceaccount:$manager
+  done
+  ```
+
 - **One, shared:** an overlay of the install that sets one namespace, drops the other two Namespaces, and sets again the
   namespaces that the install takes from its accounts; add `monitoring.yaml` to `resources` if you install it. The
   repository's render tests check this overlay on `config/default` and `config/monitoring`, as
@@ -113,11 +120,11 @@ kubectl logs -n vexplain-hub deployment/vexplain-hub-controller-manager | grep "
   ```
 
   It costs this: `vexplain-mcp` and `vexplain-agent`, which handle text from outside, can then read every Secret of the
-  namespace, the clusters' credentials and the key of vexplain's own authority among them; the spoke manager's Role in
-  the namespace adds create, update and delete on the hub's Secrets, the clusters' credentials among them, to the read
-  that the ceiling gives it already; both managers' network policies for the collectors select every collector of the
-  namespace, so each manager's pods may reach every collector's API port; and the hub's and the spoke's ServiceMonitors
-  for the collectors, once you enable them, each select every collector, so each is scraped twice.
+  namespace, the clusters' credentials and the key of vexplain's own authority among them; the spoke's manager can read,
+  create, change and delete the hub's Secrets, each by its name; both managers' network policies for the collectors
+  select every collector of the namespace, so each manager's pods may reach every collector's API port; and the hub's
+  and the spoke's ServiceMonitors for the collectors, once you enable them, each select every collector, so each is
+  scraped twice.
 - **Three of your own:** compose the parts, each in an overlay that sets a namespace of its own, with the CRDs,
   `config/shared` and the components `config/components/own-cluster` and `config/components/triage`. The component
   `own-cluster` declares the `Spoke` `local` and grants the hub's manager its token. Both components take the namespaces
@@ -143,8 +150,8 @@ kubectl logs -n vexplain-hub deployment/vexplain-hub-controller-manager | grep "
 - **A hub that doesn't watch its own cluster:** `config/hub` installs the hub's part and the agent's servers, with no
   `Spoke`. Nothing writes the status of its `OperatorConfig default` there, since that controller runs in the spoke's
   manager; both managers read the cluster's OperatorConfig. The hub reads it for the cluster of its Hub-role heartbeats,
-  its collectors' context, the permission policy and the deny list for its collectors' grants, and the agent's state.
-  The overlay for one namespace fits it too. For namespaces of your own, leave out `spoke` and `own-cluster`.
+  its collectors' context and the agent's state. The overlay for one namespace fits it too. For namespaces of your own,
+  leave out `spoke` and `own-cluster`.
 
 The hub's namespace holds its Secrets: the clusters' credentials, the hub's tokens, the key of vexplain's own authority
 and the scanner's registry logins. The models' keys and the MCP servers' headers are in `vexplain-triage`, and
@@ -399,6 +406,14 @@ kubectl --context cluster-b delete --ignore-not-found -k cluster-b/
 
 If `monitoring.yaml` was applied there too, delete it with `kubectl --context cluster-b` before `make undeploy`, or
 before the last command.
+
+**Then delete the roles and bindings that you added for collectors,** on each cluster. They outlive the install,
+and whoever gets a namespace of that name could create the account and have its permissions. This lists the
+bindings:
+
+```sh
+kubectl get rolebindings,clusterrolebindings -A -o wide | grep -E 'vexplain-(hub|triage|system)/'
+```
 
 **A `Spoke` that won't go,** because the hub's manager is gone for good, as when the hub was uninstalled first, keeps
 its finalizer. Remove it by hand:
