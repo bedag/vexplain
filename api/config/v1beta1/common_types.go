@@ -26,8 +26,8 @@ package v1beta1
 // value. An empty value asks for nothing.
 const AnnotationRunNow = "vexplain.bedag.ch/run-now"
 
-// LabelMCPHeaders, with the value "true", marks a Secret of the operator's namespace whose value an MCPServer may send
-// as a header. A Secret without it is never read for a header.
+// LabelMCPHeaders, with the value "true", marks a Secret of the namespace of vexplain-mcp whose value an MCPServer may
+// send as a header. A Secret without it is never read for a header.
 const LabelMCPHeaders = "vexplain.bedag.ch/mcp-headers"
 
 // Instructions hold text for the agent: inline, or from a ConfigMap in the operator's namespace. At most one is set.
@@ -44,8 +44,8 @@ type Instructions struct {
 	ConfigMapKeyRef *ConfigMapKeyRef `json:"configMapKeyRef,omitempty"`
 }
 
-// SecretKeyRef points to one key of a Secret in the operator's namespace. The config kinds are
-// cluster-scoped, so the namespace is not part of the reference: it is always the operator's.
+// SecretKeyRef points to one key of a Secret in the namespace of vexplain-agent for a ModelConfig, and of
+// vexplain-mcp for an MCPServer. The config kinds are cluster-scoped, so the namespace is not part of the reference.
 type SecretKeyRef struct {
 	// name is the name of the Secret.
 	// +required
@@ -129,7 +129,7 @@ const (
 	// ReasonAvailable means the last probe of a model endpoint succeeded. Ready is True.
 	ReasonAvailable = "Available"
 	// ReasonSecretNotFound means the Secret with the API key can't be used: it doesn't exist in
-	// the operator's namespace, it doesn't carry the label vexplain.bedag.ch/llm-api-key: "true",
+	// the namespace of vexplain-agent, it doesn't carry the label vexplain.bedag.ch/llm-api-key: "true",
 	// or it holds no value under the key. Ready is False, and no probe runs. The message names
 	// the Secret, and never a value.
 	ReasonSecretNotFound = "SecretNotFound"
@@ -145,7 +145,7 @@ const (
 	// and the message names the tools.
 	ReasonToolNotOffered = "ToolNotOffered"
 	// ReasonHeaderSecretNotLabelled means the Secret of a header that an MCPServer sends can't be used: it doesn't
-	// exist in the operator's namespace, it doesn't carry the label vexplain.bedag.ch/mcp-headers: "true", or it
+	// exist in the namespace of vexplain-mcp, it doesn't carry the label vexplain.bedag.ch/mcp-headers: "true", or it
 	// holds no value under the key. Ready is False, and the server is asked nothing. The message names the Secret,
 	// and never a value.
 	ReasonHeaderSecretNotLabelled = "HeaderSecretNotLabelled"

@@ -76,6 +76,7 @@ type options struct {
 	certFile, keyFile string
 	authorityFile     string
 	operatorNamespace string
+	namespace         string
 	mcpTokenFile      string
 	mcpURL            string
 	manager           string
@@ -89,14 +90,16 @@ func (o *options) addFlags(flags *flag.FlagSet) {
 	flags.StringVar(&o.keyFile, "tls-private-key-file", "", "The file of the serving certificate's key. Required.")
 	flags.StringVar(&o.authorityFile, "authority-bundle-file", "", "The file of the PEM bundle of vexplain's own "+
 		"authority, which alone checks vexplain-mcp's certificate. Required.")
-	flags.StringVar(&o.operatorNamespace, "operator-namespace", "vexplain-hub", "The operator's namespace, which "+
-		"holds the Secrets of the models' API keys and the manager's ServiceAccount.")
+	flags.StringVar(&o.operatorNamespace, "operator-namespace", "vexplain-hub", "The hub's namespace, which "+
+		"holds the ServiceAccount of the manager that hands out the cases. Required.")
+	flags.StringVar(&o.namespace, "namespace", "vexplain-triage", "The namespace that vexplain-agent runs in, which "+
+		"holds the Secrets of the models' API keys. Required.")
 	flags.StringVar(&o.mcpTokenFile, "mcp-token-file", "", "The file of the projected ServiceAccount token for the "+
 		"audience vexplain-mcp, which the kubelet renews. Required.")
 	flags.StringVar(&o.mcpURL, "mcp-url", "", "The URL of vexplain-mcp's Service, the only MCP server that a case is "+
 		"run against and that the token goes to. Required, HTTPS.")
 	flags.StringVar(&o.manager, "manager", "vexplain-hub-controller-manager",
-		"The manager's ServiceAccount, in the operator's namespace: the only caller that may hand out a case.")
+		"The manager's ServiceAccount, in the hub's namespace: the only caller that may hand out a case.")
 }
 
 func main() {
@@ -121,7 +124,7 @@ func main() {
 // +kubebuilder:rbac:groups=authorization.k8s.io,resources=subjectaccessreviews,verbs=create
 
 const (
-	// service is vexplain-agent's Service, in the operator's namespace, under whose name the manager issues the
+	// service is vexplain-agent's Service, in its own namespace, under whose name the manager issues the
 	// serving certificate and the agent card names the endpoint.
 	service = "vexplain-agent"
 	// eventSource is the name that the ModelConfigs' events carry as their reporting controller, as the manager's do.
@@ -137,7 +140,7 @@ func (o options) check() error {
 	required := []struct{ flag, value string }{
 		{"--tls-cert-file", o.certFile}, {"--tls-private-key-file", o.keyFile},
 		{"--authority-bundle-file", o.authorityFile}, {"--operator-namespace", o.operatorNamespace},
-		{"--mcp-token-file", o.mcpTokenFile}, {"--mcp-url", o.mcpURL},
+		{"--namespace", o.namespace}, {"--mcp-token-file", o.mcpTokenFile}, {"--mcp-url", o.mcpURL},
 	}
 	for _, r := range required {
 		if r.value == "" {
@@ -162,9 +165,9 @@ func run(ctx context.Context, config func() (*rest.Config, error), o options) er
 	}
 	mgr, err := ctrl.NewManager(restConfig, ctrl.Options{
 		Scheme: scheme,
-		// Of the Secrets, the cache holds those of the operator's namespace that carry the label of a model's key
+		// Of the Secrets, the cache holds those of vexplain-agent's own namespace that carry the label of a model's key
 		// alone. check has refused an empty namespace, which to a cache means every namespace.
-		Cache: models.CacheOptions(o.operatorNamespace),
+		Cache: models.CacheOptions(o.namespace),
 		// As the manager's: over HTTPS with a certificate of its own making, to a caller whose token may read /metrics.
 		Metrics: metricsserver.Options{BindAddress: o.metricsAddress, SecureServing: true,
 			FilterProvider: filters.WithAuthenticationAndAuthorization},
@@ -174,7 +177,7 @@ func run(ctx context.Context, config func() (*rest.Config, error), o options) er
 	}
 	// One replica runs, without leader election: a lost lease would end the process, and its running runs with it.
 	reconciler := &models.ModelConfigReconciler{Client: mgr.GetClient(), Scheme: mgr.GetScheme(),
-		OperatorNamespace: o.operatorNamespace, Recorder: mgr.GetEventRecorder(eventSource)}
+		Namespace: o.namespace, Recorder: mgr.GetEventRecorder(eventSource)}
 	if err := reconciler.SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the ModelConfig controller: %w", err)
 	}
@@ -191,7 +194,7 @@ func run(ctx context.Context, config func() (*rest.Config, error), o options) er
 		return identity.Review(ctx, mgr.GetClient(), token, identity.AudienceAgent)
 	}
 	a2aHandler := a2a.NewHandler(handOut, verify, identity.ServiceAccountName(o.operatorNamespace, o.manager),
-		"https://"+service+"."+o.operatorNamespace+".svc")
+		"https://"+service+"."+o.namespace+".svc")
 
 	// The manager renews the certificate in its Secret, and the watcher serves the files as they are now.
 	certificate, err := certwatcher.New(o.certFile, o.keyFile)

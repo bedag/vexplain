@@ -103,8 +103,10 @@ const (
 )
 
 // The Authority reads its own Secret and the TLS Secrets that it issues through the API reader, because
-// the manager's cache holds no Secret, and creates and updates them in the operator's namespace. Markers generate no
-// bindings: config/manager/manager_secrets_rolebinding.yaml binds the Role.
+// the manager's cache holds no Secret, and creates and updates them in the operator's namespace, and those of
+// EnsureServerIn in the namespace that it is given. For that one this marker grants nothing: the hub's manager holds
+// the role manager-triage there, from the markers of internal/remote/triageaccess. Markers generate no bindings:
+// config/manager/manager_secrets_rolebinding.yaml binds the Role of this one.
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;create;update,namespace=vexplain-system
 
 // Authority is the certificate authority of the collectors and of the API servers, which a process of the operator loads
@@ -126,7 +128,7 @@ type Authority struct {
 	// mu guards ca and clientCert.
 	mu sync.Mutex
 	// ca is the authority, which the first call that needs it loads (EnsureCA, EnsureServer, EnsureAPIServer,
-	// CABundle or ClientTLS), and a call loads again once it has 90 days left.
+	// EnsureServerIn, CABundle or ClientTLS), and a call loads again once it has 90 days left.
 	ca *keyPair
 	// clientCert is the operator's client certificate; nil until ClientTLS first issues it.
 	clientCert *tls.Certificate
@@ -307,7 +309,7 @@ func caCurrent(cert *x509.Certificate, now time.Time) bool {
 // exist. It creates a Secret that doesn't exist, and otherwise changes the data only, so the labels and
 // the owner that the deployer set stay.
 func (a *Authority) EnsureServer(ctx context.Context, collector string) (renewed bool, err error) {
-	return a.ensureLeaf(ctx, SecretName(collector), ServiceName(collector), x509.ExtKeyUsageServerAuth,
+	return a.ensureLeaf(ctx, a.namespace, SecretName(collector), ServiceName(collector), x509.ExtKeyUsageServerAuth,
 		serverNames(collector, a.namespace))
 }
 
@@ -316,10 +318,15 @@ func (a *Authority) EnsureServer(ctx context.Context, collector string) (renewed
 // .svc.cluster.local. The bare name serves the callers in the server's own namespace, so that an address that names it
 // holds no namespace, as the MCPServer of the advisories server does. The API servers' Services never start with
 // vexplain-collector-, so no collector's certificate names one, and theirs can't call a collector. The servers of the
-// triage plane get their certificates the same way, and the same holds for their Services.
+// triage plane get their certificates the same way, from EnsureServerIn, and the same holds for their Services.
 func (a *Authority) EnsureAPIServer(ctx context.Context, service string) (renewed bool, err error) {
-	name := service + "." + a.namespace + ".svc"
-	return a.ensureLeaf(ctx, service+"-tls", service, x509.ExtKeyUsageServerAuth,
+	return a.EnsureServerIn(ctx, a.namespace, service)
+}
+
+// EnsureServerIn is EnsureAPIServer for a Service of another namespace, into which the Secret goes.
+func (a *Authority) EnsureServerIn(ctx context.Context, namespace, service string) (renewed bool, err error) {
+	name := service + "." + namespace + ".svc"
+	return a.ensureLeaf(ctx, namespace, service+"-tls", service, x509.ExtKeyUsageServerAuth,
 		[]string{service, name, name + ".cluster.local"})
 }
 
@@ -332,15 +339,15 @@ func (a *Authority) CABundle(ctx context.Context) ([]byte, error) {
 	return bytes.Clone(ca.certPEM), nil
 }
 
-// ensureLeaf writes the TLS Secret of the name with a certificate that the authority issues under the name commonName,
-// for usage alone and for dnsNames, or renews it, as EnsureServer says.
-func (a *Authority) ensureLeaf(ctx context.Context, secretName, commonName string, usage x509.ExtKeyUsage,
+// ensureLeaf writes the TLS Secret of the name in namespace with a certificate that the authority issues under the name
+// commonName, for usage alone and for dnsNames, or renews it, as EnsureServer says.
+func (a *Authority) ensureLeaf(ctx context.Context, namespace, secretName, commonName string, usage x509.ExtKeyUsage,
 	dnsNames []string) (renewed bool, err error) {
 	ca, err := a.ensureCA(ctx)
 	if err != nil {
 		return false, err
 	}
-	key := client.ObjectKey{Namespace: a.namespace, Name: secretName}
+	key := client.ObjectKey{Namespace: namespace, Name: secretName}
 	var secret corev1.Secret
 	err = a.reader.Get(ctx, key, &secret)
 	found := err == nil

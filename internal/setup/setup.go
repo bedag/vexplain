@@ -102,14 +102,15 @@ var (
 	AddToScheme = schemeBuilder.AddToScheme
 )
 
-// CacheOptions returns the options of the manager's cache. It holds no Secret: the manager reads
-// the Secrets of its certificates through the API reader. It never reads the LLM keys, so their values
-// stay out of the manager's memory, and it reads no Secret outside its namespace.
+// CacheOptions returns the options of the manager's cache. It holds no Secret: the manager reads the Secrets of its
+// certificates through the API reader. It never reads the LLM keys, so their values stay out of the manager's memory.
+// Outside its namespace, only the hub's manager reads a Secret or a ConfigMap: the certificates of the triage plane's
+// servers and the ConfigMap vexplain-ca, in their namespace, through the API reader (EnsureServing).
 //
-// It holds the Deployments, Services, service accounts and pods of operatorNamespace only, where the
-// deployer runs the collectors, so the operator needs no right on them elsewhere: the collectors
-// read the pods of the cluster, and the operator doesn't. It holds the ConfigMaps of operatorNamespace only too, which
-// are those of the AgentProfiles' instructions, and so it reads no ConfigMap elsewhere.
+// It holds the Deployments, Services, service accounts and pods of operatorNamespace only, where the deployer runs the
+// collectors, so the operator needs no right on them elsewhere: the collectors read the pods of the cluster, and the
+// operator doesn't. It holds the ConfigMaps of operatorNamespace only too, which are those of the AgentProfiles'
+// instructions, and so its cache holds no ConfigMap of another namespace.
 //
 // It holds the ClusterRoles, ClusterRoleBindings, and the Roles and RoleBindings of
 // operatorNamespace, that carry the collector label: those through which the deployer grants the
@@ -195,6 +196,9 @@ type Options struct {
 	// HubClient is the uncached client of the hub API server. Nil means one of the hub's own cluster's API server. A
 	// test passes the client of an API server that it runs in its process.
 	HubClient client.WithWatch
+	// TriageNamespace is the namespace of vexplain-mcp, vexplain-agent and the advisories server, into which the hub
+	// writes their certificates. Empty means that it writes none. It matters where the mode runs the hub role.
+	TriageNamespace string
 	// MCPURL is the address of vexplain-mcp, which the hub's triage controller tells a runner to read its case from.
 	// It matters where the mode runs the hub role.
 	MCPURL string
@@ -471,7 +475,8 @@ const apiServerResync = time.Minute
 // registerAPIServers adds the runnable that issues the API servers' certificates and sets their APIServices'
 // caBundle, at once and every minute, and with them the certificates of the triage plane's servers, whose callers
 // trust the bundle that it publishes. It runs on the leader. A spoke's manager sets its own API server's bundle, the
-// hub's manager the hub server's, and with it the triage plane's servers' certificates.
+// hub's manager the hub server's, and with it the triage plane's servers' certificates, where it is told their
+// namespace.
 func registerAPIServers(mgr ctrl.Manager, opts Options, authority *certs.Authority) error {
 	servers := APIServersOf(opts.Mode)
 	if err := mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
@@ -480,8 +485,8 @@ func registerAPIServers(mgr ctrl.Manager, opts Options, authority *certs.Authori
 				logf.FromContext(ctx).Error(err, "ensure the API servers' certificates and APIServices, trying again")
 			}
 			if opts.Mode == ModeHub {
-				if err := EnsureServing(ctx, mgr.GetClient(), mgr.GetAPIReader(), authority, opts.OperatorNamespace,
-					ServingOf(opts.Mode)); err != nil {
+				if err := EnsureServing(ctx, mgr.GetClient(), mgr.GetAPIReader(), authority, opts.TriageNamespace,
+					ServingOf(opts.Mode, opts.TriageNamespace)); err != nil {
 					logf.FromContext(ctx).Error(err, "ensure the certificates of the triage plane's servers, trying again")
 				}
 			}

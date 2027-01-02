@@ -1,5 +1,5 @@
-# The roles that both parts of an install use: config/shared ships its ClusterRoles once, and the manager's base in
-# config/manager takes the one Role, which each part puts in its manager's namespace. The bindings of a manager's
+# The roles that the parts of an install use: config/shared ships its ClusterRoles once, and the manager's base in
+# config/manager takes the one Role, which a part puts in its manager's namespace. The bindings of a manager's
 # account are config/manager's.
 resources:
 # manager-role, a ClusterRole and a Role of the operator's namespace, which controller-gen generates.

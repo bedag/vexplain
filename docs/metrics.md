@@ -15,8 +15,8 @@ the kustomization of each part's manager:
 
 Then apply the install as before.
 
-A release does without the checkout: it carries `monitoring.yaml` beside `install.yaml`, with the same objects for both
-parts, and the alerts. Apply it after `install.yaml`, where the Prometheus Operator's CRDs are installed:
+A release does without the checkout: it carries `monitoring.yaml` beside `install.yaml`, with the same objects for every
+part, and the alerts. Apply it after `install.yaml`, where the Prometheus Operator's CRDs are installed:
 
 ```sh
 kubectl apply -f https://github.com/bedag/vexplain/releases/download/<version>/monitoring.yaml
@@ -31,6 +31,9 @@ namespace of your Prometheus:
 ```sh
 kubectl label namespace <prometheus-namespace> metrics=enabled
 ```
+
+It also has to be allowed to find Services and pods in each of vexplain's namespaces, `vexplain-triage` too, and to
+follow the namespaces that a ServiceMonitor names.
 
 What the Prometheus then reaches:
 
@@ -287,7 +290,7 @@ request, so ten failures are several cases.
 
 ```sh
 kubectl describe modelconfig <name>
-kubectl logs -n vexplain-hub deployment/vexplain-agent
+kubectl logs -n vexplain-triage deployment/vexplain-agent
 ```
 
 The metric `vexplain_llm_requests_total` says how they failed: `unauthorized` is a key that the endpoint refuses,

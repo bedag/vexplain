@@ -346,7 +346,7 @@ var _ = Describe("Phase 6: remote spokes", Label("remote"), Ordered, func() {
 			g.Expect(matching.Status.Feeds).To(HaveLen(1))
 			built := matching.Status.Feeds[0].BuiltTime
 			g.Expect(built).NotTo(BeNil(), "the vulnerability database doesn't say when it was built")
-			told := upToDateOf(scrape(g, hubManager+"-metrics-service", 8443))
+			told := upToDateOf(scrape(g, hubNamespace, hubManager+"-metrics-service", 8443))
 			now := time.Now()
 			for _, cluster := range []string{hubCluster, remoteCluster} {
 				for _, part := range []string{"evidence", "reports"} {
@@ -421,7 +421,7 @@ var _ = Describe("Phase 6: remote spokes", Label("remote"), Ordered, func() {
 
 		By("reading the hub's readiness of the Spoke and of the collectors of both clusters")
 		Eventually(func(g Gomega) {
-			ready := metricsReadyOf(scrape(g, hubManager+"-metrics-service", 8443))
+			ready := metricsReadyOf(scrape(g, hubNamespace, hubManager+"-metrics-service", 8443))
 			g.Expect(ready).To(HaveKeyWithValue("Spoke/"+remoteCluster, 1.0))
 			g.Expect(ready).To(HaveKeyWithValue("Collector/"+remoteCluster, 1.0))
 			g.Expect(ready).To(HaveKeyWithValue("Collector/"+hubCluster, 1.0))
@@ -430,7 +430,7 @@ var _ = Describe("Phase 6: remote spokes", Label("remote"), Ordered, func() {
 		By("reading what the hub counts of cluster-b's results, and what needs action there")
 		var told, needing map[string]float64
 		Eventually(func(g Gomega) {
-			families := scrape(g, hubManager+"-metrics-service", 8443)
+			families := scrape(g, hubNamespace, hubManager+"-metrics-service", 8443)
 			told, _ = resultsTold(families, remoteCluster)
 			needing = needingActionTold(families, remoteCluster)
 			g.Expect(told).NotTo(BeEmpty())
@@ -460,7 +460,7 @@ var _ = Describe("Phase 6: remote spokes", Label("remote"), Ordered, func() {
 
 		By("seeing the Spoke at 0 and no Collector of cluster-b, while the hub's own are still there")
 		Eventually(func(g Gomega) {
-			ready := metricsReadyOf(scrape(g, hubManager+"-metrics-service", 8443))
+			ready := metricsReadyOf(scrape(g, hubNamespace, hubManager+"-metrics-service", 8443))
 			g.Expect(ready).To(HaveKeyWithValue("Spoke/"+remoteCluster, 0.0))
 			g.Expect(ready).NotTo(HaveKey("Collector/" + remoteCluster))
 			g.Expect(ready).To(HaveKeyWithValue("Collector/"+hubCluster, 1.0))
@@ -468,7 +468,7 @@ var _ = Describe("Phase 6: remote spokes", Label("remote"), Ordered, func() {
 
 		By("seeing what needs action on cluster-b go, while its results stay counted")
 		Eventually(func(g Gomega) {
-			families := scrape(g, hubManager+"-metrics-service", 8443)
+			families := scrape(g, hubNamespace, hubManager+"-metrics-service", 8443)
 			g.Expect(needingActionTold(families, remoteCluster)).To(BeEmpty())
 			now, series := resultsTold(families, remoteCluster)
 			g.Expect(series).To(BeNumerically(">", 0))
@@ -506,7 +506,7 @@ var _ = Describe("Phase 6: remote spokes", Label("remote"), Ordered, func() {
 				haveCondition(configv1beta1.ConditionReady, metav1.ConditionTrue, configv1beta1.ReasonConnected)))
 		}).WithTimeout(3 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
 		Eventually(func(g Gomega) {
-			ready := metricsReadyOf(scrape(g, hubManager+"-metrics-service", 8443))
+			ready := metricsReadyOf(scrape(g, hubNamespace, hubManager+"-metrics-service", 8443))
 			g.Expect(ready).To(HaveKeyWithValue("Spoke/"+remoteCluster, 1.0))
 			g.Expect(ready).To(HaveKeyWithValue("Collector/"+remoteCluster, 1.0))
 			g.Expect(ready).To(HaveKeyWithValue("Collector/"+hubCluster, 1.0))
@@ -516,7 +516,8 @@ var _ = Describe("Phase 6: remote spokes", Label("remote"), Ordered, func() {
 		}).WithTimeout(5 * time.Minute).Should(Succeed())
 		By("finding what needs action on cluster-b back, as many as before the pause")
 		Eventually(func(g Gomega) {
-			g.Expect(needingActionTold(scrape(g, hubManager+"-metrics-service", 8443), remoteCluster)).To(Equal(needing))
+			g.Expect(needingActionTold(scrape(g, hubNamespace, hubManager+"-metrics-service", 8443), remoteCluster)).
+				To(Equal(needing))
 		}).WithTimeout(5 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
 		_, was := reportsViewOf(shown.ObjectMeta, shown.Scope, shown.Summary, shown.Results)
 		Eventually(func(g Gomega) {

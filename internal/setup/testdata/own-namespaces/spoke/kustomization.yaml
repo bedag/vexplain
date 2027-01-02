@@ -1,0 +1,4 @@
+namespace: security-spoke
+resources:
+- ../../../../../config/spoke/part
+- ../../../../../config/monitoring/spoke

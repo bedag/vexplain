@@ -1,0 +1,38 @@
+# Markers generate no bindings. Without this one the hub's manager can't write the certificates of the triage plane's
+# servers, nor its authority's certificate for their callers, and the servers' pods don't start. The subject is the
+# hub's manager's account by its final name, in the hub's part's namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/managed-by: kustomize
+  name: manager-triage
+  namespace: vexplain-triage
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: manager-triage
+subjects:
+- kind: ServiceAccount
+  name: vexplain-hub-controller-manager
+  namespace: vexplain-hub
+---
+# Without this one the cache of vexplain-mcp gets 403 on the ConfigMaps of the instructions, never syncs, and
+# vexplain-mcp exits. The subject is its account by its final name, in the triage plane's part's namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/managed-by: kustomize
+  name: mcp-instructions
+  namespace: vexplain-hub
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: mcp-instructions
+subjects:
+- kind: ServiceAccount
+  name: vexplain-mcp
+  namespace: vexplain-triage

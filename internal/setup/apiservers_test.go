@@ -132,11 +132,11 @@ func TestEnsureAPIServersSetsARemovedBundleBack(t *testing.T) {
 	}
 }
 
-// leafOf returns the certificate that the Secret of the name holds.
+// leafOf returns the certificate that the Secret of the name holds in the triage plane's namespace.
 func leafOf(t *testing.T, c client.Client, name string) (*x509.Certificate, corev1.Secret) {
 	t.Helper()
 	var secret corev1.Secret
-	require.NoError(t, c.Get(t.Context(), client.ObjectKey{Namespace: operatorNamespace, Name: name}, &secret))
+	require.NoError(t, c.Get(t.Context(), client.ObjectKey{Namespace: triageNamespace, Name: name}, &secret))
 	block, _ := pem.Decode(secret.Data[corev1.TLSCertKey])
 	require.NotNil(t, block, "the Secret %s holds no certificate", name)
 	leaf, err := x509.ParseCertificate(block.Bytes)
@@ -145,14 +145,15 @@ func leafOf(t *testing.T, c client.Client, name string) (*x509.Certificate, core
 }
 
 // A caller of the triage plane's servers checks the server's certificate against the bundle that the manager
-// publishes, under the name of the server's Service.
+// publishes, under the name of the server's Service. Both are in the servers' namespace, and the authority's key stays
+// in the hub's.
 func TestEnsureServingIssuesACertificateForTheServicesNames(t *testing.T) {
 	c := apiServers(t)
-	authority := certs.NewAuthority(c, c, operatorNamespace, certs.CASecretName, time.Now)
-	require.NoError(t, setup.EnsureServing(t.Context(), c, c, authority, operatorNamespace, setup.TriageServing))
+	authority := certs.NewAuthority(c, c, hubNamespace, certs.HubCASecretName, time.Now)
+	require.NoError(t, setup.EnsureServing(t.Context(), c, c, authority, triageNamespace, setup.TriageServing))
 
 	var published corev1.ConfigMap
-	bundleKey := client.ObjectKey{Namespace: operatorNamespace, Name: cabundle.ConfigMap}
+	bundleKey := client.ObjectKey{Namespace: triageNamespace, Name: cabundle.ConfigMap}
 	require.NoError(t, c.Get(t.Context(), bundleKey, &published))
 	bundle, err := authority.CABundle(t.Context())
 	require.NoError(t, err)
@@ -163,8 +164,8 @@ func TestEnsureServingIssuesACertificateForTheServicesNames(t *testing.T) {
 	issued := map[string]string{}
 	for _, service := range []string{"vexplain-mcp", "vexplain-agent", "vexplain-advisories"} {
 		leaf, secret := leafOf(t, c, service+"-tls")
-		for _, name := range []string{service + "." + operatorNamespace + ".svc",
-			service + "." + operatorNamespace + ".svc.cluster.local"} {
+		for _, name := range []string{service + "." + triageNamespace + ".svc",
+			service + "." + triageNamespace + ".svc.cluster.local"} {
 			_, err := leaf.Verify(x509.VerifyOptions{Roots: roots, DNSName: name,
 				KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}})
 			require.NoError(t, err, name)
@@ -172,12 +173,19 @@ func TestEnsureServingIssuesACertificateForTheServicesNames(t *testing.T) {
 		// A server's certificate is no client's, and names no other server.
 		_, err := leaf.Verify(x509.VerifyOptions{Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}})
 		require.Error(t, err, service)
-		require.Error(t, leaf.VerifyHostname(setup.HubAPIServer.Service+"."+operatorNamespace+".svc"), service)
+		require.Error(t, leaf.VerifyHostname(setup.HubAPIServer.Service+"."+hubNamespace+".svc"), service)
 		issued[service] = secret.ResourceVersion
 	}
+	var hubs corev1.SecretList
+	require.NoError(t, c.List(t.Context(), &hubs, client.InNamespace(hubNamespace)))
+	require.Len(t, hubs.Items, 1)
+	require.Equal(t, certs.HubCASecretName, hubs.Items[0].Name)
+	var hubsConfigMaps corev1.ConfigMapList
+	require.NoError(t, c.List(t.Context(), &hubsConfigMaps, client.InNamespace(hubNamespace)))
+	require.Empty(t, hubsConfigMaps.Items)
 
 	// Nothing changed: nothing is written.
-	require.NoError(t, setup.EnsureServing(t.Context(), c, c, authority, operatorNamespace, setup.TriageServing))
+	require.NoError(t, setup.EnsureServing(t.Context(), c, c, authority, triageNamespace, setup.TriageServing))
 	for service, version := range issued {
 		_, secret := leafOf(t, c, service+"-tls")
 		require.Equal(t, version, secret.ResourceVersion, service)
@@ -187,21 +195,29 @@ func TestEnsureServingIssuesACertificateForTheServicesNames(t *testing.T) {
 	require.Equal(t, published.ResourceVersion, again.ResourceVersion)
 }
 
-// The triage plane runs beside the hub alone: a spoke's manager issues none of its certificates, publishes no bundle
-// and doesn't so much as create an authority for them.
-func TestASpokeIssuesNoTriageCertificates(t *testing.T) {
-	require.Equal(t, setup.TriageServing, setup.ServingOf(setup.ModeHub))
-	require.Empty(t, setup.ServingOf(setup.ModeSpoke))
+// The triage plane runs beside the hub alone, and a hub may run without it: a spoke's manager, and a hub's that isn't
+// told the servers' namespace, issue none of their certificates, publish no bundle and don't so much as create an
+// authority for them.
+func TestOnlyAHubThatIsToldTheirNamespaceIssuesTheServersCertificates(t *testing.T) {
+	require.Equal(t, setup.TriageServing, setup.ServingOf(setup.ModeHub, triageNamespace))
 
-	c := apiServers(t)
-	authority := certs.NewAuthority(c, c, operatorNamespace, certs.CASecretName, time.Now)
-	require.NoError(t, setup.EnsureServing(t.Context(), c, c, authority, operatorNamespace, setup.ServingOf(setup.ModeSpoke)))
-	var secrets corev1.SecretList
-	require.NoError(t, c.List(t.Context(), &secrets))
-	require.Empty(t, secrets.Items)
-	var configMaps corev1.ConfigMapList
-	require.NoError(t, c.List(t.Context(), &configMaps))
-	require.Empty(t, configMaps.Items)
+	for _, m := range []struct {
+		mode      setup.Mode
+		namespace string
+	}{{setup.ModeSpoke, triageNamespace}, {setup.ModeSpoke, ""}, {setup.ModeHub, ""}} {
+		servings := setup.ServingOf(m.mode, m.namespace)
+		require.Empty(t, servings, "%+v", m)
+
+		c := apiServers(t)
+		authority := certs.NewAuthority(c, c, hubNamespace, certs.HubCASecretName, time.Now)
+		require.NoError(t, setup.EnsureServing(t.Context(), c, c, authority, m.namespace, servings), "%+v", m)
+		var secrets corev1.SecretList
+		require.NoError(t, c.List(t.Context(), &secrets))
+		require.Empty(t, secrets.Items, "%+v", m)
+		var configMaps corev1.ConfigMapList
+		require.NoError(t, c.List(t.Context(), &configMaps))
+		require.Empty(t, configMaps.Items, "%+v", m)
+	}
 }
 
 func TestEachModeEnsuresOnlyItsOwnAPIServer(t *testing.T) {

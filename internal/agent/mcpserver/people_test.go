@@ -155,8 +155,8 @@ func assetsDirectory() string {
 
 // The users that vexplain-mcp is in the API server of the tests: mcpUser as the component's binding names its account.
 const (
-	mcpUser  = "system:serviceaccount:vexplain-hub:vexplain-mcp"
-	bareUser = "system:serviceaccount:vexplain-hub:vexplain-mcp-bare"
+	mcpUser  = "system:serviceaccount:vexplain-triage:vexplain-mcp"
+	bareUser = "system:serviceaccount:vexplain-triage:vexplain-mcp-bare"
 )
 
 // auditPolicy records who wrote what of the triage plane's kinds, and nothing else.
@@ -226,8 +226,8 @@ func startAPIServer() error {
 		*config = user.Config()
 	}
 	for _, file := range []string{"components/mcp-acts-for-people/clusterrole.yaml",
-		"components/mcp-acts-for-people/clusterrolebinding.yaml", "apiserver/hub/roles.yaml", "mcp/people-roles.yaml",
-		"mcp/author.yaml"} {
+		"components/mcp-acts-for-people/clusterrolebinding.yaml", "apiserver/hub/roles.yaml",
+		"triage/people/people-roles.yaml", "triage/people/author.yaml"} {
 		if err := applyFile(cluster.api, file); err != nil {
 			return err
 		}

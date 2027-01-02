@@ -203,3 +203,31 @@ func TestTheDashboardsGuideBindsTheDashboardRoleAlone(t *testing.T) {
 	}
 	require.NotZero(t, bindings, "no binding was found, and the test would pass for nothing")
 }
+
+// TestTheGuidesOverlayForOneNamespaceIsTheTestedOne checks that the overlay that docs/remote-spokes.md shows for one
+// namespace is the one that the render tests check, but for its resources: the guide's names a release's install.yaml.
+func TestTheGuidesOverlayForOneNamespaceIsTheTestedOne(t *testing.T) {
+	file, err := os.ReadFile("../internal/setup/testdata/one-namespace/kustomization.yaml")
+	require.NoError(t, err)
+	var tested map[string]any
+	require.NoError(t, yaml.Unmarshal(file, &tested))
+	delete(tested, "resources")
+
+	guide, err := os.ReadFile("../docs/remote-spokes.md")
+	require.NoError(t, err)
+	overlays := 0
+	for _, block := range yamlBlock.FindAllStringSubmatch(string(guide), -1) {
+		if !strings.Contains(block[1], "namespace: vexplain\n") {
+			continue
+		}
+		var shown map[string]any
+		require.NoError(t, yaml.Unmarshal([]byte(block[1]), &shown), "%s", block[1])
+		if shown["namespace"] != "vexplain" {
+			continue
+		}
+		overlays++
+		delete(shown, "resources")
+		require.Equal(t, tested, shown)
+	}
+	require.Equal(t, 1, overlays, "the guide shows the overlay once")
+}

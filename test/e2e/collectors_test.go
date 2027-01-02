@@ -491,7 +491,7 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 
 		By("finding the hub's metrics as the selector and the hub's Results say")
 		Eventually(func(g Gomega) {
-			families := scrape(g, hubManager+"-metrics-service", 8443)
+			families := scrape(g, hubNamespace, hubManager+"-metrics-service", 8443)
 			needing := needingActionTold(families, hubCluster)
 			g.Expect(needing).To(HaveKeyWithValue(needsAction+"/Immediate", float64(len(listed(g, needsAction, "Immediate")))))
 			g.Expect(needing).To(HaveKeyWithValue(needsAction+"/OutOfCycle",

@@ -77,6 +77,7 @@ type options struct {
 	certFile, keyFile string
 	authorityFile     string
 	operatorNamespace string
+	namespace         string
 	builtinRunner     string
 	// authenticationConfig is the file of the identity providers that people sign in with, and externalURL the URL
 	// of /mcp as they reach it; oauthScopes are the scopes that a client is told to ask for, comma-separated.
@@ -97,10 +98,12 @@ func (o *options) addFlags(flags *flag.FlagSet) {
 	flags.StringVar(&o.keyFile, "tls-private-key-file", "", "The file of the serving certificate's key. Required.")
 	flags.StringVar(&o.authorityFile, "authority-bundle-file", "", "The file of the PEM bundle of vexplain's own "+
 		"authority. With it, an MCPServer that names no caBundle is checked against the bundle beside the system's roots.")
-	flags.StringVar(&o.operatorNamespace, "operator-namespace", "vexplain-hub", "The operator's namespace, which "+
-		"holds the ConfigMaps of instructions, the Secrets of the MCP servers' headers and vexplain's own runner.")
+	flags.StringVar(&o.operatorNamespace, "operator-namespace", "vexplain-hub", "The hub's namespace, which "+
+		"holds the ConfigMaps of instructions. Required.")
+	flags.StringVar(&o.namespace, "namespace", "vexplain-triage", "The namespace that vexplain-mcp runs in, which "+
+		"holds the Secrets of the MCP servers' headers and vexplain's own runner. Required.")
 	flags.StringVar(&o.builtinRunner, "builtin-runner", "vexplain-agent",
-		"The ServiceAccount of vexplain's own runner, in the operator's namespace.")
+		"The ServiceAccount of vexplain's own runner, in the namespace of --namespace.")
 	flags.StringVar(&o.authenticationConfig, "authentication-config", "", "The file of the identity providers that "+
 		"people sign in with, in the format of the API server's AuthenticationConfiguration. Without it, only "+
 		"Kubernetes ServiceAccounts are taken.")
@@ -129,16 +132,14 @@ func main() {
 	}
 }
 
-// cacheOptions returns the options of the manager's cache. Of the ConfigMaps and the Secrets it holds those of the
-// operator's namespace alone, where instructions and headers are, and of the Secrets there only those that carry the
-// label of the MCP servers' headers: the model's key and the authority's key are in that namespace too, and stay out
-// of this process. operatorNamespace must not be empty: to the cache, an empty namespace means every namespace. The
-// cache's informers read their lists in pages.
-func cacheOptions(operatorNamespace string) cache.Options {
-	inOperatorNamespace := map[string]cache.Config{operatorNamespace: {}}
+// cacheOptions returns the options of the manager's cache. Of the ConfigMaps it holds those of operatorNamespace alone,
+// the hub's, where the instructions are, and of the Secrets those of namespace alone, its own, that carry the label of
+// the MCP servers' headers: the model's key is in that namespace too, and stays out of this process. Neither namespace
+// may be empty: to the cache, an empty one means every namespace. The cache's informers read their lists in pages.
+func cacheOptions(operatorNamespace, namespace string) cache.Options {
 	return cache.Options{NewInformer: fleetclient.NewInformer, ByObject: map[client.Object]cache.ByObject{
-		&corev1.ConfigMap{}: {Namespaces: inOperatorNamespace},
-		&corev1.Secret{}: {Namespaces: inOperatorNamespace,
+		&corev1.ConfigMap{}: {Namespaces: map[string]cache.Config{operatorNamespace: {}}},
+		&corev1.Secret{}: {Namespaces: map[string]cache.Config{namespace: {}},
 			Label: labels.SelectorFromSet(labels.Set{configv1beta1.LabelMCPHeaders: "true"})},
 	}}
 }
@@ -180,6 +181,8 @@ func run(ctx context.Context, config func() (*rest.Config, error), o options) er
 		return errors.New("--tls-cert-file and --tls-private-key-file are required: vexplain-mcp serves over HTTPS alone")
 	case o.operatorNamespace == "":
 		return errors.New("--operator-namespace is empty")
+	case o.namespace == "":
+		return errors.New("--namespace is empty")
 	}
 	if o.authenticationConfig == "" && (o.externalURL != "" || o.oauthScopes != "" && o.oauthScopes != defaultScopes) {
 		// Without the file nobody is told where to sign in, so these would be ignored without a word.
@@ -204,7 +207,7 @@ func run(ctx context.Context, config func() (*rest.Config, error), o options) er
 	fleetclient.NoWatchList()
 	mgr, err := ctrl.NewManager(restConfig, ctrl.Options{
 		Scheme: scheme,
-		Cache:  cacheOptions(o.operatorNamespace),
+		Cache:  cacheOptions(o.operatorNamespace, o.namespace),
 		// As the manager's: over HTTPS with a certificate of its own making, to a caller whose token may read /metrics.
 		Metrics: metricsserver.Options{BindAddress: o.metricsAddress, SecureServing: true,
 			FilterProvider: filters.WithAuthenticationAndAuthorization},
@@ -225,7 +228,7 @@ func run(ctx context.Context, config func() (*rest.Config, error), o options) er
 	}
 	// The servers that vexplain ships show a certificate of vexplain's own authority, and their MCPServers name no
 	// bundle: the manager publishes it only once it runs.
-	forwarder := gateway.New(mgr.GetClient(), o.operatorNamespace).TrustAuthority(o.authorityFile)
+	forwarder := gateway.New(mgr.GetClient(), o.namespace).TrustAuthority(o.authorityFile)
 	// One replica runs, without leader election: a lost lease would end the process, which serves every run.
 	reconciler := &gateway.MCPServerReconciler{Client: mgr.GetClient(), Gateway: forwarder}
 	if err := reconciler.SetupWithManager(mgr); err != nil {
@@ -245,7 +248,7 @@ func run(ctx context.Context, config func() (*rest.Config, error), o options) er
 			effective, err := settings.Load(ctx, mgr.GetClient())
 			return effective.AgentDisabled, err
 		},
-		BuiltinRunner:     identity.ServiceAccountName(o.operatorNamespace, o.builtinRunner),
+		BuiltinRunner:     identity.ServiceAccountName(o.namespace, o.builtinRunner),
 		OperatorNamespace: o.operatorNamespace,
 		Clock:             clock.RealClock{},
 		// It writes only in a person's name, from its own configuration, with the manager's mapper, so that no write

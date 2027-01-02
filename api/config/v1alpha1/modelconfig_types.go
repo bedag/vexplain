@@ -23,9 +23,9 @@ import (
 	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 )
 
-// LLMAPIKeyLabel is the label that a Secret must carry, with the value "true", before a
-// ModelConfig may use it. The operator never loads a Secret without it, so whoever may write a
-// ModelConfig can't have the operator send any other Secret of its namespace to an endpoint.
+// LLMAPIKeyLabel is the label that a Secret must carry, with the value "true", before a ModelConfig may use it.
+// `vexplain-agent` never loads a Secret without it, so whoever may write a ModelConfig can't have it send any other
+// Secret of its namespace to an endpoint.
 const LLMAPIKeyLabel = "vexplain.bedag.ch/llm-api-key"
 
 // Provider says which API an endpoint speaks. Open enum; more values may follow.
@@ -56,7 +56,7 @@ type ModelConfigSpec struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	Model string `json:"model,omitempty"`
-	// apiKeySecretRef names a Secret in the operator namespace that carries the label
+	// apiKeySecretRef names a Secret in the namespace of vexplain-agent that carries the label
 	// vexplain.bedag.ch/llm-api-key: "true", and the key of the Secret that holds the API key.
 	// Unlabelled Secrets are treated as missing.
 	// +required

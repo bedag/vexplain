@@ -144,19 +144,9 @@ rules:
   resources:
   - configmaps
   verbs:
-  - create
   - get
   - list
   - watch
-- apiGroups:
-  - ""
-  resourceNames:
-  - vexplain-ca
-  resources:
-  - configmaps
-  verbs:
-  - get
-  - update
 - apiGroups:
   - ""
   resources:

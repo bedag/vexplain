@@ -57,9 +57,11 @@ import (
 const (
 	managerImage   = "example.com/vexplain-manager:e2e"
 	apiServerImage = "example.com/vexplain-apiserver:e2e"
-	// hubNamespace holds the hub's part of the install, and spokeNamespace the spoke's, on each cluster.
-	hubNamespace   = "vexplain-hub"
-	spokeNamespace = "vexplain-system"
+	// hubNamespace holds the hub's part of the install, triageNamespace the triage plane's servers, beside the hub, and
+	// spokeNamespace the spoke's part, on each cluster.
+	hubNamespace    = "vexplain-hub"
+	triageNamespace = "vexplain-triage"
+	spokeNamespace  = "vexplain-system"
 	// hubCluster is the hub's own cluster, as the suite's install names it in its OperatorConfig and its Spoke, and
 	// remoteCluster the cluster that the specs of remote spokes join to the hub.
 	hubCluster    = "cluster-a"

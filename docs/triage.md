@@ -26,8 +26,8 @@ flowchart LR
 - **The agent works through `vexplain-mcp` alone,** which gives it the case, reads evidence and calls tools for it,
   writes the ledger and checks every proposal. Whatever the agent reads lands in the ledger first.
 - **It runs on the hub.** The default install and the hub's install deploy `vexplain-mcp`, `vexplain-agent` (vexplain's
-  own runner) and the advisories server beside the manager; a spoke's install doesn't. The triage plane never writes a
-  result or a report.
+  own runner) and the advisories server in a namespace of their own, `vexplain-triage`; a spoke's install doesn't. The
+  triage plane never writes a result or a report.
 
 | Kind | Scope | Written by | Is |
 |---|---|---|---|
@@ -140,14 +140,14 @@ vexplain's runner drives a model that speaks the OpenAI API with tool calls. It 
 a Secret.
 
 ```sh
-kubectl create secret generic llm-api-key -n vexplain-hub --from-file=api-key=./api-key
-kubectl label secret llm-api-key -n vexplain-hub vexplain.bedag.ch/llm-api-key=true
+kubectl create secret generic llm-api-key -n vexplain-triage --from-file=api-key=./api-key
+kubectl label secret llm-api-key -n vexplain-triage vexplain.bedag.ch/llm-api-key=true
 kubectl apply -f config/samples/config_v1alpha1_modelconfig.yaml
 ```
 
-- **The Secret** is in the hub's namespace, `vexplain-hub` in the default install, and carries the label
-  `vexplain.bedag.ch/llm-api-key: "true"`. Only `vexplain-agent` reads it, and the manager never does. A ModelConfig
-  that names a Secret without the label reports `SecretNotFound`.
+- **The Secret** is in the namespace of `vexplain-agent`, `vexplain-triage` in the default install, and carries the
+  label `vexplain.bedag.ch/llm-api-key: "true"`. Only `vexplain-agent` reads it, and the manager never does. A
+  ModelConfig that names a Secret without the label reports `SecretNotFound`.
 - **The ModelConfig** names the endpoint (HTTPS only), the model exactly as the endpoint's `/models` lists it, and the
   model's `contextWindowTokens`, which compaction and the limits depend on. It reports `Ready` once the endpoint
   answers with the key. `caBundle` holds the PEM certificates that check the endpoint's certificate, and then they
@@ -821,13 +821,13 @@ since that server asks its callers for nothing.
 - **HTTPS only,** no redirects, and an answer past 4 MiB is an error, never a cut answer. `caBundle` holds the PEM
   certificates that check the server's certificate, and then they alone; without it, the system's roots and vexplain's
   own authority check it.
-- **Header values** come from Secrets in the hub's namespace that carry the label `vexplain.bedag.ch/mcp-headers:
-  "true"`; only `vexplain-mcp` reads them, and it removes them from every output and error. A server that needs none
-  names none.
+- **Header values** come from Secrets in the namespace of `vexplain-mcp` that carry the label
+  `vexplain.bedag.ch/mcp-headers: "true"`; only `vexplain-mcp` reads them, and it removes them from every output and
+  error. A server that needs none names none.
 
   ```sh
-  kubectl create secret generic tickets-token -n vexplain-hub --from-file=token=./token
-  kubectl label secret tickets-token -n vexplain-hub vexplain.bedag.ch/mcp-headers=true
+  kubectl create secret generic tickets-token -n vexplain-triage --from-file=token=./token
+  kubectl label secret tickets-token -n vexplain-triage vexplain.bedag.ch/mcp-headers=true
   ```
 
 - **Its status** lists the tools that the server offers. `Ready` is False with `HeaderSecretNotLabelled` when a header's
@@ -985,6 +985,10 @@ The Service `vexplain-mcp` serves HTTPS on port 443. The commented example of an
 - **The NetworkPolicy [`allow-callers-to-mcp`](../config/mcp/network_policy.yaml)** opens port 8443 of the pods to every
   source, since a token decides who a caller is and what it gets on every call; it is the one port of these pods that
   anything reaches. Narrow it if your network can say who may reach it.
+- **What you add for `vexplain-mcp`, `vexplain-agent` or the advisories server goes into their namespace,**
+  `vexplain-triage` in the default install: the Ingress with its TLS Secret, the ConfigMap for [the
+  sign-in](#let-analysts-sign-in), a pull secret for their images, and network policies of your own. `vexplain-ca` is
+  there too.
 
 ## Let analysts sign in
 
@@ -1050,16 +1054,19 @@ answer holds the manifest with the command that applies it.
   Investigations, and record and take back Verdicts, and nothing else. It never reads in a person's name, and an
   admin's rights and the group `system:masters` are refused to it. A stolen pod could do as much for anybody who may,
   and the audit log would name `vexplain-mcp` beside each.
-- **Add it above any overlay that moves `vexplain-mcp`'s namespace,** such as one that sets `namespace:` for the hub's
-  part: the component takes the namespace of `vexplain-mcp`'s account as the install has set it when the component
-  runs. Otherwise its binding names an account in a namespace that the install doesn't own, and whoever creates that
-  account there may act for anybody. In the layout of [two namespaces of your own](remote-spokes.md):
+- **Add it above any overlay that moves `vexplain-mcp`'s namespace,** such as one that sets `namespace:` for the
+  part of the agent's servers: the component takes the namespace of `vexplain-mcp`'s account as the install has set it
+  when the component runs. Otherwise its binding names an account in a namespace that the install doesn't own, and
+  whoever creates that account there may act for anybody. In the layout of
+  [three namespaces of your own](remote-spokes.md#namespaces), whose other entries stay:
 
   ```yaml
   # my-vexplain/kustomization.yaml, beside a checkout in vexplain/
   resources:
   - hub     # hub/kustomization.yaml: namespace security-hub, resources [../../vexplain/config/hub/part]
+  - triage  # triage/kustomization.yaml: namespace security-triage, resources [../../vexplain/config/triage/part]
   components:
+  - ../vexplain/config/components/triage
   - ../vexplain/config/components/mcp-acts-for-people
   ```
 
@@ -1245,14 +1252,13 @@ its claims cite entries that nobody can read.
 - **The model's key** is in a Secret that carries `vexplain.bedag.ch/llm-api-key: "true"`, and only `vexplain-agent`
   reads it. The MCP servers' header values are in Secrets that carry `vexplain.bedag.ch/mcp-headers: "true"`, and only
   `vexplain-mcp` reads them. No part of the triage plane holds a collector's credentials.
-- **RBAC can't select Secrets by label,** so the Roles of `vexplain-mcp` and `vexplain-agent` reach every Secret of
-  the hub's namespace, while the processes load only the labelled ones. Narrowing the reach is left for later: a
-  namespace of their own for the triage plane, or Secrets named in the Roles. Until then, the triage plane can read
-  what the hub's namespace holds, the clusters' credentials and the hub's tokens for them among them
-  ([remote spokes](remote-spokes.md)), so put nothing else there.
-- **The hub manager's roles reach the Secrets of the hub's namespace too:** it gets, creates, updates and deletes them,
-  for its authority's key and the certificates that it issues. So it could read the model's key and the MCP servers'
-  headers, though it holds no cache of Secrets and loads neither.
+- **The three programs have a namespace of their own,** `vexplain-triage` in the default install. `vexplain-mcp` and
+  `vexplain-agent` can read every Secret in it, since RBAC can't select Secrets by label, and load only those with their
+  label. They can't read a Secret of the hub's namespace, where the clusters' credentials, the hub's tokens and the key
+  of vexplain's own authority are. With everything in one namespace, they can.
+- **The hub's manager reads none of your Secrets there.** It writes the three servers' certificates and the ConfigMap
+  `vexplain-ca`, and may read and change only these. It may also create others, since Kubernetes can't limit that to a
+  name.
 - **Secret values and environment-variable values** never reach the model, the ledger, a status or a log: collectors
   keep them out of evidence.
 - **Tokens are ServiceAccount tokens** bound to an audience and checked with a TokenReview, for the runner's A2A

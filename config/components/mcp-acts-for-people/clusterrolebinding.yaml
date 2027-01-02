@@ -1,5 +1,5 @@
 # Binds the right to act for people to vexplain-mcp's account. The component's replacement sets the namespace from the
-# install; vexplain-hub is the default install's.
+# install; vexplain-triage is the default install's.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
@@ -15,4 +15,4 @@ roleRef:
 subjects:
 - kind: ServiceAccount
   name: vexplain-mcp
-  namespace: vexplain-hub
+  namespace: vexplain-triage

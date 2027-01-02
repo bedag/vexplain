@@ -1,0 +1,17 @@
+# The triage plane's part of an install, in the namespace vexplain-triage: vexplain-mcp, vexplain-agent and the
+# advisories server, with the MCPServer that registers it. They handle text from outside, so their namespace is not the
+# hub's, whose Secrets they can't read. config/hub and config/default include it, with the component
+# config/components/triage, which connects it with the hub's part. A hub without the agent leaves out both.
+namespace: vexplain-triage
+
+resources:
+- namespace.yaml
+- ../../mcp
+- ../../agent
+- ../../advisories
+
+# Components run in their order, once the resources above are gathered: name-prefix gives those the prefix vexplain-,
+# and registration then adds the MCPServer advisories under its own name.
+components:
+- ../../default/name-prefix
+- ../../advisories/registration

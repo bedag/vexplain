@@ -1,0 +1,9 @@
+# What one part of the hub's install needs in another part's namespace: the Roles manager-triage and mcp-instructions,
+# which controller-gen generates from the markers of internal/remote/triageaccess, and their bindings. Only an install
+# that runs the triage plane's servers includes it, through config/components/triage, which sets every namespace from
+# the accounts.
+namePrefix: vexplain-
+
+resources:
+- role.yaml
+- role_binding.yaml

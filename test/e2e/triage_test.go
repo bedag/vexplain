@@ -86,12 +86,12 @@ const (
 	// The scripts' ConfigMap, which the scripted model and the foreign agent read through the API, and the scripted
 	// model's Service, whose kept requests and gate the suite reaches through the API server's service proxy.
 	scriptsConfigMap = "e2e-triage-scripts"
-	modelProxy       = "/api/v1/namespaces/" + hubNamespace + "/services/https:e2e-model:443/proxy/e2e/"
+	modelProxy       = "/api/v1/namespaces/" + triageNamespace + "/services/https:e2e-model:443/proxy/e2e/"
 	// The identity provider's stand-in: its issuer, its Service, which vexplain-mcp finds its discovery at, and the
 	// Service's proxy, through which the suite asks it for a token.
 	idpIssuer  = "https://idp.example"
 	idpService = "e2e-idp"
-	idpProxy   = "/api/v1/namespaces/" + hubNamespace + "/services/https:" + idpService + ":443/proxy/"
+	idpProxy   = "/api/v1/namespaces/" + triageNamespace + "/services/https:" + idpService + ":443/proxy/"
 	// triageTimeout bounds a case's way from its Investigation to its Assessment's outcome.
 	triageTimeout = 5 * time.Minute
 	// scripted is the ModelConfig of the scripted model and the AgentProfile of vexplain's runner against it, and
@@ -195,9 +195,9 @@ var _ = Describe("Phase 7: the triage plane end to end", Label("triage"), Ordere
 		}
 
 		By("writing the suite's certificate, the model's API key and the advisories stand-in's header")
-		certPEM, keyPEM, err := cert.GenerateSelfSignedCertKey("e2e-model."+hubNamespace+".svc", nil,
-			[]string{"e2e-foreign-agent." + hubNamespace + ".svc", "e2e-advisories." + hubNamespace + ".svc",
-				idpService + "." + hubNamespace + ".svc"})
+		certPEM, keyPEM, err := cert.GenerateSelfSignedCertKey("e2e-model."+triageNamespace+".svc", nil,
+			[]string{"e2e-foreign-agent." + triageNamespace + ".svc", "e2e-advisories." + triageNamespace + ".svc",
+				idpService + "." + triageNamespace + ".svc"})
 		Expect(err).NotTo(HaveOccurred())
 		authority = lastPEMBlock(certPEM)
 		for _, s := range []*corev1.Secret{
@@ -210,11 +210,11 @@ var _ = Describe("Phase 7: the triage plane end to end", Label("triage"), Ordere
 				Labels: map[string]string{configv1beta1.LabelMCPHeaders: labelOn}},
 				StringData: map[string]string{secretKey: "Bearer " + rand.Text()}},
 		} {
-			s.Namespace = hubNamespace
+			s.Namespace = triageNamespace
 			DeferCleanup(func(ctx SpecContext) { Expect(client.IgnoreNotFound(k8s.Delete(ctx, s))).To(Succeed()) })
 			Expect(k8s.Create(ctx, s)).To(Succeed())
 		}
-		scripts := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: scriptsConfigMap, Namespace: hubNamespace},
+		scripts := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: scriptsConfigMap, Namespace: triageNamespace},
 			Data: map[string]string{}}
 		DeferCleanup(func(ctx SpecContext) { Expect(client.IgnoreNotFound(k8s.Delete(ctx, scripts))).To(Succeed()) })
 		Expect(k8s.Create(ctx, scripts)).To(Succeed())
@@ -238,7 +238,7 @@ var _ = Describe("Phase 7: the triage plane end to end", Label("triage"), Ordere
 			Expect(k8s.Patch(ctx, obj, client.MergeFrom(before))).To(Succeed())
 		}
 		for _, d := range []string{"e2e-model", "e2e-foreign-agent", "e2e-advisories", idpService} {
-			out, err := kubectl("", "rollout", "status", "deployment/"+d, "-n", hubNamespace, "--timeout=300s")
+			out, err := kubectl("", "rollout", "status", "deployment/"+d, "-n", triageNamespace, "--timeout=300s")
 			Expect(err).NotTo(HaveOccurred(), out)
 		}
 
@@ -291,11 +291,12 @@ var _ = Describe("Phase 7: the triage plane end to end", Label("triage"), Ordere
 
 	AfterEach(func() {
 		if CurrentSpecReport().Failed() {
-			for _, d := range []string{"vexplain-mcp", "vexplain-agent", "e2e-foreign-agent", "e2e-model", idpService,
-				triageRunning} {
-				logs, _ := kubectl("", "logs", "-n", hubNamespace, "deployment/"+d, "--tail=200")
+			for _, d := range []string{mcpName, agentName, "e2e-foreign-agent", "e2e-model", idpService} {
+				logs, _ := kubectl("", "logs", "-n", triageNamespace, "deployment/"+d, "--tail=200")
 				AddReportEntry(d+" logs", logs)
 			}
+			logs, _ := kubectl("", "logs", "-n", hubNamespace, "deployment/"+triageRunning, "--tail=200")
+			AddReportEntry(triageRunning+" logs", logs)
 			AddReportEntry("manager logs", managerLogs())
 			out, _ := kubectl("", "get", "assessments.triage.vexplain.bedag.ch", "-o", "yaml")
 			AddReportEntry("assessments", out)
@@ -401,7 +402,7 @@ var _ = Describe("Phase 7: the triage plane end to end", Label("triage"), Ordere
 
 		By("reading what the earlier run used of its model, from vexplain-agent")
 		Eventually(func(g Gomega) {
-			requests := byOutcome(scrape(g, agentName, metricsPort)["vexplain_llm_requests_total"], anyOf)
+			requests := byOutcome(scrape(g, triageNamespace, agentName, metricsPort)["vexplain_llm_requests_total"], anyOf)
 			g.Expect(requests).To(HaveKey("ok"))
 			g.Expect(requests["ok"]).To(BeNumerically(">=", 1))
 			g.Expect(requests).To(And(HaveKey("error"), HaveKey("unauthorized"), HaveKey("timeout")))
@@ -409,7 +410,7 @@ var _ = Describe("Phase 7: the triage plane end to end", Label("triage"), Ordere
 
 		By("reading the calls of its tools, from vexplain-mcp")
 		Eventually(func(g Gomega) {
-			calls := byOutcome(scrape(g, mcpName, metricsPort)["vexplain_tool_calls_total"], getCase)
+			calls := byOutcome(scrape(g, triageNamespace, mcpName, metricsPort)["vexplain_tool_calls_total"], getCase)
 			g.Expect(calls).To(HaveKey("ok"))
 			g.Expect(calls["ok"]).To(BeNumerically(">=", 1))
 			g.Expect(calls).To(And(HaveKey("error"), HaveKey("refused")))
@@ -417,7 +418,7 @@ var _ = Describe("Phase 7: the triage plane end to end", Label("triage"), Ordere
 
 		By("asking for either without a token")
 		for _, service := range []string{agentName, mcpName} {
-			status, _ := scrapeStatus(service, metricsPort, "")
+			status, _ := scrapeStatus(triageNamespace, service, metricsPort, "")
 			Expect(status).To(Equal(http.StatusUnauthorized), service)
 		}
 	})
@@ -662,7 +663,7 @@ spec:
 			"pass on each cluster")
 		signInAtTheStandIn(ctx, authority)
 		transport := mcpTransport(ctx)
-		address := forwardTo(mcpName, 443)
+		address := forwardTo(triageNamespace, mcpName, 443)
 		session, asked := signedIn(ctx, transport, address, pass)
 		fixed := "Checked against the distribution's advisory, which names the installed version as fixed."
 		var recorded struct {
@@ -896,7 +897,7 @@ spec:
 		By("letting vexplain-mcp sign people in at the identity provider's stand-in")
 		signInAtTheStandIn(ctx, authority)
 		transport := mcpTransport(ctx)
-		address := forwardTo(mcpName, 443)
+		address := forwardTo(triageNamespace, mcpName, 443)
 
 		By("reading, without a token, where to sign in")
 		response, err := (&http.Client{Transport: transport}).Get("https://" + address +
@@ -949,7 +950,7 @@ spec:
 
 			By("signing in as alice, whose client lists take_case, return_case and the case tools")
 			signInAtTheStandIn(ctx, authority)
-			session, asked := signedIn(ctx, mcpTransport(ctx), forwardTo(mcpName, 443), vuln)
+			session, asked := signedIn(ctx, mcpTransport(ctx), forwardTo(triageNamespace, mcpName, 443), vuln)
 			listed, err := session.ListTools(ctx, nil)
 			Expect(err).NotTo(HaveOccurred())
 			tools := make([]string, 0, len(listed.Tools))
@@ -1165,7 +1166,7 @@ func setScript(name string, markers []string, steps ...scriptStep) {
 	Expect(err).NotTo(HaveOccurred())
 	Eventually(func(g Gomega) {
 		var cm corev1.ConfigMap
-		g.Expect(k8s.Get(context.Background(), client.ObjectKey{Namespace: hubNamespace, Name: scriptsConfigMap}, &cm)).
+		g.Expect(k8s.Get(context.Background(), client.ObjectKey{Namespace: triageNamespace, Name: scriptsConfigMap}, &cm)).
 			To(Succeed())
 		if cm.Data == nil {
 			cm.Data = map[string]string{}
@@ -1351,10 +1352,11 @@ func peopleCall(ctx context.Context, tool string, args map[string]any) string {
 // reviewer connects to vexplain-mcp as the ServiceAccount e2e-reviewer, whom the suite gives soc-reader alone, until
 // the spec ends.
 func reviewer(ctx context.Context) *mcp.ClientSession {
-	token, err := utils.RunStdout(exec.Command("kubectl", "create", "token", "e2e-reviewer", "-n", hubNamespace,
+	token, err := utils.RunStdout(exec.Command("kubectl", "create", "token", "e2e-reviewer", "-n", triageNamespace,
 		"--audience", identity.AudienceMCP))
 	Expect(err).NotTo(HaveOccurred())
-	session, err := mcpConnect(ctx, mcpTransport(ctx), forwardTo(mcpName, 443), strings.TrimSpace(token), nil)
+	session, err := mcpConnect(ctx, mcpTransport(ctx), forwardTo(triageNamespace, mcpName, 443),
+		strings.TrimSpace(token), nil)
 	Expect(err).NotTo(HaveOccurred())
 	DeferCleanup(func() { _ = session.Close() })
 	return session
@@ -1364,11 +1366,11 @@ func reviewer(ctx context.Context) *mcp.ClientSession {
 // manager publishes it, and closes its connections when the spec ends.
 func mcpTransport(ctx context.Context) *http.Transport {
 	var published corev1.ConfigMap
-	Expect(k8s.Get(ctx, client.ObjectKey{Namespace: hubNamespace, Name: cabundle.ConfigMap}, &published)).To(Succeed())
+	Expect(k8s.Get(ctx, client.ObjectKey{Namespace: triageNamespace, Name: cabundle.ConfigMap}, &published)).To(Succeed())
 	roots := x509.NewCertPool()
 	Expect(roots.AppendCertsFromPEM([]byte(published.Data[cabundle.Key]))).To(BeTrue())
 	transport := &http.Transport{TLSClientConfig: &tls.Config{
-		RootCAs: roots, ServerName: mcpName + "." + hubNamespace + ".svc", MinVersion: tls.VersionTLS12}}
+		RootCAs: roots, ServerName: mcpName + "." + triageNamespace + ".svc", MinVersion: tls.VersionTLS12}}
 	DeferCleanup(transport.CloseIdleConnections)
 	return transport
 }
@@ -1439,7 +1441,7 @@ func signInAtTheStandIn(ctx context.Context, authority []byte) {
 		"apiVersion": "apiserver.config.k8s.io/v1", "kind": "AuthenticationConfiguration",
 		"jwt": []map[string]any{{
 			"issuer": map[string]any{"url": idpIssuer, "audiences": []string{identity.AudienceMCP},
-				"discoveryURL":         "https://" + idpService + "." + hubNamespace + ".svc/.well-known/openid-configuration",
+				"discoveryURL":         "https://" + idpService + "." + triageNamespace + ".svc/.well-known/openid-configuration",
 				"certificateAuthority": string(authority)},
 			"claimMappings": map[string]any{
 				"username": map[string]any{"claim": "preferred_username", "prefix": "idp:"},
@@ -1447,12 +1449,12 @@ func signInAtTheStandIn(ctx context.Context, authority []byte) {
 		}},
 	})
 	Expect(err).NotTo(HaveOccurred())
-	signIn := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: hubNamespace, Name: "e2e-sign-in"},
+	signIn := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: triageNamespace, Name: "e2e-sign-in"},
 		Data: map[string]string{"authentication.yaml": string(file)}}
 	DeferCleanup(func(ctx SpecContext) { Expect(client.IgnoreNotFound(k8s.Delete(ctx, signIn))).To(Succeed()) })
 	Expect(k8s.Create(ctx, signIn)).To(Succeed())
 
-	key := client.ObjectKey{Namespace: hubNamespace, Name: mcpName}
+	key := client.ObjectKey{Namespace: triageNamespace, Name: mcpName}
 	setTemplate := func(ctx context.Context, change func(*corev1.PodTemplateSpec)) {
 		Eventually(func(g Gomega) {
 			var d appsv1.Deployment
@@ -1460,7 +1462,7 @@ func signInAtTheStandIn(ctx context.Context, authority []byte) {
 			change(&d.Spec.Template)
 			g.Expect(k8s.Update(ctx, &d)).To(Succeed())
 		}).Should(Succeed())
-		out, err := kubectl("", "rollout", "status", "deployment/"+mcpName, "-n", hubNamespace, "--timeout=300s")
+		out, err := kubectl("", "rollout", "status", "deployment/"+mcpName, "-n", triageNamespace, "--timeout=300s")
 		Expect(err).NotTo(HaveOccurred(), out)
 	}
 	var before *corev1.PodTemplateSpec
@@ -1473,7 +1475,7 @@ func signInAtTheStandIn(ctx context.Context, authority []byte) {
 		before = t.DeepCopy()
 		server := &t.Spec.Containers[0]
 		server.Args = append(server.Args, "--authentication-config=/etc/vexplain/sign-in/authentication.yaml",
-			"--external-url=https://"+mcpName+"."+hubNamespace+".svc/mcp")
+			"--external-url=https://"+mcpName+"."+triageNamespace+".svc/mcp")
 		server.VolumeMounts = append(server.VolumeMounts,
 			corev1.VolumeMount{Name: "sign-in", MountPath: "/etc/vexplain/sign-in", ReadOnly: true})
 		t.Spec.Volumes = append(t.Spec.Volumes, corev1.Volume{Name: "sign-in", VolumeSource: corev1.VolumeSource{
@@ -1484,9 +1486,9 @@ func signInAtTheStandIn(ctx context.Context, authority []byte) {
 // requireNoForbidden reads the logs of vexplain-mcp, vexplain-agent and the hub's manager, and fails on a line that
 // says that the cluster refused one of them something: each holds exactly the rights that its code uses.
 func requireNoForbidden() {
-	for _, from := range [][]string{{"deployment/" + mcpName}, {"deployment/" + agentName},
-		{"deployment/" + hubManager}} {
-		logs, err := kubectl("", append([]string{"logs", "-n", hubNamespace, "--tail=-1"}, from...)...)
+	for _, from := range []client.ObjectKey{{Namespace: triageNamespace, Name: mcpName},
+		{Namespace: triageNamespace, Name: agentName}, {Namespace: hubNamespace, Name: hubManager}} {
+		logs, err := kubectl("", "logs", "-n", from.Namespace, "deployment/"+from.Name, "--tail=-1")
 		Expect(err).NotTo(HaveOccurred())
 		var refused []string
 		for line := range strings.Lines(logs) {

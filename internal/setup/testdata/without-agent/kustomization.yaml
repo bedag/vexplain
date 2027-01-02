@@ -1,0 +1,9 @@
+# The hub and its own cluster without the agent, as the guide says: neither the triage plane's part nor the component
+# that connects it with the hub's.
+resources:
+- ../../../../config/crd
+- ../../../../config/shared
+- ../../../../config/hub/part
+- ../../../../config/spoke/part
+components:
+- ../../../../config/components/own-cluster

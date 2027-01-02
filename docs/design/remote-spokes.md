@@ -55,6 +55,12 @@ flowchart TB
     subgraph hubns[vexplain-hub]
       HM[Hub manager<br/>engine, workers per Spoke,<br/>Hub-role collectors] --> HA[(Hub API server)]
     end
+    subgraph triagens[vexplain-triage]
+      AG[vexplain-agent]
+      MC[vexplain-mcp]
+      AD[Advisories server]
+    end
+    HM -->|cases| AG
     K0[kube-apiserver]
     subgraph sns0[vexplain-system]
       SM0[Spoke manager<br/>Spoke-role collectors] --> SA0[(Spoke API server)]
@@ -238,9 +244,9 @@ deployment-shop-821af51496   Deployment   shop   31     4      2      0       1 
 
 | Install | On | Ships |
 |---|---|---|
-| `config/default` | the hub's cluster | both managers, the Hub- and Spoke-role Collectors, the hub's own Spoke, the grant that lets the hub's manager request `vexplain-hub`'s token |
+| `config/default` | the hub's cluster | both managers, the Hub- and Spoke-role Collectors, the agent's servers, the hub's own Spoke, the grant that lets the hub's manager request `vexplain-hub`'s token |
 | `config/spoke` | every other cluster | the spoke manager, its Collectors, the ServiceAccount `vexplain-hub` and its role |
-| `config/hub` | a hub that doesn't watch its own cluster | the hub manager and its Collectors, no Spoke |
+| `config/hub` | a hub that doesn't watch its own cluster | the hub manager and its Collectors, the agent's servers, no Spoke |
 
 The OperatorConfig is the cluster's, and both managers read it.
 
@@ -271,9 +277,10 @@ NAME        READY   REASON      COLLECTORS   AVAILABLE   AGE
 cluster-a   True    Connected   Available    5/5         1m
 ```
 
-- **Namespaces are the admin's,** one setting per install, `vexplain-hub` and `vexplain-system` by default. The same
-  name for both puts everything in one namespace, where the spoke's manager can also write the hub's Secrets; on the
-  hub's cluster it can read them in either layout, through the collectors' ceiling, which takes in the scanner's.
+- **Namespaces are the admin's,** one setting per part, `vexplain-hub`, `vexplain-triage` and `vexplain-system` by
+  default. The same name for all puts everything in one namespace, where the spoke's manager can also write the hub's
+  Secrets; on the hub's cluster it can read them in either layout, through the collectors' ceiling, which takes in the
+  scanner's.
 - **Adding a cluster:** install `config/spoke` there, create a one-hour token for `vexplain-hub`, put it into a Secret
   on the hub with the cluster's address and CA bundle, and create the Spoke. The hub's scanner pulls the cluster's
   images itself, so a private registry of that cluster needs a login in the scanner's `adminPullSecrets` on the hub:
@@ -298,7 +305,7 @@ cluster-a   True    Connected   Available    5/5         1m
 | Work per cluster | a set per Spoke; one shared set; sharding; `multicluster-runtime` | **a set per Spoke,** as Istio, Cilium and Karmada; isolation per cluster |
 | A cluster out of reach | heartbeats only; a copy-progress signal; progress folded into heartbeats; workers gated on Ready | **gated on Ready:** client-go already ends hung watches; one rule, `Ready` unchanged |
 | Deployments | one manager in `HubAndSpoke`; two Deployments | **two,** as OCM's hub and agent; one failure domain each |
-| Namespaces | one; two; the admin's choice | **the admin's,** two by default, as OCM, Istio and Karmada let the admin choose |
+| Namespaces | one; two; the admin's choice | **the admin's,** as OCM, Istio and Karmada let the admin choose; one for each part by default, three in all |
 | Which manager deploys a Collector | learned from the package; a label; a field | **`spec.role`,** as `ingressClassName` names its controller |
 
 ## 12. Later, with their triggers

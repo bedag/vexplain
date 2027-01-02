@@ -1,0 +1,48 @@
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: mcp-instructions
+  namespace: vexplain-hub
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - configmaps
+  verbs:
+  - list
+  - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: manager-triage
+  namespace: vexplain-triage
+rules:
+- apiGroups:
+  - ""
+  resourceNames:
+  - vexplain-ca
+  resources:
+  - configmaps
+  verbs:
+  - get
+  - update
+- apiGroups:
+  - ""
+  resources:
+  - configmaps
+  - secrets
+  verbs:
+  - create
+- apiGroups:
+  - ""
+  resourceNames:
+  - vexplain-advisories-tls
+  - vexplain-agent-tls
+  - vexplain-mcp-tls
+  resources:
+  - secrets
+  verbs:
+  - get
+  - update

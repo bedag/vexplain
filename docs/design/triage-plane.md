@@ -1166,7 +1166,7 @@ server asks its callers for nothing, and with `addressArguments: [{tool: fetch, 
 
 - **`toolNames` is the ceiling;** a profile may narrow it, never widen it.
 - **`addressArguments`** names the arguments that hold an address, for the check of section 11.
-- **Header values** come from Secrets in the operator's namespace that carry the label
+- **Header values** come from Secrets in the namespace of `vexplain-mcp` that carry the label
   `vexplain.bedag.ch/mcp-headers: "true"`. `vexplain-mcp` alone reads them, and removes them from outputs and errors.
 - **HTTPS only,** no redirects, and a cap on the size of an answer.
 - **Status** has the kstatus conditions and the tools that the server offers, with any allowed tool that it lacks.
@@ -1191,12 +1191,13 @@ server asks its callers for nothing, and with `addressArguments: [{tool: fetch, 
   token is first sent. A refused audience keeps the profile's cases waiting, with the reason in their `Ready` message.
 - **Every connection is HTTPS** with the server's certificate checked; redirects are refused, and plain HTTP is
   allowed towards the loopback address alone, for tests.
-- **RBAC can't select Secrets by label,** so the Roles of `vexplain-mcp` and `vexplain-agent` reach every Secret of the
-  operator's namespace, while the processes load only the labelled ones: the MCPServers' header Secrets and the
-  models' keys. Narrowing that reach is left for later: a namespace of their own, or named Secrets. The manager's
-  role, `manager-role`, gets, creates, updates and deletes the Secrets of that namespace too, for its authority's key
-  and the certificates that it issues, so it could read those Secrets as well; it holds no cache of Secrets and loads
-  neither a key nor a header.
+- **The three programs have a namespace of their own,** `vexplain-triage` in the default install. `vexplain-mcp` and
+  `vexplain-agent` can read every Secret in it, since RBAC can't select Secrets by label, and load only those with their
+  label. They can't read a Secret of the hub's namespace, where the clusters' credentials, the hub's tokens and the key
+  of vexplain's own authority are. With everything in one namespace, they can. **The hub's manager reads none of your
+  Secrets there.** It writes the three servers' certificates and the ConfigMap `vexplain-ca`, and may read and change
+  only these. It may also create others, since Kubernetes can't limit that to a name. See [who can read which
+  Secrets](secrets.md).
 - **Secret values and environment-variable values** never reach the model, the ledger, a status or a log. Collectors
   already keep them out of evidence.
 

@@ -14,10 +14,10 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package cabundle publishes the certificate of vexplain's authority in a ConfigMap of the operator's namespace: what
-// a caller of the triage plane's servers trusts. A server's own Secret holds the certificate too, beside the server's
-// key, which is no caller's to read. The triage plane runs beside the hub alone, so this is hub code, and its rights
-// are in the hub's role, which a spoke's manager doesn't hold.
+// Package cabundle publishes the certificate of vexplain's authority in a ConfigMap of the namespace of the triage
+// plane's servers: what a caller of these servers trusts. A server's own Secret holds the certificate too, beside the
+// server's key, which is no caller's to read. The hub alone has a triage plane, so this is hub code. Its rights are in
+// the role manager-triage, from the markers of internal/remote/triageaccess, which a spoke's manager doesn't hold.
 package cabundle
 
 import (
@@ -36,13 +36,9 @@ const (
 	Key       = "ca.crt"
 )
 
-// The ConfigMap is in the manager's namespace: the manager creates it, which no rule can limit to a name, and reads
-// and updates that one by name.
-// +kubebuilder:rbac:groups="",resources=configmaps,verbs=create,namespace=vexplain-hub
-// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;update,resourceNames=vexplain-ca,namespace=vexplain-hub
-
-// Publish makes the key Key of the ConfigMap in namespace the bundle, where it differs, and leaves what else the
-// ConfigMap holds. reader reads the ConfigMap, without a cache, since the manager's cache holds none; c writes it.
+// Publish makes the key Key of the ConfigMap in namespace, the servers', the bundle, where it differs, and leaves what
+// else the ConfigMap holds. reader reads the ConfigMap, without a cache, since the manager's cache holds none; c writes
+// it.
 func Publish(ctx context.Context, c client.Client, reader client.Reader, namespace string, bundle []byte) error {
 	key := client.ObjectKey{Namespace: namespace, Name: ConfigMap}
 	var published corev1.ConfigMap

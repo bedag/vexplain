@@ -55,7 +55,8 @@ import (
 
 const (
 	operatorNamespace = "vexplain-hub"
-	mcpURL            = "https://vexplain-mcp.vexplain-hub.svc/mcp"
+	ownNamespace      = "vexplain-triage"
+	mcpURL            = "https://vexplain-mcp.vexplain-triage.svc/mcp"
 	// labelled is the value with which a Secret carries a label that lets a part of vexplain read it.
 	labelled = "true"
 )
@@ -63,8 +64,8 @@ const (
 // valid are options that pass every check before the cluster is asked.
 func valid() options {
 	return options{bindAddress: ":0", certFile: "tls.crt", keyFile: "tls.key", authorityFile: "ca.crt",
-		metricsAddress: "0", operatorNamespace: operatorNamespace, mcpTokenFile: "token", mcpURL: mcpURL,
-		manager: "vexplain-hub-controller-manager"}
+		metricsAddress: "0", operatorNamespace: operatorNamespace, namespace: ownNamespace, mcpTokenFile: "token",
+		mcpURL: mcpURL, manager: "vexplain-hub-controller-manager"}
 }
 
 func TestTheFlagsHaveTheirDefaults(t *testing.T) {
@@ -74,19 +75,20 @@ func TestTheFlagsHaveTheirDefaults(t *testing.T) {
 
 	require.NoError(t, flags.Parse(nil))
 	require.Equal(t, options{bindAddress: ":8443", metricsAddress: ":8444", operatorNamespace: operatorNamespace,
-		manager: "vexplain-hub-controller-manager"}, o)
+		namespace: ownNamespace, manager: "vexplain-hub-controller-manager"}, o)
 }
 
-// Without a certificate, the trust of vexplain-mcp, its token, its URL or the namespace that holds the keys,
-// vexplain-agent stops before it asks the cluster for anything, and listens nowhere.
+// Without a certificate, the trust of vexplain-mcp, its token, its URL, the manager's namespace or its own, which holds
+// the keys, vexplain-agent stops before it asks the cluster for anything, and listens nowhere.
 func TestEveryOptionIsCheckedBeforeTheClusterIsAsked(t *testing.T) {
 	for flagName, without := range map[string]func(*options){
 		"--tls-cert-file":         func(o *options) { o.certFile = "" },
 		"--tls-private-key-file":  func(o *options) { o.keyFile = "" },
 		"--authority-bundle-file": func(o *options) { o.authorityFile = "" },
 		"--operator-namespace":    func(o *options) { o.operatorNamespace = "" },
+		"--namespace":             func(o *options) { o.namespace = "" },
 		"--mcp-token-file":        func(o *options) { o.mcpTokenFile = "" },
-		"--mcp-url":               func(o *options) { o.mcpURL = "http://vexplain-mcp.vexplain-hub.svc/mcp" },
+		"--mcp-url":               func(o *options) { o.mcpURL = "http://vexplain-mcp.vexplain-triage.svc/mcp" },
 	} {
 		o := valid()
 		o.bindAddress = freeAddress(t)
@@ -174,10 +176,10 @@ func TestTheModelOfACaseIsItsModelConfigWithItsContextWindow(t *testing.T) {
 		Spec: configv1alpha1.ModelConfigSpec{Endpoint: "https://llm.example/v1", Model: "model-a",
 			APIKeySecretRef:     configv1beta1.SecretKeyRef{Name: "model-key", Key: "key"},
 			ContextWindowTokens: ptr.To[int32](128000)}}
-	key := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: operatorNamespace, Name: "model-key",
+	key := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: ownNamespace, Name: "model-key",
 		Labels: map[string]string{configv1alpha1.LLMAPIKeyLabel: labelled}},
 		Data: map[string][]byte{"key": []byte(rand.Text())}}
-	reconciler := &models.ModelConfigReconciler{OperatorNamespace: operatorNamespace,
+	reconciler := &models.ModelConfigReconciler{Namespace: ownNamespace,
 		Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(model, key).Build()}
 
 	config, window, err := modelOf(reconciler)(t.Context(), "default")
@@ -191,14 +193,14 @@ func TestTheModelOfACaseIsItsModelConfigWithItsContextWindow(t *testing.T) {
 
 // To a cache, an empty namespace means every namespace, so the Secrets would come from the whole cluster. The model's
 // keys are the only Secrets that vexplain-agent reads, and the label is the admin's word that it may: its cache holds
-// the operator namespace's Secrets that carry the label and no other.
-func TestTheCacheHoldsOnlyTheModelKeysOfTheOperatorsNamespace(t *testing.T) {
-	byObject := models.CacheOptions(operatorNamespace).ByObject
+// the Secrets of its own namespace that carry the label and no other.
+func TestTheCacheHoldsOnlyTheModelKeysOfItsOwnNamespace(t *testing.T) {
+	byObject := models.CacheOptions(ownNamespace).ByObject
 	require.Len(t, byObject, 1)
 	for object, by := range byObject {
 		_, isSecret := object.(*corev1.Secret)
 		require.True(t, isSecret, "%T", object)
-		require.Equal(t, map[string]cache.Config{operatorNamespace: {}}, by.Namespaces)
+		require.Equal(t, map[string]cache.Config{ownNamespace: {}}, by.Namespaces)
 		require.True(t, by.Label.Matches(labels.Set{configv1alpha1.LLMAPIKeyLabel: labelled}))
 		require.False(t, by.Label.Matches(labels.Set{configv1beta1.LabelMCPHeaders: labelled}))
 		require.False(t, by.Label.Matches(labels.Set{}))

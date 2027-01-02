@@ -28,6 +28,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/client-go/rest"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
@@ -35,6 +36,7 @@ import (
 
 const (
 	operatorNamespace = "vexplain-hub"
+	ownNamespace      = "vexplain-triage"
 	builtinRunner     = "vexplain-agent"
 	// labelled is the value with which a Secret carries a label that lets a part of vexplain read it.
 	labelled = "true"
@@ -50,7 +52,7 @@ func TestTheFlagsHaveTheirDefaults(t *testing.T) {
 
 	require.NoError(t, flags.Parse(nil))
 	require.Equal(t, options{bindAddress: ":8443", metricsAddress: ":8444", operatorNamespace: operatorNamespace,
-		oauthScopes: "openid,profile", builtinRunner: builtinRunner}, o)
+		namespace: ownNamespace, oauthScopes: "openid,profile", builtinRunner: builtinRunner}, o)
 	require.NotNil(t, flags.Lookup("investigation-namespace"), "without a default namespace, each call names one")
 
 	require.NoError(t, flags.Parse([]string{"--investigation-namespace=soc"}))
@@ -65,7 +67,8 @@ func TestServingNeedsACertificate(t *testing.T) {
 	err := run(t.Context(), func() (*rest.Config, error) {
 		t.Error("the cluster's configuration is read before the flags are checked")
 		return nil, errors.New("no cluster")
-	}, options{bindAddress: address, operatorNamespace: operatorNamespace, builtinRunner: builtinRunner})
+	}, options{bindAddress: address, operatorNamespace: operatorNamespace, namespace: ownNamespace,
+		builtinRunner: builtinRunner})
 
 	require.ErrorContains(t, err, "--tls-cert-file")
 	requireNoListener(t, address)
@@ -101,30 +104,36 @@ func TestTheServerWaitsForEveryKindThatACallReads(t *testing.T) {
 		"*v1.Secret"}, kinds)
 }
 
-// To a cache, an empty namespace means every namespace, so the Secrets would come from the whole cluster.
-func TestAnEmptyOperatorNamespaceIsRefused(t *testing.T) {
-	err := run(t.Context(), func() (*rest.Config, error) { return nil, errors.New("no cluster") },
-		options{bindAddress: ":0", certFile: certFile, keyFile: keyFile, builtinRunner: builtinRunner})
-
-	require.ErrorContains(t, err, "--operator-namespace")
+// To a cache, an empty namespace means every namespace, so the Secrets or the ConfigMaps would come from the whole
+// cluster.
+func TestAnEmptyNamespaceIsRefused(t *testing.T) {
+	for flagName, o := range map[string]options{
+		"--operator-namespace": {namespace: ownNamespace},
+		"--namespace":          {operatorNamespace: operatorNamespace},
+	} {
+		o.bindAddress, o.certFile, o.keyFile, o.builtinRunner = ":0", certFile, keyFile, builtinRunner
+		err := run(t.Context(), func() (*rest.Config, error) { return nil, errors.New("no cluster") }, o)
+		require.ErrorContains(t, err, flagName)
+	}
 }
 
 // The headers of the MCP servers are the only Secrets that vexplain-mcp reads, and the label is the admin's word that
-// it may: its cache holds the operator namespace's Secrets that carry the label and no other, so neither the model's
-// key nor the authority's reaches its memory.
-func TestTheCacheHoldsOnlyTheLabelledSecretsOfTheOperatorsNamespace(t *testing.T) {
-	byObject := cacheOptions(operatorNamespace).ByObject
+// it may: its cache holds the Secrets of its own namespace that carry the label and no other, so the model's key
+// doesn't reach its memory. The hub's namespace, where the clusters' tokens and the authority's key are, gives it
+// ConfigMaps alone.
+func TestTheCacheHoldsOnlyTheLabelledSecretsOfItsOwnNamespace(t *testing.T) {
+	byObject := cacheOptions(operatorNamespace, ownNamespace).ByObject
 	require.Len(t, byObject, 2)
 	for object, by := range byObject {
-		require.Len(t, by.Namespaces, 1, "%T", object)
-		require.Contains(t, by.Namespaces, operatorNamespace, "%T", object)
 		switch object.(type) {
 		case *corev1.Secret:
+			require.Equal(t, map[string]cache.Config{ownNamespace: {}}, by.Namespaces)
 			require.NotNil(t, by.Label)
 			require.True(t, by.Label.Matches(labels.Set{configv1beta1.LabelMCPHeaders: labelled}))
 			require.False(t, by.Label.Matches(labels.Set{configv1alpha1.LLMAPIKeyLabel: labelled}))
 			require.False(t, by.Label.Matches(labels.Set{}))
 		case *corev1.ConfigMap:
+			require.Equal(t, map[string]cache.Config{operatorNamespace: {}}, by.Namespaces)
 		default:
 			t.Errorf("the cache of %T has options that no test knows", object)
 		}
@@ -133,7 +142,7 @@ func TestTheCacheHoldsOnlyTheLabelledSecretsOfTheOperatorsNamespace(t *testing.T
 
 // The informers of the cache read their lists as those of the manager's cache do, whose tests are the setup package's.
 func TestTheCachesInformersListInPages(t *testing.T) {
-	require.NotNil(t, cacheOptions(operatorNamespace).NewInformer)
+	require.NotNil(t, cacheOptions(operatorNamespace, ownNamespace).NewInformer)
 }
 
 // A file of providers is useless without the URL that people reach /mcp by: it names the resource that a token is
@@ -148,7 +157,7 @@ func TestTheFileNeedsTheExternalURL(t *testing.T) {
 			err := run(t.Context(), func() (*rest.Config, error) {
 				t.Error("the cluster's configuration is read before the flags are checked")
 				return nil, errors.New("no cluster")
-			}, options{certFile: certFile, keyFile: keyFile, operatorNamespace: operatorNamespace,
+			}, options{certFile: certFile, keyFile: keyFile, operatorNamespace: operatorNamespace, namespace: ownNamespace,
 				authenticationConfig: "providers.yaml", externalURL: external})
 
 			require.ErrorContains(t, err, "--external-url")
@@ -160,7 +169,8 @@ func TestTheFileNeedsTheExternalURL(t *testing.T) {
 func TestTheOwnerLinkIsAURLWithTheValue(t *testing.T) {
 	checked := func(link string) error {
 		return run(t.Context(), func() (*rest.Config, error) { return nil, errors.New("no cluster") },
-			options{certFile: certFile, keyFile: keyFile, operatorNamespace: operatorNamespace, ownerLink: link})
+			options{certFile: certFile, keyFile: keyFile, operatorNamespace: operatorNamespace, namespace: ownNamespace,
+				ownerLink: link})
 	}
 	for name, link := range map[string]string{
 		"no place for the value": "https://grafana.example/d/a", "relative": "/d/a?v={value}",
@@ -182,7 +192,8 @@ func TestSignInFlagsNeedTheFile(t *testing.T) {
 		"other scopes":    {oauthScopes: "openid"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			o.certFile, o.keyFile, o.operatorNamespace = certFile, keyFile, operatorNamespace
+			o.certFile, o.keyFile = certFile, keyFile
+			o.operatorNamespace, o.namespace = operatorNamespace, ownNamespace
 			err := run(t.Context(), func() (*rest.Config, error) {
 				t.Error("the cluster's configuration is read before the flags are checked")
 				return nil, errors.New("no cluster")

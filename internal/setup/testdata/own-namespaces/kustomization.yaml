@@ -1,0 +1,14 @@
+# The three parts of the default install, each in a namespace that the admin names, as the guide shows, with the
+# component that lets vexplain-mcp act for people. The components take the namespaces from the parts' accounts. The
+# hub's part and the spoke's bring what a release carries as monitoring.yaml, since config/components/triage points the
+# hub's ServiceMonitor to the servers.
+resources:
+- ../../../../config/crd
+- ../../../../config/shared
+- hub
+- spoke
+- triage
+components:
+- ../../../../config/components/own-cluster
+- ../../../../config/components/triage
+- ../../../../config/components/mcp-acts-for-people

@@ -1,26 +1,28 @@
 # The install on the hub's cluster: the CRDs, the shared roles and OperatorConfig, the hub's part in vexplain-hub and
-# the spoke's part in vexplain-system, each with its own manager, and the hub's own cluster as the Spoke local
-# (docs/design/remote-spokes.md). Each part sets its namespace and its names; an overlay that names the cluster patches
-# the OperatorConfig's clusterName and the Spoke's name alike.
+# the spoke's part in vexplain-system, each with its own manager, the triage plane's part in vexplain-triage, and the
+# hub's own cluster as the Spoke local (docs/design/remote-spokes.md). Each part sets its namespace and its names; an
+# overlay that names the cluster patches the OperatorConfig's clusterName and the Spoke's name alike.
 
 resources:
 - ../crd
 - ../shared
 - ../hub/part
 - ../spoke/part
+- ../triage/part
 # [WEBHOOK] To enable webhook, uncomment all the sections with [WEBHOOK] prefix including the one in
 # crd/kustomization.yaml
 #- ../webhook
 # [CERTMANAGER] To enable cert-manager, uncomment all sections with 'CERTMANAGER'. 'WEBHOOK' components are required.
 #- ../certmanager
-# [PROMETHEUS] and [METRICS] are each part's, in config/hub/part/manager and config/spoke/part/manager.
+# [PROMETHEUS] and [METRICS] are each manager's, in config/hub/part/manager and config/spoke/part/manager.
 
 components:
 - ../components/own-cluster
+- ../components/triage
 
 # Uncomment the patches line if you enable the webhook.
 #patches:
-# [METRICS-WITH-CERTS] is each part's too, as [METRICS] is: each manager takes cert_metrics_manager_patch.yaml as a
+# [METRICS-WITH-CERTS] is each manager's too, as [METRICS] is: each manager takes cert_metrics_manager_patch.yaml as a
 # patch of its Deployment, controller-manager in config/hub/part/manager and config/spoke/part/manager, and a
 # certificate of its own metrics Service.
 

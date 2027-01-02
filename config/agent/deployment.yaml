@@ -43,7 +43,8 @@ spec:
         - --tls-private-key-file=/etc/vexplain/tls/tls.key
         # vexplain-mcp shows a certificate of vexplain's own authority, which alone checks it.
         - --authority-bundle-file=/etc/vexplain/ca/ca.crt
-        - --operator-namespace=$(POD_NAMESPACE)
+        - --operator-namespace=$(HUB_NAMESPACE)
+        - --namespace=$(POD_NAMESPACE)
         # The token with which the runner calls vexplain-mcp, and the only URL that it goes to.
         - --mcp-token-file=/var/run/secrets/vexplain/mcp/token
         - --mcp-url=https://vexplain-mcp.$(POD_NAMESPACE).svc/mcp
@@ -52,6 +53,10 @@ spec:
           valueFrom:
             fieldRef:
               fieldPath: metadata.namespace
+        # The hub's namespace, with the account of the manager that hands out the cases: config/components/triage sets
+        # it.
+        - name: HUB_NAMESPACE
+          value: vexplain-hub
         # The soft limit of the Go runtime's memory, below the container's limit.
         - name: GOMEMLIMIT
           value: 200MiB

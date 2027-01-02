@@ -27,7 +27,7 @@ import (
 // in a container's env.
 // +kubebuilder:validation:MinProperties=1
 type HeaderValueSource struct {
-	// secretKeyRef names the Secret in the operator's namespace, and the key of its data, that hold the value. The
+	// secretKeyRef names the Secret in the namespace of vexplain-mcp, and the key of its data, that hold the value. The
 	// Secret must carry the label vexplain.bedag.ch/mcp-headers: "true".
 	// +optional
 	SecretKeyRef *configv1beta1.SecretKeyRef `json:"secretKeyRef,omitempty"`

@@ -1,7 +1,11 @@
-# A hub's install on a cluster that the hub doesn't watch: the CRDs, the shared roles and OperatorConfig, and the hub's
-# part alone, with no Spoke. config/default adds the spoke's part and the hub's own Spoke for a hub that watches its own
-# cluster.
+# A hub's install on a cluster that the hub doesn't watch: the CRDs, the shared roles and OperatorConfig, the hub's part
+# in vexplain-hub and the triage plane's in vexplain-triage, with the component that connects them, and no Spoke.
+# config/default adds the spoke's part and the hub's own Spoke for a hub that watches its own cluster.
 resources:
 - ../crd
 - ../shared
 - part
+- ../triage/part
+
+components:
+- ../components/triage
