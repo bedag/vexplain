@@ -64,7 +64,6 @@ rules:
   - create
   - get
   - list
-  - watch
   - delete
 - apiGroups:
   - ""
@@ -73,7 +72,6 @@ rules:
   verbs:
   - create
   - get
-  - delete
 - apiGroups:
   - ""
   resources:

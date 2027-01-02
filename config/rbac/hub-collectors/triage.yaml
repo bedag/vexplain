@@ -22,7 +22,6 @@ rules:
   resources:
   - playbooks
   verbs:
-  - get
   - list
   - watch
 - apiGroups:
@@ -30,7 +29,6 @@ rules:
   resources:
   - assessments
   verbs:
-  - get
   - list
   - watch
 ---

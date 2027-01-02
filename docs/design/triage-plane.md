@@ -501,8 +501,8 @@ without a verdict, and why.
 
 - **A collector like the others,** built with the SDK, in `collectors/triage`, with the role `Hub`: the hub's manager
   deploys it through a Collector that the hub's install brings, as it deploys the scanner.
-- **It reads Playbooks and Assessments** through the Kubernetes API of the hub's cluster, with get, list and watch
-  that it declares. An Assessment's status holds all that counts (section 9), so the collector reads no Verdict.
+- **It reads Playbooks and Assessments** through the Kubernetes API of the hub's cluster, with list and watch. An
+  Assessment's status holds all that counts (section 9), so the collector reads no Verdict.
 - **It declares one `EverySubject` operation per subject kind** of the playbooks that have a `triage` section, each
   producing the type `ch.bedag.vexplain.triage.v1alpha1`, whose subject kinds they are. While no playbook has one,
   the collector declares no type.

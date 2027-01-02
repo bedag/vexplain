@@ -981,8 +981,8 @@ func TestASpokeHoldsNothingOfTheScanner(t *testing.T) {
 }
 
 // What a collector may do is what its file in the install says, and nothing else limits it. So this holds it: the
-// collectors that watch the Kubernetes API read objects alone, and no subresource, such as nodes/proxy, which reaches
-// the kubelet. The scanner's roles are held as a whole. The design promises that it can get a Secret of another
+// collectors that watch the Kubernetes API list and watch objects alone, and no subresource, such as nodes/proxy, which
+// reaches the kubelet. The scanner's roles are held as a whole. The design promises that it can get a Secret of another
 // namespace by its name and no more: with list or watch, it could read every Secret of the cluster at once.
 func TestTheInstallLetsNoCollectorDoMoreThanItNeeds(t *testing.T) {
 	objects := render(t, installDefault)
@@ -993,8 +993,7 @@ func TestTheInstallLetsNoCollectorDoMoreThanItNeeds(t *testing.T) {
 		rules := as[rbacv1.ClusterRole](t, objects[kindClusterRole+"/"+collectorPrefix+name]).Rules
 		require.NotEmpty(t, rules, name)
 		for _, rule := range rules {
-			require.Subset(t, readVerbs, rule.Verbs, name)
-			require.Subset(t, rule.Verbs, []string{verbList, verbWatch}, name)
+			require.Equal(t, cacheVerbs, rule.Verbs, name)
 			for _, resource := range rule.Resources {
 				require.False(t, strings.ContainsAny(resource, "/*"), "%s: %s", name, resource)
 			}
@@ -1009,8 +1008,8 @@ func TestTheInstallLetsNoCollectorDoMoreThanItNeeds(t *testing.T) {
 	}, as[rbacv1.ClusterRole](t, objects[kindClusterRole+"/"+scanner]).Rules)
 	require.Equal(t, []rbacv1.PolicyRule{
 		{APIGroups: []string{"batch"}, Resources: []string{"jobs"},
-			Verbs: []string{verbCreate, verbGet, verbList, verbWatch, verbDelete}},
-		{APIGroups: core, Resources: []string{secrets}, Verbs: []string{verbCreate, verbGet, verbDelete}},
+			Verbs: []string{verbCreate, verbGet, verbList, verbDelete}},
+		{APIGroups: core, Resources: []string{secrets}, Verbs: []string{verbCreate, verbGet}},
 		{APIGroups: core, Resources: []string{"pods"}, Verbs: []string{verbGet, verbList}},
 		{APIGroups: core, Resources: []string{"pods/log"}, Verbs: []string{verbGet}},
 	}, as[rbacv1.Role](t, objects[kindRole+"/"+scanner]).Rules)

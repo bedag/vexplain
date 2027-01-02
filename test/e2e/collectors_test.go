@@ -41,6 +41,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -213,6 +214,21 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 			},
 		})).To(Succeed())
 
+		By("watching the Secrets of the scan Jobs, and deleting the SBOM of an earlier spec, so that the image is scanned")
+		scanSecrets := func() *metav1.PartialObjectMetadataList {
+			list := &metav1.PartialObjectMetadataList{}
+			list.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind("SecretList"))
+			return list
+		}
+		ofTheScanner := []client.ListOption{client.InNamespace(hubNamespace),
+			client.MatchingLabels{"vexplain.bedag.ch/scanner": scanner}}
+		secrets, err := k8s.Watch(ctx, scanSecrets(), ofTheScanner...)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(secrets.Stop)
+		out, err := kubectl("", "delete", "--ignore-not-found", hubServer.evidences,
+			fleetv1beta1.EvidenceName(evidence.TypeSBOM, linkedImage(), scanner, nil))
+		Expect(err).NotTo(HaveOccurred(), out)
+
 		By("running the planted image linked in the Deployment linked")
 		Expect(k8s.Create(ctx, linkedDeployment("linked"))).To(Succeed())
 
@@ -224,6 +240,15 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 			hubRecordOf(g, evidence.TypePresence, image, workloads, ptr.To(hubCluster))
 			hubRecordOf(g, evidence.TypeSBOM, image, scanner, nil)
 			libxml2 = libxml2Of(g, image)
+		}).WithTimeout(collectTimeout).Should(Succeed())
+
+		// The scanner may not delete a Secret: Kubernetes does, once the scanner has deleted the Job that owns it.
+		By("finding that a scan Job had its login in a Secret, and that none is left")
+		Eventually(secrets.ResultChan()).Should(Receive(HaveField("Type", watch.Added)))
+		Eventually(func(g Gomega) {
+			left := scanSecrets()
+			g.Expect(k8s.List(ctx, left, ofTheScanner...)).To(Succeed())
+			g.Expect(left.Items).To(BeEmpty())
 		}).WithTimeout(collectTimeout).Should(Succeed())
 
 		By("waiting for the Deployment's fail by " + collectedAffected + " on a vulnerability of libxml2")
