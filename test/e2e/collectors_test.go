@@ -600,7 +600,7 @@ func builtInCollectorsReady(ctx context.Context) {
 			g.Expect(ready).NotTo(BeNil(), "the Collector %s has no Ready condition", c)
 			g.Expect(ready.Status).To(Equal(metav1.ConditionTrue), "the Collector %s: %s: %s", c, ready.Reason,
 				ready.Message)
-		}).WithTimeout(collectTimeout).Should(Succeed())
+		}).WithContext(ctx).WithTimeout(collectTimeout).Should(Succeed())
 	}
 }
 

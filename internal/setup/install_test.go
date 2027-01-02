@@ -980,6 +980,42 @@ func TestASpokeHoldsNothingOfTheScanner(t *testing.T) {
 	}
 }
 
+// What a collector may do is what its file in the install says, and nothing else limits it. So this holds it: the
+// collectors that watch the Kubernetes API read objects alone, and no subresource, such as nodes/proxy, which reaches
+// the kubelet. The scanner's roles are held as a whole. The design promises that it can get a Secret of another
+// namespace by its name and no more: with list or watch, it could read every Secret of the cluster at once.
+func TestTheInstallLetsNoCollectorDoMoreThanItNeeds(t *testing.T) {
+	objects := render(t, installDefault)
+	for _, name := range kinds(objects, "Collector") {
+		if name == collectorScanner || name == collectorVulnerabilities {
+			continue
+		}
+		rules := as[rbacv1.ClusterRole](t, objects[kindClusterRole+"/"+collectorPrefix+name]).Rules
+		require.NotEmpty(t, rules, name)
+		for _, rule := range rules {
+			require.Subset(t, readVerbs, rule.Verbs, name)
+			require.Subset(t, rule.Verbs, []string{verbList, verbWatch}, name)
+			for _, resource := range rule.Resources {
+				require.False(t, strings.ContainsAny(resource, "/*"), "%s: %s", name, resource)
+			}
+		}
+	}
+
+	const secrets = "secrets"
+	scanner := collectorPrefix + collectorScanner
+	core := []string{""}
+	require.Equal(t, []rbacv1.PolicyRule{
+		{APIGroups: core, Resources: []string{"pods", secrets, "serviceaccounts"}, Verbs: []string{verbGet}},
+	}, as[rbacv1.ClusterRole](t, objects[kindClusterRole+"/"+scanner]).Rules)
+	require.Equal(t, []rbacv1.PolicyRule{
+		{APIGroups: []string{"batch"}, Resources: []string{"jobs"},
+			Verbs: []string{verbCreate, verbGet, verbList, verbWatch, verbDelete}},
+		{APIGroups: core, Resources: []string{secrets}, Verbs: []string{verbCreate, verbGet, verbDelete}},
+		{APIGroups: core, Resources: []string{"pods"}, Verbs: []string{verbGet, verbList}},
+		{APIGroups: core, Resources: []string{"pods/log"}, Verbs: []string{verbGet}},
+	}, as[rbacv1.Role](t, objects[kindRole+"/"+scanner]).Rules)
+}
+
 // No part of an install may write a role or a binding, or even read one: whoever installs a collector binds its
 // permissions, and vexplain grants nobody anything. A rule on every API group would reach them too. Nor is a role of an
 // install aggregated, since anybody who may write a ClusterRole could extend it.

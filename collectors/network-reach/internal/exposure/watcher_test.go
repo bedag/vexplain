@@ -301,7 +301,7 @@ func installedRole(t *testing.T) *rbacv1.ClusterRole {
 
 // limitedWatcher returns a watcher that reads the API server of the tests through a cache and an API discovery of a
 // user of its own, which holds the ClusterRole of the install, but the resource withheld, and nothing else. Its Watches
-// wait a second for their informers.
+// wait a second for their informers. Where nothing is withheld, all of them sync, so they wait as long as a test does.
 func limitedWatcher(t *testing.T, withheld string) *Watcher {
 	t.Helper()
 	c, _ := startAPI(t)
@@ -329,7 +329,11 @@ func limitedWatcher(t *testing.T, withheld string) *Watcher {
 	ctx, stop := context.WithCancel(context.Background())
 	t.Cleanup(stop)
 	go func() { _ = limited.Start(ctx) }()
-	return NewWatcher(limited, d, Options{Version: version, Settle: settle, SyncTimeout: time.Second})
+	syncTimeout := time.Second
+	if withheld == "" {
+		syncTimeout = wait
+	}
+	return NewWatcher(limited, d, Options{Version: version, Settle: settle, SyncTimeout: syncTimeout})
 }
 
 // A collector whose service account lacks a rule of the install's role can't list a kind, and the informer of that kind
@@ -361,6 +365,18 @@ func TestAWatchNeedsNoMoreThanTheInstallsRole(t *testing.T) {
 	startWatch(t, limitedWatcher(t, ""), collector.WatchRequest{
 		Role: collector.RoleSpoke, Settings: settingsOf(""), Context: contextWith(everything),
 	})
+}
+
+// The API server of the tests doesn't serve Cilium's kinds, so no Watch here misses a rule on them. The install's role
+// has one for each optional kind that the collector reads, and none for a kind that it only looks for.
+func TestTheInstallsRoleHasTheOptionalKindsThatTheCollectorReads(t *testing.T) {
+	rules := installedRole(t).Rules
+	for _, optional := range optionalKinds {
+		held := slices.ContainsFunc(rules, func(rule rbacv1.PolicyRule) bool {
+			return slices.Contains(rule.APIGroups, optional.kind.Group) && slices.Contains(rule.Resources, optional.resource)
+		})
+		require.Equal(t, optional.unseen == "", held, "%s", optional.kind)
+	}
 }
 
 // ownAPI is an API server of a test of its own, which starts without the Gateway API's CRDs.

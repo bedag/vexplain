@@ -44,8 +44,9 @@ subjects:
   name: collector-scanner
   namespace: system
 ---
-# In its own namespace it creates and deletes its scan Jobs and the Secrets of the credentials that they pull with, and
-# reads the Jobs' pods and logs, where a scan leaves its result, and its own pod, whose image the Jobs run.
+# In its own namespace it creates and deletes its scan Jobs, and creates the Secrets of the credentials that they pull
+# with. Each Secret belongs to its Job, so Kubernetes deletes it once the Job is gone. The scanner also reads the Jobs'
+# pods and logs, where a scan leaves its result, and its own pod, whose image the Jobs run.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
