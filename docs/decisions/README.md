@@ -63,3 +63,4 @@ One short file per decision, numbered in order.
 | [0055](0055-the-agents-servers-have-a-namespace-of-their-own.md) | The agent's servers have a namespace of their own, with their Secrets |
 | [0056](0056-only-the-scanner-reads-secrets-of-other-namespaces.md) | Only the scanner reads Secrets of other namespaces |
 | [0058](0058-whoever-installs-a-collector-binds-its-permissions.md) | Whoever installs a collector binds its permissions, and a collector's health check fails while it can't read its source |
+| [0059](0059-validations-read-evidence-by-name.md) | Validations read evidence by name, and the Playbook alone checks them |
