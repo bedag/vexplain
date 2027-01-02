@@ -243,7 +243,9 @@ APIs](api-versions.md#4-what-vexplain-promises)). Teams' pull secrets are the de
   have, stops such a watch by itself.
 - **The check can't see every broken answer.** If something in front of the API server answers with status 200 and a
   page of its own, breaks the answers off midway, or fails each long list after its first page, old records can count
-  for as long as that lasts, and up to a minute after.
+  for as long as that lasts, and up to a minute after, or as long as a `Retry-After` asked for. The same goes for a
+  request that is never answered and for a watch that goes silent while its connection stays alive: the collector then
+  looks healthy for as long as that lasts. client-go's own informers don't notice it either.
 - **A collector's health now depends on its cluster's API server.** When that restarts, all collectors there that watch
   it can become `CollectorFailing` at once, and they send all their records again afterwards. Within the grace, no
   result changes.
