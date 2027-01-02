@@ -22,7 +22,8 @@ in `vexplain-triage`, the spoke in `vexplain-system`, the six built-in Collector
 `local`. The hub reaches its own cluster as it reaches any other, with a token of `vexplain-hub` that it requests there
 itself, so you add nothing by hand. A release's `install.yaml` is this install ([installing](../README.md#installing));
 its `monitoring.yaml` adds what a Prometheus Operator needs to scrape the hub, the agent's servers and the spoke, which
-you apply after it ([metrics](metrics.md)).
+you apply after it ([metrics](metrics.md)). The first `kubectl apply` on a cluster can end with `no matches for kind`,
+since the same file brings the CRDs: run it again.
 
 The install names the cluster `local`, in the `OperatorConfig default` and in the `Spoke`. To name it otherwise, patch
 both alike in an overlay; the hub's own `Spoke` named otherwise than the hub's `OperatorConfig` stays
@@ -53,7 +54,7 @@ patches:
 $ kubectl apply -k my-vexplain/
 $ kubectl get spokes
 NAME        READY   REASON      COLLECTORS   AVAILABLE   AGE
-cluster-a   True    Connected   Available    5/5         2m
+cluster-a   True    Connected   Available    6/6         2m
 ```
 
 In a checkout, the overlay names `config/default` instead, and `make deploy DEPLOY_CONFIG=<the overlay's directory>`
@@ -206,8 +207,9 @@ To add it:
      WORKLOADS_IMG=<workloads image> NETWORK_REACH_IMG=<network-reach image> CONFIG_SECRETS_IMG=<config-secrets image>
    ```
 
-   The install runs the spoke's manager and API server in `vexplain-system`, the three Collectors of the role
-   `Spoke`, and the ServiceAccount `vexplain-hub`, the hub's account there.
+   If it ends with `no matches for kind`, run it again, as on the hub's cluster. The install runs the spoke's manager and
+   API server in `vexplain-system`, the three Collectors of the role `Spoke`, and the ServiceAccount `vexplain-hub`, the
+   hub's account there.
 
 2. **Create a token for the hub,** valid for an hour, and keep the cluster's CA bundle. The token goes into a file, so
    that it stays out of the arguments of every process:
@@ -252,7 +254,7 @@ The hub checks each `Spoke` every minute. At the first check it records the clus
 ```console
 $ kubectl get spokes
 NAME        READY   REASON      COLLECTORS   AVAILABLE   AGE
-cluster-a   True    Connected   Available    5/5         2d
+cluster-a   True    Connected   Available    6/6         2d
 cluster-b   True    Connected   Available    3/3         1m
 ```
 
@@ -322,8 +324,8 @@ patch above.
 An image that was never scanned and that the scanner can't pull has no findings. In a playbook that lists findings, each
 workload that runs it then has an error as its result. What was scanned before stays. A login in `adminPullSecrets`, as
 below, lets the scanner pull the image. After a login or a binding is added, it can take up to an hour until vexplain
-has a failed image scanned again. [What can't be judged](upgrading.md#what-cant-be-judged) has the command that lists
-these workloads, with the reason.
+has a failed image scanned again, or about a minute once you restart the hub's manager. [What can't be
+judged](upgrading.md#what-cant-be-judged) has the command that lists these workloads, with the reason.
 
 **The remote clusters.** The hub's scanner pulls every cluster's images itself, so a private registry of a remote
 cluster needs a login on the hub. The pull secrets of the cluster's workloads stay on the cluster. A login is a Secret
