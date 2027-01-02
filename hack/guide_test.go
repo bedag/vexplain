@@ -19,6 +19,7 @@ package hack
 import (
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -230,4 +231,47 @@ func TestTheGuidesOverlayForOneNamespaceIsTheTestedOne(t *testing.T) {
 		require.Equal(t, tested, shown)
 	}
 	require.Equal(t, 1, overlays, "the guide shows the overlay once")
+}
+
+// TestTheGuidesPatchLeavesTheScannersBindingOut checks that the patch that docs/remote-spokes.md shows for a scanner
+// without the teams' pull secrets takes the binding of that permission out of the install, and nothing else.
+func TestTheGuidesPatchLeavesTheScannersBindingOut(t *testing.T) {
+	guide, err := os.ReadFile("../docs/remote-spokes.md")
+	require.NoError(t, err)
+	var patches []string
+	for _, block := range yamlBlock.FindAllStringSubmatch(string(guide), -1) {
+		if strings.Contains(block[1], "$patch: delete") && strings.Contains(block[1], "vexplain-scanner-pull-secrets") {
+			patches = append(patches, block[1])
+		}
+	}
+	require.Len(t, patches, 1, "the guide shows the patch once")
+
+	kustomize, err := filepath.Abs("../bin/kustomize")
+	require.NoError(t, err)
+	if env := os.Getenv("KUSTOMIZE"); env != "" {
+		kustomize = env
+	}
+	defaults, err := filepath.Abs("../config/default")
+	require.NoError(t, err)
+	// kustomize takes a resource by a relative path alone, which a link in the temporary directory's path would break.
+	overlay, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	base, err := filepath.Rel(overlay, defaults)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(overlay, "kustomization.yaml"),
+		[]byte("resources:\n- "+base+"\n"+patches[0]), 0o600))
+
+	build := func(dir string) []string {
+		out, err := exec.Command(kustomize, "build", dir).CombinedOutput()
+		require.NoError(t, err, string(out))
+		return strings.Split(string(out), "\n---\n")
+	}
+	left := build(defaults)
+	all := len(left)
+	left = slices.DeleteFunc(left, func(object string) bool {
+		return strings.Contains(object, "kind: ClusterRoleBinding\n") &&
+			strings.Contains(object, "\n  name: vexplain-scanner-pull-secrets\n")
+	})
+	require.Len(t, left, all-1, "the install has the binding once")
+	require.Equal(t, left, build(overlay))
 }

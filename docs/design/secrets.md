@@ -241,6 +241,10 @@ APIs](api-versions.md#4-what-vexplain-promises)). Teams' pull secrets are the de
   permissions,** as today. Both are only for people who are trusted with vexplain's namespaces.
 - **The scanner looks at 16 pods of an image at most,** as today. Bound in single namespaces, it can miss the one whose
   login works, when the image runs in many others. The scan then fails.
+- **Without a pod to go by, the scanner tries four repositories of an image at most, those of the hub's own cluster
+  first.** If that cluster has four or more and the scanner can pull from none of the four, it never gets to another
+  cluster's repository, even with a login for it in `adminPullSecrets`. The scan then fails, and says why. A login for
+  the hub's own registry there solves it.
 
 ## 9. What people see
 

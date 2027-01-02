@@ -72,7 +72,7 @@ kubectl logs -n vexplain-hub deployment/vexplain-hub-controller-manager | grep "
 - **Three, by default:** `vexplain-hub` for the hub, `vexplain-triage` for `vexplain-mcp`, `vexplain-agent` and the
   advisories server with the Secrets that you write for them, and `vexplain-system` for the spoke. On the hub's cluster
   no manager can read a Secret of another namespace, but for the three certificates that the hub's manager writes in
-  `vexplain-triage`. Of vexplain's other parts only the scanner can, to pull images with the pull secrets of their pods.
+  `vexplain-triage`. Of vexplain's other parts only the scanner can, for [private registries](#private-registries).
   Each of these answers `no`, unless a binding of your own gives the permission:
 
   ```sh
@@ -119,6 +119,10 @@ kubectl logs -n vexplain-hub deployment/vexplain-hub-controller-manager | grep "
       fieldPaths: [spec.namespaceSelector.matchNames.0]
   ```
 
+  Keep these replacements when you build on a checkout. Without them, the permission on the pull secrets goes to an
+  account in `vexplain-hub`, a namespace that isn't yours then. Whoever creates that account can read every Secret of
+  the cluster by its name.
+
   It costs this: `vexplain-mcp` and `vexplain-agent`, which handle text from outside, can then read every Secret of the
   namespace, the clusters' credentials and the key of vexplain's own authority among them; the spoke's manager can read,
   create, change and delete the hub's Secrets, each by its name; both managers' network policies for the collectors
@@ -127,8 +131,8 @@ kubectl logs -n vexplain-hub deployment/vexplain-hub-controller-manager | grep "
   scraped twice.
 - **Three of your own:** compose the parts, each in an overlay that sets a namespace of its own, with the CRDs,
   `config/shared` and the components `config/components/own-cluster` and `config/components/triage`. The component
-  `own-cluster` declares the `Spoke` `local` and grants the hub's manager its token. Both components take the namespaces
-  from the parts' accounts:
+  `own-cluster` declares the `Spoke` `local`, grants the hub's manager its token and binds the scanner's permission on
+  the [pull secrets](#private-registries). Both components take the namespaces from the parts' accounts:
 
   ```yaml
   # my-vexplain/kustomization.yaml, beside a checkout in vexplain/
@@ -150,8 +154,9 @@ kubectl logs -n vexplain-hub deployment/vexplain-hub-controller-manager | grep "
 - **A hub that doesn't watch its own cluster:** `config/hub` installs the hub's part and the agent's servers, with no
   `Spoke`. Nothing writes the status of its `OperatorConfig default` there, since that controller runs in the spoke's
   manager; both managers read the cluster's OperatorConfig. The hub reads it for the cluster of its Hub-role heartbeats,
-  its collectors' context and the agent's state. The overlay for one namespace fits it too. For namespaces of your own,
-  leave out `spoke` and `own-cluster`.
+  its collectors' context and the agent's state. `config/hub` has the ClusterRole `vexplain-scanner-pull-secrets`, and
+  binds it to nobody: the scanner reads the pods of the hub's own cluster alone. The overlay for one namespace fits it
+  too. For namespaces of your own, leave out `spoke` and `own-cluster`.
 
 The hub's namespace holds its Secrets: the clusters' credentials, the hub's tokens, the key of vexplain's own authority
 and the scanner's registry logins. The models' keys and the MCP servers' headers are in `vexplain-triage`, and
@@ -268,10 +273,53 @@ The hub reads no Secret and no workload there, and it always verifies TLS agains
 
 ## Private registries
 
-The hub's scanner pulls every cluster's images itself, so a private registry of a remote cluster needs a login on the
-hub. The pull secrets of the cluster's workloads stay on the cluster. A login is a Secret of the type
-`kubernetes.io/dockerconfigjson` in the hub's namespace, named in the scanner's `adminPullSecrets`, at most 16
-([the scanner](collectors.md#scanner)):
+**On the hub's own cluster** the scanner pulls an image with the pull secrets of a pod that runs it, which it looks
+for among 16 of them at most. So it can scan a team's private image without a login from you. For this the install
+lets it read pods, ServiceAccounts and Secrets in the whole cluster, each by its name, with the ClusterRoleBinding
+`vexplain-scanner-pull-secrets`. No other part of vexplain can read a team's Secrets.
+
+If you don't want that, or run no scanner, leave the binding out in your overlay:
+
+```yaml
+patches:
+- patch: |-
+    $patch: delete
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRoleBinding
+    metadata:
+      name: vexplain-scanner-pull-secrets
+```
+
+Where it is applied already, delete it too: `kubectl delete clusterrolebinding vexplain-scanner-pull-secrets`.
+
+To allow it in single namespaces, bind the same role there, with your hub's namespace if it isn't `vexplain-hub`:
+
+```sh
+kubectl create rolebinding scanner-pull-secrets -n team-a \
+  --clusterrole=vexplain-scanner-pull-secrets --serviceaccount=vexplain-hub:vexplain-collector-scanner
+```
+
+An image that runs in more than 16 pods can fail even so, since the scanner may look at those of other namespaces
+alone.
+
+If the scanner runs under another account, since its Collector has another name or its CollectorRuntimeConfig names
+one, bind both of its roles to that account:
+
+```sh
+kubectl create rolebinding scanner -n vexplain-hub \
+  --role=vexplain-collector-scanner --serviceaccount=vexplain-hub:<account>
+kubectl create clusterrolebinding scanner-pull-secrets \
+  --clusterrole=vexplain-scanner-pull-secrets --serviceaccount=vexplain-hub:<account>
+```
+
+An image that the scanner can't pull has no findings, and each workload that runs it has an error as its result. A
+login in `adminPullSecrets`, as below, makes it work again. [What can't be
+judged](upgrading.md#what-cant-be-judged) has the command that lists these workloads, with the reason.
+
+**The remote clusters.** The hub's scanner pulls every cluster's images itself, so a private registry of a remote
+cluster needs a login on the hub. The pull secrets of the cluster's workloads stay on the cluster. A login is a Secret
+of the type `kubernetes.io/dockerconfigjson` in the hub's namespace, named in the scanner's `adminPullSecrets`, at most
+16 ([the scanner](collectors.md#scanner)):
 
 ```sh
 kubectl create secret generic registry-b -n vexplain-hub \

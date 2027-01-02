@@ -183,9 +183,10 @@ opens counts at once. What it no longer opens counts until the pods of earlier r
 - **A first scan after the pod is gone** can't use the pod's pull secret. The logins that the admin gives the scanner
   still work. An image that was scanned stays scanned until something has every image scanned again, as a new install
   does. An image that needs the pod's pull secret then fails while no pod exists, and reads as not judged until the next
-  run. Whether the scanner goes on using the pods' pull secrets is a decision of its own, which the plan of this build
-  looks at again. The scanner reads at most 16 pods of an image for their pull secrets, those of CronJobs last, since
-  they may be gone. On an image that only CronJobs run, 16 that are gone can still come before one that exists.
+  run. The scanner goes on using the pods' pull secrets
+  ([0056](../decisions/0056-only-the-scanner-reads-secrets-of-other-namespaces.md)).
+  It reads at most 16 pods of an image for them, those of CronJobs last, since they may be gone. On an image that only
+  CronJobs run, 16 that are gone can still come before one that exists.
 
 ## 8. What people see
 
