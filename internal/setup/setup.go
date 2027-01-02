@@ -31,10 +31,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
-	rbacv1 "k8s.io/api/rbac/v1"
-	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/selection"
 	"k8s.io/apimachinery/pkg/util/wait"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	authenticationv1client "k8s.io/client-go/kubernetes/typed/authentication/v1"
@@ -112,13 +109,6 @@ var (
 // operator doesn't. It holds the ConfigMaps of operatorNamespace only too, which are those of the AgentProfiles'
 // instructions, and so its cache holds no ConfigMap of another namespace.
 //
-// It holds the ClusterRoles, ClusterRoleBindings, and the Roles and RoleBindings of
-// operatorNamespace, that carry the collector label: those through which the deployer grants the
-// collectors what they declare. The deployer reads the ceilings, which carry no such label, through
-// the API reader. The operator holds the ceilings, whose rules reach Secrets and pods across the
-// cluster, only because Kubernetes lets it grant no more than it holds, and it
-// reads nothing through them. Its own rights never include the escalate or the bind verb.
-//
 // Its informers read their lists in pages, as vexplain's API servers need: the engine watches the hub's records
 // through it.
 //
@@ -126,39 +116,16 @@ var (
 // Register refuses an empty one.
 func CacheOptions(operatorNamespace string) cache.Options {
 	inOperatorNamespace := cache.ByObject{Namespaces: map[string]cache.Config{operatorNamespace: {}}}
-	granted := cache.ByObject{Label: grantedSelector}
-	grantedInOperatorNamespace := cache.ByObject{
-		Namespaces: map[string]cache.Config{operatorNamespace: {}},
-		Label:      grantedSelector,
-	}
 	return cache.Options{
 		ByObject: map[client.Object]cache.ByObject{
-			&appsv1.Deployment{}:         inOperatorNamespace,
-			&corev1.ConfigMap{}:          inOperatorNamespace,
-			&corev1.Service{}:            inOperatorNamespace,
-			&corev1.ServiceAccount{}:     inOperatorNamespace,
-			&corev1.Pod{}:                inOperatorNamespace,
-			&rbacv1.ClusterRole{}:        granted,
-			&rbacv1.ClusterRoleBinding{}: granted,
-			&rbacv1.Role{}:               grantedInOperatorNamespace,
-			&rbacv1.RoleBinding{}:        grantedInOperatorNamespace,
+			&appsv1.Deployment{}:     inOperatorNamespace,
+			&corev1.ConfigMap{}:      inOperatorNamespace,
+			&corev1.Service{}:        inOperatorNamespace,
+			&corev1.ServiceAccount{}: inOperatorNamespace,
+			&corev1.Pod{}:            inOperatorNamespace,
 		},
 		NewInformer: fleetclient.NewInformer,
 	}
-}
-
-// grantedSelector selects the objects that carry the collector label, whatever its value: those
-// that the deployer makes for a collector.
-var grantedSelector = labels.NewSelector().Add(collectorLabelExists())
-
-// collectorLabelExists is the requirement that an object carries the collector label.
-func collectorLabelExists() labels.Requirement {
-	requirement, err := labels.NewRequirement(configcontroller.CollectorLabel, selection.Exists, nil)
-	if err != nil {
-		// The label is a constant, which is a valid label key.
-		panic(fmt.Sprintf("the requirement of the label %s: %v", configcontroller.CollectorLabel, err))
-	}
-	return *requirement
 }
 
 // Options configures Register.
@@ -168,7 +135,7 @@ type Options struct {
 	// must be the namespace that the manager's cache was given with CacheOptions.
 	OperatorNamespace string
 	// CollectorResync is how often the Collector controller checks each collector again: its health
-	// check, its answers, its settings and its permissions. Zero means 30 seconds.
+	// check, its answers and its settings. Zero means 30 seconds.
 	CollectorResync time.Duration
 	// CollectorDialer opens the collector pool's connections to the collectors' Services. Nil means
 	// TCP. A test passes its own, to reach the collectors that it serves in its process.

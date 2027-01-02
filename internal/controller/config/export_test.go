@@ -21,7 +21,6 @@ import (
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
-	rbacv1 "k8s.io/api/rbac/v1"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
@@ -32,10 +31,6 @@ import (
 // failing health check leaves the collector NoData.
 const HealthGrace = healthGrace
 
-// GrantReview is how long the deployer waits, after it changed what it grants a collector, before it checks the
-// collector again.
-const GrantReview = grantReview
-
 // EnsureDefaultRuntimeConfig is what the deployer runs at its start: it creates the runtime config named default,
 // empty, when it is missing.
 var EnsureDefaultRuntimeConfig = ensureDefaultRuntimeConfig
@@ -43,7 +38,7 @@ var EnsureDefaultRuntimeConfig = ensureDefaultRuntimeConfig
 // CapabilitiesOf returns what the deployer records of a collector's answer to GetCapabilities, or why the answer is
 // malformed.
 func CapabilitiesOf(answer *collectorv1beta1.GetCapabilitiesResponse) (*configv1beta1.CollectorCapabilities, error) {
-	_, capabilities, _, err := capabilitiesOf(answer, "vexplain-system")
+	_, capabilities, _, err := capabilitiesOf(answer)
 	return capabilities, err
 }
 
@@ -93,13 +88,6 @@ func RolloutOf(d *appsv1.Deployment) (inProgress bool, failure error) {
 
 // CollectorChanged passes the changes of a Collector that the deployer reconciles.
 var CollectorChanged = collectorChanged
-
-// Covered says whether the operator may grant a rule that a collector declares, under the rules of a ceiling and the
-// deny list, and names the guard that refuses it when it may not.
-func Covered(ceiling []rbacv1.PolicyRule, denied []configv1beta1.PermissionRule, rule *collectorv1beta1.PolicyRule) (
-	ok bool, guard string) {
-	return covered(ceiling, denied, rule)
-}
 
 // Round fires what is due at the time of the scheduler's clock, as each round of its Start does, and returns once it
 // has started the fires, which run on.

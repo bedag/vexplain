@@ -334,24 +334,6 @@ var _ = Describe("Collector API", func() {
 			Entry("64 characters", 64),
 		)
 
-		// The operator grants a collector what it declares through objects named vexplain-collector-<name>, which the
-		// install's ceilings and defaults would share with these Collectors.
-		DescribeTable("refuses a name that would give the operator's grants the names of the install's ceilings",
-			func(name string) {
-				err := k8sClient.Create(ctx, collectorNamed(name))
-
-				Expect(err).To(refusedWith("a Collector isn't named defaults, namespaced or namespaced-defaults",
-					"vexplain-collector-<name>"))
-			},
-			Entry("defaults", "defaults"),
-			Entry("namespaced", "namespaced"),
-			Entry("namespaced-defaults", "namespaced-defaults"),
-		)
-
-		It("accepts a name that only starts like one of them", func() {
-			createObject(collectorNamed("defaults-" + apiName("a")))
-		})
-
 		// The outputs of the agent's tool calls are stored with the ID of their ledger entry as their source, and
 		// deleting a Collector deletes the evidence whose source is its name.
 		DescribeTable("refuses a name that an entry of the agent's ledger takes",
@@ -731,6 +713,7 @@ const (
 	// imageKind is the kind of subject that the example collector introduces.
 	imageKind      = "Image"
 	kindDeployment = "Deployment"
+	groupApps      = "apps"
 	itsName        = "its name"
 	moreThan8      = "more than the 8"
 	// oldAPIVersion is the version of the collector API that the operator no longer speaks.

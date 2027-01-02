@@ -787,7 +787,7 @@ func schema_vexplain_api_config_v1beta1_CollectorCapabilities(ref common.Referen
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "CollectorCapabilities is what a collector answered to GetCapabilities, in a bounded form. It holds the schema of each type of evidence, so that each cluster's Collector answers what the collector declares. What stays with the collector is the schema of its settings, the schema of each operation's parameters and the Kubernetes permissions that it needs.",
+				Description: "CollectorCapabilities is what a collector answered to GetCapabilities, in a bounded form. It holds the schema of each type of evidence, so that each cluster's Collector answers what the collector declares. What stays with the collector is the schema of its settings and the schema of each operation's parameters.",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"roles": {

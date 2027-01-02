@@ -87,64 +87,6 @@ type OwnerAttribution struct {
 // +kubebuilder:validation:MaxLength=63
 type LabelValue string
 
-// PermissionsMode says what the operator does with the permissions that a collector declares.
-// Open enum; more values may follow.
-// +kubebuilder:validation:Enum=Grant;Check
-type PermissionsMode string
-
-const (
-	// PermissionsModeGrant means the operator grants a collector's declared permissions, within the
-	// ceiling and outside the deny list.
-	PermissionsModeGrant PermissionsMode = "Grant"
-	// PermissionsModeCheck means the operator grants nothing and only checks whether the collector's
-	// service account already holds the declared permissions, for a cluster whose RBAC is managed
-	// elsewhere.
-	PermissionsModeCheck PermissionsMode = "Check"
-)
-
-// PermissionRule names Kubernetes API permissions: every combination of its groups, resources and
-// verbs. A star in a list stands for all of its values.
-type PermissionRule struct {
-	// apiGroups are the API groups of the rule. The core group is the empty string.
-	// +required
-	// +listType=set
-	// +kubebuilder:validation:MinItems=1
-	// +kubebuilder:validation:MaxItems=16
-	// +kubebuilder:validation:items:MaxLength=253
-	APIGroups []string `json:"apiGroups,omitempty"`
-	// resources are the resources of the rule, such as pods or secrets.
-	// +required
-	// +listType=set
-	// +kubebuilder:validation:MinItems=1
-	// +kubebuilder:validation:MaxItems=32
-	// +kubebuilder:validation:items:MinLength=1
-	// +kubebuilder:validation:items:MaxLength=253
-	Resources []string `json:"resources,omitempty"`
-	// verbs are the verbs of the rule, such as get, list or watch.
-	// +required
-	// +listType=set
-	// +kubebuilder:validation:MinItems=1
-	// +kubebuilder:validation:MaxItems=16
-	// +kubebuilder:validation:items:MinLength=1
-	// +kubebuilder:validation:items:MaxLength=63
-	Verbs []string `json:"verbs,omitempty"`
-}
-
-// CollectorPolicy holds what an admin decides about the collectors' permissions.
-type CollectorPolicy struct {
-	// permissions says what the operator does with the permissions that a collector declares: Grant,
-	// the default, grants them within the ceiling and outside the deny list, and Check grants
-	// nothing and only checks. More values may follow.
-	// +optional
-	Permissions *PermissionsMode `json:"permissions,omitempty"`
-	// deniedPermissions are the permissions that no collector gets, whatever it declares. When it is
-	// absent, the operator denies listing and watching secrets. An empty list denies nothing.
-	// +optional
-	// +listType=atomic
-	// +kubebuilder:validation:MaxItems=32
-	DeniedPermissions []PermissionRule `json:"deniedPermissions,omitempty"`
-}
-
 // AgentState says whether the agent works. Open enum; more values may follow.
 // +kubebuilder:validation:Enum=Enabled;Disabled
 type AgentState string
@@ -182,10 +124,6 @@ type OperatorConfigSpec struct {
 	// say whom to inform about a workload. When it is absent, nothing is copied.
 	// +optional
 	OwnerAttribution *OwnerAttribution `json:"ownerAttribution,omitempty"`
-	// collectors holds the admin's policy for the collectors' permissions. When it is absent, the
-	// operator grants declared permissions and applies the default deny list.
-	// +optional
-	Collectors *CollectorPolicy `json:"collectors,omitempty"`
 	// agent holds the switch of the agent. When it is absent, the agent is enabled.
 	// It is a preview, which may change with any release.
 	// +optional

@@ -908,6 +908,22 @@ func TestASpokeHoldsNothingOfTheScanner(t *testing.T) {
 	}
 }
 
+// No part of an install may write a role or a binding, or even read one: whoever installs a collector binds its
+// permissions, and vexplain grants nobody anything. A rule on every API group would reach them too.
+func TestNothingOfAnInstallWritesRolesOrBindings(t *testing.T) {
+	for _, dir := range []string{installDefault, installE2E, installHub, installSpoke} {
+		for key, object := range render(t, dir) {
+			if kind, _, _ := strings.Cut(key, "/"); kind != kindClusterRole && kind != kindRole {
+				continue
+			}
+			for _, rule := range as[rbacv1.ClusterRole](t, object).Rules {
+				require.NotContains(t, rule.APIGroups, rbacv1.GroupName, "%s: %s", dir, key)
+				require.NotContains(t, rule.APIGroups, rbacv1.APIGroupAll, "%s: %s", dir, key)
+			}
+		}
+	}
+}
+
 // The hub's access on a spoke, by the names that the prefix and the namespace give. The Role names the ServiceAccount,
 // which kustomize's prefix doesn't do for resourceNames.
 func TestTheHubsAccessRendersWithTheInstallsNames(t *testing.T) {
@@ -2057,32 +2073,24 @@ func TestTheHubsRoleHoldsWhatTheHubsControllersUse(t *testing.T) {
 	}
 }
 
-// grantWrites are the verbs with which the deployer keeps what it grants the collectors.
-var grantWrites = []string{verbCreate, verbDelete, verbGet, verbList, verbPatch, verbUpdate, verbWatch}
-
 // What the Collector deployer, with its scheduler, and the OperatorConfig controller use, by API group and resource:
 // cluster-wide, and in the operator's namespace, where the deployer runs the collectors.
 var (
 	everyModeGrants = map[string][]string{
-		groupConfig + "/collectors":                     {verbGet, verbList, verbUpdate, verbWatch},
-		groupConfig + "/collectors/status":              {verbGet, verbPatch, verbUpdate},
-		groupConfig + "/collectors/finalizers":          {verbUpdate},
-		groupConfig + "/collectorruntimeconfigs":        {verbCreate, verbGet, verbList, verbWatch},
-		groupConfig + "/operatorconfigs":                readVerbs,
-		groupConfig + "/operatorconfigs/status":         {verbGet, verbPatch, verbUpdate},
-		resourceSARs:                                    {verbCreate},
-		"events.k8s.io/events":                          {verbCreate, verbPatch},
-		"rbac.authorization.k8s.io/clusterroles":        grantWrites,
-		"rbac.authorization.k8s.io/clusterrolebindings": grantWrites,
+		groupConfig + "/collectors":              {verbGet, verbList, verbUpdate, verbWatch},
+		groupConfig + "/collectors/status":       {verbGet, verbPatch, verbUpdate},
+		groupConfig + "/collectors/finalizers":   {verbUpdate},
+		groupConfig + "/collectorruntimeconfigs": {verbCreate, verbGet, verbList, verbWatch},
+		groupConfig + "/operatorconfigs":         readVerbs,
+		groupConfig + "/operatorconfigs/status":  {verbGet, verbPatch, verbUpdate},
+		"events.k8s.io/events":                   {verbCreate, verbPatch},
 	}
 	everyModeNamespacedGrants = map[string][]string{
-		"/pods":                                  readVerbs,
-		resourceSecrets:                          {verbCreate, verbDelete, verbGet, verbUpdate},
-		"/serviceaccounts":                       {verbCreate, verbGet, verbList, verbUpdate, verbWatch},
-		"/services":                              {verbCreate, verbGet, verbList, verbUpdate, verbWatch},
-		"apps/deployments":                       {verbCreate, verbGet, verbList, verbUpdate, verbWatch},
-		"rbac.authorization.k8s.io/rolebindings": grantWrites,
-		"rbac.authorization.k8s.io/roles":        grantWrites,
+		"/pods":            readVerbs,
+		resourceSecrets:    {verbCreate, verbDelete, verbGet, verbUpdate},
+		"/serviceaccounts": {verbCreate, verbGet, verbList, verbUpdate, verbWatch},
+		"/services":        {verbCreate, verbGet, verbList, verbUpdate, verbWatch},
+		"apps/deployments": {verbCreate, verbGet, verbList, verbUpdate, verbWatch},
 	}
 )
 

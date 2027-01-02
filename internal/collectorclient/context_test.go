@@ -20,17 +20,14 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/proto"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	"github.com/bedag/vexplain/internal/collectorclient"
 	"github.com/bedag/vexplain/internal/settings"
-	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
 	"github.com/bedag/vexplain/sdk/attribution"
 	"github.com/bedag/vexplain/sdk/scope"
 )
@@ -88,31 +85,4 @@ func TestTheContextReadsAsTheSDKReadsIt(t *testing.T) {
 		NamespaceAnnotations: []string{"contact"},
 		WorkloadLabels:       []string{"app.kubernetes.io/part-of"},
 	}, allowlists)
-}
-
-// The policy on permissions is the operator's, and no collector needs it. The context of a config that
-// sets it equals the context of one that doesn't.
-func TestTheContextCarriesNoPermissionPolicy(t *testing.T) {
-	scheme := runtime.NewScheme()
-	require.NoError(t, configv1alpha1.AddToScheme(scheme))
-	require.NoError(t, configv1beta1.AddToScheme(scheme))
-	contextOf := func(spec configv1beta1.OperatorConfigSpec) *collectorv1beta1.Context {
-		config := &configv1beta1.OperatorConfig{ObjectMeta: metav1.ObjectMeta{Name: settings.ConfigName}, Spec: spec}
-		reader := fake.NewClientBuilder().WithScheme(scheme).WithObjects(config).Build()
-		sent, err := collectorclient.ClusterContext(reader, namespace)(t.Context())
-		require.NoError(t, err)
-		return sent
-	}
-
-	plain := contextOf(configv1beta1.OperatorConfigSpec{})
-	withPolicy := contextOf(configv1beta1.OperatorConfigSpec{
-		Collectors: &configv1beta1.CollectorPolicy{
-			Permissions: ptr.To(configv1beta1.PermissionsModeCheck),
-			DeniedPermissions: []configv1beta1.PermissionRule{
-				{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get"}},
-			},
-		},
-	})
-
-	require.True(t, proto.Equal(plain, withPolicy), "plain %v, with a policy %v", plain, withPolicy)
 }
