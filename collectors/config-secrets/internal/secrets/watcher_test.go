@@ -47,6 +47,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	utilrand "k8s.io/apimachinery/pkg/util/rand"
+	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -57,8 +58,7 @@ import (
 )
 
 // The collector takes the spoke role, where the ConfigMaps are, and streams one record of its type about each
-// ConfigMap, whose resources are the ConfigMap and the workloads that read it. It reads ConfigMaps and pods, and the
-// metadata of namespaces, ReplicaSets and Jobs, in the whole cluster, and nothing else. It has no settings.
+// ConfigMap, whose resources are the ConfigMap and the workloads that read it. It has no settings.
 func TestTheCapabilities(t *testing.T) {
 	caps := newWatcher(t).Capabilities()
 
@@ -77,14 +77,6 @@ func TestTheCapabilities(t *testing.T) {
 	typeSchema, err := os.ReadFile(filepath.Join("schema", Type+".json"))
 	require.NoError(t, err)
 	require.JSONEq(t, string(typeSchema), string(produced.Schema))
-	read := []string{"get", "list", "watch"}
-	watched := read[1:]
-	require.Equal(t, []collector.Permission{
-		{APIGroups: []string{""}, Resources: []string{"configmaps", "pods"}, Verbs: read},
-		{APIGroups: []string{""}, Resources: []string{"namespaces"}, Verbs: watched},
-		{APIGroups: []string{apps}, Resources: []string{"replicasets"}, Verbs: watched},
-		{APIGroups: []string{batch}, Resources: []string{"jobs"}, Verbs: watched},
-	}, caps.Permissions)
 }
 
 // client-go can transform an object twice, as when a watch-list hands the objects that it streamed to the informer's
@@ -309,24 +301,36 @@ func TestAWatchRefusesAContextThatItCantRead(t *testing.T) {
 	}
 }
 
+// installedRole returns the ClusterRole that the install binds to the collector's account, from the collector's file.
+func installedRole(t *testing.T) *rbacv1.ClusterRole {
+	t.Helper()
+	file, err := os.Open("../../../../config/rbac/spoke-collectors/config-secrets.yaml")
+	require.NoError(t, err)
+	defer func() { _ = file.Close() }()
+	documents := utilyaml.NewYAMLOrJSONDecoder(file, 4096)
+	for {
+		var role rbacv1.ClusterRole
+		require.NoError(t, documents.Decode(&role), "the file holds no ClusterRole")
+		if role.Kind == "ClusterRole" {
+			return &role
+		}
+	}
+}
+
 // limitedWatcher returns a watcher that reads the API server of the tests through a cache of a user of its own, which
-// holds every permission that the collector declares, but the resource withheld, and nothing else. Its Watches wait a
-// second for their informers.
+// holds the ClusterRole of the install, but the resource withheld, and nothing else. Its Watches wait a second for
+// their informers.
 func limitedWatcher(t *testing.T, withheld string) *Watcher {
 	t.Helper()
 	c, _ := startAPI(t)
 	name := "config-secrets-" + utilrand.String(6)
 	user, err := api.env.AddUser(envtest.User{Name: name}, nil)
 	require.NoError(t, err)
-	role := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: name}}
-	for _, declared := range newWatcher(t).Capabilities().Permissions {
-		resources := slices.DeleteFunc(slices.Clone(declared.Resources), func(r string) bool { return r == withheld })
-		if len(resources) > 0 {
-			role.Rules = append(role.Rules, rbacv1.PolicyRule{
-				APIGroups: declared.APIGroups, Verbs: declared.Verbs, Resources: resources,
-			})
-		}
+	role := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: name}, Rules: installedRole(t).Rules}
+	for i := range role.Rules {
+		role.Rules[i].Resources = slices.DeleteFunc(role.Rules[i].Resources, func(r string) bool { return r == withheld })
 	}
+	role.Rules = slices.DeleteFunc(role.Rules, func(rule rbacv1.PolicyRule) bool { return len(rule.Resources) == 0 })
 	binding := &rbacv1.ClusterRoleBinding{
 		ObjectMeta: metav1.ObjectMeta{Name: role.Name},
 		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: role.Name},
@@ -344,10 +348,9 @@ func limitedWatcher(t *testing.T, withheld string) *Watcher {
 	return NewWatcher(limited, Options{Version: "0.1.0", Settle: settle, SyncTimeout: time.Second})
 }
 
-// A collector whose service account holds the permissions that it declares, and no others, sends its initial records,
-// workloads resolved through their ReplicaSets and Jobs included: it reads nothing beyond what it declares, which is
-// what vexplain's install grants it.
-func TestAWatchNeedsNoMoreThanTheDeclaredPermissions(t *testing.T) {
+// A collector whose service account has the ClusterRole of the install, and nothing else, sends its initial records,
+// workloads resolved through their ReplicaSets and Jobs included: the role lacks nothing that the collector reads.
+func TestAWatchNeedsNoMoreThanTheInstallsRole(t *testing.T) {
 	ns := newNamespace(t, nil)
 	create(t, configMap(ns, appConfig, map[string]string{dbPassword: notSet}))
 	deploymentPod(t, ns, web, podSpec(readsAll()))
@@ -359,7 +362,7 @@ func TestAWatchNeedsNoMoreThanTheDeclaredPermissions(t *testing.T) {
 		secretsOf(t, sink.snapshotOf(t, about(ns, appConfig))).Keys[0].ReadBy)
 }
 
-// A collector whose service account lacks a right that it declares can't list a kind, and the informer of that kind
+// A collector whose service account lacks a rule of the install's role can't list a kind, and the informer of that kind
 // never syncs. The Watch waits for the informers for Options.SyncTimeout, and then fails with Unavailable, naming the
 // kind, rather than never sending its initial records while the collector's health check says SERVING.
 func TestAWatchWhoseInformerNeverSyncsFailsWithUnavailable(t *testing.T) {

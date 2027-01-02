@@ -1,10 +1,8 @@
-# What runs beside the hub's manager, under the prefix vexplain-: the hub API server, what people need to
-# write Investigations and Verdicts, and the scanner's and the triage collector's defaults of the collectors' ceilings,
-# which a spoke has no use for.
+# What runs beside the hub's manager, under the prefix vexplain-: the hub API server, what people need to write
+# Investigations and Verdicts, and the permissions of the collectors that run on the hub.
 namePrefix: vexplain-
 
 resources:
 - ../../../apiserver/hub
 - ../../../triage/people
-- ../../../rbac/scanner
-- ../../../rbac/triage
+- ../../../rbac/hub-collectors

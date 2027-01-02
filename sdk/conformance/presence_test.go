@@ -218,9 +218,6 @@ func (p *presenceCollector) Capabilities() collector.Capabilities {
 			Resources: evidence.WorkloadKinds, Schema: presenceSchema,
 		}},
 		Watches: !p.flaws.doesNotWatch,
-		Permissions: []collector.Permission{{
-			APIGroups: []string{""}, Resources: []string{"pods", "namespaces"}, Verbs: []string{"list", "watch"},
-		}},
 	}
 }
 

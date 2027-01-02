@@ -90,10 +90,6 @@ const (
 var (
 	// deployment is the kind that the fake collector's records are about.
 	deployment = schema.GroupKind{Group: groupApps, Kind: kindDeployment}
-	// readPods is a permission that the fake collector needs.
-	readPods = collector.Permission{
-		APIGroups: []string{""}, Resources: []string{pods}, Verbs: []string{"get", "list", "watch"},
-	}
 )
 
 // capabilities are what the fake collector declares: it takes both roles, watches, and has one
@@ -120,7 +116,6 @@ func capabilities() collector.Capabilities {
 		}},
 		Schedules:      []collector.Schedule{{Name: scheduleRefresh, Cron: "0 * * * *"}},
 		SettingsSchema: []byte(settingsSchema),
-		Permissions:    []collector.Permission{readPods},
 	}
 }
 

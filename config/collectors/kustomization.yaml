@@ -1,10 +1,10 @@
-# The built-in collectors (decision 0029): a Collector for each, which the operator deploys from its package as
+# The built-in collectors: a Collector for each, which the operator deploys from its package as
 # vexplain-collector-<name>, the runtime configs of the vulnerabilities and the workloads collector, and the volume
-# claims of the vulnerability database and of the workloads collector's file. The operator grants each collector the
-# permissions that it declares, within the ceilings of config/rbac/collector.yaml (decision 0041). The packages name the
-# images workloads, scanner, vulnerabilities, network-reach, config-secrets and triage, which the Makefile's set-images
-# replaces with WORKLOADS_IMG, SCANNER_IMG, VULNERABILITIES_IMG, NETWORK_REACH_IMG, CONFIG_SECRETS_IMG and TRIAGE_IMG
-# here, as it replaces the manager's in config/manager.
+# claims of the vulnerability database and of the workloads collector's file. The operator gives a collector no
+# permissions: the install binds them, from config/rbac/spoke-collectors and config/rbac/hub-collectors. The packages
+# name the images workloads, scanner, vulnerabilities, network-reach, config-secrets and triage, which the Makefile's
+# set-images replaces with WORKLOADS_IMG, SCANNER_IMG, VULNERABILITIES_IMG, NETWORK_REACH_IMG, CONFIG_SECRETS_IMG and
+# TRIAGE_IMG here, as it replaces the manager's in config/manager.
 resources:
 - workloads.yaml
 - workloads-state.yaml

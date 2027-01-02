@@ -53,8 +53,8 @@ import (
 var version = "0.1.0"
 
 // syncWait is how long the collector waits for its informers to list the Playbooks and the Assessments before it
-// serves what it has. vexplain grants the permissions that a collector declares, which it reads from the collector, so
-// on a first start the informers can't list until the collector serves.
+// serves what it has. Whoever installs the collector may bind its permissions after it starts, and only a collector
+// that serves can say in its health check why it can't read.
 var syncWait = 10 * time.Second
 
 // errKindsChanged ends run when the subject kinds of the playbooks with a triage section are no longer those that the

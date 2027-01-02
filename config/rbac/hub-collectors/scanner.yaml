@@ -1,0 +1,105 @@
+# What the scanner may do. It scans an image in a Job of its own namespace, and pulls it with the logins of a pod that
+# runs it, or with those that an admin adds.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: collector-scanner
+  namespace: system
+  labels:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/managed-by: kustomize
+---
+# In the whole cluster it gets the pods that run an image that it scans, and the pull secrets and service accounts that
+# they pull with, each by its name: get alone, so that it can't list or watch the Secrets of the cluster.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: collector-scanner
+  labels:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/managed-by: kustomize
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - pods
+  - secrets
+  - serviceaccounts
+  verbs:
+  - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: collector-scanner
+  labels:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/managed-by: kustomize
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: collector-scanner
+subjects:
+- kind: ServiceAccount
+  name: collector-scanner
+  namespace: system
+---
+# In its own namespace it creates and deletes its scan Jobs and the Secrets of the credentials that they pull with, and
+# reads the Jobs' pods and logs, where a scan leaves its result, and its own pod, whose image the Jobs run.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: collector-scanner
+  namespace: system
+  labels:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/managed-by: kustomize
+rules:
+- apiGroups:
+  - batch
+  resources:
+  - jobs
+  verbs:
+  - create
+  - get
+  - list
+  - watch
+  - delete
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - create
+  - get
+  - delete
+- apiGroups:
+  - ""
+  resources:
+  - pods
+  verbs:
+  - get
+  - list
+- apiGroups:
+  - ""
+  resources:
+  - pods/log
+  verbs:
+  - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: collector-scanner
+  namespace: system
+  labels:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/managed-by: kustomize
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: collector-scanner
+subjects:
+- kind: ServiceAccount
+  name: collector-scanner
+  namespace: system

@@ -1641,7 +1641,7 @@ func TestTheScannerConforms(t *testing.T) {
 
 // The capabilities say what the collector and vexplain's install agree on: the hub role, the operation scan, about an
 // image, which reads presence and ignores its changes, and produces the sbom type and the scanner's own type, both
-// about an image, and the permissions that the install binds, with no node among them.
+// about an image.
 func TestTheCapabilitiesOfTheScanner(t *testing.T) {
 	s := newFixture(t, newRunner(scanned)).scanner
 
@@ -1664,15 +1664,6 @@ func TestTheCapabilitiesOfTheScanner(t *testing.T) {
 		Consumes: []collector.Consumed{{Type: evidence.TypePresence, OnChange: collector.OnChangeIgnore}},
 		When:     collector.WhenEverySubject, Timeout: collector.MaxTimeout,
 	}}, caps.Operations)
-	const get, secrets = "get", "secrets"
-	require.ElementsMatch(t, []collector.Permission{
-		{APIGroups: []string{""}, Resources: []string{"pods", secrets, "serviceaccounts"}, Verbs: []string{get}},
-		{APIGroups: []string{"batch"}, Resources: []string{"jobs"}, Verbs: []string{"create", get, "list", "watch", "delete"},
-			Namespaced: true},
-		{APIGroups: []string{""}, Resources: []string{secrets}, Verbs: []string{"create", get, "delete"}, Namespaced: true},
-		{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{get, "list"}, Namespaced: true},
-		{APIGroups: []string{""}, Resources: []string{"pods/log"}, Verbs: []string{get}, Namespaced: true},
-	}, caps.Permissions)
 }
 
 // ---- environment variables of the scan pods ----

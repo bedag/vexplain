@@ -155,13 +155,6 @@ type Operation struct {
 	Timeout           time.Duration
 }
 
-// Permission is something that a collector needs from the Kubernetes API, in the form of an RBAC
-// rule. Namespaced means only in the collector's own namespace.
-type Permission struct {
-	APIGroups, Resources, Verbs []string
-	Namespaced                  bool
-}
-
 // Capabilities are what a collector does: what GetCapabilities answers. Serve reads them once, when
 // it starts, and holds the collector to them. It refuses capabilities that contradict themselves, as
 // CheckCapabilities lists.
@@ -176,8 +169,6 @@ type Permission struct {
 //   - Schedules are what vexplain runs by calling Fire.
 //   - SettingsSchema is the JSON Schema of the collector's settings. It stands alone: it refers to
 //     nothing outside itself. Without one, any JSON passes.
-//   - Permissions are what the collector needs from the Kubernetes API. vexplain grants them to its
-//     service account, within the ceilings that the admin sets and outside the deny list.
 type Capabilities struct {
 	Roles          []Role
 	Kinds          []Kind
@@ -186,7 +177,6 @@ type Capabilities struct {
 	Operations     []Operation
 	Schedules      []Schedule
 	SettingsSchema []byte
-	Permissions    []Permission
 }
 
 // Collector is what every collector implements: it describes itself. A collector that checks its
@@ -308,14 +298,6 @@ func (c Capabilities) Proto() *collectorv1beta1.GetCapabilitiesResponse {
 	for _, schedule := range c.Schedules {
 		resp.Schedules = append(resp.Schedules, &collectorv1beta1.Schedule{Name: schedule.Name, Cron: schedule.Cron})
 	}
-	for _, permission := range c.Permissions {
-		resp.Permissions = append(resp.Permissions, &collectorv1beta1.PolicyRule{
-			ApiGroups:  permission.APIGroups,
-			Resources:  permission.Resources,
-			Verbs:      permission.Verbs,
-			Namespaced: permission.Namespaced,
-		})
-	}
 	return resp
 }
 
@@ -355,14 +337,6 @@ func CapabilitiesOf(resp *collectorv1beta1.GetCapabilitiesResponse) (Capabilitie
 	}
 	for _, schedule := range resp.GetSchedules() {
 		c.Schedules = append(c.Schedules, Schedule{Name: schedule.GetName(), Cron: schedule.GetCron()})
-	}
-	for _, permission := range resp.GetPermissions() {
-		c.Permissions = append(c.Permissions, Permission{
-			APIGroups:  permission.GetApiGroups(),
-			Resources:  permission.GetResources(),
-			Verbs:      permission.GetVerbs(),
-			Namespaced: permission.GetNamespaced(),
-		})
 	}
 	return c, CheckCapabilities(c)
 }

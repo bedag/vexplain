@@ -154,7 +154,7 @@ func (p *Pool) Info(ctx context.Context, collector string) (*collectorv1beta1.Ge
 }
 
 // Capabilities calls the collector's GetCapabilities: its roles, the evidence that it produces and consumes, whether
-// it watches, its operations, the schema of its settings, and the permissions that it needs.
+// it watches, its operations and the schema of its settings.
 func (p *Pool) Capabilities(ctx context.Context, collector string) (*collectorv1beta1.GetCapabilitiesResponse, error) {
 	conn, err := p.conn(collector)
 	if err != nil {

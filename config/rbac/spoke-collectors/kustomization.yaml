@@ -1,0 +1,7 @@
+# The permissions of the built-in collectors that run in every cluster: a file for each, with its account, its role and
+# the binding. vexplain gives a collector no permissions. The account is here so that the binding follows it into any
+# namespace, and vexplain takes it over when it deploys the collector.
+resources:
+- workloads.yaml
+- network-reach.yaml
+- config-secrets.yaml

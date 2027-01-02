@@ -225,21 +225,21 @@ func TestANewSubjectKindStopsTheCollector(t *testing.T) {
 	r.stops(t)
 }
 
-// vexplain grants a collector the permissions that it declares, which it reads from the collector, so on a first start
-// the collector can't read the playbooks yet. It serves what it has read after a while, which declares its
-// permissions, and stops once it reads a kind that it didn't declare.
+// Whoever installs the collector may bind its permissions after it starts, so on a first start the collector may not
+// read the playbooks yet. It serves what it has read after a while, and stops once it reads a kind that it didn't
+// declare.
 func TestAFirstStartServesBeforeItCanRead(t *testing.T) {
 	previous := syncWait
 	syncWait = 100 * time.Millisecond
 	t.Cleanup(func() { syncWait = previous })
 	client := cluster(t, imagePlaybook)
-	var granted atomic.Bool
+	var bound atomic.Bool
 	refuse := func(action k8stesting.Action) (bool, runtime.Object, error) {
-		if granted.Load() {
+		if bound.Load() {
 			return false, nil, nil
 		}
 		return true, nil, apierrors.NewForbidden(action.GetResource().GroupResource(), "",
-			errors.New("the collector isn't granted its permissions yet"))
+			errors.New("the collector's permissions aren't bound yet"))
 	}
 	client.PrependReactor("list", "playbooks", refuse)
 	client.PrependReactor("list", "assessments", refuse)
@@ -247,9 +247,8 @@ func TestAFirstStartServesBeforeItCanRead(t *testing.T) {
 
 	caps := r.capabilities(t)
 	require.Empty(t, caps.Operations, "it has read no playbook")
-	require.Len(t, caps.Permissions, 2, "vexplain grants what it declares")
 
-	granted.Store(true)
+	bound.Store(true)
 	r.stops(t)
 }
 

@@ -301,7 +301,6 @@ func TestServeAnswersTheIdentityCallsWithoutAnyPermission(t *testing.T) {
 	require.Equal(t, defaultName, info.GetName())
 	caps, err := identity.GetCapabilities(ctx, &collectorv1beta1.GetCapabilitiesRequest{})
 	require.NoError(t, err)
-	require.NotEmpty(t, caps.GetPermissions())
 	require.Zero(t, requests.Load(), "the collector read nothing of the cluster")
 
 	require.Len(t, caps.GetOperations(), 1)

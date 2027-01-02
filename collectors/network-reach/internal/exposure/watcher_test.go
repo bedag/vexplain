@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -39,6 +40,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/rand"
+	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/discovery"
 	fakediscovery "k8s.io/client-go/discovery/fake"
 	clienttesting "k8s.io/client-go/testing"
@@ -54,10 +56,7 @@ import (
 
 // The network-reach collector takes the spoke role, where the workloads are, and streams exposure, about a workload of
 // any kind that the built-in collectors name, which each record names as its one resource, and which stays until the
-// workload changes. It reads, in the whole cluster, what decides exposure: pods, namespaces, Services and EndpointSlices,
-// Ingresses, NetworkPolicies, the Gateway API's Gateways and routes, Cilium's two kinds of policy, and the
-// ReplicaSets and Jobs through which it finds a pod's workload, the CronJobs, whose pod templates it judges, and the
-// nodes, on whose addresses node ports and host ports are reached. It only lists and watches.
+// workload changes.
 func TestTheCapabilities(t *testing.T) {
 	caps := newWatcher(t).Capabilities()
 
@@ -74,20 +73,6 @@ func TestTheCapabilities(t *testing.T) {
 	want, ok := evidence.Schema(evidence.TypeExposure)
 	require.True(t, ok)
 	require.JSONEq(t, string(want), string(caps.Produces[0].Schema))
-	listAndWatch := []string{"list", "watch"}
-	require.Equal(t, []collector.Permission{
-		{APIGroups: []string{""}, Resources: []string{"pods", "namespaces", "services", "nodes"},
-			Verbs: listAndWatch},
-		{APIGroups: []string{"discovery.k8s.io"}, Resources: []string{"endpointslices"}, Verbs: listAndWatch},
-		{APIGroups: []string{"networking.k8s.io"}, Resources: []string{"ingresses", "networkpolicies"},
-			Verbs: listAndWatch},
-		{APIGroups: []string{"gateway.networking.k8s.io"}, Resources: []string{"gateways", "httproutes", "tlsroutes",
-			"grpcroutes"}, Verbs: listAndWatch},
-		{APIGroups: []string{"cilium.io"}, Resources: []string{"ciliumnetworkpolicies",
-			"ciliumclusterwidenetworkpolicies"}, Verbs: listAndWatch},
-		{APIGroups: []string{appsGroup}, Resources: []string{"replicasets"}, Verbs: listAndWatch},
-		{APIGroups: []string{"batch"}, Resources: []string{"jobs", "cronjobs"}, Verbs: listAndWatch},
-	}, caps.Permissions)
 }
 
 // A Watch starts with a snapshot of every workload. After it, a workload whose exposure changed comes again, whole,
@@ -298,24 +283,36 @@ func TestAWatchRefusesAContextOrSettingsThatItCantRead(t *testing.T) {
 	}
 }
 
+// installedRole returns the ClusterRole that the install binds to the collector's account, from the collector's file.
+func installedRole(t *testing.T) *rbacv1.ClusterRole {
+	t.Helper()
+	file, err := os.Open("../../../../config/rbac/spoke-collectors/network-reach.yaml")
+	require.NoError(t, err)
+	defer func() { _ = file.Close() }()
+	documents := utilyaml.NewYAMLOrJSONDecoder(file, 4096)
+	for {
+		var role rbacv1.ClusterRole
+		require.NoError(t, documents.Decode(&role), "the file holds no ClusterRole")
+		if role.Kind == "ClusterRole" {
+			return &role
+		}
+	}
+}
+
 // limitedWatcher returns a watcher that reads the API server of the tests through a cache and an API discovery of a
-// user of its own, which holds every permission that the collector declares, but the resource withheld, and nothing
-// else. Its Watches wait a second for their informers.
+// user of its own, which holds the ClusterRole of the install, but the resource withheld, and nothing else. Its Watches
+// wait a second for their informers.
 func limitedWatcher(t *testing.T, withheld string) *Watcher {
 	t.Helper()
 	c, _ := startAPI(t)
 	name := "exposure-" + rand.String(6)
 	user, err := api.env.AddUser(envtest.User{Name: name}, nil)
 	require.NoError(t, err)
-	role := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: name}}
-	for _, declared := range newWatcher(t).Capabilities().Permissions {
-		resources := slices.DeleteFunc(slices.Clone(declared.Resources), func(r string) bool { return r == withheld })
-		if len(resources) > 0 {
-			role.Rules = append(role.Rules, rbacv1.PolicyRule{
-				APIGroups: declared.APIGroups, Verbs: declared.Verbs, Resources: resources,
-			})
-		}
+	role := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: name}, Rules: installedRole(t).Rules}
+	for i := range role.Rules {
+		role.Rules[i].Resources = slices.DeleteFunc(role.Rules[i].Resources, func(r string) bool { return r == withheld })
 	}
+	role.Rules = slices.DeleteFunc(role.Rules, func(rule rbacv1.PolicyRule) bool { return len(rule.Resources) == 0 })
 	binding := &rbacv1.ClusterRoleBinding{
 		ObjectMeta: metav1.ObjectMeta{Name: role.Name},
 		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: role.Name},
@@ -335,7 +332,7 @@ func limitedWatcher(t *testing.T, withheld string) *Watcher {
 	return NewWatcher(limited, d, Options{Version: version, Settle: settle, SyncTimeout: time.Second})
 }
 
-// A collector whose service account lacks a right that it declares can't list a kind, and the informer of that kind
+// A collector whose service account lacks a rule of the install's role can't list a kind, and the informer of that kind
 // never syncs. The Watch waits for the informers for Options.SyncTimeout, and then fails with Unavailable, naming the
 // kind, rather than never sending its snapshot while the collector's health check says SERVING.
 func TestAWatchWhoseInformerNeverSyncsFailsWithUnavailable(t *testing.T) {
@@ -358,9 +355,9 @@ func TestAWatchWhoseInformerNeverSyncsFailsWithUnavailable(t *testing.T) {
 	}
 }
 
-// A collector whose service account holds the permissions that it declares, and no others, sends its snapshot: it
-// reads no kind beyond what it declares, which is what vexplain's install grants it.
-func TestAWatchNeedsNoMoreThanTheDeclaredPermissions(t *testing.T) {
+// A collector whose service account has the ClusterRole of the install, and nothing else, sends its snapshot: the role
+// lacks nothing that the collector reads.
+func TestAWatchNeedsNoMoreThanTheInstallsRole(t *testing.T) {
 	startWatch(t, limitedWatcher(t, ""), collector.WatchRequest{
 		Role: collector.RoleSpoke, Settings: settingsOf(""), Context: contextWith(everything),
 	})

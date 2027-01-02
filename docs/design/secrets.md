@@ -234,8 +234,9 @@ APIs](api-versions.md#4-what-vexplain-promises)). Teams' pull secrets are the de
   for its old watch again. If that is too old to go on, the API server answers with success first and sends the error
   after it, so the check takes the watch for one that runs. Some 20 lines could close this, but only by a guess from how
   soon a watch ends.
-- **A collector's health now depends on its cluster's API server.** When that restarts, all collectors there can become
-  `CollectorFailing` at once, and they send all their records again afterwards. Within the grace, no result changes.
+- **A collector's health now depends on its cluster's API server.** When that restarts, all collectors there that watch
+  it can become `CollectorFailing` at once, and they send all their records again afterwards. Within the grace, no
+  result changes.
 - **Whoever may write a `Collector` or a `CollectorRuntimeConfig` can run an image of their own with a collector's
   permissions,** as today. Both are only for people who are trusted with vexplain's namespaces.
 - **The scanner looks at 16 pods of an image at most,** as today. Bound in single namespaces, it can miss the one whose

@@ -40,6 +40,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -137,17 +138,7 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 	})
 
 	It("deploys the built-in collectors, and the hub keeps each one's heartbeat, available", func() {
-		ctx := context.Background()
-		for _, c := range builtInCollectors {
-			Eventually(func(g Gomega) {
-				var collector configv1beta1.Collector
-				g.Expect(k8s.Get(ctx, client.ObjectKey{Name: c}, &collector)).To(Succeed())
-				ready := meta.FindStatusCondition(collector.Status.Conditions, configv1beta1.ConditionReady)
-				g.Expect(ready).NotTo(BeNil(), "the Collector %s has no Ready condition", c)
-				g.Expect(ready.Status).To(Equal(metav1.ConditionTrue), "the Collector %s: %s: %s", c, ready.Reason,
-					ready.Message)
-			}).WithTimeout(collectTimeout).Should(Succeed())
-		}
+		builtInCollectorsReady(context.Background())
 		Eventually(func(g Gomega) {
 			// NAME, CLUSTER, COLLECTOR, VERSION, STREAM, AVAILABLE and RENEWED, an empty cell showing <none>.
 			out, err := kubectl("", "get", "collectorheartbeats", "--no-headers")
@@ -166,6 +157,27 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 			}
 		}).WithTimeout(collectTimeout).Should(Succeed())
 	})
+
+	// A team's namespace holds the pull secrets of its images, and no other part of vexplain needs them.
+	It("lets the scanner alone read a team's Secret", func(ctx SpecContext) {
+		const pullSecret = "pull-secret"
+		scannerAccount := types.NamespacedName{Namespace: hubNamespace, Name: "vexplain-collector-" + scanner}
+		Expect(may(ctx, scannerAccount, "get", "secrets", teamC, pullSecret)).To(BeTrue())
+		Expect(may(ctx, scannerAccount, "list", "secrets", teamC, "")).To(BeFalse())
+
+		manager := types.NamespacedName{Namespace: hubNamespace, Name: hubManager}
+		for _, account := range []types.NamespacedName{manager, {Namespace: spokeNamespace, Name: spokeManager},
+			{Namespace: triageNamespace, Name: mcpName}, {Namespace: triageNamespace, Name: agentName}} {
+			Expect(may(ctx, account, "get", "secrets", teamC, pullSecret)).To(BeFalse(), account.String())
+			Expect(may(ctx, account, "list", "secrets", teamC, "")).To(BeFalse(), account.String())
+		}
+
+		By("asking for the model's key, which vexplain-agent alone needs")
+		Expect(may(ctx, manager, "get", "secrets", triageNamespace, "e2e-model-key")).To(BeFalse())
+
+		By("finding every Collector Ready with what the install binds")
+		builtInCollectorsReady(ctx)
+	}, SpecTimeout(collectTimeout))
 
 	// The samples read only what the built-in collectors make, so on a plain install each one turns Ready.
 	It("turns every sample rule and playbook Ready", func() {
@@ -577,6 +589,20 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 		}).WithTimeout(collectTimeout).Should(Succeed())
 	})
 })
+
+// builtInCollectorsReady waits until each of the built-in Collectors is Ready.
+func builtInCollectorsReady(ctx context.Context) {
+	for _, c := range builtInCollectors {
+		Eventually(func(g Gomega) {
+			var collector configv1beta1.Collector
+			g.Expect(k8s.Get(ctx, client.ObjectKey{Name: c}, &collector)).To(Succeed())
+			ready := meta.FindStatusCondition(collector.Status.Conditions, configv1beta1.ConditionReady)
+			g.Expect(ready).NotTo(BeNil(), "the Collector %s has no Ready condition", c)
+			g.Expect(ready.Status).To(Equal(metav1.ConditionTrue), "the Collector %s: %s: %s", c, ready.Reason,
+				ready.Message)
+		}).WithTimeout(collectTimeout).Should(Succeed())
+	}
+}
 
 // notReady returns a line for each object of the files, given as kubectl's -f arguments, whose Ready condition isn't
 // True, with the condition's reason and message.

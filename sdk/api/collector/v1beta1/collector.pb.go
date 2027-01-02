@@ -1092,75 +1092,6 @@ func (x *Operation) GetTimeoutSeconds() int64 {
 	return 0
 }
 
-// PolicyRule is a Kubernetes permission that a collector needs, in the form of an RBAC rule.
-type PolicyRule struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	ApiGroups     []string               `protobuf:"bytes,1,rep,name=api_groups,json=apiGroups,proto3" json:"api_groups,omitempty"`
-	Resources     []string               `protobuf:"bytes,2,rep,name=resources,proto3" json:"resources,omitempty"`
-	Verbs         []string               `protobuf:"bytes,3,rep,name=verbs,proto3" json:"verbs,omitempty"`
-	Namespaced    bool                   `protobuf:"varint,4,opt,name=namespaced,proto3" json:"namespaced,omitempty"` // true: only in the collector's own namespace
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *PolicyRule) Reset() {
-	*x = PolicyRule{}
-	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[11]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *PolicyRule) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*PolicyRule) ProtoMessage() {}
-
-func (x *PolicyRule) ProtoReflect() protoreflect.Message {
-	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[11]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use PolicyRule.ProtoReflect.Descriptor instead.
-func (*PolicyRule) Descriptor() ([]byte, []int) {
-	return file_vexplain_collector_v1beta1_collector_proto_rawDescGZIP(), []int{11}
-}
-
-func (x *PolicyRule) GetApiGroups() []string {
-	if x != nil {
-		return x.ApiGroups
-	}
-	return nil
-}
-
-func (x *PolicyRule) GetResources() []string {
-	if x != nil {
-		return x.Resources
-	}
-	return nil
-}
-
-func (x *PolicyRule) GetVerbs() []string {
-	if x != nil {
-		return x.Verbs
-	}
-	return nil
-}
-
-func (x *PolicyRule) GetNamespaced() bool {
-	if x != nil {
-		return x.Namespaced
-	}
-	return false
-}
-
 // Schedule is work that vexplain asks a collector to do on a schedule, by calling Fire.
 type Schedule struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1174,7 +1105,7 @@ type Schedule struct {
 
 func (x *Schedule) Reset() {
 	*x = Schedule{}
-	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[12]
+	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1186,7 +1117,7 @@ func (x *Schedule) String() string {
 func (*Schedule) ProtoMessage() {}
 
 func (x *Schedule) ProtoReflect() protoreflect.Message {
-	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[12]
+	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1199,7 +1130,7 @@ func (x *Schedule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Schedule.ProtoReflect.Descriptor instead.
 func (*Schedule) Descriptor() ([]byte, []int) {
-	return file_vexplain_collector_v1beta1_collector_proto_rawDescGZIP(), []int{12}
+	return file_vexplain_collector_v1beta1_collector_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *Schedule) GetName() string {
@@ -1229,8 +1160,6 @@ type GetCapabilitiesResponse struct {
 	Operations []*Operation `protobuf:"bytes,5,rep,name=operations,proto3" json:"operations,omitempty"`
 	// settings_schema is the JSON Schema of the collector's settings.
 	SettingsSchema []byte `protobuf:"bytes,6,opt,name=settings_schema,json=settingsSchema,proto3" json:"settings_schema,omitempty"`
-	// permissions are what the collector needs from the Kubernetes API.
-	Permissions []*PolicyRule `protobuf:"bytes,7,rep,name=permissions,proto3" json:"permissions,omitempty"`
 	// schedules are the schedules that vexplain runs by calling Fire.
 	Schedules     []*Schedule `protobuf:"bytes,8,rep,name=schedules,proto3" json:"schedules,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1239,7 +1168,7 @@ type GetCapabilitiesResponse struct {
 
 func (x *GetCapabilitiesResponse) Reset() {
 	*x = GetCapabilitiesResponse{}
-	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[13]
+	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1251,7 +1180,7 @@ func (x *GetCapabilitiesResponse) String() string {
 func (*GetCapabilitiesResponse) ProtoMessage() {}
 
 func (x *GetCapabilitiesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[13]
+	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1264,7 +1193,7 @@ func (x *GetCapabilitiesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetCapabilitiesResponse.ProtoReflect.Descriptor instead.
 func (*GetCapabilitiesResponse) Descriptor() ([]byte, []int) {
-	return file_vexplain_collector_v1beta1_collector_proto_rawDescGZIP(), []int{13}
+	return file_vexplain_collector_v1beta1_collector_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *GetCapabilitiesResponse) GetRoles() []Role {
@@ -1309,13 +1238,6 @@ func (x *GetCapabilitiesResponse) GetSettingsSchema() []byte {
 	return nil
 }
 
-func (x *GetCapabilitiesResponse) GetPermissions() []*PolicyRule {
-	if x != nil {
-		return x.Permissions
-	}
-	return nil
-}
-
 func (x *GetCapabilitiesResponse) GetSchedules() []*Schedule {
 	if x != nil {
 		return x.Schedules
@@ -1333,7 +1255,7 @@ type ValidateSettingsRequest struct {
 
 func (x *ValidateSettingsRequest) Reset() {
 	*x = ValidateSettingsRequest{}
-	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[14]
+	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1345,7 +1267,7 @@ func (x *ValidateSettingsRequest) String() string {
 func (*ValidateSettingsRequest) ProtoMessage() {}
 
 func (x *ValidateSettingsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[14]
+	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1358,7 +1280,7 @@ func (x *ValidateSettingsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ValidateSettingsRequest.ProtoReflect.Descriptor instead.
 func (*ValidateSettingsRequest) Descriptor() ([]byte, []int) {
-	return file_vexplain_collector_v1beta1_collector_proto_rawDescGZIP(), []int{14}
+	return file_vexplain_collector_v1beta1_collector_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *ValidateSettingsRequest) GetSettings() []byte {
@@ -1378,7 +1300,7 @@ type ValidateSettingsResponse struct {
 
 func (x *ValidateSettingsResponse) Reset() {
 	*x = ValidateSettingsResponse{}
-	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[15]
+	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1390,7 +1312,7 @@ func (x *ValidateSettingsResponse) String() string {
 func (*ValidateSettingsResponse) ProtoMessage() {}
 
 func (x *ValidateSettingsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[15]
+	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1403,7 +1325,7 @@ func (x *ValidateSettingsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ValidateSettingsResponse.ProtoReflect.Descriptor instead.
 func (*ValidateSettingsResponse) Descriptor() ([]byte, []int) {
-	return file_vexplain_collector_v1beta1_collector_proto_rawDescGZIP(), []int{15}
+	return file_vexplain_collector_v1beta1_collector_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *ValidateSettingsResponse) GetProblems() []string {
@@ -1431,7 +1353,7 @@ type Context struct {
 
 func (x *Context) Reset() {
 	*x = Context{}
-	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[16]
+	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1443,7 +1365,7 @@ func (x *Context) String() string {
 func (*Context) ProtoMessage() {}
 
 func (x *Context) ProtoReflect() protoreflect.Message {
-	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[16]
+	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1456,7 +1378,7 @@ func (x *Context) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Context.ProtoReflect.Descriptor instead.
 func (*Context) Descriptor() ([]byte, []int) {
-	return file_vexplain_collector_v1beta1_collector_proto_rawDescGZIP(), []int{16}
+	return file_vexplain_collector_v1beta1_collector_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *Context) GetCluster() string {
@@ -1507,7 +1429,7 @@ type WatchRequest struct {
 
 func (x *WatchRequest) Reset() {
 	*x = WatchRequest{}
-	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[17]
+	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1519,7 +1441,7 @@ func (x *WatchRequest) String() string {
 func (*WatchRequest) ProtoMessage() {}
 
 func (x *WatchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[17]
+	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1532,7 +1454,7 @@ func (x *WatchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchRequest.ProtoReflect.Descriptor instead.
 func (*WatchRequest) Descriptor() ([]byte, []int) {
-	return file_vexplain_collector_v1beta1_collector_proto_rawDescGZIP(), []int{17}
+	return file_vexplain_collector_v1beta1_collector_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *WatchRequest) GetRole() Role {
@@ -1572,7 +1494,7 @@ type WatchEvent struct {
 
 func (x *WatchEvent) Reset() {
 	*x = WatchEvent{}
-	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[18]
+	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1584,7 +1506,7 @@ func (x *WatchEvent) String() string {
 func (*WatchEvent) ProtoMessage() {}
 
 func (x *WatchEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[18]
+	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1597,7 +1519,7 @@ func (x *WatchEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchEvent.ProtoReflect.Descriptor instead.
 func (*WatchEvent) Descriptor() ([]byte, []int) {
-	return file_vexplain_collector_v1beta1_collector_proto_rawDescGZIP(), []int{18}
+	return file_vexplain_collector_v1beta1_collector_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *WatchEvent) GetType() EventType {
@@ -1634,7 +1556,7 @@ type FeedChange struct {
 
 func (x *FeedChange) Reset() {
 	*x = FeedChange{}
-	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[19]
+	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1646,7 +1568,7 @@ func (x *FeedChange) String() string {
 func (*FeedChange) ProtoMessage() {}
 
 func (x *FeedChange) ProtoReflect() protoreflect.Message {
-	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[19]
+	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1659,7 +1581,7 @@ func (x *FeedChange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FeedChange.ProtoReflect.Descriptor instead.
 func (*FeedChange) Descriptor() ([]byte, []int) {
-	return file_vexplain_collector_v1beta1_collector_proto_rawDescGZIP(), []int{19}
+	return file_vexplain_collector_v1beta1_collector_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *FeedChange) GetFeed() *Feed {
@@ -1691,7 +1613,7 @@ type WatchResponse struct {
 
 func (x *WatchResponse) Reset() {
 	*x = WatchResponse{}
-	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[20]
+	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1703,7 +1625,7 @@ func (x *WatchResponse) String() string {
 func (*WatchResponse) ProtoMessage() {}
 
 func (x *WatchResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[20]
+	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1716,7 +1638,7 @@ func (x *WatchResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchResponse.ProtoReflect.Descriptor instead.
 func (*WatchResponse) Descriptor() ([]byte, []int) {
-	return file_vexplain_collector_v1beta1_collector_proto_rawDescGZIP(), []int{20}
+	return file_vexplain_collector_v1beta1_collector_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *WatchResponse) GetItem() isWatchResponse_Item {
@@ -1777,7 +1699,7 @@ type InvokeRequest struct {
 
 func (x *InvokeRequest) Reset() {
 	*x = InvokeRequest{}
-	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[21]
+	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1789,7 +1711,7 @@ func (x *InvokeRequest) String() string {
 func (*InvokeRequest) ProtoMessage() {}
 
 func (x *InvokeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[21]
+	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1802,7 +1724,7 @@ func (x *InvokeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InvokeRequest.ProtoReflect.Descriptor instead.
 func (*InvokeRequest) Descriptor() ([]byte, []int) {
-	return file_vexplain_collector_v1beta1_collector_proto_rawDescGZIP(), []int{21}
+	return file_vexplain_collector_v1beta1_collector_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *InvokeRequest) GetOperation() string {
@@ -1849,7 +1771,7 @@ type InvokeResponse struct {
 
 func (x *InvokeResponse) Reset() {
 	*x = InvokeResponse{}
-	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[22]
+	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1861,7 +1783,7 @@ func (x *InvokeResponse) String() string {
 func (*InvokeResponse) ProtoMessage() {}
 
 func (x *InvokeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[22]
+	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1874,7 +1796,7 @@ func (x *InvokeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InvokeResponse.ProtoReflect.Descriptor instead.
 func (*InvokeResponse) Descriptor() ([]byte, []int) {
-	return file_vexplain_collector_v1beta1_collector_proto_rawDescGZIP(), []int{22}
+	return file_vexplain_collector_v1beta1_collector_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *InvokeResponse) GetRecord() *Record {
@@ -1897,7 +1819,7 @@ type FireRequest struct {
 
 func (x *FireRequest) Reset() {
 	*x = FireRequest{}
-	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[23]
+	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1909,7 +1831,7 @@ func (x *FireRequest) String() string {
 func (*FireRequest) ProtoMessage() {}
 
 func (x *FireRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[23]
+	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1922,7 +1844,7 @@ func (x *FireRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FireRequest.ProtoReflect.Descriptor instead.
 func (*FireRequest) Descriptor() ([]byte, []int) {
-	return file_vexplain_collector_v1beta1_collector_proto_rawDescGZIP(), []int{23}
+	return file_vexplain_collector_v1beta1_collector_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *FireRequest) GetSchedule() string {
@@ -1954,7 +1876,7 @@ type FireResponse struct {
 
 func (x *FireResponse) Reset() {
 	*x = FireResponse{}
-	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[24]
+	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1966,7 +1888,7 @@ func (x *FireResponse) String() string {
 func (*FireResponse) ProtoMessage() {}
 
 func (x *FireResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[24]
+	mi := &file_vexplain_collector_v1beta1_collector_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1979,7 +1901,7 @@ func (x *FireResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FireResponse.ProtoReflect.Descriptor instead.
 func (*FireResponse) Descriptor() ([]byte, []int) {
-	return file_vexplain_collector_v1beta1_collector_proto_rawDescGZIP(), []int{24}
+	return file_vexplain_collector_v1beta1_collector_proto_rawDescGZIP(), []int{23}
 }
 
 var File_vexplain_collector_v1beta1_collector_proto protoreflect.FileDescriptor
@@ -2039,19 +1961,10 @@ const file_vexplain_collector_v1beta1_collector_proto_rawDesc = "" +
 	"\bproduces\x18\x04 \x03(\tR\bproduces\x12D\n" +
 	"\bconsumes\x18\x05 \x03(\v2(.vexplain.collector.v1beta1.ConsumedTypeR\bconsumes\x124\n" +
 	"\x04when\x18\x06 \x01(\x0e2 .vexplain.collector.v1beta1.WhenR\x04when\x12'\n" +
-	"\x0ftimeout_seconds\x18\a \x01(\x03R\x0etimeoutSeconds\"\x7f\n" +
-	"\n" +
-	"PolicyRule\x12\x1d\n" +
-	"\n" +
-	"api_groups\x18\x01 \x03(\tR\tapiGroups\x12\x1c\n" +
-	"\tresources\x18\x02 \x03(\tR\tresources\x12\x14\n" +
-	"\x05verbs\x18\x03 \x03(\tR\x05verbs\x12\x1e\n" +
-	"\n" +
-	"namespaced\x18\x04 \x01(\bR\n" +
-	"namespaced\"2\n" +
+	"\x0ftimeout_seconds\x18\a \x01(\x03R\x0etimeoutSeconds\"2\n" +
 	"\bSchedule\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
-	"\x04cron\x18\x02 \x01(\tR\x04cron\"\xf1\x03\n" +
+	"\x04cron\x18\x02 \x01(\tR\x04cron\"\xa7\x03\n" +
 	"\x17GetCapabilitiesResponse\x126\n" +
 	"\x05roles\x18\x01 \x03(\x0e2 .vexplain.collector.v1beta1.RoleR\x05roles\x12@\n" +
 	"\x05kinds\x18\x02 \x03(\v2*.vexplain.collector.v1beta1.IntroducedKindR\x05kinds\x12D\n" +
@@ -2060,8 +1973,7 @@ const file_vexplain_collector_v1beta1_collector_proto_rawDesc = "" +
 	"\n" +
 	"operations\x18\x05 \x03(\v2%.vexplain.collector.v1beta1.OperationR\n" +
 	"operations\x12'\n" +
-	"\x0fsettings_schema\x18\x06 \x01(\fR\x0esettingsSchema\x12H\n" +
-	"\vpermissions\x18\a \x03(\v2&.vexplain.collector.v1beta1.PolicyRuleR\vpermissions\x12B\n" +
+	"\x0fsettings_schema\x18\x06 \x01(\fR\x0esettingsSchema\x12B\n" +
 	"\tschedules\x18\b \x03(\v2$.vexplain.collector.v1beta1.ScheduleR\tschedules\"5\n" +
 	"\x17ValidateSettingsRequest\x12\x1a\n" +
 	"\bsettings\x18\x01 \x01(\fR\bsettings\"6\n" +
@@ -2149,7 +2061,7 @@ func file_vexplain_collector_v1beta1_collector_proto_rawDescGZIP() []byte {
 }
 
 var file_vexplain_collector_v1beta1_collector_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_vexplain_collector_v1beta1_collector_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
+var file_vexplain_collector_v1beta1_collector_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
 var file_vexplain_collector_v1beta1_collector_proto_goTypes = []any{
 	(Role)(0),                        // 0: vexplain.collector.v1beta1.Role
 	(KindScope)(0),                   // 1: vexplain.collector.v1beta1.KindScope
@@ -2167,27 +2079,26 @@ var file_vexplain_collector_v1beta1_collector_proto_goTypes = []any{
 	(*EvidenceType)(nil),             // 13: vexplain.collector.v1beta1.EvidenceType
 	(*ConsumedType)(nil),             // 14: vexplain.collector.v1beta1.ConsumedType
 	(*Operation)(nil),                // 15: vexplain.collector.v1beta1.Operation
-	(*PolicyRule)(nil),               // 16: vexplain.collector.v1beta1.PolicyRule
-	(*Schedule)(nil),                 // 17: vexplain.collector.v1beta1.Schedule
-	(*GetCapabilitiesResponse)(nil),  // 18: vexplain.collector.v1beta1.GetCapabilitiesResponse
-	(*ValidateSettingsRequest)(nil),  // 19: vexplain.collector.v1beta1.ValidateSettingsRequest
-	(*ValidateSettingsResponse)(nil), // 20: vexplain.collector.v1beta1.ValidateSettingsResponse
-	(*Context)(nil),                  // 21: vexplain.collector.v1beta1.Context
-	(*WatchRequest)(nil),             // 22: vexplain.collector.v1beta1.WatchRequest
-	(*WatchEvent)(nil),               // 23: vexplain.collector.v1beta1.WatchEvent
-	(*FeedChange)(nil),               // 24: vexplain.collector.v1beta1.FeedChange
-	(*WatchResponse)(nil),            // 25: vexplain.collector.v1beta1.WatchResponse
-	(*InvokeRequest)(nil),            // 26: vexplain.collector.v1beta1.InvokeRequest
-	(*InvokeResponse)(nil),           // 27: vexplain.collector.v1beta1.InvokeResponse
-	(*FireRequest)(nil),              // 28: vexplain.collector.v1beta1.FireRequest
-	(*FireResponse)(nil),             // 29: vexplain.collector.v1beta1.FireResponse
-	(*timestamppb.Timestamp)(nil),    // 30: google.protobuf.Timestamp
+	(*Schedule)(nil),                 // 16: vexplain.collector.v1beta1.Schedule
+	(*GetCapabilitiesResponse)(nil),  // 17: vexplain.collector.v1beta1.GetCapabilitiesResponse
+	(*ValidateSettingsRequest)(nil),  // 18: vexplain.collector.v1beta1.ValidateSettingsRequest
+	(*ValidateSettingsResponse)(nil), // 19: vexplain.collector.v1beta1.ValidateSettingsResponse
+	(*Context)(nil),                  // 20: vexplain.collector.v1beta1.Context
+	(*WatchRequest)(nil),             // 21: vexplain.collector.v1beta1.WatchRequest
+	(*WatchEvent)(nil),               // 22: vexplain.collector.v1beta1.WatchEvent
+	(*FeedChange)(nil),               // 23: vexplain.collector.v1beta1.FeedChange
+	(*WatchResponse)(nil),            // 24: vexplain.collector.v1beta1.WatchResponse
+	(*InvokeRequest)(nil),            // 25: vexplain.collector.v1beta1.InvokeRequest
+	(*InvokeResponse)(nil),           // 26: vexplain.collector.v1beta1.InvokeResponse
+	(*FireRequest)(nil),              // 27: vexplain.collector.v1beta1.FireRequest
+	(*FireResponse)(nil),             // 28: vexplain.collector.v1beta1.FireResponse
+	(*timestamppb.Timestamp)(nil),    // 29: google.protobuf.Timestamp
 }
 var file_vexplain_collector_v1beta1_collector_proto_depIdxs = []int32{
 	6,  // 0: vexplain.collector.v1beta1.Record.subject:type_name -> vexplain.collector.v1beta1.ObjectReference
 	6,  // 1: vexplain.collector.v1beta1.Record.resources:type_name -> vexplain.collector.v1beta1.ObjectReference
-	30, // 2: vexplain.collector.v1beta1.Record.time:type_name -> google.protobuf.Timestamp
-	30, // 3: vexplain.collector.v1beta1.Feed.built_time:type_name -> google.protobuf.Timestamp
+	29, // 2: vexplain.collector.v1beta1.Record.time:type_name -> google.protobuf.Timestamp
+	29, // 3: vexplain.collector.v1beta1.Feed.built_time:type_name -> google.protobuf.Timestamp
 	9,  // 4: vexplain.collector.v1beta1.GetInfoResponse.feeds:type_name -> vexplain.collector.v1beta1.Feed
 	5,  // 5: vexplain.collector.v1beta1.IntroducedKind.kind:type_name -> vexplain.collector.v1beta1.GroupKind
 	1,  // 6: vexplain.collector.v1beta1.IntroducedKind.scope:type_name -> vexplain.collector.v1beta1.KindScope
@@ -2201,38 +2112,37 @@ var file_vexplain_collector_v1beta1_collector_proto_depIdxs = []int32{
 	12, // 14: vexplain.collector.v1beta1.GetCapabilitiesResponse.kinds:type_name -> vexplain.collector.v1beta1.IntroducedKind
 	13, // 15: vexplain.collector.v1beta1.GetCapabilitiesResponse.produces:type_name -> vexplain.collector.v1beta1.EvidenceType
 	15, // 16: vexplain.collector.v1beta1.GetCapabilitiesResponse.operations:type_name -> vexplain.collector.v1beta1.Operation
-	16, // 17: vexplain.collector.v1beta1.GetCapabilitiesResponse.permissions:type_name -> vexplain.collector.v1beta1.PolicyRule
-	17, // 18: vexplain.collector.v1beta1.GetCapabilitiesResponse.schedules:type_name -> vexplain.collector.v1beta1.Schedule
-	0,  // 19: vexplain.collector.v1beta1.WatchRequest.role:type_name -> vexplain.collector.v1beta1.Role
-	21, // 20: vexplain.collector.v1beta1.WatchRequest.context:type_name -> vexplain.collector.v1beta1.Context
-	4,  // 21: vexplain.collector.v1beta1.WatchEvent.type:type_name -> vexplain.collector.v1beta1.EventType
-	7,  // 22: vexplain.collector.v1beta1.WatchEvent.record:type_name -> vexplain.collector.v1beta1.Record
-	9,  // 23: vexplain.collector.v1beta1.FeedChange.feed:type_name -> vexplain.collector.v1beta1.Feed
-	6,  // 24: vexplain.collector.v1beta1.FeedChange.subjects:type_name -> vexplain.collector.v1beta1.ObjectReference
-	23, // 25: vexplain.collector.v1beta1.WatchResponse.event:type_name -> vexplain.collector.v1beta1.WatchEvent
-	24, // 26: vexplain.collector.v1beta1.WatchResponse.feed_change:type_name -> vexplain.collector.v1beta1.FeedChange
-	6,  // 27: vexplain.collector.v1beta1.InvokeRequest.subject:type_name -> vexplain.collector.v1beta1.ObjectReference
-	7,  // 28: vexplain.collector.v1beta1.InvokeRequest.inputs:type_name -> vexplain.collector.v1beta1.Record
-	21, // 29: vexplain.collector.v1beta1.InvokeRequest.context:type_name -> vexplain.collector.v1beta1.Context
-	7,  // 30: vexplain.collector.v1beta1.InvokeResponse.record:type_name -> vexplain.collector.v1beta1.Record
-	21, // 31: vexplain.collector.v1beta1.FireRequest.context:type_name -> vexplain.collector.v1beta1.Context
-	8,  // 32: vexplain.collector.v1beta1.Identity.GetInfo:input_type -> vexplain.collector.v1beta1.GetInfoRequest
-	11, // 33: vexplain.collector.v1beta1.Identity.GetCapabilities:input_type -> vexplain.collector.v1beta1.GetCapabilitiesRequest
-	19, // 34: vexplain.collector.v1beta1.Identity.ValidateSettings:input_type -> vexplain.collector.v1beta1.ValidateSettingsRequest
-	22, // 35: vexplain.collector.v1beta1.Evidence.Watch:input_type -> vexplain.collector.v1beta1.WatchRequest
-	26, // 36: vexplain.collector.v1beta1.Evidence.Invoke:input_type -> vexplain.collector.v1beta1.InvokeRequest
-	28, // 37: vexplain.collector.v1beta1.Evidence.Fire:input_type -> vexplain.collector.v1beta1.FireRequest
-	10, // 38: vexplain.collector.v1beta1.Identity.GetInfo:output_type -> vexplain.collector.v1beta1.GetInfoResponse
-	18, // 39: vexplain.collector.v1beta1.Identity.GetCapabilities:output_type -> vexplain.collector.v1beta1.GetCapabilitiesResponse
-	20, // 40: vexplain.collector.v1beta1.Identity.ValidateSettings:output_type -> vexplain.collector.v1beta1.ValidateSettingsResponse
-	25, // 41: vexplain.collector.v1beta1.Evidence.Watch:output_type -> vexplain.collector.v1beta1.WatchResponse
-	27, // 42: vexplain.collector.v1beta1.Evidence.Invoke:output_type -> vexplain.collector.v1beta1.InvokeResponse
-	29, // 43: vexplain.collector.v1beta1.Evidence.Fire:output_type -> vexplain.collector.v1beta1.FireResponse
-	38, // [38:44] is the sub-list for method output_type
-	32, // [32:38] is the sub-list for method input_type
-	32, // [32:32] is the sub-list for extension type_name
-	32, // [32:32] is the sub-list for extension extendee
-	0,  // [0:32] is the sub-list for field type_name
+	16, // 17: vexplain.collector.v1beta1.GetCapabilitiesResponse.schedules:type_name -> vexplain.collector.v1beta1.Schedule
+	0,  // 18: vexplain.collector.v1beta1.WatchRequest.role:type_name -> vexplain.collector.v1beta1.Role
+	20, // 19: vexplain.collector.v1beta1.WatchRequest.context:type_name -> vexplain.collector.v1beta1.Context
+	4,  // 20: vexplain.collector.v1beta1.WatchEvent.type:type_name -> vexplain.collector.v1beta1.EventType
+	7,  // 21: vexplain.collector.v1beta1.WatchEvent.record:type_name -> vexplain.collector.v1beta1.Record
+	9,  // 22: vexplain.collector.v1beta1.FeedChange.feed:type_name -> vexplain.collector.v1beta1.Feed
+	6,  // 23: vexplain.collector.v1beta1.FeedChange.subjects:type_name -> vexplain.collector.v1beta1.ObjectReference
+	22, // 24: vexplain.collector.v1beta1.WatchResponse.event:type_name -> vexplain.collector.v1beta1.WatchEvent
+	23, // 25: vexplain.collector.v1beta1.WatchResponse.feed_change:type_name -> vexplain.collector.v1beta1.FeedChange
+	6,  // 26: vexplain.collector.v1beta1.InvokeRequest.subject:type_name -> vexplain.collector.v1beta1.ObjectReference
+	7,  // 27: vexplain.collector.v1beta1.InvokeRequest.inputs:type_name -> vexplain.collector.v1beta1.Record
+	20, // 28: vexplain.collector.v1beta1.InvokeRequest.context:type_name -> vexplain.collector.v1beta1.Context
+	7,  // 29: vexplain.collector.v1beta1.InvokeResponse.record:type_name -> vexplain.collector.v1beta1.Record
+	20, // 30: vexplain.collector.v1beta1.FireRequest.context:type_name -> vexplain.collector.v1beta1.Context
+	8,  // 31: vexplain.collector.v1beta1.Identity.GetInfo:input_type -> vexplain.collector.v1beta1.GetInfoRequest
+	11, // 32: vexplain.collector.v1beta1.Identity.GetCapabilities:input_type -> vexplain.collector.v1beta1.GetCapabilitiesRequest
+	18, // 33: vexplain.collector.v1beta1.Identity.ValidateSettings:input_type -> vexplain.collector.v1beta1.ValidateSettingsRequest
+	21, // 34: vexplain.collector.v1beta1.Evidence.Watch:input_type -> vexplain.collector.v1beta1.WatchRequest
+	25, // 35: vexplain.collector.v1beta1.Evidence.Invoke:input_type -> vexplain.collector.v1beta1.InvokeRequest
+	27, // 36: vexplain.collector.v1beta1.Evidence.Fire:input_type -> vexplain.collector.v1beta1.FireRequest
+	10, // 37: vexplain.collector.v1beta1.Identity.GetInfo:output_type -> vexplain.collector.v1beta1.GetInfoResponse
+	17, // 38: vexplain.collector.v1beta1.Identity.GetCapabilities:output_type -> vexplain.collector.v1beta1.GetCapabilitiesResponse
+	19, // 39: vexplain.collector.v1beta1.Identity.ValidateSettings:output_type -> vexplain.collector.v1beta1.ValidateSettingsResponse
+	24, // 40: vexplain.collector.v1beta1.Evidence.Watch:output_type -> vexplain.collector.v1beta1.WatchResponse
+	26, // 41: vexplain.collector.v1beta1.Evidence.Invoke:output_type -> vexplain.collector.v1beta1.InvokeResponse
+	28, // 42: vexplain.collector.v1beta1.Evidence.Fire:output_type -> vexplain.collector.v1beta1.FireResponse
+	37, // [37:43] is the sub-list for method output_type
+	31, // [31:37] is the sub-list for method input_type
+	31, // [31:31] is the sub-list for extension type_name
+	31, // [31:31] is the sub-list for extension extendee
+	0,  // [0:31] is the sub-list for field type_name
 }
 
 func init() { file_vexplain_collector_v1beta1_collector_proto_init() }
@@ -2241,7 +2151,7 @@ func file_vexplain_collector_v1beta1_collector_proto_init() {
 		return
 	}
 	file_vexplain_collector_v1beta1_collector_proto_msgTypes[2].OneofWrappers = []any{}
-	file_vexplain_collector_v1beta1_collector_proto_msgTypes[20].OneofWrappers = []any{
+	file_vexplain_collector_v1beta1_collector_proto_msgTypes[19].OneofWrappers = []any{
 		(*WatchResponse_Event)(nil),
 		(*WatchResponse_FeedChange)(nil),
 	}
@@ -2251,7 +2161,7 @@ func file_vexplain_collector_v1beta1_collector_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_vexplain_collector_v1beta1_collector_proto_rawDesc), len(file_vexplain_collector_v1beta1_collector_proto_rawDesc)),
 			NumEnums:      5,
-			NumMessages:   25,
+			NumMessages:   24,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

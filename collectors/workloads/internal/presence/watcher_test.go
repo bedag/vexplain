@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -40,7 +41,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/rand"
-	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
@@ -51,9 +52,6 @@ import (
 )
 
 // The workloads collector takes the spoke role, where the pods are, and streams presence, which goes to the hub too.
-// It reads pods, namespaces and nodes, the metadata of the ReplicaSets and Jobs that ResolveOwner looks through, and
-// the metadata of the Deployments, StatefulSets, DaemonSets, CronJobs and Jobs whose own labels it copies, in the whole
-// cluster, and needs to read nothing else.
 func TestTheCapabilities(t *testing.T) {
 	caps := newWatcher(t, nil).Capabilities()
 
@@ -74,13 +72,6 @@ func TestTheCapabilities(t *testing.T) {
 		"/$defs/workload/properties/labels", "/$defs/workload/properties/namespaceAnnotations",
 		"/$defs/workload/properties/namespaceLabels",
 	}, withheldIn(t, caps.Produces[0].Schema), "the triage plane shows a model no owner's labels or annotations")
-	listAndWatch := []string{"list", "watch"}
-	require.Equal(t, []collector.Permission{
-		{APIGroups: []string{""}, Resources: []string{"pods", "namespaces", "nodes"}, Verbs: listAndWatch},
-		{APIGroups: []string{"apps"}, Resources: []string{"replicasets", "deployments", "statefulsets", "daemonsets"},
-			Verbs: listAndWatch},
-		{APIGroups: []string{"batch"}, Resources: []string{"jobs", "cronjobs"}, Verbs: listAndWatch},
-	}, caps.Permissions)
 }
 
 // withheldIn returns the paths in the schema raw, sorted, of every object that holds the keyword x-vexplain-withheld,
@@ -467,23 +458,36 @@ func TestTwoWatchesShareTheKeptPods(t *testing.T) {
 	written(t, path, cronJob, ran)
 }
 
-// A collector whose service account lacks a right that it declares can't list a kind, and the informer of that kind
-// never syncs. The Watch waits for the informers for Options.SyncTimeout, and then fails with Unavailable, naming the
-// kind, rather than never sending its snapshot while the collector's health check says SERVING.
-func TestAWatchWhoseInformerNeverSyncsFailsWithUnavailable(t *testing.T) {
+// installedRole returns the ClusterRole that the install binds to the collector's account, from the collector's file.
+func installedRole(t *testing.T) *rbacv1.ClusterRole {
+	t.Helper()
+	file, err := os.Open("../../../../config/rbac/spoke-collectors/workloads.yaml")
+	require.NoError(t, err)
+	defer func() { _ = file.Close() }()
+	documents := utilyaml.NewYAMLOrJSONDecoder(file, 4096)
+	for {
+		var role rbacv1.ClusterRole
+		require.NoError(t, documents.Decode(&role), "the file holds no ClusterRole")
+		if role.Kind == "ClusterRole" {
+			return &role
+		}
+	}
+}
+
+// limitedWatcher returns a watcher that reads the API server of the tests through a cache of a user of its own, which
+// holds the ClusterRole of the install, but the resource withheld, and nothing else. Its Watches wait a second for
+// their informers.
+func limitedWatcher(t *testing.T, withheld string) *Watcher {
+	t.Helper()
 	c, _ := startAPI(t)
 	name := "workloads-" + rand.String(6)
 	user, err := api.env.AddUser(envtest.User{Name: name}, nil)
 	require.NoError(t, err)
-	// Everything that the collector declares, but CronJobs.
-	const withheld = "cronjobs"
-	role := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: name}}
-	for _, declared := range newWatcher(t, nil).Capabilities().Permissions {
-		role.Rules = append(role.Rules, rbacv1.PolicyRule{
-			APIGroups: declared.APIGroups, Verbs: declared.Verbs,
-			Resources: slices.DeleteFunc(slices.Clone(declared.Resources), func(r string) bool { return r == withheld }),
-		})
+	role := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: name}, Rules: installedRole(t).Rules}
+	for i := range role.Rules {
+		role.Rules[i].Resources = slices.DeleteFunc(role.Rules[i].Resources, func(r string) bool { return r == withheld })
 	}
+	role.Rules = slices.DeleteFunc(role.Rules, func(rule rbacv1.PolicyRule) bool { return len(rule.Resources) == 0 })
 	binding := &rbacv1.ClusterRoleBinding{
 		ObjectMeta: metav1.ObjectMeta{Name: role.Name},
 		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: role.Name},
@@ -493,12 +497,37 @@ func TestAWatchWhoseInformerNeverSyncsFailsWithUnavailable(t *testing.T) {
 		require.NoError(t, c.Create(t.Context(), obj))
 		t.Cleanup(func() { assert.NoError(t, client.IgnoreNotFound(c.Delete(context.Background(), obj))) })
 	}
-	limited, err := cache.New(user.Config(), cache.Options{Scheme: clientgoscheme.Scheme})
+	limited, err := cache.New(user.Config(), CacheOptions())
 	require.NoError(t, err)
 	ctx, stop := context.WithCancel(context.Background())
 	t.Cleanup(stop)
 	go func() { _ = limited.Start(ctx) }()
-	w := NewWatcher(limited, Options{Version: "0.1.0", Settle: settle, SyncTimeout: time.Second})
+	return NewWatcher(limited, Options{Version: "0.1.0", Settle: settle, SyncTimeout: time.Second})
+}
+
+// A collector whose service account has the ClusterRole of the install, and nothing else, sends its snapshot, a
+// Deployment's pod resolved through its ReplicaSet included: the role lacks nothing that the collector reads.
+func TestAWatchNeedsNoMoreThanTheInstallsRole(t *testing.T) {
+	ns := newNamespace(t, nil, nil).Name
+	d, rs := deployment(t, ns)
+	digest := newDigest()
+	pod{namespace: ns, name: appPod, node: nodeAMD64, owner: controlledBy(rs, "apps/v1", "ReplicaSet")}.run(t, digest)
+
+	sink := watch(t, limitedWatcher(t, ""), contextFor("vexplain-system", everything, ""))
+
+	presence, ok := sink.inSnapshot(t, digest)
+	require.True(t, ok, "the snapshot lists the image")
+	require.Len(t, presence.Workloads, 1)
+	require.Equal(t, d.Name, presence.Workloads[0].Name)
+}
+
+// A collector whose service account lacks a rule of the install's role can't list a kind, and the informer of that kind
+// never syncs. The Watch waits for the informers for Options.SyncTimeout, and then fails with Unavailable, naming the
+// kind, rather than never sending its snapshot while the collector's health check says SERVING.
+func TestAWatchWhoseInformerNeverSyncsFailsWithUnavailable(t *testing.T) {
+	w := limitedWatcher(t, "cronjobs")
+	ctx, stop := context.WithCancel(context.Background())
+	t.Cleanup(stop)
 
 	done := make(chan error, 1)
 	go func() {

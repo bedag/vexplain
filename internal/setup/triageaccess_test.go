@@ -35,8 +35,8 @@ import (
 
 // With the Roles and RoleBindings of the hub's install, the account of the hub's manager issues the certificates of the
 // triage plane's servers and publishes its authority's certificate in their namespace, and renews all of them. Every
-// other Secret there is out of its reach. The ClusterRoles of the install stay out: the collectors' ceilings hold get
-// on every Secret of the cluster, which would hide a name that is missing in the Role.
+// other Secret there is out of its reach. The ClusterRoles of the install stay out: the Roles have to do on their own,
+// and a rule on every Secret of the cluster would hide a name that is missing in the Role.
 func TestTheHubsManagerIssuesAndRenewsWithTheRolesOfTheInstall(t *testing.T) {
 	apiServer(t)
 	ctx := t.Context()

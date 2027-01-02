@@ -1,0 +1,51 @@
+# What the triage collector may read, in the whole cluster: the Playbooks, which say about which kinds there can be
+# cases, and the Assessments, which hold what the triage plane says about each case. It writes nothing.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: collector-triage
+  namespace: system
+  labels:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/managed-by: kustomize
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: collector-triage
+  labels:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/managed-by: kustomize
+rules:
+- apiGroups:
+  - config.vexplain.bedag.ch
+  resources:
+  - playbooks
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - triage.vexplain.bedag.ch
+  resources:
+  - assessments
+  verbs:
+  - get
+  - list
+  - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: collector-triage
+  labels:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/managed-by: kustomize
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: collector-triage
+subjects:
+- kind: ServiceAccount
+  name: collector-triage
+  namespace: system

@@ -1,0 +1,5 @@
+# The permissions of the built-in collectors that run on the hub, as ../spoke-collectors has those of the others. The
+# vulnerabilities collector reads nothing of the Kubernetes API, so it has no file.
+resources:
+- scanner.yaml
+- triage.yaml

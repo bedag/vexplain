@@ -1142,7 +1142,6 @@ func TestTheCapabilitiesOfTheCollector(t *testing.T) {
 		Consumes: []collector.Consumed{{Type: evidence.TypeSBOM, OnChange: collector.OnChangeAsk}},
 		When:     collector.WhenEverySubject, Timeout: 300 * time.Second,
 	}}, caps.Operations)
-	require.Empty(t, caps.Permissions, "the vulnerabilities collector reads nothing of the Kubernetes API")
 	require.Equal(t, []collector.Schedule{{Name: databaseSchedule, Cron: "0 */6 * * *"}}, caps.Schedules)
 	require.NoError(t, collector.CheckCapabilities(caps))
 }

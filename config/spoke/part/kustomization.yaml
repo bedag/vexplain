@@ -1,14 +1,15 @@
 # The spoke's part of an install, in the namespace vexplain-system: the spoke's manager in Spoke mode, which only
 # collects in its own cluster, the spoke API server, the hub's read-only access (the ServiceAccount vexplain-hub and its
-# role hub-reader), and the Collectors of the role Spoke, workloads, network-reach and config-secrets, with the runtime
-# config and the volume claim of workloads. It runs no scanner and no rules, since the hub judges what the spoke
-# collects. config/spoke and config/default include it.
+# role hub-reader), and the Collectors of the role Spoke, workloads, network-reach and config-secrets, with their
+# permissions, and the runtime config and the volume claim of workloads. It runs no scanner and no rules, since the hub
+# judges what the spoke collects. config/spoke and config/default include it.
 namespace: vexplain-system
 
 resources:
 - manager
 - ../../apiserver/spoke
 - ../../rbac/hub-access
+- ../../rbac/spoke-collectors
 
 # Components run in their order, once the resources above are gathered: name-prefix gives those the prefix vexplain-,
 # and defaults then adds the built-in collectors under their own names. The namespace above, and the patches below,
