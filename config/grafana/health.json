@@ -453,7 +453,7 @@
     "type": "prometheus",
     "uid": "${prometheus}"
    },
-   "description": "Each Spoke, Rule, Playbook, Collector, ModelConfig and MCPServer whose Ready condition isn't True. The Collectors of a cluster out of reach aren't known, and not listed.",
+   "description": "Each Spoke, Rule, Playbook, Collector, ModelConfig and MCPServer whose Ready condition isn't True, and each playbook's triage section that isn't valid, as Playbook triage. The Collectors of a cluster out of reach aren't known, and not listed.",
    "fieldConfig": {
     "defaults": {
      "custom": {

@@ -24,12 +24,16 @@ import (
 	"slices"
 	"strings"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/check"
 	"github.com/bedag/vexplain/internal/agent/gateway"
 	"github.com/bedag/vexplain/internal/agent/ledger"
 	"github.com/bedag/vexplain/internal/agent/proposal"
+	"github.com/bedag/vexplain/internal/conditions"
 )
 
 const (
@@ -69,7 +73,8 @@ func rejected(e ledger.Entry) bool {
 // submitProposal checks the proposal against the run's ledger and the playbook's validations. A proposal without a
 // problem ends the run. The run's first proposal with problems comes back with all of them, as a failed call in the
 // ledger, which supports nothing. The second ends the run without a verdict: what the check refused twice is never
-// stored as a proposal.
+// stored as a proposal. While the playbook's triage section isn't known to be valid, every proposal is refused, and
+// nothing is written, so that it isn't the run's one repair.
 func (s *Server) submitProposal(ctx context.Context, r *run, arguments json.RawMessage) (any, error) {
 	var args struct {
 		proposal.Proposal
@@ -92,6 +97,9 @@ func (s *Server) submitProposal(ctx context.Context, r *run, arguments json.RawM
 	}
 	c, err := s.caseOf(ctx, r)
 	if err != nil {
+		return nil, err
+	}
+	if err := sectionValid(r.playbook); err != nil {
 		return nil, err
 	}
 	validations, err := check.Compile(r.playbook.Spec.Triage)
@@ -143,6 +151,19 @@ func (s *Server) submitProposal(ctx context.Context, r *run, arguments json.RawM
 	}
 	return s.end(ctx, r, toolSubmitProposal, submission,
 		ended{Ended: true, Reason: submission.NoVerdict.Reason, Problems: lines})
+}
+
+// sectionValid returns nil when the Playbook's controller found the triage section of pb valid as pb holds it, and
+// otherwise the refusal to hand out a case of it or to take a proposal.
+func sectionValid(pb *configv1beta1.Playbook) error {
+	switch valid := conditions.At(pb.Status.Conditions, configv1beta1.ConditionTriageValid, pb.Generation); {
+	case valid == nil:
+		return gateway.Refuse("the Playbook %s was just changed and isn't checked yet: try again in a few seconds", pb.Name)
+	case valid.Status != metav1.ConditionTrue:
+		return gateway.Refuse("the triage section of the Playbook %s isn't valid, so its cases wait: %s", pb.Name,
+			valid.Message)
+	}
+	return nil
 }
 
 // submitNoVerdict ends the run without a proposal. Its reason is the agent's giving up, unless vexplain's own runner

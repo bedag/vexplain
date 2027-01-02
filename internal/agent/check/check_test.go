@@ -474,3 +474,42 @@ func TestCompileRefusesAValidationThatDoesNotCompile(t *testing.T) {
 		require.Nil(t, v, name)
 	}
 }
+
+func TestTriageFindsWhatIsWrong(t *testing.T) {
+	require.NoError(t, check.Triage(sampleTriage(t)))
+	require.NoError(t, check.Triage(&configv1beta1.PlaybookTriage{}), "a section without an expression")
+
+	for name, tc := range map[string]struct {
+		change func(*configv1beta1.PlaybookTriage)
+		want   []string // the place first
+	}{
+		"a match condition": {func(s *configv1beta1.PlaybookTriage) {
+			s.MatchConditions = []configv1beta1.MatchCondition{{Name: "only-open", Expression: "case.results.warn >"}}
+		}, []string{"matchConditions[only-open]: ", "Syntax error"}},
+		"a match condition that reads evidence": {func(s *configv1beta1.PlaybookTriage) {
+			s.MatchConditions = []configv1beta1.MatchCondition{{Name: "with-sbom", Expression: "evidence.sbom.size() > 0"}}
+		}, []string{"matchConditions[with-sbom]: ", "undeclared reference to 'evidence'"}},
+		"a key under include": {func(s *configv1beta1.PlaybookTriage) {
+			s.Evidence.Include[1].Key = ptr.To("finding.packageID")
+		}, []string{"the key of " + presenceType + ": ", "undeclared reference to 'finding'"}},
+		"a key under onDemand": {func(s *configv1beta1.PlaybookTriage) {
+			s.Evidence.OnDemand[0].Key = ptr.To("case.results.warn > 0")
+		}, []string{"the key of ch.bedag.vexplain.exposure.v1: ", "gives bool, not string"}},
+		"a validation": {func(s *configv1beta1.PlaybookTriage) {
+			s.Validations[0].Expression = "evidence.sbon.exists(r, true)"
+		}, []string{"validations[shop]: ", `no type under include has the name "sbon"`}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			triage := section(configv1beta1.TriageValidation{Name: "shop", Expression: notInShop, Message: "m"})
+			require.NoError(t, check.Triage(triage))
+			tc.change(triage)
+
+			err := check.Triage(triage)
+
+			require.Error(t, err)
+			require.True(t, strings.HasPrefix(err.Error(), tc.want[0]), err.Error())
+			require.ErrorContains(t, err, tc.want[1])
+			require.NotContains(t, err.Error(), "\n")
+		})
+	}
+}

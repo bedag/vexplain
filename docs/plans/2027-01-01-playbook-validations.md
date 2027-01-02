@@ -410,24 +410,28 @@ Recorder events.EventRecorder
 
 - [ ] **Step 1: `docs/triage.md`.** After the sample of "Enable a playbook":
 
-  > **After each edit, look whether the section is right:**
+  > **A few seconds after each edit, look whether the section is right:**
   >
   > ```sh
   > kubectl get playbooks
   > ```
   >
-  > The column `Triage` is `True` when every expression of the section compiles. If it is `False`,
-  > `kubectl describe playbook <name>` says which one is wrong and where. Until it is mended, none of the playbook's cases
-  > is handed out and no proposal is taken, and its rules go on judging. A field of a record's `data` that is misspelled
-  > doesn't show here, but when a case runs.
+  > The column `Triage` is `True` when every expression of the section compiles. If it is `False`, `kubectl describe
+  > playbook <name>` says which one is wrong and where, or the first one if several are. Until it is mended, none of the
+  > playbook's cases is handed out and no proposal is taken, and its rules go on judging. A field of a record's `data`
+  > that is misspelled doesn't show here, but when a case runs.
 
   The reasons of an Investigation's `Ready` gain `Invalid` (the playbook's triage section is wrong). In "When a case
   doesn't run", a point:
 
-  > - **The playbook's triage section was wrong while cases ran:** some may have ended without a verdict, and they aren't
-  >   handed out again, since their evidence is the same. Delete their Assessments, and start an Investigation if the last
-  >   one is done. Their ledgers go with them, so if you want to know why a case failed, read its ledger first. The
-  >   command also takes the cases that the agent gave up for another reason:
+  > - **The playbook's triage section was wrong while cases ran, or one of its validations failed for every case:** some
+  >   may have ended without a verdict, and they aren't handed out again, since their evidence is the same. Delete their
+  >   Assessments, and start an Investigation if the last one is done or has spent its `maxCases`. Their ledgers go with
+  >   them, so if you want to know why a case failed, read its ledger first. The command also takes the cases that the
+  >   agent gave up for another reason, and those that a person has decided since. Their ledgers go too, and their
+  >   findings are open again until they are judged anew. Then the Verdict decides them again if it still selects them.
+  >   To see which these are, run `kubectl get assessments` with the same labels first: the column `Verdict` names the
+  >   decision.
   >
   >   ```sh
   >   kubectl delete assessments \

@@ -43,6 +43,7 @@ import (
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
+	"github.com/bedag/vexplain/internal/conditions"
 	"github.com/bedag/vexplain/internal/fleetclient"
 )
 
@@ -300,7 +301,7 @@ func (r *assessments) queued(ctx context.Context, a *triagev1alpha1.Assessment, 
 	if inv == nil || !enabled(inv) {
 		return ctrl.Result{}, withdrawOne(ctx, r.Client, a)
 	}
-	profileName, err := r.profileNameOf(ctx, a)
+	profileName, _, err := r.profileNameOf(ctx, a)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -410,20 +411,23 @@ func (r *assessments) profile(ctx context.Context, name string) (*configv1alpha1
 	return &p, nil
 }
 
-// profileNameOf returns the name of the AgentProfile that the case's playbook hands its cases to; "" when the playbook
-// is gone or has no triage section.
-func (r *assessments) profileNameOf(ctx context.Context, a *triagev1alpha1.Assessment) (string, error) {
+// profileNameOf returns the name of the AgentProfile that the case's playbook hands its cases to, and the playbook's
+// condition on its triage section, nil while the section isn't checked as it is now; "" when the playbook is gone or
+// has no triage section. Both are of one read, so that the check holds for the name.
+func (r *assessments) profileNameOf(ctx context.Context, a *triagev1alpha1.Assessment) (string, *metav1.Condition,
+	error) {
 	var pb configv1beta1.Playbook
 	switch err := r.Get(ctx, client.ObjectKey{Name: a.Spec.PlaybookRef.Name}, &pb); {
 	case apierrors.IsNotFound(err):
-		return "", nil
+		return "", nil, nil
 	case err != nil:
-		return "", err
+		return "", nil, err
 	}
 	if pb.Spec.Triage == nil {
-		return "", nil
+		return "", nil, nil
 	}
-	return pb.Spec.Triage.AgentProfileRef.Name, nil
+	return pb.Spec.Triage.AgentProfileRef.Name,
+		conditions.At(pb.Status.Conditions, configv1beta1.ConditionTriageValid, pb.Generation), nil
 }
 
 // handleOf returns the handle of the Assessment's current attempt.

@@ -7,7 +7,7 @@
   the owner that day: what people do through `vexplain-mcp`, in sections 3, 4, 7, 9, 10.5, 11, 13, 14, 16, 17 and 21.
   Its revision of 2027-01-01 was approved by the owner that day, and the fourth limit of section 12.2 on 2027-01-02: how
   validations read the evidence, and that the Playbook alone checks its triage section, in sections 3, 6, 7, 12, 17, 19
-  and 21. It is built by the plan in [docs/plans](../plans/2027-01-01-playbook-validations.md).
+  and 21. It was built on 2027-01-02, by the plan in [docs/plans](../plans/2027-01-01-playbook-validations.md).
 - **Part of:** the [architecture](architecture.md); it builds on the [data plane](data-plane.md) and the
   [collector API](collector-api.md). Statements marked **[call]** are the designer's proposals. The rest follows the
   owner's decisions of 2026-12-04 or the approved designs.
@@ -285,8 +285,11 @@ status:
   status. The metric `vexplain_ready` has a series for the section, with the kind `Playbook triage`
   ([metrics](metrics.md), section 4): 1 while the condition is true for the Playbook's generation, else 0, and none for
   a playbook without the section. So the alert on `vexplain_ready` fires after 15 minutes.
-- **The triage section never holds up the rules.** When the condition can't be written, the rules take effect all the
-  same, and the write is tried again.
+- **A wrong triage section never holds up the rules.** When the condition can't be written, the rules take effect all
+  the same, and the write is tried again. In two rare cases they take effect later, and the results stay as they were
+  until then: when the write fails while the hub's evidence or a cluster isn't read yet, since the pause before the next
+  try can then grow to about 17 minutes; and when the API server doesn't answer the write, until it does or the
+  connection ends.
 - **The triage plane owns the check.** The manager's setup hands it to the Playbook controller, as it hands in the
   catalog, so the controller that compiles the rules doesn't import the agent's code.
 
@@ -307,9 +310,10 @@ What this costs:
 - **Such a case can end without a verdict, and isn't asked again by itself.** An agent that is at work when the section
   breaks can't submit its proposal, and probably gives up. A validation that fails for every case refuses the proposal
   twice. Either run is recorded for the case's evidence, and mending the expression changes no evidence. To have these
-  cases judged again, delete their Assessments, and start an Investigation if the last one is done. Their ledgers go with
-  them, so whoever wants to know why a case failed reads its ledger first. The command also takes the cases that the
-  agent gave up for another reason:
+  cases judged again, delete their Assessments, and start an Investigation if the last one is done. Their ledgers go
+  with them, so whoever wants to know why a case failed reads its ledger first. The command also takes the cases that
+  the agent gave up for another reason, and those that a person has decided since: their ledgers go too, and their
+  findings are open again until they are judged anew. The guide says how to see them first.
 
   ```sh
   kubectl delete assessments \
@@ -1354,7 +1358,7 @@ decisions [0015](../decisions/0015-mcp-deployment-and-collector-boundary.md) and
 [0016](../decisions/0016-a2a-dispatch-for-triage.md), which gain a note in their status line.
 
 Its revision of 2027-01-01, how validations read the evidence
-([decision 0059](../decisions/0059-validations-read-evidence-by-name.md)), changes these when it is built:
+([decision 0059](../decisions/0059-validations-read-evidence-by-name.md)), changes these:
 
 - **Every playbook with a `triage` section:** each entry under `evidence` needs a `name`, and a validation that reads
   `ledger` is rewritten. Nobody upgrades before version 1 ([the versions of the APIs](api-versions.md)), so nothing

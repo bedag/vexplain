@@ -51,6 +51,7 @@ import (
 	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/a2a"
+	"github.com/bedag/vexplain/internal/agent/check"
 	"github.com/bedag/vexplain/internal/agent/evidence"
 	"github.com/bedag/vexplain/internal/agent/identity"
 	ledgerapi "github.com/bedag/vexplain/internal/agent/ledger/api"
@@ -340,6 +341,7 @@ func registerStreams(mgr ctrl.Manager, opts Options, pool *collectorclient.Pool,
 // plan and compiles again the playbooks that a change of the engine's catalog concerns. The engine reads the labels of
 // the clusters' namespaces from registry, and a kind exists for the Playbook controller when the discovery of one of
 // the Spokes' clusters in registry serves it; every playbook compiles again when a cluster's discovery comes or goes.
+// The Playbook controller is handed the triage plane's check of a triage section, whose code it doesn't import.
 // It returns the engine, whose catalog the deployer asks for conflicts, and the operations, which the deployer tells of
 // each Collector.
 func registerEngine(mgr ctrl.Manager, registry *clusters.Registry, pool *collectorclient.Pool,
@@ -377,6 +379,8 @@ func registerEngine(mgr ctrl.Manager, registry *clusters.Registry, pool *collect
 		Catalog:  engine.Catalog(),
 		Kinds:    clusters.Kinds(registry, mgr.GetClient()),
 		Plans:    engine,
+		Triage:   check.Triage,
+		Recorder: mgr.GetEventRecorder(eventSource),
 		Changes:  engine.PlaybookChanges(),
 		Clusters: registry.Changed(),
 	}).SetupWithManager(mgr); err != nil {

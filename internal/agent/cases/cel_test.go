@@ -68,6 +68,17 @@ func TestConditionsOfThePlaybookAndTheInvestigationMustAllHold(t *testing.T) {
 	require.ErrorContains(t, err, "unknown", "a condition sees case alone")
 }
 
+// A condition's message and a log's line show the error on one line, while CEL shows the expression under it.
+func TestAnExpressionThatDoesntCompileGivesAnErrorOfOneLine(t *testing.T) {
+	_, condition := cases.CompileConditions([]configv1beta1.MatchCondition{{Name: "broken", Expression: "case.results.warn >\n  nope"}})
+	_, key := cases.CompileKey("nope.packageID")
+	for name, err := range map[string]error{"matchConditions[broken]: ": condition, "key: ": key} {
+		require.ErrorContains(t, err, name)
+		require.ErrorContains(t, err, "undeclared reference to 'nope'")
+		require.NotContains(t, err.Error(), "\n")
+	}
+}
+
 func TestAConditionThatFailsNamesItself(t *testing.T) {
 	conds, err := cases.CompileConditions([]configv1beta1.MatchCondition{
 		{Name: "only-open", Expression: "case.results.warn > 0"},

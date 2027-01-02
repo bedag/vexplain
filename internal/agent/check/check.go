@@ -102,6 +102,26 @@ var recordType = rules.ObjectType("vexplain.Record", map[string]*apiservercel.De
 	"data":            apiservercel.DynType,
 })
 
+// Triage returns the first of the section's expressions that is wrong: of its match conditions, then of its types' keys,
+// then of its validations. The error is one line, which names the expression.
+func Triage(t *configv1beta1.PlaybookTriage) error {
+	if _, err := cases.CompileConditions(t.MatchConditions); err != nil {
+		return err
+	}
+	if t.Evidence != nil {
+		for _, e := range slices.Concat(t.Evidence.Include, t.Evidence.OnDemand) {
+			if e.Key == nil {
+				continue
+			}
+			if _, err := cases.CompileKey(*e.Key); err != nil {
+				return fmt.Errorf("the key of %s: %w", e.Type, err)
+			}
+		}
+	}
+	_, err := Compile(t)
+	return err
+}
+
 // Compile compiles the validations of a playbook's triage section over case, proposal and evidence.<name>, the list of
 // the run's records of each type under include. The error of a validation that doesn't compile or gives no boolean is
 // one line, which names it.

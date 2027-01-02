@@ -84,6 +84,17 @@ spec:
       message: A pass must cite a fresh SBOM and an advisory page.
 ```
 
+**A few seconds after each edit, look whether the section is right:**
+
+```sh
+kubectl get playbooks
+```
+
+The column `Triage` is `True` when every expression of the section compiles. If it is `False`,
+`kubectl describe playbook <name>` says which one is wrong and where, or the first one if several are. Until it is
+mended, none of the playbook's cases is handed out and no proposal is taken, and its rules go on judging. A field of a
+record's `data` that is misspelled doesn't show here, but when a case runs.
+
 - **`agentProfileRef`** names the AgentProfile: the runner, its model, its MCP servers and its limits.
 - **`instructions`** are the use case's procedure, inline up to 16 KiB or from a ConfigMap in the hub's namespace. The
   sample's [instructions](../config/samples/config_v1beta1_playbook_instructions.yaml) are a ConfigMap, and a profile's
@@ -258,8 +269,9 @@ spec:
   `judged`, `reused` (judged already on the same evidence, at no cost) and `charged` (what `maxCases` counts); the
   `impact`; and `usage`, the `inputTokens` and `outputTokens` of its runs. `Ready` says what it is doing, with the
   reasons `Selecting`, `Scheduled`, `Completed`, `Disabled` and `AgentDisabled`, and, when something keeps it from
-  selecting, `TriageNotEnabled` (the playbook has no triage section), `EvidenceTypeNotServed`, `PlaybookNotFound`,
-  `InvalidMatchConditions` and `InvalidSchedule`.
+  selecting, `TriageNotEnabled` (the playbook has no triage section), `Invalid` (the playbook's triage section is wrong,
+  or the `resultSelector` can't be read), `EvidenceTypeNotServed`, `PlaybookNotFound`, `InvalidMatchConditions` and
+  `InvalidSchedule`.
 
 ## Read an Assessment
 
@@ -1298,7 +1310,19 @@ its claims cite entries that nobody can read.
 
 - **Nothing is handed out:** read the Investigation's `Ready` message (see above), the AgentProfile's `Ready` and the
   ModelConfig's. A case isn't handed out while the agent is disabled, while its profile is not ready, while one of its
-  `include` records is missing or stale, and while `maxCases` is spent.
+  `include` records is missing or stale, while the playbook's triage section is wrong, and while `maxCases` is spent.
+- **The playbook's triage section was wrong while cases ran, or one of its validations failed for every case:** some may
+  have ended without a verdict, and they aren't handed out again, since their evidence is the same. Delete their
+  Assessments, and start an Investigation if the last one is done or has spent its `maxCases`. Their ledgers go with
+  them, so if you want to know why a case failed, read its ledger first. The command also takes the cases that the agent
+  gave up for another reason, and those that a person has decided since. Their ledgers go too, and their findings are
+  open again until they are judged anew. Then the Verdict decides them again if it still selects them. To see which
+  these are, run `kubectl get assessments` with the same labels first: the column `Verdict` names the decision.
+
+  ```sh
+  kubectl delete assessments \
+    -l triage.vexplain.bedag.ch/playbook=<name>,triage.vexplain.bedag.ch/outcome=NoVerdict
+  ```
 - **A run ended without a verdict:** `status.noVerdict` says why. `MaxSteps`, `MaxTokens`, `Timeout` and `ContextLimit` are
   limits of the profile; `ValidatorRejected` is a proposal that the playbook's validations refused twice, so read their
   messages and the ledger; `ModelError` is the model's endpoint.

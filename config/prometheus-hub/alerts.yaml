@@ -86,7 +86,7 @@ spec:
           {{ $labels.kind }} {{ $labels.name }}{{ if ne $labels.kind "Spoke" }}{{ with $labels.cluster }} on {{ . }}{{
           end }}{{ end }} isn't Ready
         description: >-
-          It isn't in effect, or its last change wasn't picked up. Its Ready condition says why.
+          It isn't in effect, or its last change wasn't picked up. Its conditions say why.
 
     # ---- The picture has holes ----
 

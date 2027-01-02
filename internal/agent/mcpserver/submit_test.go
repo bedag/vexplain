@@ -23,6 +23,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
@@ -214,7 +215,7 @@ func TestAProposalForACaseWithoutAResultInTheHubIsRefused(t *testing.T) {
 		require.NoError(t, s.Client.Delete(t.Context(), &results.Items[i]))
 	}
 
-	for _, outcome := range []string{pass, "Skip", "Fail", "Warn"} {
+	for _, outcome := range everyOutcome {
 		text := refused(t, session, submitProposal, proposal(s.Handle, outcome, ev2))
 		require.Contains(t, text, noResult, outcome)
 	}
@@ -305,4 +306,28 @@ func TestNoVerdictCitesOnlyEntriesThatExist(t *testing.T) {
 	require.Equal(t, []agentproposal.Claim{{Text: "The SBOM lists libbrotli1.", EvidenceIDs: []string{ev2}}}, got.NoVerdict.Claims)
 	require.Equal(t, file.InputHash, got.InputHash)
 	require.Zero(t, got.Repairs)
+}
+
+// While the playbook's triage section isn't checked as it is now, or isn't valid, no proposal is taken, whatever its
+// outcome. The refusals write nothing, so they are no repair: a wrong proposal still gets its one.
+func TestSubmitWaitsForThePlaybooksCheck(t *testing.T) {
+	for name, tc := range sectionChecks {
+		t.Run(name, func(t *testing.T) {
+			s := mcpservertest.Serve(t)
+			session := s.Session(t, mcpservertest.BuiltinRunner)
+			readCase(t, s, session)
+			changePlaybook(t, s, tc.change)
+			before := entries(t, s)
+
+			for _, outcome := range everyOutcome {
+				require.Equal(t, tc.answer, refused(t, session, submitProposal, proposal(s.Handle, outcome, ev2)), outcome)
+			}
+			require.Equal(t, before, entries(t, s))
+
+			changePlaybook(t, s, sectionIs(metav1.ConditionTrue))
+			require.Contains(t, refused(t, session, submitProposal, proposal(s.Handle, pass, ev1)), mustCite)
+			require.Equal(t, ended, answer(t, session, submitProposal, proposal(s.Handle, pass, ev2)))
+			require.Equal(t, int32(1), submission(t, s).Repairs)
+		})
+	}
 }

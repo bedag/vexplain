@@ -101,6 +101,7 @@ For every other object it is 0. The alert fires once an object has been at 0 for
 
 ```text
 vexplain_ready{kind="Playbook", name="container-cves"} 1
+vexplain_ready{kind="Playbook triage", name="container-cves"} 1
 vexplain_ready{kind="Collector", name="workloads", cluster="cluster-b"} 0
 vexplain_ready{kind="Spoke", name="cluster-b", cluster="cluster-b"} 1
 ```
@@ -108,6 +109,10 @@ vexplain_ready{kind="Spoke", name="cluster-b", cluster="cluster-b"} 1
 - **The kinds:** Spoke, Rule, Playbook and Collector, and of the agent's own ModelConfig and MCPServer **[call]**.
   Where a model's key is missing, no call is made and so none fails, and the agent's alert (section 8) would stay
   quiet.
+- **A playbook's triage section** has a series of its own, with the kind `Playbook triage`: 1 while the Playbook's
+  condition `TriageValid` is `True` for its latest change, else 0, and none for a playbook without the section. The
+  rules go on judging while it is 0, so the Playbook's own series can be 1
+  ([the triage plane](triage-plane.md#61-only-the-playbook-checks-its-triage-section)).
 - **Not AgentProfile** **[call]**: every hub has the profile `default`, which isn't Ready until an admin adds a model.
   An alert on it would fire on a plain install.
 - **Every cluster's Collectors are in it.** The hub watches them already, for their heartbeats. While a cluster is out
@@ -249,7 +254,7 @@ of findings, this one ends soon, since one Verdict can decide many proposals. A 
 | **The picture is old** | `VexplainOutOfDate` | something of a cluster, or the fleet view's rows, has been out of date for 15 minutes | what its text names, with `kubectl get spokes -o wide` and the log of the hub's manager |
 | | `VexplainHubBehind` | something has been left to judge, or to take up from triage, for an hour | the log of the hub's manager, which names what fails |
 | | `VexplainVulnerabilitiesOld` | the known vulnerabilities are five days old | the feed in the status of the Collector `vulnerabilities`; then the log of the hub's manager, for answers that fail |
-| **Configuration isn't in effect** | `VexplainNotReady` | an object hasn't been Ready for 15 minutes, or its last change wasn't picked up | the message of its `Ready` condition |
+| **Configuration isn't in effect** | `VexplainNotReady` | an object hasn't been Ready for 15 minutes, or its last change wasn't picked up | the message of its `Ready` condition; for the kind `Playbook triage`, of the Playbook's `TriageValid` |
 | **The picture has holes** | `VexplainNotJudged` | something has been an error for a day | on that cluster, `kubectl get rr -A`, for the reports that count an error; on the hub, once the fleet view has its label, `kubectl get results -l fleet.vexplain.bedag.ch/finding=none,fleet.vexplain.bedag.ch/cluster=<cluster>` |
 | | `VexplainRecordRefused` | a record was refused; for a day | `status.refusals` of the Collector that the alert names, or the log of the hub's manager |
 | **A verdict is overdue** | `VexplainVerdictOverdue` | a proposal has waited for three days | `kubectl get assessments` |

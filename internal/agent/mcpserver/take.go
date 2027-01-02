@@ -354,8 +354,9 @@ func (s *Server) takeNext(ctx context.Context, who identity.Caller, clientName s
 	return nil, gateway.Refuse("no case of the Investigation %s/%s waits for a person's agent", inv.Namespace, inv.Name)
 }
 
-// interactiveOf returns the playbook of the name and the AgentProfile that it names, which must leave its cases to
-// people's agents and be ready: a case that the triage controller wouldn't hand out is never taken.
+// interactiveOf returns the playbook of the name, whose triage section must be valid, and the AgentProfile that it
+// names, which must leave its cases to people's agents and be ready: a case that the triage controller wouldn't hand
+// out is never taken.
 func (s *Server) interactiveOf(ctx context.Context, name string) (*configv1beta1.Playbook,
 	*configv1alpha1.AgentProfile, error) {
 	pb := &configv1beta1.Playbook{}
@@ -366,6 +367,9 @@ func (s *Server) interactiveOf(ctx context.Context, name string) (*configv1beta1
 		return nil, nil, s.unavailable(ctx, "read the Playbook", err)
 	case pb.Spec.Triage == nil:
 		return nil, nil, gateway.Refuse("the Playbook %s has no triage section, so its cases go to no agent", name)
+	}
+	if err := sectionValid(pb); err != nil {
+		return nil, nil, err
 	}
 	p := &configv1alpha1.AgentProfile{}
 	switch err := s.o.Client.Get(ctx, client.ObjectKey{Name: pb.Spec.Triage.AgentProfileRef.Name}, p); {

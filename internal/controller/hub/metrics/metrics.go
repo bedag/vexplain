@@ -36,6 +36,7 @@ import (
 	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
+	"github.com/bedag/vexplain/internal/conditions"
 	"github.com/bedag/vexplain/internal/controller/hub"
 	"github.com/bedag/vexplain/internal/controller/hub/clusters"
 )
@@ -51,7 +52,7 @@ const (
 
 var (
 	readyDesc = prometheus.NewDesc("vexplain_ready",
-		"1 when the object's Ready condition is True for its latest generation, else 0.",
+		"1 when the object's Ready condition, or a playbook's TriageValid, is True for its latest generation, else 0.",
 		[]string{"kind", labelName, labelCluster}, nil)
 	refusedDesc = prometheus.NewDesc("vexplain_records_refused_total",
 		"Records of the collector that its cluster's manager refused, or that the hub didn't copy.",
@@ -189,6 +190,15 @@ func (m *Metrics) ready(ctx context.Context, ch chan<- prometheus.Metric) {
 		for i := range l.Items {
 			o := &l.Items[i]
 			emit("Playbook", o.Name, "", o, o.Status.ObservedGeneration, o.Status.Conditions)
+			if o.Spec.Triage == nil {
+				continue
+			}
+			v := 0.0
+			if c := conditions.At(o.Status.Conditions, configv1beta1.ConditionTriageValid, o.Generation); c != nil &&
+				c.Status == metav1.ConditionTrue {
+				v = 1
+			}
+			ch <- prometheus.MustNewConstMetric(readyDesc, prometheus.GaugeValue, v, "Playbook triage", o.Name, "")
 		}
 	}
 	if l := (&configv1alpha1.ModelConfigList{}); m.list(ctx, l) == nil {

@@ -23,7 +23,8 @@ reading it.
 - **The SOC is told.** `vexplain_ready` has a series for the triage section, and the alert on it fires.
 - **The condition depends on the Playbook's text alone.** Whether a type is served depends on the collectors, and stays
   with the Investigation.
-- **The triage section never holds up the rules,** and the controller that compiles them doesn't import the agent's code.
+- **A wrong triage section never holds up the rules,** and the controller that compiles them doesn't import the agent's
+  code.
 
 ## Consequences
 

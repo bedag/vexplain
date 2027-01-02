@@ -78,6 +78,10 @@ const (
 	// too, as a Gateway API listener has a condition besides Ready for it. It isn't a Ready condition's reason: a
 	// Collector that conflicts is still Ready.
 	ConditionConflicted = "Conflicted"
+	// ConditionTriageValid says whether every expression of a playbook's triage section compiles. It is present only
+	// where the playbook has the section. It isn't a Ready condition's reason: the rules keep judging while it is False.
+	// It is a preview, as spec.triage is, which may change with any release.
+	ConditionTriageValid = "TriageValid"
 )
 
 // Reasons of the Ready condition. The set is open: more reasons may follow, so code that reads
