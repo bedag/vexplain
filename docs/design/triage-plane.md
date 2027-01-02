@@ -918,8 +918,11 @@ validations:
 - **`evidence.<name>` is a list,** since a type has a record for each cluster or source that delivers one. Each record
   has the fields of a cited entry (section 12).
 - **A record's own fields have types, and its `data` is open.** So `r.coverage` in place of `r.coveragePercent`, or
-  `r.workloads` in place of `r.data.workloads`, doesn't compile, also inside `has(…)`. What a type has in its `data` is
-  in its schema, which the Playbook's text doesn't tell. A field of it that is misspelled fails in a run.
+  `r.workloads` in place of `r.data.workloads`, doesn't compile, also inside `has(…)`, unless the expression wraps the
+  record in `dyn(…)`, which turns this check off. What a type has in its `data` is in its schema, which the Playbook's
+  text doesn't tell. A field of it that is misspelled fails in a run.
+- **What a record doesn't name is empty.** A record's `cluster`, and the `cluster`, `group` and `namespace` of a subject
+  or a resource, are `""` where the record names none.
 - **A name that isn't under `include` doesn't compile,** and `TriageValid` says which (section 6.1). That holds for a
   name under `onDemand` too: the agent may not have asked for it, so nothing follows from its absence.
 - **A name without a record fails, and so the proposal is refused.** It is never an empty list, for which "no record
@@ -945,19 +948,23 @@ sentence in the guide. The owner accepted the first three on 2027-01-01, and the
 1. **`!proposal.cited.exists(…)`, for something that a record says.** The agent chooses what it cites, so it can read
    the record and not cite it. The guide says: ask `evidence.<name>` for what must not be. The other way is to refuse
    every expression with `!proposal.cited`, which also refuses fair ones, such as "the pass cites nothing stale".
-2. **Asking whether a field of `data` is there, in something that must not be:**
+2. **Asking whether a field of `data`, or `coveragePercent`, is there, in something that must not be:**
 
    ```
    !evidence.presence.exists(r, has(r.data.workloads) && r.data.workloads.exists(w, w.namespace == "shop"))
    ```
 
    When the field's name is misspelled, or a new version of the type has the field under another name, this is true, and
-   the pass gets through. Without `has(…)`, both fail and the pass is refused. CEL's other ways to ask do the same as
-   `has(…)`: `r.data.?workloads.orValue([])`, `r.data.?workloads.hasValue()` and `"workloads" in r.data`. The guide says:
-   ask whether a field is there only where the type's schema leaves it optional, check the spelling of its name, and look
-   at it again when you change the type's version. Rules have the same limit ([collectors](../collectors.md)). The other
-   way is to check each field against the type's schema. That would catch a misspelled field, and not an optional one that
-   a record leaves out. `TriageValid` would then depend on the collectors.
+   the pass gets through. Without `has(…)`, both fail and the pass is refused. `coveragePercent` can't be misspelled,
+   since that doesn't compile, but it is missing when the collector states none. So
+   `!evidence.sbom.exists(r, has(r.coveragePercent) && r.coveragePercent < 90)` lets a pass through for an SBOM that
+   states no coverage. The same holds for a field that the type's schema marks as a detail: the run's records come
+   without it (section 11). CEL's other ways to ask do the same as `has(…)`: `r.data.?workloads.orValue([])`,
+   `r.data.?workloads.hasValue()` and `"workloads" in r.data`. The guide says: ask whether a field is there only where
+   the type's schema leaves it optional, check the spelling of its name, look at it again when you change the type's
+   version, and compare `coveragePercent` without asking whether it is there. Rules have the same limit
+   ([collectors](../collectors.md)). The other way is to check each field against the type's schema. That would catch a
+   misspelled field, and not an optional one that a record leaves out. `TriageValid` would then depend on the collectors.
 3. **Asking for one record that is fine,** when none may say what must not be:
 
    ```
@@ -968,22 +975,24 @@ sentence in the guide. The owner accepted the first three on 2027-01-01, and the
    `shop`, this is true, and the pass gets through. Reading only the first record, `!evidence.presence[0]…`, does the
    same. `!evidence.presence.exists(r, …)` and `evidence.presence.all(r, !…)` refuse the pass. The guide says so today
    and keeps the sentence: don't ask for one record that is fine. No check can refuse the form, since "one SBOM covers
-   90% of the image" is a fair question of the same form.
-4. **Asking a list that the record cuts:**
+   90% of the image" is a fair question of the same form. Don't use `exists_one` for what must not be there either:
+   `!evidence.presence.exists_one(r, …)` is also true when two records say it.
+4. **Asking a list that the record cuts, or that doesn't hold everything:**
 
    ```
    !evidence.presence.exists(r, r.data.workloads.exists(w, has(w.pods) && w.pods.exists(p, has(p.node) && p.node == "edge-1")))
    ```
 
    A presence record lists at most 16 pods of a workload, and every record names at most 4096 `resources`. When the 17th
-   pod runs on `edge-1`, this is true, and the pass gets through. `data.workloads` lists every workload, so a validation on
-   namespaces isn't affected. The guide says: don't ask `pods` or `resources` for what must not be there, since they can be
-   cut. The type's schema says which lists are. The other way is that a record says when a list was cut, and that a
-   validation asks for it. It needs a new field in each such type, and whoever forgets to ask still has the limit.
+   pod runs on `edge-1`, this is true, and the pass gets through. `workloads` lists all that are in vexplain's scope. A
+   namespace or a pod that the cluster's `spec.scope` leaves out is never there. The guide says: don't ask `pods` or
+   `resources` for what must not be there, since they can be cut. The type's schema says which lists are. The other way
+   is that a record says when a list was cut, and that a validation asks for it. It needs a new field in each such type,
+   and whoever forgets to ask still has the limit.
 
 No check can catch these:
 
-- **A misspelled value,** such as the namespace `shpo`.
+- **A misspelled value,** such as the namespace `shpo`, or one of another type, such as a number for a text.
 - **A record that the hub doesn't hold yet,** as of a cluster whose collector hasn't delivered. The decision stops
   counting when the record comes, since the case's hash then differs.
 - **A pass from before a validation was mended.** Mending the expression changes no hash, so earlier decisions stand,
@@ -1352,7 +1361,7 @@ Its revision of 2027-01-01, how validations read the evidence
   converts an old one. `TriageValid` belongs to the preview, as the section does.
 - **Decision [0050](../decisions/0050-a-types-version-counts-its-schemas.md) and
   [the versions of the APIs](api-versions.md), section 6:** they say that vexplain can't see a type's name inside a
-  validation. That stays true for a condition alone.
+  validation. That stays true for a condition, and for a name that a validation compares with `type`.
 - **[The metrics](metrics.md), section 4, and [`docs/metrics.md`](../metrics.md):** `vexplain_ready` has the kind
   `Playbook triage`, and the alert's text says that the object's conditions say why, not its `Ready` condition.
 - **[`docs/triage.md`](../triage.md), [`docs/upgrading.md`](../upgrading.md), `AGENTS.md` and the samples:** how to

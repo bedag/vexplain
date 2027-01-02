@@ -65,26 +65,26 @@ func TestTheSamplePlaybooksTriageSection(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, open, "a case without a result that warns is no case")
 
-	v, err := check.Compile(triage.Validations)
+	v, err := check.Compile(triage)
 	require.NoError(t, err)
 	names := make([]string, len(triage.Validations))
 	for i, validation := range triage.Validations {
 		names[i] = validation.Name
 	}
 	covered := []ledger.Entry{sbom(ev1, 95), given(ev2), call(ev3, true)}
-	require.Empty(t, check.Check(citing(pass, ev1, ev3), theCase, covered, v))
-	require.Empty(t, check.Check(citing(skip, ev1, ev3), theCase, covered, v))
+	require.Empty(t, check.Check(citing(pass, ev1, ev3), theCase, covered, "", v))
+	require.Empty(t, check.Check(citing(skip, ev1, ev3), theCase, covered, "", v))
 
 	// Without an advisory page, and with an SBOM that covers too little, a pass is refused, and a fail is not.
-	require.Equal(t, []string{names[1]}, checks(check.Check(citing(pass, ev1), theCase, covered, v)))
+	require.Equal(t, []string{names[1]}, checks(check.Check(citing(pass, ev1), theCase, covered, "", v)))
 	sparse := []ledger.Entry{sbom(ev1, 80), given(ev2), call(ev3, true)}
-	require.Equal(t, []string{names[0]}, checks(check.Check(citing(pass, ev1, ev3), theCase, sparse, v)))
-	require.Empty(t, check.Check(citing(fail, ev1), theCase, sparse, v))
+	require.Equal(t, []string{names[0]}, checks(check.Check(citing(pass, ev1, ev3), theCase, sparse, "", v)))
+	require.Empty(t, check.Check(citing(fail, ev1), theCase, sparse, "", v))
 
 	// A stale SBOM that a pass cites counts as nothing, even where a fresh one is in the ledger: the validations ask for
 	// fresh records.
 	both := []ledger.Entry{sbom(ev1, 95), stale(sbom(ev2, 95)), call(ev3, true)}
-	require.Equal(t, []string{names[1]}, checks(check.Check(citing(pass, ev2, ev3), theCase, both, v)))
+	require.Equal(t, []string{names[1]}, checks(check.Check(citing(pass, ev2, ev3), theCase, both, "", v)))
 	allStale := []ledger.Entry{stale(sbom(ev1, 95)), call(ev3, true)}
-	require.Equal(t, names, checks(check.Check(citing(pass, ev1, ev3), theCase, allStale, v)))
+	require.Equal(t, names, checks(check.Check(citing(pass, ev1, ev3), theCase, allStale, "", v)))
 }

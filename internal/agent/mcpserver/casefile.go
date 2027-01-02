@@ -338,6 +338,11 @@ func (s *Server) counted(ctx context.Context, r *run) (cases.Case, texts, error)
 	return cases.Case{}, nil, errNoResult
 }
 
+// findingOf returns the index of the run's entry that holds the case's finding, -1 for none.
+func findingOf(r *run) int {
+	return slices.IndexFunc(r.entries, func(e ledger.Entry) bool { return partOf(e).Part == partFinding })
+}
+
 // caseOf returns the case as the expressions of its playbook read it: with its counts, and with the finding that the
 // run was given, which is the ledger's and not the hub's of now. It is errNoCase when the playbook has a findings line
 // and get_case wrote no finding.
@@ -346,7 +351,7 @@ func (s *Server) caseOf(ctx context.Context, r *run) (cases.Case, error) {
 	if err != nil {
 		return c, err
 	}
-	i := slices.IndexFunc(r.entries, func(e ledger.Entry) bool { return partOf(e).Part == partFinding })
+	i := findingOf(r)
 	switch {
 	case i < 0 && r.playbook.Spec.Findings != nil:
 		return cases.Case{}, errNoCase

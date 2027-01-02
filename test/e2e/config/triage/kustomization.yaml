@@ -22,4 +22,4 @@ patches:
           inline: Judge whether the ConfigMap holds a credential.
         evidence:
           include:
-          - {type: ch.bedag.vexplain.config-secrets.v1}
+          - {name: configSecrets, type: ch.bedag.vexplain.config-secrets.v1}

@@ -27,8 +27,8 @@ import (
 // upgrade.
 var base = environment.MustBaseEnvSet(environment.DefaultCompatibilityVersion())
 
-// refType is a Kubernetes object as the hub names it, in meta's subject and resources.
-var refType = objectType("vexplain.Ref", map[string]*apiservercel.DeclType{
+// RefType is a Kubernetes object as the hub names it, in a record's subject and resources.
+var RefType = ObjectType("vexplain.Ref", map[string]*apiservercel.DeclType{
 	"cluster":   apiservercel.StringType,
 	"group":     apiservercel.StringType,
 	"kind":      apiservercel.StringType,
@@ -37,15 +37,16 @@ var refType = objectType("vexplain.Ref", map[string]*apiservercel.DeclType{
 })
 
 // envelopeType is meta.<input>: the envelope of the input's record, which vexplain fills, without its data.
-var envelopeType = objectType("vexplain.Envelope", map[string]*apiservercel.DeclType{
+var envelopeType = ObjectType("vexplain.Envelope", map[string]*apiservercel.DeclType{
 	"source":          apiservercel.StringType,
 	"time":            apiservercel.TimestampType,
 	"coveragePercent": apiservercel.IntType,
-	"subject":         refType,
-	"resources":       apiservercel.NewListType(refType, -1),
+	"subject":         RefType,
+	"resources":       apiservercel.NewListType(RefType, -1),
 })
 
-func objectType(name string, fields map[string]*apiservercel.DeclType) *apiservercel.DeclType {
+// ObjectType declares an object of the fields, each optional. An expression that reads another field doesn't compile.
+func ObjectType(name string, fields map[string]*apiservercel.DeclType) *apiservercel.DeclType {
 	declared := make(map[string]*apiservercel.DeclField, len(fields))
 	for field, t := range fields {
 		declared[field] = apiservercel.NewDeclField(field, t, false, nil, nil)

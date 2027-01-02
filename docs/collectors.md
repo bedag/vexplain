@@ -599,7 +599,8 @@ A mark binds what rules write as well, since their texts go to models:
   `RuleInvalid`, with the rule, the expression and the field.
 - **A rule may decide on one,** in its `condition`, its `outcomeExpression` and its `urgencyExpression`, and so may a
   playbook's match conditions, keys of evidence and validations. Where such an expression fails, the message says which
-  one, and not why, since CEL's error can quote what it read.
+  one, and not why, since CEL's error can quote what it read. For a validation it also names a field that isn't there,
+  and never what was read.
 - **`map` with a condition takes a field out of entries that hold a marked one:**
   `presence.workloads.map(w, w.kind == 'Deployment', w.name)`. `filter` hands on whole entries, the marked field with
   them, so a text built on it is refused.

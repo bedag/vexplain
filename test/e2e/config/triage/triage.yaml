@@ -131,13 +131,13 @@ spec:
       configMapKeyRef: {name: e2e-triage-instructions, key: instructions.md}
     evidence:
       include:
-      - {type: ch.bedag.vexplain.sbom.v1}
+      - {name: sbom, type: ch.bedag.vexplain.sbom.v1}
       onDemand:
-      - {type: ch.bedag.vexplain.presence.v1}
+      - {name: presence, type: ch.bedag.vexplain.presence.v1}
     validations:
     - name: a-fresh-sbom
       expression: >-
-        ledger.exists(e, e.kind == "Evidence" && !e.stale && e.type == "ch.bedag.vexplain.sbom.v1")
+        evidence.sbom.exists(r, !r.stale)
       message: The case holds no fresh SBOM, so a pass or a skip can't be proposed.
     - name: pass-cites-the-sbom-and-an-advisory
       expression: >-
@@ -163,7 +163,7 @@ spec:
     agentProfileRef: {name: e2e-steps}
     evidence:
       include:
-      - {type: ch.bedag.vexplain.sbom.v1}
+      - {name: sbom, type: ch.bedag.vexplain.sbom.v1}
 ---
 apiVersion: config.vexplain.bedag.ch/v1beta1
 kind: Playbook
@@ -183,7 +183,7 @@ spec:
     agentProfileRef: {name: e2e-foreign}
     evidence:
       include:
-      - {type: ch.bedag.vexplain.sbom.v1}
+      - {name: sbom, type: ch.bedag.vexplain.sbom.v1}
 ---
 # The sample's triage rule, copied for e2e-triage-people with its name and key.
 apiVersion: config.vexplain.bedag.ch/v1beta1
@@ -226,9 +226,9 @@ spec:
       inline: Judge whether the image is affected by the finding's vulnerability. Read the SBOM.
     evidence:
       include:
-      - {type: ch.bedag.vexplain.sbom.v1}
+      - {name: sbom, type: ch.bedag.vexplain.sbom.v1}
       onDemand:
-      - {type: ch.bedag.vexplain.presence.v1}
+      - {name: presence, type: ch.bedag.vexplain.presence.v1}
     validations:
     - name: pass-cites-a-fresh-sbom
       expression: >-

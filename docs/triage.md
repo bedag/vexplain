@@ -66,18 +66,22 @@ spec:
       configMapKeyRef: {name: container-cves-instructions, key: instructions.md}
     evidence:
       include:                                  # in the case from the start
-      - {type: ch.bedag.vexplain.sbom.v1}
+      - {name: sbom, type: ch.bedag.vexplain.sbom.v1}
       onDemand:                                 # the agent may ask for it
-      - {type: ch.bedag.vexplain.presence.v1}
+      - {name: presence, type: ch.bedag.vexplain.presence.v1}
     matchConditions:
     - name: only-open
       expression: case.results.warn > 0
     validations:
     - name: sbom-covers-the-image
       expression: >-
-        ledger.exists(e, e.kind == "Evidence" && !e.stale &&
-          e.type == "ch.bedag.vexplain.sbom.v1" && e.coveragePercent >= 90)
+        evidence.sbom.exists(r, !r.stale && r.coveragePercent >= 90)
       message: The SBOM covers less than 90% of the image, so a pass or a skip can't be proposed.
+    - name: pass-cites-the-sbom-and-an-advisory
+      expression: >-
+        proposal.cited.exists(e, e.name == "sbom" && !e.stale) &&
+        proposal.cited.exists(e, e.kind == "ToolResult" && e.ok && e.tool == "advisories__fetch")
+      message: A pass must cite a fresh SBOM and an advisory page.
 ```
 
 - **`agentProfileRef`** names the AgentProfile: the runner, its model, its MCP servers and its limits.
@@ -87,8 +91,10 @@ spec:
   Investigation's note last: the later ones can't change the contract.
 - **`evidence` is all the evidence that the agent gets.** `include` lists the types that are in the case from the
   start, and `onDemand` the types that the agent may read when it wants them. Both are records that the hub already
-  holds, and a type is named once across the two. An entry is `{type, key?}`, as a rule's input: without a key it means
-  the records about the case's subject. Without `evidence`, the agent gets the finding alone.
+  holds. An entry is `{name, type, key?}`, as a rule's input: without a key it means the records about the case's
+  subject. A name has letters and digits, with a small letter first. A name and a type each stand once across the two
+  lists. Under `include`, a type about something else, such as the exposure of workloads for an image, needs a `key`:
+  without one, the record never comes, and every case waits. Without `evidence`, the agent gets the finding alone.
 - **A type needs a producer.** While no installed collector serves a type under `evidence`, an Investigation of the
   playbook reports `Ready=False` with the reason `EvidenceTypeNotServed`, names the type and hands out nothing.
 - **`matchConditions`** narrow the playbook's cases for every Investigation. Every expression is CEL over `case`, which
@@ -96,36 +102,59 @@ spec:
   of the case's results with the distinct values of each property. Where one fails for an open case, the Investigation
   says which, and not why (a case whose warns wait for evidence only counts as waiting), since the error can quote the
   finding: most often the finding lacks a field, which `has()` tells.
-- **`validations`** say what a pass or a skip needs. Each is CEL over `case`, `proposal` (what was submitted, and
-  `cited`, the entries that its claims cite) and `ledger` (every entry of the run, with `id`, `kind`, `tool`, `ok`,
-  `stale` and, for a record, its envelope and `data`). Write them to ask for fresh records, with `!e.stale`: a stale
-  record supports no pass. An expression that is false, fails or runs past its cost limit rejects the proposal with the
-  validation's message. **A playbook without any gets no pass and no skip from the agent,** only fail and warn.
+- **`validations`** say what a pass or a skip needs. Each is CEL over three things:
+  - `case`, as above;
+  - `evidence.<name>`, the list of the run's records of a type under `include`. A record has `type`, `source`,
+    `cluster`, `subject`, `resources`, `time`, `coveragePercent`, `stale` and `data`. What is in `data`, the type's
+    schema says;
+  - `proposal`: what was submitted, and `cited`, the entries that its claims cite. An entry has `kind`, `tool` and
+    `ok`, for a record also its fields, and `name`, which is `""` for an entry that is no record of a type under
+    `evidence`, and for the one that holds the case's finding.
 
-**To hold a pass back because of what a record says,** list the record's type under `include`, and ask for both: that
-there is a record, and that none says it. With this validation, the agent can propose no pass and no skip for an image
-that runs in the namespace `shop`:
+  Where a record must be there, ask for a fresh one, with `!r.stale`. An expression that is false, fails or runs past
+  its cost limit rejects the proposal with the validation's message. **A playbook without any gets no pass and no skip
+  from the agent,** only fail and warn.
+
+**To hold a pass back because of what a record says,** list the record's type under `include`, and ask that no record
+says it. With this validation, the agent can propose no pass and no skip for an image that runs in the namespace
+`shop`:
 
 ```yaml
     evidence:
       include:
-      - {type: ch.bedag.vexplain.presence.v1}
+      - {name: presence, type: ch.bedag.vexplain.presence.v1}
     validations:
     - name: not-in-shop
       expression: >-
-        ledger.exists(e, e.kind == "Evidence" && !e.stale &&
-          e.type == "ch.bedag.vexplain.presence.v1") &&
-        !ledger.exists(e, e.kind == "Evidence" &&
-          e.type == "ch.bedag.vexplain.presence.v1" &&
-          e.data.workloads.exists(w, w.namespace == "shop"))
+        !evidence.presence.exists(r, r.data.workloads.exists(w, w.namespace == "shop"))
       message: The image runs in the namespace shop, so a pass or a skip can't be proposed.
 ```
 
-- **Without the first part,** a type's name that is misspelled or gone lets every pass through, and nothing reports it.
-- **Don't ask for one record that is fine,** `ledger.exists(e, … && !e.data.…)`. An image has a presence record for each
-  cluster that runs it, and one that is fine would be enough.
-- **Under `include`,** all the records that the hub holds are in the case, none of them stale, and a decision stops
-  counting once one of them changes or another comes. Under `onDemand`, the ledger holds only what the agent asked for.
+If there is no presence record, or its field has another name, the expression fails and the pass is refused. Four
+things can still let a wrong pass through:
+
+- **What the agent didn't cite.** It can read a record and not cite it. Ask `evidence.<name>` for what must not be
+  there, and not `proposal.cited`.
+- **Asking whether a field of `data` is there,** with `has()`, `.?` or `in`. If the field's name is misspelled or gone,
+  the answer is no, and nothing reports it. Ask only for a field that the type's schema leaves optional, check its
+  spelling, and look at it again when you change the type's version. A field that the schema marks as a detail, such as
+  an SBOM's `document`, is never there, since the triage plane reads records without it. `coveragePercent` is missing
+  when the collector states none. Compare it without asking whether it is there, and the pass is refused.
+- **Asking for one record that is fine,** `evidence.presence.exists(r, !…)`. An image has a presence record for each
+  cluster that runs it, and one that is fine is enough. Don't use `exists_one` for what must not be there either:
+  `!evidence.presence.exists_one(r, …)` is also true when two records say it.
+- **Asking a list that is cut.** A presence record lists at most 16 `pods` of a workload, and a record at most 4096
+  `resources`. Don't ask them for what must not be there. `workloads` lists all that are in vexplain's scope. A
+  namespace or a pod that the cluster's `spec.scope` leaves out is never there. The type's schema says which lists are
+  cut.
+
+When you take a new version of a type, or write a new validation, run one case first: a field that isn't there shows
+only then, in the reason for which the proposal is refused. Mending a validation doesn't undo an earlier decision, so
+look through those of the playbook.
+
+**Under `include`,** all the records that the hub holds are in the case, none of them stale, and a decision stops
+counting once one of them changes or another comes. A type under `onDemand` isn't under `evidence`, since the agent may
+not have asked for it.
 
 The check of a proposal is code, and no model. It holds for every playbook that a claim cites entries of the run that
 exist and didn't fail, and that a pass or a skip cites at least one fresh record or one result of a tool, since

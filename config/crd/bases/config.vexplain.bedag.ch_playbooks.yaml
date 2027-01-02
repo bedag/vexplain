@@ -317,6 +317,13 @@ spec:
                               maxLength: 1024
                               minLength: 1
                               type: string
+                            name:
+                              description: 'name is what the validations call the
+                                type: evidence.<name> is the list of its records.'
+                              maxLength: 63
+                              minLength: 1
+                              pattern: ^[a-z][a-zA-Z0-9]{0,62}$
+                              type: string
                             type:
                               description: type is the type of the evidence, named
                                 in reverse-DNS with a version, such as ch.bedag.vexplain.sbom.v1.
@@ -325,13 +332,17 @@ spec:
                               pattern: ^[a-z0-9-]+(\.[a-z0-9-]+)+\.v[0-9]+((alpha|beta)[0-9]+)?$
                               type: string
                           required:
+                          - name
                           - type
                           type: object
                         maxItems: 16
                         type: array
-                        x-kubernetes-list-type: atomic
+                        x-kubernetes-list-map-keys:
+                        - name
+                        x-kubernetes-list-type: map
                         x-kubernetes-validations:
-                        - message: a type is named once across include and onDemand
+                        - message: a type and a name are used once across include
+                            and onDemand
                           rule: self.all(x, self.exists_one(y, y.type == x.type))
                       onDemand:
                         description: onDemand lists the types whose records the agent
@@ -348,6 +359,13 @@ spec:
                               maxLength: 1024
                               minLength: 1
                               type: string
+                            name:
+                              description: 'name is what the validations call the
+                                type: evidence.<name> is the list of its records.'
+                              maxLength: 63
+                              minLength: 1
+                              pattern: ^[a-z][a-zA-Z0-9]{0,62}$
+                              type: string
                             type:
                               description: type is the type of the evidence, named
                                 in reverse-DNS with a version, such as ch.bedag.vexplain.sbom.v1.
@@ -356,19 +374,24 @@ spec:
                               pattern: ^[a-z0-9-]+(\.[a-z0-9-]+)+\.v[0-9]+((alpha|beta)[0-9]+)?$
                               type: string
                           required:
+                          - name
                           - type
                           type: object
                         maxItems: 16
                         type: array
-                        x-kubernetes-list-type: atomic
+                        x-kubernetes-list-map-keys:
+                        - name
+                        x-kubernetes-list-type: map
                         x-kubernetes-validations:
-                        - message: a type is named once across include and onDemand
+                        - message: a type and a name are used once across include
+                            and onDemand
                           rule: self.all(x, self.exists_one(y, y.type == x.type))
                     type: object
                     x-kubernetes-validations:
-                    - message: a type is named once across include and onDemand
+                    - message: a type and a name are used once across include and
+                        onDemand
                       rule: '!has(self.include) || !has(self.onDemand) || self.include.all(i,
-                        !self.onDemand.exists(o, o.type == i.type))'
+                        !self.onDemand.exists(o, o.type == i.type || o.name == i.name))'
                   instructions:
                     description: instructions are the use case's procedure.
                     properties:

@@ -305,7 +305,7 @@ func (e expression) quoted(got string) string {
 func compile(env *cel.Env, hidden withheld, field, expr string, want *cel.Type) (expression, *cel.Type, error) {
 	ast, issues := env.Compile(expr)
 	if err := issues.Err(); err != nil {
-		return expression{}, nil, fmt.Errorf("%s: %s", field, oneLine(err.Error()))
+		return expression{}, nil, fmt.Errorf("%s: %s", field, OneLine(err.Error()))
 	}
 	if !fits(ast.OutputType(), want) {
 		return expression{}, nil, fmt.Errorf("%s: gives %s, not %s", field, ast.OutputType(), want)
@@ -334,9 +334,9 @@ func compileShown(env *cel.Env, hidden withheld, field, expr string, want *cel.T
 		evidenceschema.WithheldKeyword, through)
 }
 
-// oneLine returns the lines of s joined by "; ", each without the spaces around it. CEL shows a compile error with the
+// OneLine returns the lines of s joined by "; ", each without the spaces around it. CEL shows a compile error with the
 // expression and a caret under it, on lines of their own; a condition's message and a result's are read on one line.
-func oneLine(s string) string {
+func OneLine(s string) string {
 	lines := strings.Split(s, "\n")
 	for i := range lines {
 		lines[i] = strings.TrimSpace(lines[i])

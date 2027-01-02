@@ -32,7 +32,10 @@ import (
 	"github.com/bedag/vexplain/internal/agent/evidence"
 )
 
-const advisory = "ch.bedag.vexplain.advisory.v1alpha1"
+const (
+	advisory     = "ch.bedag.vexplain.advisory.v1alpha1"
+	advisoryName = "advisory"
+)
 
 // vulnerability is the kind that the records of advisory are about.
 var vulnerability = fleetv1beta1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Vulnerability", Name: cve}
@@ -71,7 +74,7 @@ func keyOf(expression string) *string { return &expression }
 func TestIncludedHasAKeyForEveryType(t *testing.T) {
 	f := served()
 	got, err := cases.Included(t.Context(), f, []configv1beta1.TriageEvidenceType{
-		{Type: sbom}, {Type: advisory, Key: keyOf("case.finding.vulnerabilityID")},
+		{Name: sbomName, Type: sbom}, {Name: advisoryName, Type: advisory, Key: keyOf("case.finding.vulnerabilityID")},
 	}, caseOfImage())
 	require.NoError(t, err)
 	require.Len(t, got[sbom], 1)
@@ -81,7 +84,8 @@ func TestIncludedHasAKeyForEveryType(t *testing.T) {
 	// A type without a record has its key, with none, which InputHash calls incomplete.
 	bare := &evidence.Fake{}
 	bare.Serve(sbom, evidence.Type{Subjects: []schema.GroupKind{{Group: group, Kind: kindImage}}})
-	got, err = cases.Included(t.Context(), bare, []configv1beta1.TriageEvidenceType{{Type: sbom}}, caseOfImage())
+	got, err = cases.Included(t.Context(), bare,
+		[]configv1beta1.TriageEvidenceType{{Name: sbomName, Type: sbom}}, caseOfImage())
 	require.NoError(t, err)
 	require.Contains(t, got, sbom)
 	require.Empty(t, got[sbom])
@@ -90,19 +94,21 @@ func TestIncludedHasAKeyForEveryType(t *testing.T) {
 }
 
 func TestRecordsOfATypeWithoutAKeyAreThoseAboutTheSubject(t *testing.T) {
-	got, err := cases.Records(t.Context(), served(), caseOfImage(), configv1beta1.TriageEvidenceType{Type: sbom}, "")
+	got, err := cases.Records(t.Context(), served(), caseOfImage(),
+		configv1beta1.TriageEvidenceType{Name: sbomName, Type: sbom}, "")
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	require.Equal(t, sbom, got[0].Type)
 
-	_, err = cases.Records(t.Context(), served(), caseOfImage(), configv1beta1.TriageEvidenceType{Type: sbom}, "other")
+	_, err = cases.Records(t.Context(), served(), caseOfImage(),
+		configv1beta1.TriageEvidenceType{Name: sbomName, Type: sbom}, "other")
 	var refusal *cases.Refusal
 	require.ErrorAs(t, err, &refusal)
 	require.ErrorContains(t, err, "has no key")
 }
 
 func TestAKeyNamesTheSubjectOfTheRecords(t *testing.T) {
-	typ := configv1beta1.TriageEvidenceType{Type: advisory, Key: keyOf("case.finding.vulnerabilityID")}
+	typ := configv1beta1.TriageEvidenceType{Name: advisoryName, Type: advisory, Key: keyOf("case.finding.vulnerabilityID")}
 	got, err := cases.Records(t.Context(), served(), caseOfImage(), typ, "")
 	require.NoError(t, err)
 	require.Len(t, got, 1)
@@ -125,15 +131,19 @@ func TestWhatCantBeReadForTheCaseIsARefusalAndAnIncompleteCase(t *testing.T) {
 		log    bool
 		cause  bool
 	}{
-		"a type that nothing serves": {&evidence.Fake{}, configv1beta1.TriageEvidenceType{Type: sbom},
+		"a type that nothing serves": {&evidence.Fake{}, configv1beta1.TriageEvidenceType{Name: sbomName, Type: sbom},
 			"nothing serves the type", cases.RefusedNotServed, false, false},
-		"a type about two kinds": {two, configv1beta1.TriageEvidenceType{Type: advisory, Key: keyOf("case.finding.vulnerabilityID")},
+		"a type about two kinds": {two, configv1beta1.TriageEvidenceType{Name: advisoryName, Type: advisory,
+			Key: keyOf("case.finding.vulnerabilityID")},
 			"is about 2 kinds", cases.RefusedKey, false, false},
-		"a key that doesn't compile": {served(), configv1beta1.TriageEvidenceType{Type: advisory, Key: keyOf("case.finding.")},
+		"a key that doesn't compile": {served(), configv1beta1.TriageEvidenceType{Name: advisoryName, Type: advisory,
+			Key: keyOf("case.finding.")},
 			"gives no name for the case", cases.RefusedKey, true, true},
-		"a key that errs": {served(), configv1beta1.TriageEvidenceType{Type: advisory, Key: keyOf("case.finding.missing")},
+		"a key that errs": {served(), configv1beta1.TriageEvidenceType{Name: advisoryName, Type: advisory,
+			Key: keyOf("case.finding.missing")},
 			"gives no name for the case", cases.RefusedKey, true, false},
-		"a key that gives no name": {served(), configv1beta1.TriageEvidenceType{Type: advisory, Key: keyOf(`""`)},
+		"a key that gives no name": {served(), configv1beta1.TriageEvidenceType{Name: advisoryName, Type: advisory,
+			Key: keyOf(`""`)},
 			"names another subject", cases.RefusedKey, false, false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -158,7 +168,8 @@ func (failing) Records(context.Context, string, fleetv1beta1.ObjectRef) ([]evide
 }
 
 func TestAFailedReadSaysNothingOfTheCase(t *testing.T) {
-	_, err := cases.Included(t.Context(), failing{served()}, []configv1beta1.TriageEvidenceType{{Type: sbom}}, caseOfImage())
+	_, err := cases.Included(t.Context(), failing{served()},
+		[]configv1beta1.TriageEvidenceType{{Name: sbomName, Type: sbom}}, caseOfImage())
 	var read *cases.ReadError
 	require.ErrorAs(t, err, &read)
 	require.Equal(t, sbom, read.Type)

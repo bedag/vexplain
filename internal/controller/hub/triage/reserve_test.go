@@ -218,7 +218,7 @@ func TestARefusalIsCountedByItsReasonAndLoggedOncePerPass(t *testing.T) {
 	log := funcr.New(func(prefix, args string) { out.WriteString(prefix + args + "\n") }, funcr.Options{})
 	w := newWorld(t, investigationWith(3, nil), interceptor.Funcs{}, func(pb *configv1beta1.Playbook) {
 		pb.Spec.Triage.Evidence = &configv1beta1.TriageEvidence{Include: []configv1beta1.TriageEvidenceType{
-			{Type: sbomType, Key: ptr.To("case.subject.name.(")}}}
+			{Name: "sbom", Type: sbomType, Key: ptr.To("case.subject.name.(")}}}
 	})
 	w.evidence.Serve(sbomType, evidence.Type{Subjects: []schema.GroupKind{{Group: subjectGroup, Kind: subjectKind}}})
 

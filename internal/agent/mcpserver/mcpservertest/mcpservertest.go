@@ -69,6 +69,9 @@ const (
 	SBOMType     = "ch.bedag.vexplain.sbom.v1"
 	PresenceType = "ch.bedag.vexplain.presence.v1"
 	Source       = "scanner"
+	// SBOMName and PresenceName are what the playbook calls the two types.
+	SBOMName     = "sbom"
+	PresenceName = "presence"
 	// Context is the note of the case's Investigation.
 	Context = "Only images that serve HTTP/2 are affected."
 )
@@ -132,8 +135,8 @@ func Default() *Setup {
 					AgentProfileRef: configv1beta1.AgentProfileReference{Name: Profile},
 					Instructions:    &configv1beta1.Instructions{Inline: ptr.To("Check whether the fix is installed.")},
 					Evidence: &configv1beta1.TriageEvidence{
-						Include:  []configv1beta1.TriageEvidenceType{{Type: SBOMType}},
-						OnDemand: []configv1beta1.TriageEvidenceType{{Type: PresenceType}},
+						Include:  []configv1beta1.TriageEvidenceType{{Name: SBOMName, Type: SBOMType}},
+						OnDemand: []configv1beta1.TriageEvidenceType{{Name: PresenceName, Type: PresenceType}},
 					},
 					Validations: []configv1beta1.TriageValidation{{
 						Name:       "pass-cites-the-sbom",

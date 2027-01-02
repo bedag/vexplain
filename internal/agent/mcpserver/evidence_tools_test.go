@@ -46,7 +46,7 @@ var vulnerability = schema.GroupKind{Group: "vexplain.bedag.ch", Kind: "Vulnerab
 // vulnerability's into the hub.
 func withAdvisories(c *mcpservertest.Setup) {
 	c.Playbook.Spec.Triage.Evidence.OnDemand = append(c.Playbook.Spec.Triage.Evidence.OnDemand,
-		configv1beta1.TriageEvidenceType{Type: advisoryType, Key: ptr.To("case.finding.vulnerabilityID")})
+		configv1beta1.TriageEvidenceType{Name: "advisory", Type: advisoryType, Key: ptr.To("case.finding.vulnerabilityID")})
 	c.Types[advisoryType] = evidence.Type{Subjects: []schema.GroupKind{vulnerability}}
 	for _, id := range []string{"CVE-2026-0001", otherVulnerability} {
 		c.Records = append(c.Records, evidence.Record{

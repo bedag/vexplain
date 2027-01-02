@@ -27,12 +27,15 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/google/cel-go/cel"
+	celast "github.com/google/cel-go/common/ast"
 	"github.com/google/cel-go/common/types"
 	"github.com/google/cel-go/interpreter"
 	k8sjson "k8s.io/apimachinery/pkg/util/json"
+	apiservercel "k8s.io/apiserver/pkg/cel"
 	"k8s.io/utils/ptr"
 
 	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
@@ -42,6 +45,7 @@ import (
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/ledger"
 	"github.com/bedag/vexplain/internal/agent/proposal"
+	"github.com/bedag/vexplain/internal/rules"
 )
 
 // The checks in code, as Problem.Check names them. A validation's name is in lower case, so it is never one of them.
@@ -59,44 +63,129 @@ const (
 type Problem struct{ Check, Message string }
 
 // Validations are a playbook's validations, compiled.
-type Validations struct{ validations []validation }
+type Validations struct {
+	include     []string          // the names of the types under include
+	names       map[string]string // by the type, its name under include or onDemand
+	validations []validation
+}
 
 // validation is one compiled validation.
 type validation struct {
 	name, message string
+	fields        map[string]bool // the fields that the expression reads
 	program       cel.Program
 }
 
-// Compile compiles a playbook's validations over case, proposal and ledger. Its error names the validation that doesn't
-// compile or gives no boolean.
-func Compile(v []configv1beta1.TriageValidation) (*Validations, error) {
-	env, err := cases.Env("proposal", "ledger")
+// evidencePrefix starts the variable of each type under include. There is no variable evidence above them, so that no
+// expression can ask whether a name is there.
+const evidencePrefix = "evidence."
+
+// fieldKind is the kind of an entry, and of a subject or a resource, as a validation reads it.
+const fieldKind = "kind"
+
+// recordType is a record in evidence.<name>. Its data is open: what is in it is in the type's schema, which the
+// playbook doesn't tell.
+var recordType = rules.ObjectType("vexplain.Record", map[string]*apiservercel.DeclType{
+	"name":            apiservercel.StringType,
+	"id":              apiservercel.StringType,
+	fieldKind:         apiservercel.StringType,
+	"tool":            apiservercel.StringType,
+	"ok":              apiservercel.BoolType,
+	"stale":           apiservercel.BoolType,
+	"type":            apiservercel.StringType,
+	"source":          apiservercel.StringType,
+	"cluster":         apiservercel.StringType,
+	"subject":         rules.RefType,
+	"resources":       apiservercel.NewListType(rules.RefType, -1),
+	"time":            apiservercel.TimestampType,
+	"coveragePercent": apiservercel.IntType,
+	"data":            apiservercel.DynType,
+})
+
+// Compile compiles the validations of a playbook's triage section over case, proposal and evidence.<name>, the list of
+// the run's records of each type under include. The error of a validation that doesn't compile or gives no boolean is
+// one line, which names it.
+func Compile(t *configv1beta1.PlaybookTriage) (*Validations, error) {
+	out := &Validations{names: map[string]string{}}
+	variables := []cel.EnvOption{cel.Variable("proposal", cel.DynType)}
+	if t.Evidence != nil {
+		for _, e := range t.Evidence.Include {
+			out.include = append(out.include, e.Name)
+			variables = append(variables, cel.Variable(evidencePrefix+e.Name, cel.ListType(recordType.CelType())))
+		}
+		for _, e := range slices.Concat(t.Evidence.Include, t.Evidence.OnDemand) {
+			out.names[e.Type] = e.Name
+		}
+	}
+	env, err := cases.Env([]*apiservercel.DeclType{recordType}, variables...)
 	if err != nil {
 		return nil, err
 	}
-	out := &Validations{}
-	for _, tv := range v {
+	for _, tv := range t.Validations {
 		name := "validations[" + tv.Name + "]"
 		ast, issues := env.Compile(tv.Expression)
 		if err := issues.Err(); err != nil {
-			return nil, fmt.Errorf("%s: %w", name, err)
+			if unknown := out.unknownName(env, tv.Expression, err); unknown != "" {
+				return nil, fmt.Errorf("%s: %s", name, unknown)
+			}
+			return nil, fmt.Errorf("%s: %s", name, rules.OneLine(err.Error()))
 		}
 		if got := ast.OutputType(); got.Kind() != types.DynKind && !got.IsExactType(cel.BoolType) {
 			return nil, fmt.Errorf("%s: gives %s, not %s", name, got, cel.BoolType)
 		}
 		program, err := env.Program(ast)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", name, err)
+			return nil, fmt.Errorf("%s: %s", name, rules.OneLine(err.Error()))
 		}
-		out.validations = append(out.validations, validation{name: tv.Name, message: tv.Message, program: program})
+		v := validation{name: tv.Name, message: tv.Message, fields: map[string]bool{}, program: program}
+		visitFields(ast, func(s celast.SelectExpr) { v.fields[s.FieldName()] = true })
+		out.validations = append(out.validations, v)
 	}
 	return out, nil
 }
 
+// unknownName says which name the expression reads of evidence that no type under include has, and which names there
+// are. It is "" when CEL's error err is about something else.
+func (v *Validations) unknownName(env *cel.Env, expression string, err error) string {
+	if !strings.Contains(err.Error(), "undeclared reference to 'evidence'") {
+		return ""
+	}
+	parsed, issues := env.Parse(expression)
+	if issues.Err() != nil {
+		return ""
+	}
+	unknown := ""
+	visitFields(parsed, func(s celast.SelectExpr) {
+		of := s.Operand()
+		if unknown == "" && of.Kind() == celast.IdentKind && of.AsIdent() == "evidence" &&
+			!slices.Contains(v.include, s.FieldName()) {
+			unknown = s.FieldName()
+		}
+	})
+	if unknown == "" {
+		return ""
+	}
+	there := "there are none"
+	if len(v.include) > 0 {
+		there = "the names are " + strings.Join(v.include, ", ")
+	}
+	return fmt.Sprintf("no type under include has the name %q (%s)", unknown, there)
+}
+
+// visitFields calls visit for each field that ast reads, in the order of the expression.
+func visitFields(ast *cel.Ast, visit func(celast.SelectExpr)) {
+	celast.PostOrderVisit(ast.NativeRep().Expr(), celast.NewExprVisitor(func(e celast.Expr) {
+		if e.Kind() == celast.SelectKind {
+			visit(e.AsSelect())
+		}
+	}))
+}
+
 // Check returns what keeps p from reaching a person; none means it may. v is nil for a playbook without validations.
-// The entries are the run's, in the order of their IDs, as a ledger gives them. The problems come in a fixed order:
-// those of the code's checks, then those of the playbook's validations in the playbook's order.
-func Check(p proposal.Proposal, c cases.Case, entries []ledger.Entry, v *Validations) []Problem {
+// The entries are the run's, in the order of their IDs, as a ledger gives them. finding is the ID of the entry that
+// holds the case's finding in place of its record's data, "" for none. The problems come in a fixed order: those of the
+// code's checks, then those of the playbook's validations in the playbook's order.
+func Check(p proposal.Proposal, c cases.Case, entries []ledger.Entry, finding string, v *Validations) []Problem {
 	var problems []Problem
 	outcome := triagev1alpha1.Outcome(p.Outcome)
 	switch outcome {
@@ -147,15 +236,31 @@ func Check(p proposal.Proposal, c cases.Case, entries []ledger.Entry, v *Validat
 			Message: "the playbook has no validations, so only a fail or a warn can be proposed"})
 	}
 
-	all, citedEntries := make([]any, 0, len(entries)), []any{}
+	citedEntries, records, known := []any{}, map[string][]any{}, true
 	for _, e := range entries {
-		o := object(e)
-		all = append(all, o)
+		o, name := object(e), ""
+		switch {
+		case e.Kind != fleetv1alpha1.LedgerEntryEvidence:
+		case e.Record == nil:
+			known = false
+		case e.ID != finding:
+			name = v.names[e.Record.Type]
+			records[name] = append(records[name], o)
+		}
+		o["name"] = name
 		if cited[e.ID] {
 			citedEntries = append(citedEntries, o)
 		}
 	}
-	variables := map[string]any{"case": c.Object(), "proposal": submitted(p, citedEntries), "ledger": all}
+	variables := map[string]any{"case": c.Object(), "proposal": submitted(p, citedEntries)}
+	// A name without a record is left out, so that an expression that reads it fails, and a failure rejects: of an empty
+	// list, it would be true that no record says what must not be. An entry without its record could be of any type, so it
+	// leaves out every name.
+	for _, name := range v.include {
+		if known && len(records[name]) > 0 {
+			variables[evidencePrefix+name] = records[name]
+		}
+	}
 	for _, validation := range v.validations {
 		if message, held := validation.holds(variables); !held {
 			problems = append(problems, Problem{Check: validation.name, Message: message})
@@ -166,14 +271,20 @@ func Check(p proposal.Proposal, c cases.Case, entries []ledger.Entry, v *Validat
 
 // holds says whether the validation's expression gives true over the variables, and otherwise the message of its
 // problem. An expression that fails, hits the cost limit or gives anything but a boolean doesn't hold, and the message
-// says which it was without the error's text, which can hold values of the ledger.
+// says which it was without the error's text, which can hold values of the ledger. So can the key that CEL didn't find:
+// it is named only where the expression itself reads a field of that name.
 func (v validation) holds(variables map[string]any) (string, bool) {
 	value, _, err := v.program.Eval(variables)
 	var cancelled interpreter.EvalCancelledError
 	switch {
 	case errors.As(err, &cancelled) && cancelled.Cause == interpreter.CostLimitExceeded:
 		return v.message + " (the validation's expression hit the cost limit)", false
-	case err != nil || value == nil:
+	case err != nil:
+		if field, missing := strings.CutPrefix(err.Error(), "no such key: "); missing && v.fields[field] {
+			return v.message + " (the validation's expression failed: there is no field " + field + ")", false
+		}
+		return v.message + " (the validation's expression failed)", false
+	case value == nil:
 		return v.message + " (the validation's expression failed)", false
 	}
 	held, isBool := value.Value().(bool)
@@ -275,7 +386,7 @@ func submitted(p proposal.Proposal, cited []any) map[string]any {
 // decoded as JSON. What nobody knows is absent, so that an expression over it fails, and a failure rejects: the
 // coverage of a record that states none, and the data of an output that is no JSON.
 func object(e ledger.Entry) map[string]any {
-	o := map[string]any{"id": e.ID, "kind": string(e.Kind), "tool": e.Tool, "ok": e.OK, "stale": stale(e)}
+	o := map[string]any{"id": e.ID, fieldKind: string(e.Kind), "tool": e.Tool, "ok": e.OK, "stale": stale(e)}
 	r := e.Record
 	if e.Kind != fleetv1alpha1.LedgerEntryEvidence || r == nil {
 		return o
@@ -300,7 +411,7 @@ func object(e ledger.Entry) map[string]any {
 // ref returns r as a case's subject is: with every field, an absent one as "".
 func ref(r fleetv1beta1.ObjectRef) map[string]any {
 	return map[string]any{
-		"cluster": ptr.Deref(r.Cluster, ""), "group": ptr.Deref(r.Group, ""), "kind": r.Kind,
+		"cluster": ptr.Deref(r.Cluster, ""), "group": ptr.Deref(r.Group, ""), fieldKind: r.Kind,
 		"namespace": ptr.Deref(r.Namespace, ""), "name": r.Name,
 	}
 }

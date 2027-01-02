@@ -40,7 +40,7 @@ func TestARecordTooLargeForTheLedgerIsRefused(t *testing.T) {
 		f.Put(r)
 		return f
 	}
-	include := []configv1beta1.TriageEvidenceType{{Type: sbom}}
+	include := []configv1beta1.TriageEvidenceType{{Name: sbomName, Type: sbom}}
 
 	_, err := cases.Included(t.Context(), large(ledger.MaxOutputBytes+1), include, caseOfImage())
 	var refusal *cases.Refusal
@@ -66,7 +66,8 @@ func TestARecordThatFitsWithoutItsDetailsIsHandedOver(t *testing.T) {
 	f := detailed(`{"packages": [], "platforms": [{"platform": "linux/amd64", "document": "` +
 		strings.Repeat("x", ledger.MaxOutputBytes) + `"}]}`)
 
-	got, err := cases.Included(t.Context(), f, []configv1beta1.TriageEvidenceType{{Type: sbom}}, caseOfImage())
+	got, err := cases.Included(t.Context(), f,
+		[]configv1beta1.TriageEvidenceType{{Name: sbomName, Type: sbom}}, caseOfImage())
 	require.NoError(t, err)
 	require.Len(t, got[sbom], 1)
 	require.JSONEq(t, `{"packages": [], "platforms": [{"platform": "linux/amd64"}]}`, string(got[sbom][0].Data))
