@@ -24,7 +24,8 @@
   no manager of its cluster runs stays undeployed.
 - **Each part has a namespace of its own, which its admin chooses:** `vexplain-hub` for the hub, `vexplain-triage` for
   the agent's servers and `vexplain-system` for the spoke by default, so that `vexplain-system` looks the same on every
-  cluster. One name for all puts them in one namespace, where the spoke's manager can read the hub's Secrets.
+  cluster. One name for all puts them in one namespace, where the spoke's manager and the agent's servers can read the
+  hub's Secrets.
 - **The hub's controllers have a package tree and a role of their own.** Rule, Playbook, Spoke, the engine, the
   workers of each Spoke and the triage controller run only in the hub's manager, under the role `manager-hub`. The
   spoke's manager runs the OperatorConfig controller and its Collector deployer under `manager-role`, and holds no hub
