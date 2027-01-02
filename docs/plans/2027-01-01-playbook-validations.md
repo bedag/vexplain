@@ -15,8 +15,8 @@ condition, and the hub's metrics tell it.
 with envtest, promtool. No new dependency.
 
 **Spec:** [the triage plane](../design/triage-plane.md), sections 6, 6.1, 12, 12.1, 12.2, 19 and 21, approved by the owner
-on 2027-01-01, and decision [0059](../decisions/0059-validations-read-evidence-by-name.md). The fourth limit of section
-12.2 waits for the owner. If they don't accept it, the designer changes the design, and task 3 waits for that.
+on 2027-01-01, and decision [0059](../decisions/0059-validations-read-evidence-by-name.md). The owner
+accepted the fourth limit of section 12.2 on 2027-01-02.
 
 ## The pull requests
 

@@ -1,6 +1,6 @@
 # 0059 Validations read evidence by name, and the Playbook alone checks them
 
-- **Status:** Accepted on 2027-01-01, by the owner. The fourth limit below waits for their word.
+- **Status:** Accepted on 2027-01-01, by the owner, and the fourth limit below on 2027-01-02.
 - **Design:** [triage plane](../design/triage-plane.md), sections 6.1, 12.1 and 12.2. It refines
   [0018](0018-two-stage-validator.md).
 
@@ -36,7 +36,7 @@ reading it.
   Assessment has it judged again.
 - A wrong pass can still get through in four ways: a validation wants something absent of `proposal.cited`; it asks, as
   with `has(…)`, whether a field of a record's `data` is there, and the field's name is misspelled or gone; it asks for
-  one record that is fine; or it asks a list that the record cuts. The owner accepted the first three.
+  one record that is fine; or it asks a list that the record cuts. The owner accepted all four.
 
 **Considered:** one fixed form for reading the ledger, checked in the code; the names inside the ledger's entries; the
 guide alone; the same check in each place that relies on the Playbook; a list for the results of tools.

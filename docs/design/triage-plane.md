@@ -5,9 +5,9 @@
   day: section 10, the way back into reports, with what it changes in sections 1, 2, 7, 8, 9, 19, 20, 21 and 22. Its
   revision of 2026-12-17, from the owner's design session on [the SOC's casework](soc-casework.md), was approved by
   the owner that day: what people do through `vexplain-mcp`, in sections 3, 4, 7, 9, 10.5, 11, 13, 14, 16, 17 and 21.
-  Its revision of 2027-01-01 was approved by the owner that day, but for the fourth limit of section 12.2, which waits for
-  them: how validations read the evidence, and that the Playbook alone checks its triage section, in sections 3, 6, 7,
-  12, 17, 19 and 21. It is built by the plan in [docs/plans](../plans/2027-01-01-playbook-validations.md).
+  Its revision of 2027-01-01 was approved by the owner that day, and the fourth limit of section 12.2 on 2027-01-02: how
+  validations read the evidence, and that the Playbook alone checks its triage section, in sections 3, 6, 7, 12, 17, 19
+  and 21. It is built by the plan in [docs/plans](../plans/2027-01-01-playbook-validations.md).
 - **Part of:** the [architecture](architecture.md); it builds on the [data plane](data-plane.md) and the
   [collector API](collector-api.md). Statements marked **[call]** are the designer's proposals. The rest follows the
   owner's decisions of 2026-12-04 or the approved designs.
@@ -940,8 +940,7 @@ validations:
 ### 12.2 Where a wrong pass can still get through
 
 Four ways of writing a validation still let a pass through that it was meant to hold back. Each is a limit, with a
-sentence in the guide. The owner accepted the first three on 2027-01-01. **The fourth waits for the owner;** the
-recommendation is to accept it too.
+sentence in the guide. The owner accepted the first three on 2027-01-01, and the fourth on 2027-01-02.
 
 1. **`!proposal.cited.exists(…)`, for something that a record says.** The agent chooses what it cites, so it can read
    the record and not cite it. The guide says: ask `evidence.<name>` for what must not be. The other way is to refuse
