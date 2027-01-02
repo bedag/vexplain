@@ -216,12 +216,13 @@ collector does this.
   the collector's informers list and watch, and only its metadata. After a failure it also waits until they have
   read again.
 - **For another source,** such as a repository, give `CheckSource` a function of your own. The simplest returns the
-  error of the last read, and nil if that worked. It has 5 seconds. The error ends up in the Collector's status, so
-  it must hold no password and no token.
-- **A collector that reads only to answer a call can do without,** since that call then fails. Its earlier answers
-  count until their maximum age, if they have one. The scanner is such a collector. It has a check all the same, which
-  fails only when the API server refuses it the Jobs that it scans with: without the check, a missing role would show
-  only in the error of each image, and the collector would stay Ready.
+  error of the last read, and nil if that worked. Keep reading while it fails, on a timer or in the check itself:
+  vexplain asks the collector for nothing then, so the last error would stay for good. It has 5 seconds. The error ends
+  up in the Collector's status, so it must hold no password and no token.
+- **A collector that reads only to answer a call can do without,** since that call then fails. Its earlier answers count
+  until their maximum age, if they have one. The scanner is such a collector. It has a check all the same, which fails
+  only when the API server refuses it the Jobs that it scans with: without the check, a missing role in its own
+  namespace would show only in the error of each image, and the collector would stay Ready.
 - **In another language,** answer `grpc.health.v1.Health/Check` with the status `UNAVAILABLE` and a message that
   says why.
 - **vexplain asks every 30 seconds.** While the check fails, the Collector is `CollectorFailing` with that message,
@@ -906,9 +907,9 @@ vexplain ships six collectors, in `collectors/`, each with a `Dockerfile` of its
 `sdk/evidence` holds the data and the schemas of presence, sbom, vulnerable-packages and exposure; the types of
 config-secrets, of the scanner's image contents and of triage are the collectors' own. The default install deploys all
 six, a hub's install leaves out the three that read the cluster itself, and a spoke's install has only those three. The
-install binds their permissions, with a file for each in `config/rbac/spoke-collectors` and
-`config/rbac/hub-collectors`. The vulnerabilities collector reads nothing of the Kubernetes API. None of their stream
-types has a maximum age.
+install binds their permissions, with a file for each that reads the Kubernetes API in `config/rbac/spoke-collectors`
+and `config/rbac/hub-collectors`. The vulnerabilities collector reads nothing of the Kubernetes API. None of their
+stream types has a maximum age.
 
 ### workloads
 

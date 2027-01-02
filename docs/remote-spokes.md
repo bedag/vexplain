@@ -415,6 +415,9 @@ bindings:
 kubectl get rolebindings,clusterrolebindings -A -o wide | grep -E 'vexplain-(hub|triage|system)/'
 ```
 
+If your namespaces have other names, put yours into the command. On a remote cluster, run it with
+`kubectl --context cluster-b`.
+
 **A `Spoke` that won't go,** because the hub's manager is gone for good, as when the hub was uninstalled first, keeps
 its finalizer. Remove it by hand:
 
