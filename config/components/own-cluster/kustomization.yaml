@@ -1,13 +1,16 @@
 # The hub's own cluster, as a component of the install that runs the hub's part and the spoke's on it: the Spoke local,
-# and the grant that lets the hub's manager request the token of vexplain-hub there. The replacements take the
-# namespaces from the two accounts, as the parts set them, so that they are written once. An overlay that moves a part
-# afterwards, as one that puts all parts in one namespace, sets them again.
+# the grant that lets the hub's manager request the token of vexplain-hub there, and the binding that lets the scanner
+# read the pull secrets of the cluster's pods. The replacements take the namespaces from the three accounts, as the
+# parts set them, so that they are written once. An overlay that moves a part afterwards, as one that puts all parts in
+# one namespace, sets them again. Otherwise the scanner's binding names an account in a namespace that the install
+# doesn't own, and whoever creates that namespace and the account may get every Secret of the cluster by its name.
 apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component
 
 resources:
 - spoke.yaml
 - ../../rbac/own-token
+- ../../rbac/scanner-pull-secrets
 
 replacements:
 - source:
@@ -38,5 +41,15 @@ replacements:
   - select:
       kind: RoleBinding
       name: vexplain-hub-own-token
+    fieldPaths:
+    - subjects.0.namespace
+- source:
+    kind: ServiceAccount
+    name: vexplain-collector-scanner
+    fieldPath: metadata.namespace
+  targets:
+  - select:
+      kind: ClusterRoleBinding
+      name: vexplain-scanner-pull-secrets
     fieldPaths:
     - subjects.0.namespace

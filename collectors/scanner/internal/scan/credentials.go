@@ -35,14 +35,16 @@ import (
 // The scanner reads the pull secrets that a pod names, its service account and that account's pull secrets, in whatever
 // namespace the pod runs, and the Secrets that the admin lists in adminPullSecrets, in the operator's, one at a time
 // with get. It never lists or watches either, so it can't enumerate the Secrets of the cluster, and the roles that the
-// install binds to its account allow it neither.
+// install binds to its account allow it neither. Those of other namespaces have a ClusterRole of their own,
+// vexplain-scanner-pull-secrets, which an admin may leave unbound: the scan then goes on with the admin's logins.
 
 // CredentialSource builds the credentials that a scan Job pulls its image with.
 type CredentialSource interface {
 	// Credentials returns the credentials for pulling repository: the logins, in the order that the scan tries them,
 	// those of pod's pull secrets and of its service account's, as the kubelet takes them
 	// (CopyFromWorkload), then those of the Secrets named admin, which the admin provides (AdminProvided); and the
-	// Secrets named admin that gave none. A nil pod, for a scan of platforms that no pod runs, gives the admin's alone.
+	// Secrets named admin that gave none. A nil pod, for a scan of an image that no pod runs, or none that the scanner
+	// may read, gives the admin's alone.
 	Credentials(ctx context.Context, pod *corev1.Pod, repository string, admin []string) (Credentials, error)
 }
 

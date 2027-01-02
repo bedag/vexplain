@@ -911,8 +911,9 @@ vexplain ships six collectors, in `collectors/`, each with a `Dockerfile` of its
 config-secrets, of the scanner's image contents and of triage are the collectors' own. The default install deploys all
 six, a hub's install leaves out the three that read the cluster itself, and a spoke's install has only those three. The
 install binds their permissions, with a file for each that reads the Kubernetes API in `config/rbac/spoke-collectors`
-and `config/rbac/hub-collectors`. The vulnerabilities collector reads nothing of the Kubernetes API. None of their
-stream types has a maximum age.
+and `config/rbac/hub-collectors`. The scanner's permission on teams' pull secrets has a file of its own there, and its
+binding is in `config/rbac/scanner-pull-secrets`, which `config/components/own-cluster` brings in. The vulnerabilities
+collector reads nothing of the Kubernetes API. None of their stream types has a maximum age.
 
 ### workloads
 
@@ -1015,6 +1016,9 @@ only while a pod exists.
   throwaway Job, over every platform that presence's pods run it on, and answers with an SBOM, the union of the
   platforms' packages, each with the platforms that it was found on, and the image contents that the scanner's own
   rules read.
+- It pulls with the logins of a pod that runs the image on the hub's own cluster, and with those of `adminPullSecrets`.
+  Without a pod that it may read, it tries up to four of the image's repositories, those of the hub's own cluster first
+  ([private registries](remote-spokes.md#private-registries)).
 - **A scan Job runs at most `scanTimeoutSeconds`:** 1800 by default, and 3300 at most, within the hour that vexplain
   gives a scan, `collector.MaxTimeout`. At most `maxConcurrentScans` Jobs run at once, 4 by default; keep the scanner
   Collector's `maxConcurrentOperations` at or below it, since a scan beyond them waits for a slot within its hour.

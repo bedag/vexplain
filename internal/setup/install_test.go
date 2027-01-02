@@ -146,6 +146,8 @@ const (
 	collectorWorkloads     = "workloads"
 	// collectorPrefix begins the name of everything that the install or vexplain makes for a Collector.
 	collectorPrefix = "vexplain-collector-"
+	// scannerPullSecrets names the scanner's permission on the teams' pull secrets, a ClusterRole, and its binding.
+	scannerPullSecrets = "vexplain-scanner-pull-secrets"
 	// collectorVulnerabilities names the collector, and its runtime config.
 	collectorVulnerabilities = "vulnerabilities"
 	clusterRoleHub           = "ClusterRole/manager-hub"
@@ -547,7 +549,9 @@ var installsWithCollectors = []string{installDefault, installE2E, installHub, in
 
 // vexplain gives a collector no permission, so the install binds those of each built-in collector: to the account of
 // its name, in the namespace of the manager that deploys it, the roles of its name. The vulnerabilities collector reads
-// nothing of the Kubernetes API, so its account is bound to nothing.
+// nothing of the Kubernetes API, so its account is bound to nothing. The scanner has a Role of its name, and the
+// ClusterRole on the teams' pull secrets only where the hub watches its own cluster, whose pods alone it reads. Another
+// hub ships that ClusterRole, and binds it to nobody.
 func TestEachInstallBringsThePermissionsOfItsCollectors(t *testing.T) {
 	for _, dir := range installsWithCollectors {
 		objects := render(t, dir)
@@ -566,8 +570,14 @@ func TestEachInstallBringsThePermissionsOfItsCollectors(t *testing.T) {
 			require.Equal(t, namespace, namespaceOf(objects[kindServiceAccount+"/"+full]), "%s: %s", dir, name)
 			bindings := []string{kindClusterRoleBinding + "/" + full + " to " + kindClusterRole + "/" + full}
 			if name == collectorScanner {
+				bindings = nil
+				if len(kinds(objects, "Spoke")) > 0 {
+					bindings = append(bindings,
+						kindClusterRoleBinding+"/"+scannerPullSecrets+" to "+kindClusterRole+"/"+scannerPullSecrets)
+				}
 				bindings = append(bindings, kindRoleBinding+"/"+full+" to "+kindRole+"/"+full)
 				require.Equal(t, namespace, namespaceOf(objects[kindRoleBinding+"/"+full]), dir)
+				require.Contains(t, objects, kindClusterRole+"/"+scannerPullSecrets, dir)
 			}
 			want[rbacv1.Subject{Kind: kindServiceAccount, Name: full, Namespace: namespace}] = bindings
 		}
@@ -588,9 +598,10 @@ func TestEachInstallBringsThePermissionsOfItsCollectors(t *testing.T) {
 	}
 }
 
-// Pull secrets lie in the teams' namespaces, and only the scanner needs them: no other ClusterRoleBinding of an install
-// leads to a rule on Secrets, and a spoke's install, which runs no scanner, has none that does. None leads to an
-// aggregated ClusterRole either, whose rules another ClusterRole could extend.
+// Pull secrets lie in the teams' namespaces, and only the scanner needs them, for the pods of the hub's own cluster: no
+// other ClusterRoleBinding of an install leads to a rule on Secrets. A spoke's install, which runs no scanner, has none
+// that does, and neither has a hub that doesn't watch its own cluster. The scanner's binding names its account alone.
+// None leads to an aggregated ClusterRole either, whose rules another ClusterRole could extend.
 func TestOnlyTheScannerReadsSecretsOfOtherNamespaces(t *testing.T) {
 	for _, dir := range installsWithCollectors {
 		objects := render(t, dir)
@@ -611,11 +622,14 @@ func TestOnlyTheScannerReadsSecretsOfOtherNamespaces(t *testing.T) {
 				reads = append(reads, name)
 			}
 		}
-		if dir == installSpoke {
+		if dir == installSpoke || dir == installHub {
 			require.Empty(t, reads, dir)
 			continue
 		}
-		require.Equal(t, []string{collectorPrefix + collectorScanner}, reads, dir)
+		require.Equal(t, []string{scannerPullSecrets}, reads, dir)
+		binding := as[rbacv1.ClusterRoleBinding](t, objects[kindClusterRoleBinding+"/"+scannerPullSecrets])
+		require.Equal(t, []rbacv1.Subject{{Kind: kindServiceAccount, Name: collectorPrefix + collectorScanner,
+			Namespace: namespaceOf(objects[kindServiceAccount+"/"+hubManager])}}, binding.Subjects, dir)
 	}
 }
 
@@ -983,7 +997,9 @@ func TestASpokeHoldsNothingOfTheScanner(t *testing.T) {
 // What a collector may do is what its file in the install says, and nothing else limits it. So this holds it: the
 // collectors that watch the Kubernetes API list and watch objects alone, and no subresource, such as nodes/proxy, which
 // reaches the kubelet. The scanner's roles are held as a whole. The design promises that it can get a Secret of another
-// namespace by its name and no more: with list or watch, it could read every Secret of the cluster at once.
+// namespace by its name and no more: with list or watch, it could read every Secret of the cluster at once. Only
+// vexplain-scanner-pull-secrets gives it that, so that an admin can leave it out. Its other role is a Role of its own
+// namespace, and allows there all that this one allows, so that the images that run there are scanned without it too.
 func TestTheInstallLetsNoCollectorDoMoreThanItNeeds(t *testing.T) {
 	objects := render(t, installDefault)
 	for _, name := range kinds(objects, "Collector") {
@@ -1000,19 +1016,29 @@ func TestTheInstallLetsNoCollectorDoMoreThanItNeeds(t *testing.T) {
 		}
 	}
 
-	const secrets = "secrets"
+	const secrets, serviceAccounts = "secrets", "serviceaccounts"
 	scanner := collectorPrefix + collectorScanner
 	core := []string{""}
+	pullSecrets := as[rbacv1.ClusterRole](t, objects[kindClusterRole+"/"+scannerPullSecrets]).Rules
 	require.Equal(t, []rbacv1.PolicyRule{
-		{APIGroups: core, Resources: []string{"pods", secrets, "serviceaccounts"}, Verbs: []string{verbGet}},
-	}, as[rbacv1.ClusterRole](t, objects[kindClusterRole+"/"+scanner]).Rules)
+		{APIGroups: core, Resources: []string{"pods", secrets, serviceAccounts}, Verbs: []string{verbGet}},
+	}, pullSecrets)
+	require.NotContains(t, objects, kindClusterRole+"/"+scanner)
+	require.Equal(t, hubNamespace, namespaceOf(objects[kindRole+"/"+scanner]))
+	own := as[rbacv1.Role](t, objects[kindRole+"/"+scanner]).Rules
+	for _, rule := range pullSecrets {
+		for _, resource := range rule.Resources {
+			require.Subset(t, verbsOn(own, "", resource), rule.Verbs, resource)
+		}
+	}
 	require.Equal(t, []rbacv1.PolicyRule{
 		{APIGroups: []string{"batch"}, Resources: []string{"jobs"},
 			Verbs: []string{verbCreate, verbGet, verbList, verbDelete}},
 		{APIGroups: core, Resources: []string{secrets}, Verbs: []string{verbCreate, verbGet}},
 		{APIGroups: core, Resources: []string{"pods"}, Verbs: []string{verbGet, verbList}},
 		{APIGroups: core, Resources: []string{"pods/log"}, Verbs: []string{verbGet}},
-	}, as[rbacv1.Role](t, objects[kindRole+"/"+scanner]).Rules)
+		{APIGroups: core, Resources: []string{serviceAccounts}, Verbs: []string{verbGet}},
+	}, own)
 }
 
 // No part of an install may write a role or a binding, or even read one: whoever installs a collector binds its

@@ -1,5 +1,6 @@
-# What the scanner may do. It scans an image in a Job of its own namespace, and pulls it with the logins of a pod that
-# runs it, or with those that an admin adds.
+# What the scanner needs to scan at all, in its own namespace alone. It scans an image in a Job there, and pulls it with
+# the logins that an admin adds, or with those of a pod that runs it. Those of other namespaces it reads with
+# scanner-pull-secrets.yaml.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -9,44 +10,10 @@ metadata:
     app.kubernetes.io/name: vexplain
     app.kubernetes.io/managed-by: kustomize
 ---
-# In the whole cluster it gets the pods that run an image that it scans, and the pull secrets and service accounts that
-# they pull with, each by its name: get alone, so that it can't list or watch the Secrets of the cluster.
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: collector-scanner
-  labels:
-    app.kubernetes.io/name: vexplain
-    app.kubernetes.io/managed-by: kustomize
-rules:
-- apiGroups:
-  - ""
-  resources:
-  - pods
-  - secrets
-  - serviceaccounts
-  verbs:
-  - get
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: collector-scanner
-  labels:
-    app.kubernetes.io/name: vexplain
-    app.kubernetes.io/managed-by: kustomize
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: collector-scanner
-subjects:
-- kind: ServiceAccount
-  name: collector-scanner
-  namespace: system
----
 # In its own namespace it creates and deletes its scan Jobs, and creates the Secrets of the credentials that they pull
 # with. Each Secret belongs to its Job, so Kubernetes deletes it once the Job is gone. The scanner also reads the Jobs'
-# pods and logs, where a scan leaves its result, and its own pod, whose image the Jobs run.
+# pods and logs, where a scan leaves its result, and its own pod, whose image the Jobs run. And it reads what it pulls
+# with: the logins that an admin adds, and the pull secrets and service accounts of the pods that run in this namespace.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -83,6 +50,12 @@ rules:
   - ""
   resources:
   - pods/log
+  verbs:
+  - get
+- apiGroups:
+  - ""
+  resources:
+  - serviceaccounts
   verbs:
   - get
 ---

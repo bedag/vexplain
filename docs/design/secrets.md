@@ -194,13 +194,16 @@ it. The managers need no Secret of another namespace, but for the three certific
 scanner may not read a pod that runs the image, it goes on:
 
 - It takes the logins in `adminPullSecrets`, and those of a pod that it may read.
+- In the hub's own namespace it can always read pods, ServiceAccounts and Secrets, since its own Role allows it. The
+  clusters' tokens and the key of vexplain's own authority are among them.
 - Without a pod to go by, it tries up to four of the image's repositories, those of the hub's own cluster first.
   Otherwise an image could fail that this cluster pulls without any login.
 - If the pull fails, its error says so: `registry artifacts.example: no credentials worked, no pull secret holds a login
-  for it; the scanner isn't allowed to read some of the pods that run the image`.
+  for it; the scanner isn't allowed to read some of the pods that run the image`. The same sentence can come for a pod
+  that is gone, since without the permission the API server answers alike.
 
-The image then has no findings, and each workload that runs it has an error as its result. This lists what couldn't be
-judged, these workloads among it:
+An image that was never scanned and that the scanner can't pull has no findings. In a playbook that lists findings, each
+workload that runs it then has an error as its result. This lists what couldn't be judged, these workloads among it:
 
 ```sh
 kubectl get results.fleet.vexplain.bedag.ch -l fleet.vexplain.bedag.ch/finding=none | awk 'NR == 1 || $4 == "error"'
@@ -253,6 +256,10 @@ APIs](api-versions.md#4-what-vexplain-promises)). Teams' pull secrets are the de
   permissions,** as today. Both are only for people who are trusted with vexplain's namespaces.
 - **The scanner looks at 16 pods of an image at most,** as today. Bound in single namespaces, it can miss the one whose
   login works, when the image runs in many others. The scan then fails.
+- **Without a pod to go by, the scanner tries four repositories of an image at most, those of the hub's own cluster
+  first.** If that cluster has four or more and the scanner can pull from none of the four, it never gets to another
+  cluster's repository, even with a login for it in `adminPullSecrets`. The scan then fails, and says why. A login for
+  the hub's own registry there solves it.
 
 ## 9. What people see
 
@@ -372,15 +379,32 @@ A collector that can't read its cluster any more:
 - **A collector that sends everything again:** 10,000 unchanged records of 1 KB took the manager half a second, and it
   wrote none of them. That was in one process, with the records in memory.
 
-**Not tried:** the end-to-end suite, a second cluster, the `vulnerabilities` collector, one namespace or other names
-together with the collectors' permissions, the collectors' own check on a large cluster, where a collector sends all its
-records again after each failure, removing vexplain and installing it again, the scanner's sentence on what it may not
-read and the order of the repositories on a cluster, sign-in through an Ingress, a real Prometheus, and a GitOps tool.
+**Tried with what was built,** on 2027-01-02, with both halves together: two new kind clusters, installed by the guides as
+they are written, and the same stand-ins.
 
-**The build tests:** the end-to-end suite in the new layout, and on kind both halves together: a first install of two
-clusters by the guides, a collector that loses a permission, its token or the network, a collector from elsewhere,
-everything in one namespace, names of one's own, a newer version over the install, and vexplain removed and installed
-again, as the plan lists it.
+- **A first install of both clusters:** every collector was Ready, `vulnerabilities` among them. Both managers were
+  refused other namespaces' Secrets, and a case ended with a proposal. A team's private image was scanned with the
+  team's pull secret, and one of the other cluster with an admin's login.
+- **Without the scanner's binding:** the scan's message said that the scanner may not read some of the pods, and the
+  result was an error. An admin's login made it work, and so did a binding in one namespace, there alone.
+- **A collector that loses its permission, its network or its token,** one after the other, with a grace of 120 seconds:
+  `config-secrets` said so after 29, 12 and 0 seconds, and why. The old pass was gone after 91, 118 and 108, as held
+  open. The access then came back, and the result went to the right warning 30 to 50 seconds later. The old pass
+  didn't show again. Nor did one of 600 ConfigMaps that had all changed meanwhile.
+- **A kind that goes away:** with the HTTPRoute's CRD deleted, `network-reach` failed its check after 27 seconds and named
+  the kind. It was healthy again 91 seconds later, in the same pod.
+- **No Secret's value** was in a log, in an object but the Secrets, in a metric or in the ledger. The logs of the scans'
+  pods weren't searched, since these pods are gone within seconds.
+- **The rest worked as designed:** a Secret that comes later, a collector from elsewhere, an apply over the running
+  install, vexplain removed and installed again, everything in one namespace, and names of one's own.
+- **The end-to-end suite,** which CI runs on every pull request, passes in the new layout.
+
+**Tried against test servers only, and not on a cluster:** the answer 404 from something in front of the API server, and
+`Retry-After`.
+
+**Not tried:** the collectors' own check on a large cluster, where a collector sends all its records again after each
+failure, the order of the repositories on a cluster, a change between two releases, a real registry, sign-in through an
+Ingress, a real Prometheus, and a GitOps tool.
 
 ## 12. Size, and the documents that change
 

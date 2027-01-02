@@ -165,7 +165,8 @@ flowchart TB
 - **Each part has a namespace that its admin chooses,** `vexplain-hub`, `vexplain-triage` and `vexplain-system` by
   default, so that the programs that handle text from outside can't read the hub's Secrets, and `vexplain-system` looks
   the same on every cluster. One name for all puts them together, at that cost
-  ([0055](../decisions/0055-the-agents-servers-have-a-namespace-of-their-own.md)).
+  ([0055](../decisions/0055-the-agents-servers-have-a-namespace-of-their-own.md),
+  [0056](../decisions/0056-only-the-scanner-reads-secrets-of-other-namespaces.md)).
 - **The hub's controllers have a package tree and a role of their own.** Rule, Playbook, Spoke, the engine, the
   workers of each Spoke and the triage controller live apart, with the role `manager-hub`. The spoke's manager runs
   the OperatorConfig controller and the Collector deployer under `manager-role`, and holds no hub rights. Each

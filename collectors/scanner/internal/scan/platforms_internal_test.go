@@ -91,7 +91,25 @@ func TestAScanTakesNoMoreThanItsMostPodsAndRepositories(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Len(t, got.repositories, maxRepositories)
+	require.Len(t, got.own, maxRepositories)
 	require.Len(t, got.pods, maxPods)
+}
+
+// The repositories of the scanner's own cluster are kept apart, sorted, also where those of other clusters take every
+// place among the repositories of all.
+func TestThePresenceKeepsTheOwnClustersRepositories(t *testing.T) {
+	remote := make([]string, 0, maxRepositories)
+	for i := range maxRepositories {
+		remote = append(remote, "artifacts.example/r"+string(rune('a'+i/26))+string(rune('a'+i%26)))
+	}
+	got, err := readPresence([]collector.Input{
+		presenceInput(t, remoteCluster, remote, "linux/amd64"),
+		presenceInput(t, localCluster, []string{"z.example/b", "z.example/a"}, "linux/amd64"),
+	}, localCluster)
+
+	require.NoError(t, err)
+	require.Equal(t, []string{"z.example/a", "z.example/b"}, got.own)
+	require.Equal(t, remote, got.repositories)
 }
 
 // The presence keeps the last pod of each CronJob also once that pod is gone, so those pods must not take the places of

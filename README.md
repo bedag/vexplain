@@ -154,6 +154,9 @@ install a release, apply the `install.yaml` that the release carries; it names t
 kubectl apply -f https://github.com/bedag/vexplain/releases/download/<version>/install.yaml
 ```
 
+On a cluster without vexplain, this can end with `no matches for kind`, since the same file brings the CRDs. Run it again
+then.
+
 **Kubernetes 1.36 for the hub.** From this release on, the hub's cluster needs Kubernetes 1.36 or later. Every install
 of the hub holds an admission policy that records who wrote an Investigation or a Verdict, and `vexplain-mcp` writes in
 a person's name with a limited right to act for them; both come with 1.36

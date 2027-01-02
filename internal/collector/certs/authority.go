@@ -25,12 +25,12 @@ limitations under the License.
 // days left.
 //
 // The key goes into no other Secret, and into no log line, event, error or status. A collector that may
-// get Secrets in the operator's namespace by name could read it, as the scanner may get any Secret by
-// name, for the pull secrets across the cluster, and RBAC can't keep a grant across the cluster out of
-// one namespace. With the key, a collector could sign a client certificate and call every other
-// collector, and a serving certificate for the Service of an API server, which the cluster's aggregator
-// accepts, so it could answer the aggregator's requests, which carry the identity of every user, in the
-// API server's place. Where the cluster encrypts Secrets at rest, the key is encrypted on disk.
+// get Secrets in the operator's namespace by name could read it, as the scanner may, whose Role there
+// allows it for the logins that an admin adds, also where its permission across the cluster is left out.
+// With the key, a collector could sign a client certificate and call every other collector, and a
+// serving certificate for the Service of an API server, which the cluster's aggregator accepts, so it
+// could answer the aggregator's requests, which carry the identity of every user, in the API server's
+// place. Where the cluster encrypts Secrets at rest, the key is encrypted on disk.
 //
 // The authority gives each collector a server certificate in the Secret vexplain-collector-<name>-tls,
 // beside the authority's own certificate, and the collector's Deployment mounts it. It gives the

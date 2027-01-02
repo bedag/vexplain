@@ -1,5 +1,7 @@
 # The permissions of the built-in collectors that run on the hub, as ../spoke-collectors has those of the others. The
-# vulnerabilities collector reads nothing of the Kubernetes API, so it has no file.
+# vulnerabilities collector reads nothing of the Kubernetes API, so it has no file. The scanner's permission on the
+# teams' pull secrets has a file of its own, and ../scanner-pull-secrets binds it.
 resources:
 - scanner.yaml
+- scanner-pull-secrets.yaml
 - triage.yaml

@@ -1,0 +1,5 @@
+# The binding of the scanner's permission on the teams' pull secrets, whose ClusterRole is in ../hub-collectors. Only
+# the install that declares the hub's own Spoke includes it, through config/components/own-cluster, which sets the
+# namespace from the scanner's account.
+resources:
+- role_binding.yaml
