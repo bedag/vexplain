@@ -276,7 +276,8 @@ The hub reads no Secret and no workload there, and it always verifies TLS agains
 **On the hub's own cluster** the scanner pulls an image with the pull secrets of a pod that runs it, which it looks
 for among 16 of them at most. So it can scan a team's private image without a login from you. For this the install
 lets it read pods, ServiceAccounts and Secrets in the whole cluster, each by its name, with the ClusterRoleBinding
-`vexplain-scanner-pull-secrets`. No other part of vexplain can read a team's Secrets.
+`vexplain-scanner-pull-secrets`. No other part of vexplain has this permission, but whoever takes over the hub's manager
+can use the scanner's ([limits](design/secrets.md#8-limits)).
 
 If you don't want that, or run no scanner, leave the binding out in your overlay:
 
@@ -291,6 +292,7 @@ patches:
 ```
 
 Where it is applied already, delete it too: `kubectl delete clusterrolebinding vexplain-scanner-pull-secrets`.
+`config/hub` doesn't have this binding, so an overlay over it needs no patch.
 
 To allow it in single namespaces, bind the same role there, with your hub's namespace if it isn't `vexplain-hub`:
 
@@ -303,7 +305,9 @@ An image that runs in more than 16 pods can fail even so, since the scanner may 
 alone.
 
 If the scanner runs under another account, since its Collector has another name or its CollectorRuntimeConfig names
-one, bind both of its roles to that account:
+one, bind both of its roles to that account. For a Collector of another name, the account is
+`vexplain-collector-<name>`, which vexplain creates. One that a CollectorRuntimeConfig names you create yourself. Use
+your hub's namespace if it isn't `vexplain-hub`.
 
 ```sh
 kubectl create rolebinding scanner -n vexplain-hub \
@@ -312,9 +316,12 @@ kubectl create clusterrolebinding scanner-pull-secrets \
   --clusterrole=vexplain-scanner-pull-secrets --serviceaccount=vexplain-hub:<account>
 ```
 
-An image that the scanner can't pull has no findings, and each workload that runs it has an error as its result. A
-login in `adminPullSecrets`, as below, makes it work again. [What can't be
-judged](upgrading.md#what-cant-be-judged) has the command that lists these workloads, with the reason.
+Leave out the binding that the install brings, with the patch above, since nothing uses its account any more.
+
+An image that was never scanned and that the scanner can't pull has no findings. In a playbook that lists findings, each
+workload that runs it then has an error as its result. What was scanned before stays. A login in `adminPullSecrets`, as
+below, lets the scanner pull the image. [What can't be judged](upgrading.md#what-cant-be-judged) has the command that
+lists these workloads, with the reason.
 
 **The remote clusters.** The hub's scanner pulls every cluster's images itself, so a private registry of a remote
 cluster needs a login on the hub. The pull secrets of the cluster's workloads stay on the cluster. A login is a Secret
