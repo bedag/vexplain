@@ -139,6 +139,44 @@ func TestReadyIsOneForWhatIsInEffect(t *testing.T) {
 	require.Equal(t, want, got)
 }
 
+func TestThePlaybooksTriageSectionHasASeries(t *testing.T) {
+	// Each playbook is Ready. Its triage section is valid at its generation, invalid, unknown, without a condition or
+	// valid for the generation before. The last playbook has no section, but a condition that is left from one.
+	conds := map[string]metav1.Condition{
+		"valid":   {Status: metav1.ConditionTrue, ObservedGeneration: 2},
+		"invalid": {Status: metav1.ConditionFalse, ObservedGeneration: 2},
+		"unknown": {Status: metav1.ConditionUnknown, ObservedGeneration: 2},
+		"missing": {},
+		"older":   {Status: metav1.ConditionTrue, ObservedGeneration: 1},
+		"without": {Status: metav1.ConditionTrue, ObservedGeneration: 2},
+	}
+	objs := make([]client.Object, 0, len(conds))
+	for n, c := range conds {
+		gen, status := ready(metav1.ConditionTrue, 2)
+		if c.Status != "" {
+			c.Type = configv1beta1.ConditionTriageValid
+			status = append(status, c)
+		}
+		p := &configv1beta1.Playbook{ObjectMeta: meta(n),
+			Status: configv1beta1.PlaybookStatus{ObservedGeneration: gen, Conditions: status}}
+		if n != "without" {
+			p.Spec.Triage = &configv1beta1.PlaybookTriage{}
+		}
+		objs = append(objs, p)
+	}
+	r := fake.NewClientBuilder().WithScheme(scheme(t)).WithObjects(objs...).Build()
+
+	got := gather(t, hubmetrics.New(hubmetrics.Options{Reader: r}), "vexplain_ready")
+	want := map[string]float64{}
+	for n := range conds {
+		want["cluster=,kind=Playbook,name="+n+","] = 1
+	}
+	for n, v := range map[string]float64{"valid": 1, "invalid": 0, "unknown": 0, "missing": 0, "older": 0} {
+		want["cluster=,kind=Playbook triage,name="+n+","] = v
+	}
+	require.Equal(t, want, got)
+}
+
 func assessment(name, playbook, reason string, completed *time.Time) *triagev1alpha1.Assessment {
 	a := &triagev1alpha1.Assessment{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "team-a"}}
 	a.Spec.PlaybookRef.Name = playbook
