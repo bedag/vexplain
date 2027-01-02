@@ -92,9 +92,9 @@ spec:
 - **`evidence` is all the evidence that the agent gets.** `include` lists the types that are in the case from the
   start, and `onDemand` the types that the agent may read when it wants them. Both are records that the hub already
   holds. An entry is `{name, type, key?}`, as a rule's input: without a key it means the records about the case's
-  subject. A name and a type each stand once across the two lists. Under `include`, a type about something else, such as
-  the exposure of workloads for an image, needs a `key`: without one, the record never comes, and every case waits.
-  Without `evidence`, the agent gets the finding alone.
+  subject. A name has letters and digits, with a small letter first. A name and a type each stand once across the two
+  lists. Under `include`, a type about something else, such as the exposure of workloads for an image, needs a `key`:
+  without one, the record never comes, and every case waits. Without `evidence`, the agent gets the finding alone.
 - **A type needs a producer.** While no installed collector serves a type under `evidence`, an Investigation of the
   playbook reports `Ready=False` with the reason `EvidenceTypeNotServed`, names the type and hands out nothing.
 - **`matchConditions`** narrow the playbook's cases for every Investigation. Every expression is CEL over `case`, which
@@ -108,11 +108,12 @@ spec:
     `cluster`, `subject`, `resources`, `time`, `coveragePercent`, `stale` and `data`. What is in `data`, the type's
     schema says;
   - `proposal`: what was submitted, and `cited`, the entries that its claims cite. An entry has `kind`, `tool` and
-    `ok`, for a record also its fields, and `name`, which is `""` for an entry that is no such record.
+    `ok`, for a record also its fields, and `name`, which is `""` for an entry that is no record of a type under
+    `evidence`, and for the one that holds the case's finding.
 
-  Write them to ask for fresh records, with `!r.stale`. An expression that is false, fails or runs past its cost limit
-  rejects the proposal with the validation's message. **A playbook without any gets no pass and no skip from the
-  agent,** only fail and warn.
+  Where a record must be there, ask for a fresh one, with `!r.stale`. An expression that is false, fails or runs past
+  its cost limit rejects the proposal with the validation's message. **A playbook without any gets no pass and no skip
+  from the agent,** only fail and warn.
 
 **To hold a pass back because of what a record says,** list the record's type under `include`, and ask that no record
 says it. With this validation, the agent can propose no pass and no skip for an image that runs in the namespace
@@ -143,7 +144,9 @@ things can still let a wrong pass through:
   cluster that runs it, and one that is fine is enough. Don't use `exists_one` for what must not be there either:
   `!evidence.presence.exists_one(r, …)` is also true when two records say it.
 - **Asking a list that is cut.** A presence record lists at most 16 `pods` of a workload, and a record at most 4096
-  `resources`. Don't ask them for what must not be there. `workloads` lists them all.
+  `resources`. Don't ask them for what must not be there. `workloads` lists all that are in vexplain's scope. A
+  namespace or a pod that the cluster's `spec.scope` leaves out is never there. The type's schema says which lists are
+  cut.
 
 When you take a new version of a type, or write a new validation, run one case first: a field that isn't there shows
 only then, in the reason for which the proposal is refused. Mending a validation doesn't undo an earlier decision, so

@@ -921,6 +921,8 @@ validations:
   `r.workloads` in place of `r.data.workloads`, doesn't compile, also inside `has(…)`, unless the expression wraps the
   record in `dyn(…)`, which turns this check off. What a type has in its `data` is in its schema, which the Playbook's
   text doesn't tell. A field of it that is misspelled fails in a run.
+- **What a record doesn't name is empty.** A record's `cluster`, and the `cluster`, `group` and `namespace` of a subject
+  or a resource, are `""` where the record names none.
 - **A name that isn't under `include` doesn't compile,** and `TriageValid` says which (section 6.1). That holds for a
   name under `onDemand` too: the agent may not have asked for it, so nothing follows from its absence.
 - **A name without a record fails, and so the proposal is refused.** It is never an empty list, for which "no record
@@ -975,21 +977,22 @@ sentence in the guide. The owner accepted the first three on 2027-01-01, and the
    and keeps the sentence: don't ask for one record that is fine. No check can refuse the form, since "one SBOM covers
    90% of the image" is a fair question of the same form. Don't use `exists_one` for what must not be there either:
    `!evidence.presence.exists_one(r, …)` is also true when two records say it.
-4. **Asking a list that the record cuts:**
+4. **Asking a list that the record cuts, or that doesn't hold everything:**
 
    ```
    !evidence.presence.exists(r, r.data.workloads.exists(w, has(w.pods) && w.pods.exists(p, has(p.node) && p.node == "edge-1")))
    ```
 
    A presence record lists at most 16 pods of a workload, and every record names at most 4096 `resources`. When the 17th
-   pod runs on `edge-1`, this is true, and the pass gets through. `data.workloads` lists every workload, so a validation on
-   namespaces isn't affected. The guide says: don't ask `pods` or `resources` for what must not be there, since they can be
-   cut. The type's schema says which lists are. The other way is that a record says when a list was cut, and that a
-   validation asks for it. It needs a new field in each such type, and whoever forgets to ask still has the limit.
+   pod runs on `edge-1`, this is true, and the pass gets through. `workloads` lists all that are in vexplain's scope. A
+   namespace or a pod that the cluster's `spec.scope` leaves out is never there. The guide says: don't ask `pods` or
+   `resources` for what must not be there, since they can be cut. The type's schema says which lists are. The other way
+   is that a record says when a list was cut, and that a validation asks for it. It needs a new field in each such type,
+   and whoever forgets to ask still has the limit.
 
 No check can catch these:
 
-- **A misspelled value,** such as the namespace `shpo`.
+- **A misspelled value,** such as the namespace `shpo`, or one of another type, such as a number for a text.
 - **A record that the hub doesn't hold yet,** as of a cluster whose collector hasn't delivered. The decision stops
   counting when the record comes, since the case's hash then differs.
 - **A pass from before a validation was mended.** Mending the expression changes no hash, so earlier decisions stand,
@@ -1358,7 +1361,7 @@ Its revision of 2027-01-01, how validations read the evidence
   converts an old one. `TriageValid` belongs to the preview, as the section does.
 - **Decision [0050](../decisions/0050-a-types-version-counts-its-schemas.md) and
   [the versions of the APIs](api-versions.md), section 6:** they say that vexplain can't see a type's name inside a
-  validation. That stays true for a condition alone.
+  validation. That stays true for a condition, and for a name that a validation compares with `type`.
 - **[The metrics](metrics.md), section 4, and [`docs/metrics.md`](../metrics.md):** `vexplain_ready` has the kind
   `Playbook triage`, and the alert's text says that the object's conditions say why, not its `Ready` condition.
 - **[`docs/triage.md`](../triage.md), [`docs/upgrading.md`](../upgrading.md), `AGENTS.md` and the samples:** how to

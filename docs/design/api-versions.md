@@ -114,7 +114,7 @@ The six types of the data plane are `ch.bedag.vexplain.config-secrets.v1`, `ch.b
   that writes one of its values into a property could stop compiling, with its whole playbook.
 - **Rules, playbooks, roles and conditions name a type in full.** A playbook whose findings have a name that nothing
   produces turns not Ready and shows errors, and a rule that reads one holds its findings open. Neither passes anything.
-  vexplain can't see a name inside a `matchConditions` expression.
+  vexplain can't see a name inside a `matchConditions` expression, or one that a validation compares with `type`.
 
 ## 7. What changes before the promise starts
 

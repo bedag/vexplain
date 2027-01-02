@@ -215,9 +215,10 @@ What decides the code:
 `docs/decisions/0050-a-types-version-counts-its-schemas.md`.
 
 - [ ] **Step 1: `docs/triage.md`.** The sample gets the names and the new expression, as in the design's section 6. An
-  entry is `{name, type, key?}`, a name and a type each stand once across the two lists, and after "the records about the
-  case's subject": "Under `include`, a type about something else, such as the exposure of workloads for an image, needs a
-  `key`: without one, the record never comes, and every case waits."
+  entry is `{name, type, key?}`, a name has letters and digits, with a small letter first, a name and a type each stand
+  once across the two lists, and after "the records about the case's subject": "Under `include`, a type about something
+  else, such as the exposure of workloads for an image, needs a `key`: without one, the record never comes, and every
+  case waits."
 
   The point on `validations` becomes:
 
@@ -227,11 +228,12 @@ What decides the code:
   >     `cluster`, `subject`, `resources`, `time`, `coveragePercent`, `stale` and `data`. What is in `data`, the type's
   >     schema says;
   >   - `proposal`: what was submitted, and `cited`, the entries that its claims cite. An entry has `kind`, `tool` and
-  >     `ok`, for a record also its fields, and `name`, which is `""` for an entry that is no such record.
+  >     `ok`, for a record also its fields, and `name`, which is `""` for an entry that is no record of a type under
+  >     `evidence`, and for the one that holds the case's finding.
   >
-  >   Write them to ask for fresh records, with `!r.stale`. An expression that is false, fails or runs past its cost limit
-  >   rejects the proposal with the validation's message. **A playbook without any gets no pass and no skip from the
-  >   agent,** only fail and warn.
+  >   Where a record must be there, ask for a fresh one, with `!r.stale`. An expression that is false, fails or runs
+  >   past its cost limit rejects the proposal with the validation's message. **A playbook without any gets no pass and
+  >   no skip from the agent,** only fail and warn.
 
   "To hold a pass back because of what a record says" becomes:
 
@@ -261,7 +263,9 @@ What decides the code:
   > - **Asking for one record that is fine,** `evidence.presence.exists(r, !…)`. An image has a presence record for each
   >   cluster that runs it, and one that is fine is enough.
   > - **Asking a list that is cut.** A presence record lists at most 16 `pods` of a workload, and a record at most 4096
-  >   `resources`. Don't ask them for what must not be there. `workloads` lists them all.
+  >   `resources`. Don't ask them for what must not be there. `workloads` lists all that are in vexplain's scope. A
+  >   namespace or a pod that the cluster's `spec.scope` leaves out is never there. The type's schema says which lists
+  >   are cut.
   >
   > When you take a new version of a type, or write a new validation, run one case first: a field that isn't there shows
   > only then, in the reason for which the proposal is refused. Mending a validation doesn't undo an earlier decision, so
@@ -270,9 +274,10 @@ What decides the code:
   The last point after the old sample keeps what it says of `include`. Its sentence on `onDemand` becomes: "A type under
   `onDemand` isn't under `evidence`, since the agent may not have asked for it."
 - [ ] **Step 2: the texts that say vexplain can't see a type's name in a validation.** In decision 0050 and in
-  `api-versions.md`, "inside a condition or a validation" becomes "inside a `matchConditions` expression", and the
-  sentence on a validation that is true for a name that is gone goes. In `upgrading.md`, the example with
-  `!ledger.exists` goes, and the sentence asks to search the conditions alone.
+  `api-versions.md`, "inside a condition or a validation" becomes "inside a `matchConditions` expression, or one that a
+  validation compares with `type`", and the sentence on a validation that is true for a name that is gone goes. In
+  `upgrading.md`, the example with `!ledger.exists` goes, and the sentence asks to search the conditions and
+  validations, since vexplain can't report a name in a condition, or one that a validation compares with `type`.
 - [ ] **Step 3: `docs/collectors.md` and `casework-after-trial.md`,** where a failing expression's message "says which one,
   and not why": for a validation it also names a field that isn't there, and never what was read.
 - [ ] **Step 4:** look for what is left:

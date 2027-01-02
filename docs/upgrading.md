@@ -44,8 +44,8 @@ image that can be pulled.
    ```
 
 4. **Change your files:**
-   - Write the names and fields of the new release into them. Search their conditions for names that are gone, since
-     vexplain can't report one there.
+   - Write the names and fields of the new release into them. Search their conditions and validations for names that
+     are gone, since vexplain can't report one in a condition, or one that a validation compares with `type`.
    - Point your overlays at the new release: its URL and its images, or the checkout that they name, which moves to the
      release's tag.
    - In an overlay, take the version out of each `target` and `select`. One that names a version which the kind no

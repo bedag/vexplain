@@ -37,7 +37,7 @@ reading it.
 - A wrong pass can still get through in four ways: a validation wants something absent of `proposal.cited`; it asks, as
   with `has(…)`, whether a field of a record's `data` or its `coveragePercent` is there, and the field's name is
   misspelled, gone or a detail, or the record states no coverage; it asks for one record that is fine; or it asks a list
-  that the record cuts. The owner accepted all four.
+  that the record cuts, or that leaves out what is outside vexplain's scope. The owner accepted all four.
 
 **Considered:** one fixed form for reading the ledger, checked in the code; the names inside the ledger's entries; the
 guide alone; the same check in each place that relies on the Playbook; a list for the results of tools.
