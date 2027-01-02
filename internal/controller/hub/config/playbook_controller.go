@@ -101,9 +101,9 @@ type PlaybookReconciler struct {
 // +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=rules,verbs=get;list;watch
 
 // Reconcile checks the Playbook's triage section, then compiles the Playbook. The section comes first, since the check
-// needs the Playbook's text alone: a catalog that hasn't loaded, or a cluster out of reach, doesn't hold it up. Its error
-// doesn't hold up the rules either: the plan reaches the engine all the same, and the Playbook is reconciled again. A
-// Playbook that is gone withdraws its plan.
+// needs the Playbook's text alone: a catalog that hasn't loaded, or a cluster out of reach, doesn't hold it up. Its
+// error doesn't hold up the rules either: the plan reaches the engine all the same, unless the catalog or a cluster
+// isn't read yet, when the next try follows the back-off. A Playbook that is gone withdraws its plan.
 func (r *PlaybookReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var pb configv1beta1.Playbook
 	if err := r.Get(ctx, req.NamespacedName, &pb); err != nil {

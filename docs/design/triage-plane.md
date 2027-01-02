@@ -285,8 +285,11 @@ status:
   status. The metric `vexplain_ready` has a series for the section, with the kind `Playbook triage`
   ([metrics](metrics.md), section 4): 1 while the condition is true for the Playbook's generation, else 0, and none for
   a playbook without the section. So the alert on `vexplain_ready` fires after 15 minutes.
-- **The triage section never holds up the rules.** When the condition can't be written, the rules take effect all the
-  same, and the write is tried again.
+- **A wrong triage section never holds up the rules.** When the condition can't be written, the rules take effect all
+  the same, and the write is tried again. In two rare cases they take effect later, and the results stay as they were
+  until then: when the write fails while the hub's evidence or a cluster isn't read yet, since the pause before the next
+  try can then grow to about 17 minutes; and when the API server doesn't answer the write, until it does or the
+  connection ends.
 - **The triage plane owns the check.** The manager's setup hands it to the Playbook controller, as it hands in the
   catalog, so the controller that compiles the rules doesn't import the agent's code.
 
