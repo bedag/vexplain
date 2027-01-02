@@ -164,8 +164,12 @@ object of each kind that the collector watches before it answers, and leaves out
 - **If a read fails, the collector is `CollectorFailing`,** with the API server's message. vexplain closes its stream,
   and its records count as stale once its grace is over, 300 seconds by default. The findings that rest on them are then
   held open, so no old pass stands.
-- **After a failure, it is healthy again only once its own watches have started again.** That can take a minute longer.
-  Until then the collector holds its old records, and vexplain would take them for current ones.
+- **After a failure, it is healthy again only once its own watches have started again.** That can take a minute longer,
+  or as long as the answer's `Retry-After` asked for. Until then the collector holds its old records, and vexplain would
+  take them for current ones.
+- **A 404 fails the check too, as long as the collector goes on watching the kind.** It can come from a proxy in front
+  of the API server, and the collector then still holds its old records. Once the collector stops that watch, the check
+  leaves the kind out after 90 seconds.
 - **This is a health check, and it controls nothing.** An author can leave the line out, just as any program can give a
   wrong answer to a readiness probe. The old records of such a collector then go on counting after a failure. What a
   collector may do is up to the role that an admin binds, and whether it tells the truth is up to its author. So an
@@ -233,7 +237,13 @@ APIs](api-versions.md#4-what-vexplain-promises)). Teams' pull secrets are the de
   be refused, not dropped, for longer than its grace, while the API server goes on for others. The collector then asks
   for its old watch again. If that is too old to go on, the API server answers with success first and sends the error
   after it, so the check takes the watch for one that runs. Some 20 lines could close this, but only by a guess from how
-  soon a watch ends.
+  soon a watch ends. The same can happen after a time in which the API server answered `429 Too Many Requests`.
+- **A collector that goes on watching a kind that was removed on purpose stays `CollectorFailing`,** until its pod
+  restarts or the kind is back. `network-reach`, the one built-in collector that watches kinds that a cluster may not
+  have, stops such a watch by itself.
+- **The check can't see every broken answer.** If something in front of the API server answers with status 200 and a
+  page of its own, breaks the answers off midway, or fails each long list after its first page, old records can count
+  for as long as that lasts, and up to a minute after.
 - **A collector's health now depends on its cluster's API server.** When that restarts, all collectors there that watch
   it can become `CollectorFailing` at once, and they send all their records again afterwards. Within the grace, no
   result changes.

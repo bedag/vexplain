@@ -214,7 +214,8 @@ collector does this.
 
   `kubeaccess` is a package of [the SDK](#the-go-sdk). At each health check it reads one object of each kind that
   the collector's informers list and watch, and only its metadata. After a failure it also waits until they have
-  read again.
+  read again. So watch only kinds that the cluster serves, and stop the informer of one that it no longer serves. One
+  that goes on asking keeps the check failing.
 - **For another source,** such as a repository, give `CheckSource` a function of your own. The simplest returns the
   error of the last read, and nil if that worked. Keep reading while it fails, on a timer or in the check itself:
   vexplain asks the collector for nothing then, so the last error would stay for good. It has 5 seconds. The error ends
