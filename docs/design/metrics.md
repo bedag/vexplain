@@ -86,10 +86,11 @@ vexplain_up_to_date_timestamp_seconds{part="answers", cluster="cluster-a", name=
   Verdict can wait for minutes behind a broad Investigation. While nothing takes a Verdict up, the results don't know
   what somebody decided.
 - **The vulnerabilities are as old as the oldest database behind them.** So one time tells of two problems: a
-  database that no longer updates, and answers that fail to be renewed after an update. An old answer goes on counting
-  as current, so nothing else says it. Each answer keeps when its database was built, so that the hub still knows it
-  after a restart. Five days is the age at which Grype itself refuses its database. vexplain's collector goes on with
-  an older one, so that it also works without internet access.
+  database that no longer updates, and answers that fail to be renewed after an update. An answer counts for five days
+  from its last match, and then its image is an error. One that is matched again on an old database goes on counting,
+  so nothing else says that. Each answer keeps when its database was built, so that the hub still knows it after a
+  restart. Five days is the age at which Grype itself refuses its database. vexplain's collector goes on with an older
+  one, so that it also works without internet access.
 - **The times begin when the hub sees a Spoke or a Collector,** so one whose workers never start is told as well. A
   restart of the hub starts them anew: what was out of date before is told again 15 minutes later.
 
@@ -146,8 +147,8 @@ vexplain_results{playbook="container-cves", cluster="cluster-a", outcome="error"
 **The picture has holes** when something has been an error for a whole day. Every new image waits some minutes for its
 first scan, so at some moment of most days something isn't judged yet. What stays is a hole, such as an image whose
 registry asks for a login. An outage can turn every image into an error, so its time doesn't count (section 6 says how
-the hub knows). A count can't tell one image that stays from many that follow each other. Where new images come without
-a pause for a whole day, the limit has to be longer.
+the hub knows, and that the scanner's is an exception). A count can't tell one image that stays from many that follow
+each other. Where new images come without a pause for a whole day, the limit has to be longer.
 
 **A record that vexplain refuses is a hole too,** and one that no result shows. A record that is too large,
 or that doesn't match its type's schema, is dropped, and its subject looks as if there were nothing to know about it.
@@ -177,6 +178,10 @@ news, and that design wants no alert then. The series is missing as long as
 
 It is back once everything has been judged again. Whoever does without such a collector for good deletes it rather than
 silence its alert, since no finding is told while it is away.
+
+**The scanner isn't such a collector** unless a rule reads its evidence. An image's vulnerabilities count for five days
+without it. Then every image is an error and the count stays, so the alerts about new actions and about holes can fire.
+`VexplainNotReady` has told of the scanner long before, unless its Collector was deleted.
 
 Otherwise the count is there for every playbook, and reads 0 also for one whose rules give no urgency. The alert about
 holes needs that: it takes a missing count for an outage.
@@ -434,8 +439,9 @@ flowchart LR
 - **The times:** a worker that hangs, a record that fails again and again, a refused list of evidence and of namespaces,
   a quiet cluster, a set that stops and starts again, a database that gets old, and answers that fail after an update.
 - **The counts:** equal to the stored results after a run that creates, changes and deletes, after a restart, and once a
-  playbook or a Spoke is gone. What needs action is missing during each kind of outage, until all is judged again. It
-  isn't missing for a cluster that never had the collector, and reads 0 for a playbook without an urgency.
+  playbook or a Spoke is gone. What needs action is missing during each kind of outage that section 6 lists, until all
+  is judged again. It isn't missing for a cluster that never had the collector, and reads 0 for a playbook without an
+  urgency.
 - **On kind, with a Prometheus:** a plain install raises no alert, and without the right to read one cluster's evidence,
   `VexplainOutOfDate` fires for that cluster alone. In the end-to-end suite, a cluster's counts equal the hub's own
   Results of that cluster, by outcome, and the Spoke of a stopped cluster reads 0.

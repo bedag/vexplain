@@ -444,6 +444,8 @@ collector.Operation{
   or a feed of the collector ([schedules and feeds](#schedules-and-feeds)). After a restart, or a stream that was out
   of reach or missed a change, it compares the answers' stamps, `vexplain.bedag.ch/inputs` and
   `vexplain.bedag.ch/feeds`, and asks again exactly those whose inputs or feeds changed.
+- **Give a type a maximum age if its answers rest on data that changes,** such as a vulnerability database. Without one,
+  an answer that can't be renewed counts until a new one replaces it, and a pass that rests on it stays for as long.
 - **An upgrade asks nothing again by itself.** A collector whose answers should be redone after a fix says so through a
   feed of its own, such as the version of its analysis.
 - **Answers go when nothing needs them.** An `EverySubject` answer goes 24 hours after the last stream record about its
@@ -1078,6 +1080,14 @@ only while a pod exists.
 - Its database is its feed, `vulnerability-db`. Its schedule `database` updates it every six hours, and its stream
   carries no record and says when the database in use was replaced: vexplain then matches every image again. Without
   a database, `match` fails with `UNAVAILABLE`.
+- **Its answers count for five days,** and an admin can shorten that with `spec.produces`. In normal running they never
+  get that old, since a new database comes every day. An image whose match keeps failing, or whose SBOM is gone and
+  can't be made again, becomes an `error` then. Its known findings stay, and those that a rule or a Verdict had passed
+  are open again. The same happens to every image when the scanner is away for that long, since `match` needs an SBOM
+  whose collector is alive.
+- **An old database doesn't end an answer.** When no new one comes, as in a cluster without internet, each image is
+  matched again on the old one before the five days are over, and its pass stays. Only the alert
+  [VexplainVulnerabilitiesOld](metrics.md#vexplainvulnerabilitiesold) tells you.
 - Its settings: `maxConcurrent`, how many images it matches at once, 2 by default; `databaseUpdates`, `Online` or
   `Offline`; and `seedDatabase`, a database to start from in a cluster without internet.
 

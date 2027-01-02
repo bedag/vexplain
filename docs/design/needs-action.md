@@ -301,14 +301,17 @@ a workload counts as reached from outside unless evidence says otherwise.
   reached or not, and goes back afterwards. Assumed the other way round, a workload that the internet reaches would
   look less urgent only because the hub lost sight of it. The property tells the assumed ones apart.
 - **A person's decision can go missing too.** What a person passed is back on the list until the collector returns, in
-  two outages. While the triage collector is away, no fresh record says that somebody passed it. Where another rule
+  three outages. While the triage collector is away, no fresh record says that somebody passed it. Where another rule
   then settles it as fail or warn, as `known-exploited` does, nothing tells it apart. While the vulnerabilities
-  collector is away, every pass is held open, and `missingEvidence` says so. A pass that the hub holds open since it
-  restarted while the cluster is out of reach ([data plane](data-plane.md), section 6.3) stays off the list: of its
+  collector is away, every pass is held open, and `missingEvidence` says so. The same happens once the scanner has been
+  away for five days, since the vulnerabilities can't be matched again without it. A pass that the hub holds open since
+  it restarted while the cluster is out of reach ([data plane](data-plane.md), section 6.3) stays off the list: of its
   properties it keeps none, the urgency included.
 - **So the alerts stay quiet during an outage:** as long as a collector whose records the playbook reads is away, for
-  its cluster if it runs in one, and for all of them if it runs on the hub. They don't leave out what is assumed for
-  good: a cluster that never had an exposure collector has only assumed urgencies, and would never raise an alert.
+  its cluster if it runs in one, and for all of them if it runs on the hub. The scanner's outage is the exception: no
+  rule of the sample reads its evidence, so the alerts can fire after the five days. They don't leave out what is
+  assumed for good: a cluster that never had an exposure collector has only assumed urgencies, and would never raise an
+  alert.
 - **A use case whose urgency rests on evidence ends with a rule that needs none, where it can.** The ConfigMap's
   can't: without evidence, nothing says that a ConfigMap holds a credential. Its finding is then held open, names the
   type in `missingEvidence`, and is off the list until the collector is back.
