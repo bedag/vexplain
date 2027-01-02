@@ -1662,6 +1662,24 @@ func TestRuntimesGetTheDeclarationOfAReadyCollector(t *testing.T) {
 	require.Nil(t, first.last())
 }
 
+// A collector that nobody gave its permissions can't read its source from its first check on.
+func TestACollectorThatNeverCouldReadItsSourceIsNeverUsed(t *testing.T) {
+	e := newGraceEnv(t)
+	e.collector.failSource("pods is forbidden")
+	recorded := &recordingRuntime{}
+	r := e.start()
+	r.Runtimes = []configcontroller.CollectorRuntime{recorded}
+	e.reconcile(r)
+	e.makeAvailable()
+	e.serve()
+
+	require.Equal(t, configv1beta1.ReasonNoData, e.reconcile(r).Reason)
+	require.Nil(t, recorded.last())
+	e.now = e.now.Add(configcontroller.HealthGrace)
+	require.Equal(t, configv1beta1.ReasonCollectorFailing, e.reconcile(r).Reason)
+	require.Nil(t, recorded.last())
+}
+
 func TestADeletedCollectorWaitsForItsRuntimes(t *testing.T) {
 	e := newGraceEnv(t)
 	forgetting := &recordingRuntime{forgetErr: errors.New("the copies can't be deleted")}

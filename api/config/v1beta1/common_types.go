@@ -123,8 +123,9 @@ const (
 	ReasonWrongRole = "WrongRole"
 	// ReasonNoData means a check of the collector failed within the grace after the operator's
 	// start, or after the operator issued the collector's certificate, which the collector may not
-	// have loaded yet, so its health is not known. Ready is Unknown, and the collector is still
-	// used.
+	// have loaded yet, so its health is not known. Ready is Unknown, and until it is True the operator
+	// keeps the collector's stream closed, runs none of its operations and schedules, and doesn't renew
+	// its records, which stay current for spec.graceSeconds after the last renewal.
 	ReasonNoData = "NoData"
 	// ReasonAvailable means the last probe of a model endpoint succeeded. Ready is True.
 	ReasonAvailable = "Available"
@@ -157,7 +158,7 @@ const (
 	// ReasonProgressing means the Deployment of the collector is rolling out: the Deployment
 	// controller hasn't seen its spec yet, a replica of the spec is missing or still starting, or
 	// an older one is left. The collector that answers may be an older one, or none yet, so the
-	// operator asks it nothing. Ready is Unknown, and the collector is still used.
+	// operator asks it nothing. Ready is Unknown, and the collector isn't used, as with NoData.
 	ReasonProgressing = "Progressing"
 	// ReasonPackageInvalid means the collector's answer to GetInfo or GetCapabilities is malformed:
 	// it names no collector or version, declares a type of evidence outside the pattern or without a
