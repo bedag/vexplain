@@ -190,11 +190,13 @@ it. The managers need no Secret of another namespace, but for the three certific
 scanner may not read a pod that runs the image, it goes on:
 
 - It takes the logins in `adminPullSecrets`, and those of a pod that it may read.
-- In the hub's own namespace it can always read pods, ServiceAccounts and Secrets, since its own Role allows it.
+- In the hub's own namespace it can always read pods, ServiceAccounts and Secrets, since its own Role allows it. The
+  clusters' tokens and the key of vexplain's own authority are among them.
 - Without a pod to go by, it tries up to four of the image's repositories, those of the hub's own cluster first.
   Otherwise an image could fail that this cluster pulls without any login.
 - If the pull fails, its error says so: `registry artifacts.example: no credentials worked, no pull secret holds a login
-  for it; the scanner isn't allowed to read some of the pods that run the image`.
+  for it; the scanner isn't allowed to read some of the pods that run the image`. The same sentence can come for a pod
+  that is gone, since without the permission the API server answers alike.
 
 An image that was never scanned and that the scanner can't pull has no findings. In a playbook that lists findings, each
 workload that runs it then has an error as its result. This lists what couldn't be judged, these workloads among it:
