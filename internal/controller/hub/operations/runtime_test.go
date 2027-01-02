@@ -78,7 +78,7 @@ import (
 
 // These tests run the runtime against a hub API server in the test's process, over a memory store, on a fake clock. A
 // fake Invoker hands the runtime the answers that each test scripts, and an index of the hub's records tells the runtime
-// of each change, as the Hub's index does. One test runs the Hub itself, on the real clock.
+// of each change, as the Hub's index does. The tests with startHub run the Hub itself, on the real clock.
 
 // The collectors of the tests: workloads says in the cluster local where each image runs; on the hub, the scanner scans
 // each image that runs into its SBOM, and vulnerabilities matches each SBOM with a database of its own.
@@ -1448,8 +1448,70 @@ func (unservedStore) Held(context.Context, string) (map[string]string, error) {
 // packages gives the image's own result as an error whose message says why the findings are missing, down to the status
 // of the scan that failed.
 func TestAFailureNamesItsStatusInTheFindings(t *testing.T) {
+	api, invoker, _ := startHub(t, collectorOf(scanner, scannerDeclared()), collectorOf(vulnerabilities, vulnerabilitiesDeclared()))
+
+	invoker.call(t, 0).end(status.Error(codes.NotFound, "manifest unknown"))
+
+	const why = "match of vulnerabilities waits for ch.bedag.vexplain.sbom.v1: scan of scanner failed: " +
+		"NotFound: manifest unknown"
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		var list fleetv1beta1.ResultList
+		if !assert.NoError(collect, api.List(t.Context(), &list,
+			client.MatchingLabels{fleetv1beta1.LabelPlaybook: reading.Playbook})) || !assert.Len(collect, list.Items, 1) {
+			return
+		}
+		own := list.Items[0]
+		assert.Equal(collect, fleetv1beta1.OutcomeError, own.Outcome)
+		assert.True(collect, strings.HasSuffix(ptr.Deref(own.Message, ""), why), ptr.Deref(own.Message, ""))
+	}, wait, 20*time.Millisecond)
+}
+
+// A match that fails on every new database doesn't leave an old pass standing: once the record reaches its maximum age,
+// the image's own result is an error that says why, and the finding that was known stays.
+func TestAPassEndsAtTheMaximumAgeWhileTheMatchFails(t *testing.T) {
+	const maxAge = 10 * time.Second
+	d := declaredBy(vulnerabilitiesDeclared().Capabilities, olderDB)
+	d.Capabilities.Produces[0].MaxAge = maxAge
+	api, invoker, rt := startHub(t, collectorOf(scanner, scannerDeclared()), collectorOf(vulnerabilities, d))
+	requireResults := func(own fleetv1beta1.Outcome, message string) {
+		t.Helper()
+		require.EventuallyWithT(t, func(collect *assert.CollectT) {
+			var list fleetv1beta1.ResultList
+			if !assert.NoError(collect, api.List(t.Context(), &list,
+				client.MatchingLabels{fleetv1beta1.LabelPlaybook: reading.Playbook})) || !assert.Len(collect, list.Items, 2) {
+				return
+			}
+			for _, r := range list.Items {
+				if r.Finding == nil {
+					assert.Equal(collect, own, r.Outcome)
+					assert.Contains(collect, ptr.Deref(r.Message, ""), message)
+					continue
+				}
+				assert.Equal(collect, "CVE-2026-1111", r.Finding["vulnerabilityID"])
+				assert.Equal(collect, fleetv1beta1.OutcomeFail, r.Outcome)
+			}
+		}, wait, poll)
+	}
+
+	invoker.call(t, 0).answer(t, sbomOf(image, "openssl"))
+	matched := at(vulnerableOf(image), time.Now().Truncate(time.Second))
+	matched.CoveragePercent = ptr.To[int32](100)
+	matched.Data = json.RawMessage(`{"vulnerabilities": [{"vulnerabilityID": "CVE-2026-1111", "packageID": "pkg-a"}]}`)
+	invoker.call(t, 1).answer(t, matched)
+	requireResults(fleetv1beta1.OutcomePass, "")
+
+	rt.Feed(vulnerabilities, newerDB, nil)
+	invoker.call(t, 2).end(status.Error(codes.DeadlineExceeded, "too slow"))
+
+	requireResults(fleetv1beta1.OutcomeError, "past its maximum age of 10s: match of vulnerabilities failed: DeadlineExceeded: too slow")
+	require.False(t, time.Now().Before(matched.Time.Add(maxAge)), "the record counts until its maximum age")
+}
+
+// startHub starts the Hub and the runtime on the real clock, with the playbook imageReview, for an image that runs and
+// the collectors scanning and matching.
+func startHub(t *testing.T, scanning, matching hubCollector) (client.WithWatch, *fakeInvoker, *operations.Runtime) {
+	t.Helper()
 	config, api := hubAPI(t)
-	scanning, matching := collectorOf(scanner, scannerDeclared()), collectorOf(vulnerabilities, vulnerabilitiesDeclared())
 	copied, err := records.FleetEvidence(presenceOf(image), workloads, local)
 	require.NoError(t, err)
 	require.NoError(t, api.Create(t.Context(), copied))
@@ -1487,21 +1549,7 @@ func TestAFailureNamesItsStatusInTheFindings(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, plan.Readiness().Ready, plan.Readiness().Message)
 	h.SetPlan(plan)
-
-	invoker.call(t, 0).end(status.Error(codes.NotFound, "manifest unknown"))
-
-	const why = "match of vulnerabilities waits for ch.bedag.vexplain.sbom.v1: scan of scanner failed: " +
-		"NotFound: manifest unknown"
-	require.EventuallyWithT(t, func(collect *assert.CollectT) {
-		var list fleetv1beta1.ResultList
-		if !assert.NoError(collect, api.List(t.Context(), &list,
-			client.MatchingLabels{fleetv1beta1.LabelPlaybook: reading.Playbook})) || !assert.Len(collect, list.Items, 1) {
-			return
-		}
-		own := list.Items[0]
-		assert.Equal(collect, fleetv1beta1.OutcomeError, own.Outcome)
-		assert.True(collect, strings.HasSuffix(ptr.Deref(own.Message, ""), why), ptr.Deref(own.Message, ""))
-	}, wait, 20*time.Millisecond)
+	return api, invoker, rt
 }
 
 // imageReview is a playbook on the images, whose findings are their vulnerable packages, reported on the Deployments
