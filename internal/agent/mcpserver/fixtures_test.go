@@ -26,6 +26,7 @@ import (
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
@@ -81,6 +82,9 @@ const (
 
 	cantBeShown = "can be shown"
 )
+
+// everyOutcome is all that an agent may propose.
+var everyOutcome = []string{pass, "Skip", "Fail", "Warn"}
 
 var caseTools = []string{getCase, queryEvidence, searchEvidence, readEvidence, submitProposal, submitNoVerdict}
 
@@ -244,4 +248,42 @@ func withData(evidenceType string, data json.RawMessage) func(*mcpservertest.Set
 // withLimits gives the setup's profile the limits.
 func withLimits(limits configv1alpha1.AgentLimits) func(*mcpservertest.Setup) {
 	return func(c *mcpservertest.Setup) { c.Profile.Spec.Limits = ptr.To(limits) }
+}
+
+// wrongSection is what the Playbook's controller says of a triage section with a wrong name.
+const wrongSection = `validations[not-in-shop]: no type under include has the name "sbon" (the names are sbom)`
+
+// sectionIs makes the playbook's controller have found the triage section to be of the status, as it is now.
+func sectionIs(status metav1.ConditionStatus) func(*configv1beta1.Playbook) {
+	return func(pb *configv1beta1.Playbook) {
+		pb.Status.Conditions = []metav1.Condition{{Type: configv1beta1.ConditionTriageValid, Status: status,
+			Reason: "Checked", Message: wrongSection, ObservedGeneration: pb.Generation,
+			LastTransitionTime: metav1.NewTime(mcpservertest.Start)}}
+	}
+}
+
+// sectionChecks are the states of the condition on the triage section in which a case of the default playbook is
+// neither taken nor gets a proposal, and what the tools answer then.
+var sectionChecks = map[string]struct {
+	change func(*configv1beta1.Playbook)
+	answer string
+}{
+	"missing": {func(pb *configv1beta1.Playbook) { pb.Status.Conditions = nil }, notCheckedYet},
+	"older":   {func(pb *configv1beta1.Playbook) { pb.Generation++ }, notCheckedYet},
+	"false":   {sectionIs(metav1.ConditionFalse), casesWait},
+	"unknown": {sectionIs(metav1.ConditionUnknown), casesWait},
+}
+
+const (
+	notCheckedYet = "the Playbook container-cves was just changed and isn't checked yet: try again in a few seconds"
+	casesWait     = "the triage section of the Playbook container-cves isn't valid, so its cases wait: " + wrongSection
+)
+
+// changePlaybook changes the served playbook, its status too.
+func changePlaybook(t *testing.T, s *mcpservertest.Served, change func(*configv1beta1.Playbook)) {
+	t.Helper()
+	var pb configv1beta1.Playbook
+	require.NoError(t, s.Client.Get(t.Context(), client.ObjectKey{Name: mcpservertest.Playbook}, &pb))
+	change(&pb)
+	require.NoError(t, s.Client.Update(t.Context(), &pb))
 }

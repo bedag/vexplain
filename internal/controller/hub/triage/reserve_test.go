@@ -333,3 +333,39 @@ func TestAConflictOnTheQueueOfACaseIsRetried(t *testing.T) {
 	}
 	require.Equal(t, ptr.To[int32](3), w.investigation(t).Status.Cases.Charged)
 }
+
+// While the playbook's controller hasn't checked the triage section as it is now, an Investigation hands out nothing,
+// keeps its status, and looks again within seconds. While the section isn't valid, it says so. Once the section is
+// valid, the next look hands out.
+func TestAnInvestigationWaitsForThePlaybooksCheck(t *testing.T) {
+	for name, tc := range sectionChecks {
+		t.Run(name, func(t *testing.T) {
+			inv := investigationWith(3, nil)
+			inv.Finalizers = []string{"triage.vexplain.bedag.ch/investigation"}
+			w := newWorld(t, inv, interceptor.Funcs{}, tc.change)
+			before := w.investigation(t)
+
+			result, err := w.reconciler.Reconcile(t.Context(), ctrl.Request{NamespacedName: w.key})
+			require.NoError(t, err)
+			require.Zero(t, w.assessments(t))
+			got := w.investigation(t)
+			if tc.says {
+				require.Zero(t, result)
+				ready := meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionReady)
+				require.NotNil(t, ready)
+				require.Equal(t, metav1.ConditionFalse, ready.Status)
+				require.Equal(t, configv1beta1.ReasonInvalid, ready.Reason)
+				require.Equal(t, "The triage section of the Playbook cves isn't valid, so nothing is handed out: "+
+					wrongSection, ready.Message)
+				require.True(t, meta.IsStatusConditionTrue(got.Status.Conditions, configv1beta1.ConditionStalled))
+			} else {
+				require.Equal(t, ctrl.Result{RequeueAfter: 5 * time.Second}, result)
+				require.Equal(t, before, got)
+			}
+
+			changePlaybook(t, w.c, checkedValid)
+			require.NoError(t, w.reconcile(t))
+			require.Equal(t, 3, w.assessments(t))
+		})
+	}
+}

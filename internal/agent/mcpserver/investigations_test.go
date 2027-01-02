@@ -736,3 +736,25 @@ func TestNothingStartedFitsAnAnswer(t *testing.T) {
 	require.NotContains(t, text, `"groupsLeft":0`)
 	require.LessOrEqual(t, len(text), maxAnswer)
 }
+
+// A playbook whose triage section isn't valid starts nothing, and nobody is asked: the answer says what is wrong. One
+// that isn't checked yet starts all the same, and its Investigation waits for the check.
+func TestStartTellsThatThePlaybooksTriageSectionIsWrong(t *testing.T) {
+	for name, tc := range sectionChecks {
+		t.Run(name, func(t *testing.T) {
+			s, namespace := investigationsOf(t, asMCP, open, func(c *mcpservertest.Setup) { tc.change(c.Playbook) })
+			session, args := asks(t, s, alice, accept, "", nil), map[string]any{argValue: lookedUp}
+			if tc.answer == notCheckedYet {
+				_, state := askedFor(t, session, startInvestigation, args)
+				answeredFor(t, session, startInvestigation, args, state)
+				require.Len(t, investigationsIn(t, namespace), 1)
+				return
+			}
+			got := answer(t, session, startInvestigation, args)
+			require.Equal(t, false, got["written"])
+			require.Equal(t, []any{map[string]any{argPlaybook: mcpservertest.Playbook,
+				"why": "its triage section isn't valid, so none of its cases is handed out: " + wrongSection}}, got["notStarted"])
+			require.Empty(t, investigationsIn(t, namespace))
+		})
+	}
+}

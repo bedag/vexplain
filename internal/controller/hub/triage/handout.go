@@ -107,11 +107,11 @@ type sendResult struct {
 // cases.Order: the agent and the profile must be enabled and ready, the runner reachable as configured, each case's
 // Investigation must want it, and a case whose last hand-out failed must be due. An Interactive profile's cases go to
 // people instead, as toPeople says. Every queued case of the profile that isn't handed out says why in its Ready
-// condition. It returns when the first case that waits for its pause is due, or the zero time. The Assessments are
-// listed from the API server, not the cache, since a cached list that lags behind the last hand-out would count one
-// running case too few, and the controller reconciles one Assessment at a time, so that no two dispatches count at
-// once. A running case that is being deleted counts until it is gone, so that its place isn't given away before its
-// run is cancelled.
+// condition, but for one whose playbook was just changed and isn't checked yet. It returns when the first case that
+// waits for its pause is due, or the zero time. The Assessments are listed from the API server, not the cache, since a
+// cached list that lags behind the last hand-out would count one running case too few, and the controller reconciles
+// one Assessment at a time, so that no two dispatches count at once. A running case that is being deleted counts until
+// it is gone, so that its place isn't given away before its run is cancelled.
 //
 // shortcut: each dispatch lists every Assessment from the API server, and the results of each queued playbook when the
 // queue is longer than the room; keep the counts in memory when the number of Assessments shows in the API server's load.
@@ -119,26 +119,9 @@ func (r *assessments) dispatch(ctx context.Context, profileName string, now time
 	if profileName == "" {
 		return time.Time{}, nil
 	}
-	var list triagev1alpha1.AssessmentList
-	if err := r.reader.List(ctx, &list); err != nil {
-		return time.Time{}, fmt.Errorf("list the Assessments: %w", err)
-	}
-	var running, queued []*triagev1alpha1.Assessment
-	for i := range list.Items {
-		a := &list.Items[i]
-		switch {
-		case readyReason(a) == triagev1alpha1.ReasonRunning && ptr.Deref(a.Status.AgentProfile, "") == profileName &&
-			controllerutil.ContainsFinalizer(a, ledgerFinalizer):
-			running = append(running, a)
-		case phaseOf(a) == queuedPhase && a.Status.InvestigationRef != nil:
-			name, err := r.profileNameOf(ctx, a)
-			if err != nil {
-				return time.Time{}, err
-			}
-			if name == profileName {
-				queued = append(queued, a)
-			}
-		}
+	running, queued, err := r.casesOf(ctx, profileName)
+	if err != nil {
+		return time.Time{}, err
 	}
 	if len(queued) == 0 {
 		return time.Time{}, nil
@@ -196,6 +179,41 @@ func (r *assessments) dispatch(ctx context.Context, profileName string, now time
 		}
 	}
 	return next, nil
+}
+
+// casesOf returns the running cases of the profile, and the queued ones whose playbook's triage section is valid. A
+// case whose section isn't valid says so in its Ready condition. One whose section isn't checked yet is left as it is:
+// a write would wake it again, and every other case of a long queue too. The tick's look comes back to it.
+func (r *assessments) casesOf(ctx context.Context, profileName string) (
+	running, queued []*triagev1alpha1.Assessment, err error) {
+	var list triagev1alpha1.AssessmentList
+	if err := r.reader.List(ctx, &list); err != nil {
+		return nil, nil, fmt.Errorf("list the Assessments: %w", err)
+	}
+	for i := range list.Items {
+		a := &list.Items[i]
+		switch {
+		case readyReason(a) == triagev1alpha1.ReasonRunning && ptr.Deref(a.Status.AgentProfile, "") == profileName &&
+			controllerutil.ContainsFinalizer(a, ledgerFinalizer):
+			running = append(running, a)
+		case phaseOf(a) == queuedPhase && a.Status.InvestigationRef != nil:
+			name, valid, err := r.profileNameOf(ctx, a)
+			switch {
+			case err != nil:
+			case name != profileName || valid == nil:
+				// Another profile's, or not checked yet.
+			case valid.Status != metav1.ConditionTrue:
+				err = r.wait(ctx, a, fmt.Sprintf("The triage section of the Playbook %s isn't valid: %s",
+					a.Spec.PlaybookRef.Name, valid.Message))
+			default:
+				queued = append(queued, a)
+			}
+			if err != nil {
+				return nil, nil, err
+			}
+		}
+	}
+	return running, queued, nil
 }
 
 // ready returns the profile of the name, and why it can't take cases now, if it can't: the agent is disabled, or the

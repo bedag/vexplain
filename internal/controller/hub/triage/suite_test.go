@@ -41,6 +41,7 @@ import (
 	clusterv1beta1 "github.com/bedag/vexplain/api/cluster/v1beta1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	fleetv1beta1 "github.com/bedag/vexplain/api/fleet/v1beta1"
+	"github.com/bedag/vexplain/internal/agent/check"
 	"github.com/bedag/vexplain/internal/agent/evidence"
 	"github.com/bedag/vexplain/internal/agent/ledger"
 	"github.com/bedag/vexplain/internal/agent/ledger/api"
@@ -48,8 +49,11 @@ import (
 	"github.com/bedag/vexplain/internal/apiserver/server/servertest"
 	"github.com/bedag/vexplain/internal/apiserver/store"
 	"github.com/bedag/vexplain/internal/apitest"
+	"github.com/bedag/vexplain/internal/catalog"
+	hubconfig "github.com/bedag/vexplain/internal/controller/hub/config"
 	"github.com/bedag/vexplain/internal/controller/hub/triage"
 	"github.com/bedag/vexplain/internal/fleetclient"
+	"github.com/bedag/vexplain/internal/playbook"
 	"github.com/bedag/vexplain/internal/setup"
 	"github.com/bedag/vexplain/internal/testenv"
 )
@@ -147,6 +151,13 @@ var _ = BeforeSuite(func() {
 	env := testenv.Start(setup.Options{OperatorNamespace: operatorNamespace, Mode: setup.ModeSpoke})
 	k8sClient = env.Client
 	env.StartManager(setup.CacheOptions(operatorNamespace), func(mgr ctrl.Manager) error {
+		// The Playbook controller checks the triage sections, as in the hub's manager. Its catalog never loads, so it
+		// compiles no rules.
+		if err := (&hubconfig.PlaybookReconciler{Client: mgr.GetClient(), Scheme: mgr.GetScheme(), Catalog: catalog.New(),
+			Plans: noPlans{}, Triage: check.Triage, Recorder: mgr.GetEventRecorder("vexplain")}).
+			SetupWithManager(mgr); err != nil {
+			return err
+		}
 		_, err := triage.Register(mgr, triage.Options{
 			Hub: apitest.Paged(hub), Evidence: reader, Ledger: hubLedger, A2A: runner, MCPURL: mcpURL, AgentURL: agentURL,
 			OperatorNamespace: operatorNamespace, Clock: fakeClock, RecordChanges: recordChanges,
@@ -159,6 +170,13 @@ var _ = BeforeSuite(func() {
 		Expect(k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name}})).To(Succeed())
 	}
 })
+
+// noPlans is a PlanSink that does nothing.
+type noPlans struct{}
+
+func (noPlans) SetPlan(*playbook.Plan)    {}
+func (noPlans) DeletePlan(string)         {}
+func (noPlans) CatalogGeneration() uint64 { return 0 }
 
 // hubMapper knows the fleet Results and LedgerEntries, the kinds that the controller reads from the hub API server.
 func hubMapper() meta.RESTMapper {

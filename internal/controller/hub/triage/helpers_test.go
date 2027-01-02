@@ -26,6 +26,7 @@ import (
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
@@ -77,10 +78,58 @@ func resultOf(playbook string, subject fleetv1beta1.ObjectRef, finding map[strin
 	}
 }
 
-// triagePlaybook is a playbook of the name with a triage section without match conditions.
+// wrongSection is what the Playbook's controller says of a triage section with a wrong name.
+const wrongSection = `validations[not-in-shop]: no type under include has the name "sbon" (the names are sbom)`
+
+// triageValid is the condition on a playbook's triage section as its controller writes it for the generation.
+func triageValid(status metav1.ConditionStatus, generation int64) metav1.Condition {
+	c := metav1.Condition{Type: configv1beta1.ConditionTriageValid, Status: status, Reason: configv1beta1.ReasonInvalid,
+		Message: wrongSection, ObservedGeneration: generation, LastTransitionTime: metav1.Now()}
+	if status == metav1.ConditionTrue {
+		c.Reason, c.Message = configv1beta1.ReasonValid, "The triage section's expressions compile."
+	}
+	return c
+}
+
+// sectionChecks are the states of the condition on a triage section in which nothing of the playbook is handed out, and
+// whether the condition says why.
+var sectionChecks = map[string]struct {
+	change func(*configv1beta1.Playbook)
+	says   bool
+}{
+	"missing": {change: func(pb *configv1beta1.Playbook) { pb.Status.Conditions = nil }},
+	"older":   {change: func(pb *configv1beta1.Playbook) { pb.Generation++ }},
+	"older and false": {change: func(pb *configv1beta1.Playbook) {
+		pb.Status.Conditions = []metav1.Condition{triageValid(metav1.ConditionFalse, pb.Generation)}
+		pb.Generation++
+	}},
+	"false": {says: true, change: func(pb *configv1beta1.Playbook) {
+		pb.Status.Conditions = []metav1.Condition{triageValid(metav1.ConditionFalse, pb.Generation)}
+	}},
+	"unknown": {says: true, change: func(pb *configv1beta1.Playbook) {
+		pb.Status.Conditions = []metav1.Condition{triageValid(metav1.ConditionUnknown, pb.Generation)}
+	}},
+}
+
+// checkedValid makes the playbook's controller have found the section valid as it is now.
+func checkedValid(pb *configv1beta1.Playbook) {
+	pb.Status.Conditions = []metav1.Condition{triageValid(metav1.ConditionTrue, pb.Generation)}
+}
+
+// changePlaybook changes the unit tests' playbook in c, its status too.
+func changePlaybook(t *testing.T, c client.Client, change func(*configv1beta1.Playbook)) {
+	t.Helper()
+	var pb configv1beta1.Playbook
+	require.NoError(t, c.Get(t.Context(), client.ObjectKey{Name: playbookName}, &pb))
+	change(&pb)
+	require.NoError(t, c.Update(t.Context(), &pb))
+}
+
+// triagePlaybook is a playbook of the name with a valid triage section without match conditions.
 func triagePlaybook(name string) *configv1beta1.Playbook {
 	return &configv1beta1.Playbook{
 		ObjectMeta: metav1.ObjectMeta{Name: name},
+		Status:     configv1beta1.PlaybookStatus{Conditions: []metav1.Condition{triageValid(metav1.ConditionTrue, 0)}},
 		Spec: configv1beta1.PlaybookSpec{
 			Subject: configv1beta1.GroupKind{Group: ptr.To(subjectGroup), Kind: subjectKind},
 			Triage: &configv1beta1.PlaybookTriage{

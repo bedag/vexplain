@@ -1484,3 +1484,89 @@ func TestTheManagerSaysAtStartWhichAddressItLacks(t *testing.T) {
 	triage.WarnOfMissingAddresses(log, triage.Options{MCPURL: mcpURL, AgentURL: agentURL})
 	require.Empty(t, out.String())
 }
+
+// A queued case waits while the playbook's controller hasn't checked the triage section as it is now, and says nothing
+// of it, and while the section isn't valid, and says why. The look at the queues asks for it all the while, so that it
+// goes out once the section is valid.
+func TestDispatchWaitsForThePlaybooksCheck(t *testing.T) {
+	for name, tc := range sectionChecks {
+		t.Run(name, func(t *testing.T) {
+			r := newRuns(t, queuedBy)
+			changePlaybook(t, r.c, tc.change)
+			before := r.get(t)
+
+			r.reconcile(t)
+			got := r.get(t)
+			if tc.says {
+				require.Equal(t, triagev1alpha1.ReasonQueued, readyOf(got).Reason)
+				require.Equal(t, "The triage section of the Playbook cves isn't valid: "+wrongSection, readyOf(got).Message)
+			} else {
+				require.Equal(t, before, got)
+			}
+			require.Empty(t, r.runner.handles())
+			require.Equal(t, []reconcile.Request{{NamespacedName: client.ObjectKey{Name: r.name}}},
+				triage.Looks(r.reconciler))
+
+			changePlaybook(t, r.c, checkedValid)
+			r.reconcile(t)
+			require.Equal(t, triagev1alpha1.ReasonRunning, readyOf(r.get(t)).Reason)
+			require.Eventually(t, func() bool { return slices.Equal(r.runner.handles(), []string{r.handle(1)}) },
+				waiting, 10*time.Millisecond)
+		})
+	}
+}
+
+// An edit of a playbook wakes each of its queued cases once. None is written while the edit isn't checked, so that no
+// write wakes it again, and the tick's one look then finds every case waiting for a free place as before.
+func TestAnEditWakesALongQueueOnce(t *testing.T) {
+	const queued = 299
+	var names, written []string
+	r := newRuns(t, runningDefault, func(s *runsSetup) {
+		s.profile.Spec.Limits.MaxConcurrentCases = ptr.To[int32](1)
+		inv := investigationWith(10, nil)
+		inv.UID = runInvestigationUID
+		for i := range queued {
+			subject := triagev1alpha1.Subject{Group: subjectGroup, Kind: subjectKind, Name: fmt.Sprintf("queued-%d", i)}
+			a := &triagev1alpha1.Assessment{
+				ObjectMeta: metav1.ObjectMeta{Name: triagev1alpha1.CaseName(playbookName, subject, nil),
+					Labels:     map[string]string{triagev1alpha1.LabelPlaybook: playbookName},
+					Finalizers: []string{ledgerFinalizer}},
+				Spec: triagev1alpha1.AssessmentSpec{PlaybookRef: triagev1alpha1.PlaybookReference{Name: playbookName},
+					Subject: subject},
+				Status: queuedBy(inv, time.Time{}),
+			}
+			names, s.objects = append(names, a.Name), append(s.objects, a)
+		}
+		s.funcs.SubResourceUpdate = func(ctx context.Context, c client.Client, sub string, obj client.Object,
+			opts ...client.SubResourceUpdateOption) error {
+			written = append(written, obj.GetName())
+			return c.SubResource(sub).Update(ctx, obj, opts...)
+		}
+	})
+	lookAt := func(name string) {
+		_, err := r.reconciler.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKey{Name: name}})
+		require.NoError(t, err)
+	}
+	lookAt(names[0])
+	require.Len(t, written, queued, "each case says that it waits for a free place")
+
+	// looks counts the looks at the cases of the names, and at each that a write wakes again, as the watch does.
+	looks := 0
+	settle := func(names ...string) {
+		for len(names) > 0 {
+			written = nil
+			for _, name := range names {
+				lookAt(name)
+				looks++
+			}
+			slices.Sort(written)
+			names = slices.Compact(written)
+			require.LessOrEqual(t, looks, queued+1)
+		}
+	}
+	changePlaybook(t, r.c, func(pb *configv1beta1.Playbook) { pb.Generation++ })
+	settle(names...)
+	changePlaybook(t, r.c, checkedValid)
+	settle(names[0])
+	require.Empty(t, r.runner.handles())
+}

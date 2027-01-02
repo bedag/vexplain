@@ -47,6 +47,7 @@ import (
 	"github.com/bedag/vexplain/internal/agent/gateway"
 	"github.com/bedag/vexplain/internal/agent/identity"
 	"github.com/bedag/vexplain/internal/agent/selection"
+	"github.com/bedag/vexplain/internal/conditions"
 	"github.com/bedag/vexplain/internal/fleetclient"
 )
 
@@ -419,7 +420,6 @@ func (s *Server) planStart(ctx context.Context, args startArgs, namespace string
 		}
 	}
 	planned := plannedStart{namespace: namespace, note: args.Note}
-	maxCases := ptr.Deref(args.MaxCases, defaultMaxCases)
 	// Read without a cache: the Investigation that the last yes wrote must count at once.
 	var existing triagev1alpha1.InvestigationList
 	if len(found) > 0 {
@@ -433,38 +433,12 @@ func (s *Server) planStart(ctx context.Context, args startArgs, namespace string
 		if err := s.o.Client.Get(ctx, client.ObjectKey{Name: w.playbook}, &pb); err != nil {
 			return plannedStart{}, nil, s.unavailable(ctx, "read the Playbook "+w.playbook, err)
 		}
-		if pb.Spec.Triage == nil {
-			skipped = append(skipped, notStarted{w.playbook, "no agent investigates its cases: it has no triage section"})
-			continue
+		inv, open, why, err := s.investigationOf(ctx, args, namespace, &pb, w.selector)
+		if err != nil {
+			return plannedStart{}, nil, err
 		}
-		inv := &triagev1alpha1.Investigation{
-			TypeMeta:   metav1.TypeMeta{APIVersion: triagev1alpha1.GroupVersion.String(), Kind: "Investigation"},
-			ObjectMeta: metav1.ObjectMeta{Namespace: namespace, GenerateName: generatedName(args) + "-"},
-			Spec: triagev1alpha1.InvestigationSpec{
-				PlaybookRef:    triagev1alpha1.PlaybookReference{Name: w.playbook},
-				ResultSelector: &metav1.LabelSelector{MatchLabels: w.selector},
-				Trigger:        &triagev1alpha1.InvestigationTrigger{Type: triagev1alpha1.TriggerOnce},
-				MaxCases:       maxCases,
-			},
-		}
-		if args.Note != "" {
-			inv.Spec.Context = ptr.To(args.Note)
-		}
-		chosen, err := selection.Select(ctx, s.o.Hub, s.o.Evidence, &pb, inv)
-		var conditionErr selection.ConditionError
-		var selectorErr selection.SelectorError
-		switch {
-		case errors.As(err, &conditionErr), errors.As(err, &selectorErr):
-			return plannedStart{}, nil, gateway.Refuse("the playbook %s can't pick its cases: %v", w.playbook, err)
-		case err != nil:
-			return plannedStart{}, nil, s.unavailable(ctx, "pick the cases of the playbook "+w.playbook, err)
-		case len(chosen.Cases) == 0 && len(chosen.Waiting) > 0:
-			skipped = append(skipped, notStarted{w.playbook, fmt.Sprintf("none of its cases is open: %d wait for "+
-				"evidence, and its rules judge them once the evidence is back", len(chosen.Waiting))})
-			continue
-		case len(chosen.Cases) == 0:
-			skipped = append(skipped, notStarted{w.playbook, "none of its cases is open and meets its conditions: " +
-				"rules or decisions have settled them, or its conditions leave them out"})
+		if inv == nil {
+			skipped = append(skipped, notStarted{w.playbook, why})
 			continue
 		}
 		if byValue == nil { // the groups of a value have told it already
@@ -481,7 +455,7 @@ func (s *Server) planStart(ctx context.Context, args startArgs, namespace string
 			return plannedStart{}, nil, err
 		}
 		planned.investigations = append(planned.investigations, inv)
-		planned.picks = append(planned.picks, picked{Playbook: w.playbook, ToModel: min(int(maxCases), len(chosen.Cases)),
+		planned.picks = append(planned.picks, picked{Playbook: w.playbook, ToModel: min(int(inv.Spec.MaxCases), open),
 			Settled: w.settled, Decided: w.decided, MeanTokens: mean, Runs: runs, Existing: alike(existing.Items, inv),
 			ToPeople: toPeople})
 	}
@@ -507,6 +481,49 @@ func (s *Server) planStart(ctx context.Context, args startArgs, namespace string
 	}
 	planned.manifest = strings.Join(docs, "---\n")
 	return planned, nil, nil
+}
+
+// investigationOf returns the Investigation that starts on the playbook's results that the selector picks, and how many
+// open cases the hub would pick for it. Where none starts, it returns nil and why. A triage section that isn't checked
+// yet is no reason: the Investigation waits for the check itself.
+func (s *Server) investigationOf(ctx context.Context, args startArgs, namespace string, pb *configv1beta1.Playbook,
+	selector map[string]string) (inv *triagev1alpha1.Investigation, open int, why string, err error) {
+	if pb.Spec.Triage == nil {
+		return nil, 0, "no agent investigates its cases: it has no triage section", nil
+	}
+	if valid := conditions.At(pb.Status.Conditions, configv1beta1.ConditionTriageValid, pb.Generation); valid != nil &&
+		valid.Status != metav1.ConditionTrue {
+		return nil, 0, "its triage section isn't valid, so none of its cases is handed out: " + valid.Message, nil
+	}
+	inv = &triagev1alpha1.Investigation{
+		TypeMeta:   metav1.TypeMeta{APIVersion: triagev1alpha1.GroupVersion.String(), Kind: "Investigation"},
+		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, GenerateName: generatedName(args) + "-"},
+		Spec: triagev1alpha1.InvestigationSpec{
+			PlaybookRef:    triagev1alpha1.PlaybookReference{Name: pb.Name},
+			ResultSelector: &metav1.LabelSelector{MatchLabels: selector},
+			Trigger:        &triagev1alpha1.InvestigationTrigger{Type: triagev1alpha1.TriggerOnce},
+			MaxCases:       ptr.Deref(args.MaxCases, defaultMaxCases),
+		},
+	}
+	if args.Note != "" {
+		inv.Spec.Context = ptr.To(args.Note)
+	}
+	chosen, err := selection.Select(ctx, s.o.Hub, s.o.Evidence, pb, inv)
+	var conditionErr selection.ConditionError
+	var selectorErr selection.SelectorError
+	switch {
+	case errors.As(err, &conditionErr), errors.As(err, &selectorErr):
+		return nil, 0, "", gateway.Refuse("the playbook %s can't pick its cases: %v", pb.Name, err)
+	case err != nil:
+		return nil, 0, "", s.unavailable(ctx, "pick the cases of the playbook "+pb.Name, err)
+	case len(chosen.Cases) == 0 && len(chosen.Waiting) > 0:
+		return nil, 0, fmt.Sprintf("none of its cases is open: %d wait for evidence, and its rules judge them once the "+
+			"evidence is back", len(chosen.Waiting)), nil
+	case len(chosen.Cases) == 0:
+		return nil, 0, "none of its cases is open and meets its conditions: rules or decisions have settled them, or " +
+			"its conditions leave them out", nil
+	}
+	return inv, len(chosen.Cases), "", nil
 }
 
 // manifestOf returns the Investigation as a manifest shows it: what is written, without an empty status or metadata.

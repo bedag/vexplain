@@ -37,6 +37,7 @@ import (
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/evidence"
 	"github.com/bedag/vexplain/internal/agent/ledger"
+	"github.com/bedag/vexplain/internal/conditions"
 	"github.com/bedag/vexplain/internal/controller/hub/triage"
 	"github.com/bedag/vexplain/internal/settings"
 )
@@ -79,6 +80,14 @@ func newScene(configure func(*configv1beta1.Playbook), types ...string) *scene {
 	}
 	reader.set(s.fake)
 	createObject(pb)
+	if pb.Spec.Triage != nil {
+		// Nothing of a playbook is handed out before its triage section is checked.
+		Eventually(func(g Gomega) {
+			var got configv1beta1.Playbook
+			g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: s.playbook}, &got)).To(Succeed())
+			g.Expect(conditions.At(got.Status.Conditions, configv1beta1.ConditionTriageValid, got.Generation)).NotTo(BeNil())
+		}, waiting, polling).Should(Succeed())
+	}
 	DeferCleanup(func() {
 		var results fleetv1beta1.ResultList
 		Expect(hub.List(ctx, &results, client.MatchingLabels{fleetv1beta1.LabelPlaybook: s.playbook})).To(Succeed())
@@ -92,6 +101,23 @@ func newScene(configure func(*configv1beta1.Playbook), types ...string) *scene {
 		}
 	})
 	return s
+}
+
+// editPlaybook changes the scene's playbook.
+func (s *scene) editPlaybook(edit func(*configv1beta1.Playbook)) {
+	GinkgoHelper()
+	Eventually(func(g Gomega) {
+		var pb configv1beta1.Playbook
+		g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: s.playbook}, &pb)).To(Succeed())
+		edit(&pb)
+		g.Expect(k8sClient.Update(ctx, &pb)).To(Succeed())
+	}, waiting, polling).Should(Succeed())
+}
+
+// breakSection gives the playbook a validation that reads a name that isn't under include.
+func breakSection(pb *configv1beta1.Playbook) {
+	pb.Spec.Triage.Validations = []configv1beta1.TriageValidation{{Name: "not-in-shop",
+		Expression: `evidence.sbon.size() == 0`, Message: "The image runs in the shop."}}
 }
 
 // reset replaces the scene's evidence by a catalog that serves its types and holds no record, which the spec then
@@ -405,6 +431,41 @@ var _ = Describe("The Investigation controller", func() {
 			notReady(g, got, triagev1alpha1.ReasonTriageNotEnabled, s.playbook)
 		})
 		Expect(s.assessments()).To(BeEmpty())
+	})
+
+	// heldBySection checks that the Investigation is held, and says what is wrong with the playbook's triage section.
+	heldBySection := func(s *scene) func(Gomega, *triagev1alpha1.Investigation) {
+		return func(g Gomega, got *triagev1alpha1.Investigation) {
+			notReady(g, got, configv1beta1.ReasonInvalid, "The triage section of the Playbook "+s.playbook+
+				" isn't valid, so nothing is handed out: validations[not-in-shop]: ")
+			g.Expect(meta.IsStatusConditionTrue(got.Status.Conditions, configv1beta1.ConditionStalled)).To(BeTrue())
+			g.Expect(got.Status.ObservedGeneration).To(HaveValue(Equal(got.Generation)))
+		}
+	}
+
+	It("holds an Investigation while the playbook's triage section is wrong", func() {
+		s := newScene(breakSection, sbomType)
+		s.open("a", 1)
+		inv := s.investigate(5)
+
+		status(inv, heldBySection(s))
+		Expect(s.assessments()).To(BeEmpty())
+	})
+
+	It("hands out again once the section is mended", func() {
+		s := newScene(nil, sbomType)
+		inv := s.investigate(5, continuous)
+		status(inv, func(g Gomega, got *triagev1alpha1.Investigation) { counted(g, got, 0, 0, 0, 0) })
+
+		s.editPlaybook(breakSection)
+		status(inv, heldBySection(s))
+		s.open("a", 1)
+
+		// The clock stands still, so no tick looks at the Investigation, and no Assessment is there whose write would: the
+		// edit, or the look that follows it, must do.
+		s.editPlaybook(func(pb *configv1beta1.Playbook) { pb.Spec.Triage.Validations = nil })
+		status(inv, func(g Gomega, got *triagev1alpha1.Investigation) { counted(g, got, 1, 1, 0, 1) })
+		Expect(s.assessments()).To(HaveKey(s.caseName("a", nil)))
 	})
 
 	It("waits, saying nothing, until the hub's evidence is read", func() {

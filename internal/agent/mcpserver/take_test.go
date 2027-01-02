@@ -660,3 +660,27 @@ func TestReturnCaseLeavesARunnersCaseAlone(t *testing.T) {
 	require.ErrorContains(t, err, "is handed to the caller")
 	require.Nil(t, submission(t, s))
 }
+
+// While the playbook's triage section isn't checked as it is now, or isn't valid, nobody takes a case of it, the next
+// one or one by its name, and no Start is written.
+func TestTakeWaitsForThePlaybooksCheck(t *testing.T) {
+	for name, tc := range sectionChecks {
+		t.Run(name, func(t *testing.T) {
+			s, group := takers(t, func(c *mcpservertest.Setup) { tc.change(c.Playbook) })
+			handOut(t, s)
+			session := s.Session(t, aliceName, group)
+			before := assessment(t, s, s.Assessment.Name)
+
+			for _, args := range []map[string]any{theInvestigation(), {argAssessment: s.Assessment.Name}} {
+				require.Equal(t, tc.answer, refused(t, session, takeCase, args))
+			}
+			for _, name := range []string{s.Assessment.Name, secondCase()} {
+				require.Empty(t, runOf(t, s, name), "no Start is written")
+			}
+			require.Equal(t, before, assessment(t, s, s.Assessment.Name))
+
+			changePlaybook(t, s, sectionIs(metav1.ConditionTrue))
+			require.Equal(t, s.Assessment.Name, nameOf(t, take(t, session, theInvestigation()).Handle))
+		})
+	}
+}

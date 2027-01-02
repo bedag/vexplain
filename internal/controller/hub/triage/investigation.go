@@ -65,8 +65,12 @@ const maxMessageChars = 1024
 // +kubebuilder:rbac:groups=triage.vexplain.bedag.ch,resources=assessments,verbs=list;watch;create;delete
 // +kubebuilder:rbac:groups=triage.vexplain.bedag.ch,resources=assessments/status,verbs=update
 
-// notSyncedRetry is how soon an Investigation is looked at again while the hub's evidence isn't read yet.
+// notSyncedRetry is how soon an Investigation is looked at again while the hub's evidence isn't read yet, or its
+// playbook isn't checked yet.
 const notSyncedRetry = 5 * time.Second
+
+// errNotChecked says that the Playbook's controller hasn't checked the triage section as it is now.
+var errNotChecked = errors.New("the playbook's triage section isn't checked yet")
 
 // Reconcile selects the open cases of the Investigation's playbook, queues an Assessment for each, up to maxCases, and
 // writes what it found into the Investigation's status. It returns the errors of reading, and of writing the Assessments
@@ -93,8 +97,9 @@ func (r *reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return ctrl.Result{}, err
 	}
 	switch err := r.pass(ctx, &inv, status); {
-	case errors.Is(err, evidence.ErrNotSynced):
-		// The catalog's word isn't read yet, as just after a start: no condition says so, since it passes by itself.
+	case errors.Is(err, evidence.ErrNotSynced), errors.Is(err, errNotChecked):
+		// The catalog's word isn't read yet, as just after a start, or the playbook was just changed: no condition says
+		// so, since it passes by itself. The check writes the Playbook's status alone, which wakes no Investigation.
 		return ctrl.Result{RequeueAfter: notSyncedRetry}, nil
 	case err != nil:
 		return ctrl.Result{}, err
@@ -352,11 +357,20 @@ func (r *reconciler) selectable(ctx context.Context, inv *triagev1alpha1.Investi
 
 // holdOf returns what keeps the Investigation from selecting, which an edit of it, of its playbook or of the catalog
 // mends, or nil. It also returns the time of a Schedule's next run, which follows its last run, or else the
-// Investigation's creation. Its error is evidence.ErrNotSynced while the catalog's word can't be read yet.
+// Investigation's creation. Its error is errNotChecked while the playbook's triage section isn't checked as it is now,
+// and evidence.ErrNotSynced while the catalog's word can't be read yet.
 func (r *reconciler) holdOf(inv *triagev1alpha1.Investigation, pb *configv1beta1.Playbook) (*hold, time.Time, error) {
 	if pb.Spec.Triage == nil {
 		return &hold{reason: triagev1alpha1.ReasonTriageNotEnabled, progress: conditions.Stalled,
 			message: fmt.Sprintf("The Playbook %s has no triage section, so it has no cases.", pb.Name)}, time.Time{}, nil
+	}
+	switch valid := conditions.At(pb.Status.Conditions, configv1beta1.ConditionTriageValid, pb.Generation); {
+	case valid == nil:
+		return nil, time.Time{}, errNotChecked
+	case valid.Status != metav1.ConditionTrue:
+		return &hold{reason: valid.Reason, progress: conditions.Stalled,
+			message: fmt.Sprintf("The triage section of the Playbook %s isn't valid, so nothing is handed out: %s", pb.Name,
+				valid.Message)}, time.Time{}, nil
 	}
 	for _, t := range append(included(pb), onDemand(pb)...) {
 		_, served, err := r.opts.Evidence.Type(t.Type)

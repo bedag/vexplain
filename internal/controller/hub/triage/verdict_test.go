@@ -295,18 +295,8 @@ var _ = Describe("Verdicts", func() {
 		countsAs(name, triagev1alpha1.ReasonVerdict, decidedBy(v, outcomePass))
 		before := assessment(Default, name).Status
 
-		editPlaybook := func(edit func(*configv1beta1.Playbook)) {
-			GinkgoHelper()
-			Eventually(func(g Gomega) {
-				var pb configv1beta1.Playbook
-				g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: s.playbook}, &pb)).To(Succeed())
-				edit(&pb)
-				g.Expect(k8sClient.Update(ctx, &pb)).To(Succeed())
-			}, waiting, polling).Should(Succeed())
-		}
-
 		By("editing the playbook outside its triage section")
-		editPlaybook(func(pb *configv1beta1.Playbook) {
+		s.editPlaybook(func(pb *configv1beta1.Playbook) {
 			pb.Spec.Rules = append(pb.Spec.Rules, configv1beta1.PlaybookRule{Rule: "another-rule"})
 		})
 		Consistently(func(g Gomega) {
@@ -316,7 +306,7 @@ var _ = Describe("Verdicts", func() {
 		By("including one more type, whose record the case's hash doesn't cover")
 		s.fake.Serve(findingsType, evidence.Type{Subjects: []schema.GroupKind{{Group: subjectGroup, Kind: subjectKind}}})
 		s.record(findingsType, "a", `{"vulnerabilities":[]}`)
-		editPlaybook(func(pb *configv1beta1.Playbook) {
+		s.editPlaybook(func(pb *configv1beta1.Playbook) {
 			pb.Spec.Triage.Evidence.Include = append(pb.Spec.Triage.Evidence.Include,
 				entry(findingsType))
 		})
