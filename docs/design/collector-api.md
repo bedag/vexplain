@@ -112,9 +112,9 @@ Kept from today:
   back rolls it back. `spec.package` becomes required, since `spec.mcp` goes.
 - **vexplain deploys the package:** a Deployment shaped by its CollectorRuntimeConfig, a Service, and a serving
   certificate from vexplain's collector certificate authority. vexplain calls the collector over mutual TLS.
-- **Permissions:** the collector declares the Kubernetes permissions it needs. The OperatorConfig's `Grant` mode grants
-  them within the admin's ceiling and outside the deny list; `Check` grants nothing and checks that they are held. Reads
-  of workloads stay get, list and watch.
+- **Permissions:** whoever installs a collector binds them to its account. The collector declares none, and vexplain
+  grants and checks none ([0058](../decisions/0058-whoever-installs-a-collector-binds-its-permissions.md)). Reads of
+  workloads stay get, list and watch.
 - **Settings** are the collector's own, checked against the schema it declares and by `ValidateSettings`.
 - **Schedules** run by `Fire`, with the admin's cron overrides in `spec.triggers` (section 8).
 - **`spec.produces`** lets an admin shorten a type's maximum age, never lengthen it: the collector declares the age,
@@ -204,6 +204,9 @@ sequenceDiagram
   stand. More types of events may follow, and more kinds of items beside an event and a feed change. A collector sends a
   later one only when vexplain's request asks for it, as a Kubernetes client asks for bookmarks.
 - **Bookmarks are the heartbeat:** a live stream sends one at least every 30 seconds **[call]**.
+- **A collector is healthy while it can read what it reports from,** such as the Kubernetes API, and after a failure
+  once it has caught up. While it isn't, its health check fails, and vexplain opens no stream from it and asks it for
+  nothing, so it is out of reach. The SDK has such a check for collectors that watch Kubernetes objects.
 - **A collector out of reach:** when a collector's stream is down, or sends no bookmark, for longer than the
   Collector's grace (5 minutes unless it sets one **[call]**), its records count as stale until a new stream has sent
   its initial events. Stale records count as missing for rules, so a stream that stopped can't keep a pass alive. This

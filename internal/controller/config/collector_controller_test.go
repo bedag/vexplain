@@ -34,7 +34,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/timestamppb"
 	appsv1 "k8s.io/api/apps/v1"
-	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -413,8 +412,26 @@ var _ = Describe("Checking a collector", func() {
 		Expect(unhealthyEvents(name)(Default)).To(HaveLen(1), "recovering records no event")
 	})
 
-	// The SDK's server answers SERVING until it stops, so a collector that crash-loops, or is killed for its memory,
-	// shows as a Deployment without an available replica: it can't be reached, and after the grace it is failing.
+	// The SDK's server fails the health check while the collector can't read its source, such as its cluster. The
+	// collector then holds old records, and its reason says what an admin has to repair.
+	It("is CollectorFailing with the collector's own reason while it can't read its source, and Healthy again after", func() {
+		f := newFakeCollector()
+		name := newCollector(helloSpec(""))
+		serveFake(name, f)
+		makeAvailable(name, runningDigest)
+		expectReady(name, metav1.ConditionTrue, configv1beta1.ReasonHealthy)
+
+		f.failSource("pods is forbidden")
+		clock.advance(3 * time.Minute)
+		_, ready := expectReady(name, metav1.ConditionFalse, configv1beta1.ReasonCollectorFailing)
+		Expect(ready.Message).To(ContainSubstring("the collector can't read its source: pods is forbidden"))
+
+		f.failSource("")
+		expectReady(name, metav1.ConditionTrue, configv1beta1.ReasonHealthy)
+	})
+
+	// The SDK's server answers its health check until it stops, so a collector that crash-loops, or is killed for its
+	// memory, shows as a Deployment without an available replica: it can't be reached, and after the grace it is failing.
 	It("is NoData, and CollectorFailing with one event after the grace, once its Deployment has no available replica", func() {
 		name := newCollector(helloSpec(""))
 		serveFake(name, newFakeCollector())
@@ -553,16 +570,10 @@ func TestAMalformedAnswerToGetCapabilitiesIsPackageInvalidAndNothingOfItIsRecord
 		saysTwice         = "twice"
 		saysNoCompile     = "doesn't compile"
 		saysTooMany       = "32"
+		saysPrintable     = "printable"
 		outsideThePattern = "hello"
 		saysNamedHello    = `"` + outsideThePattern + `"`
-		saysPrintable     = "printable"
-		saysLabelLength   = "63"
 	)
-	// rule returns a permission rule of the groups, resources and verbs.
-	rule := func(groups, resources, verbs []string) []*collectorv1beta1.PolicyRule {
-		return []*collectorv1beta1.PolicyRule{{ApiGroups: groups, Resources: resources, Verbs: verbs}}
-	}
-	core, secrets, get := []string{""}, []string{"secrets"}, []string{verbGet}
 	typeNamed := func(n int) string { return fmt.Sprintf("com.example.type%d.v1alpha1", n) }
 	for name, tc := range map[string]struct {
 		change func(*collectorv1beta1.GetCapabilitiesResponse)
@@ -651,7 +662,7 @@ func TestAMalformedAnswerToGetCapabilitiesIsPackageInvalidAndNothingOfItIsRecord
 		}, "without a name"},
 		"an operation of a name of 64 characters": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			c.Operations[0].Name = strings.Repeat("o", 64)
-		}, saysLabelLength},
+		}, "63"},
 		"an operation whose name isn't printable": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			c.Operations[0].Name = "greet\n"
 		}, saysPrintable},
@@ -698,43 +709,6 @@ func TestAMalformedAnswerToGetCapabilitiesIsPackageInvalidAndNothingOfItIsRecord
 		"a settings schema that doesn't compile": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
 			c.SettingsSchema = []byte(`{"properties": []}`)
 		}, saysNoCompile},
-		"a permission rule without an API group": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
-			c.Permissions = rule(nil, secrets, get)
-		}, "API group"},
-		"a permission rule without a resource": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
-			c.Permissions = rule(core, nil, get)
-		}, "resource"},
-		"a permission rule without a verb": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
-			c.Permissions = rule(core, secrets, nil)
-		}, "verb"},
-		"a permission rule with an empty resource": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
-			c.Permissions = rule(core, []string{""}, get)
-		}, "resource"},
-		"a permission rule with an empty verb": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
-			c.Permissions = rule(core, secrets, []string{""})
-		}, "verb"},
-		"an API group of 254 characters": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
-			c.Permissions = rule([]string{strings.Repeat("g", 254)}, secrets, get)
-		}, "253"},
-		"a resource of 64 characters": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
-			c.Permissions = rule(core, []string{strings.Repeat("r", 64)}, get)
-		}, saysLabelLength},
-		"a subresource of 64 characters": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
-			c.Permissions = rule(core, []string{"pods/" + strings.Repeat("s", 64)}, get)
-		}, saysLabelLength},
-		"a verb of 64 characters": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
-			c.Permissions = rule(core, secrets, []string{strings.Repeat("v", 64)})
-		}, saysLabelLength},
-		"a verb that isn't printable": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
-			c.Permissions = rule(core, secrets, []string{"get\x1b[31m"})
-		}, saysPrintable},
-		"more permissions than the deployer checks": {func(c *collectorv1beta1.GetCapabilitiesResponse) {
-			verbs := make([]string, 0, 129)
-			for i := range 129 {
-				verbs = append(verbs, fmt.Sprintf("verb-%d", i))
-			}
-			c.Permissions = []*collectorv1beta1.PolicyRule{{ApiGroups: []string{""}, Resources: []string{"secrets"}, Verbs: verbs}}
-		}, "128"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			answer := helloCapabilities()
@@ -1015,12 +989,6 @@ func newGraceEnv(t *testing.T) *graceEnv {
 			Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
 				if err := answer(verbCreate, obj); err != nil {
 					return err
-				}
-				// The fake client would keep a review as an object, and answer nothing: here each review allows what it
-				// asks, as RBAC does once the operator has granted it.
-				if review, ok := obj.(*authorizationv1.SubjectAccessReview); ok {
-					review.Status.Allowed = true
-					return nil
 				}
 				return c.Create(ctx, obj, opts...)
 			},
@@ -1681,6 +1649,39 @@ func TestRuntimesGetTheDeclarationOfAReadyCollector(t *testing.T) {
 	require.Equal(t, configv1beta1.ReasonSettingsInvalid, e.reconcile(r).Reason)
 	require.Nil(t, first.last())
 	require.Nil(t, second.last())
+
+	// So does a source that the collector can't read, within the grace too: no runtime renews its records then.
+	e.collector.refuseSettings()
+	require.Equal(t, configv1beta1.ReasonHealthy, e.reconcile(r).Reason)
+	require.NotNil(t, first.last())
+	e.collector.failSource("pods is forbidden")
+	require.Equal(t, configv1beta1.ReasonNoData, e.reconcile(r).Reason)
+	require.Nil(t, first.last())
+	e.now = e.now.Add(configcontroller.HealthGrace)
+	require.Equal(t, configv1beta1.ReasonCollectorFailing, e.reconcile(r).Reason)
+	require.Nil(t, first.last())
+}
+
+// A collector that nobody gave its permissions can't read its source from its first check on.
+func TestACollectorThatNeverCouldReadItsSourceIsNeverUsed(t *testing.T) {
+	e := newGraceEnv(t)
+	e.collector.failSource("pods is forbidden")
+	recorded := &recordingRuntime{}
+	r := e.start()
+	r.Runtimes = []configcontroller.CollectorRuntime{recorded}
+	e.reconcile(r)
+	e.makeAvailable()
+	e.serve()
+
+	ready := e.reconcile(r)
+	require.Equal(t, configv1beta1.ReasonNoData, ready.Reason)
+	require.Contains(t, ready.Message, "pods is forbidden")
+	require.Nil(t, recorded.last())
+	e.now = e.now.Add(configcontroller.HealthGrace)
+	ready = e.reconcile(r)
+	require.Equal(t, configv1beta1.ReasonCollectorFailing, ready.Reason)
+	require.Contains(t, ready.Message, "pods is forbidden")
+	require.Nil(t, recorded.last())
 }
 
 func TestADeletedCollectorWaitsForItsRuntimes(t *testing.T) {
@@ -1864,39 +1865,6 @@ func TestTransientErrorStillWritesStreams(t *testing.T) {
 	_, err := e.reconcileFailing(r)
 
 	require.True(t, apierrors.IsInternalError(err), err)
-	after := e.collectorObject().Status
-	requireStreams(t, []configv1beta1.CollectorStream{renewed}, after.Streams)
-	after.Streams = before.Streams
-	require.Equal(t, before, after, "nothing else of the status moves")
-}
-
-// A check that changes what the operator grants the collector records nothing of what it found, but the streams that the
-// runtimes report are written all the same, and nothing else of the status moves.
-func TestAGrantLeftToReviewStillWritesStreams(t *testing.T) {
-	e := newGraceEnv(t)
-	declareUnderACeiling(e)
-	reporting := &recordingRuntime{}
-	reporting.report(liveSpoke(e.now))
-	r := e.start()
-	r.Runtimes = []configcontroller.CollectorRuntime{reporting}
-	e.reconcile(r)
-	e.makeAvailable()
-	e.serve()
-	grantAndReview(e, r)
-	before := e.collectorObject().Status
-	e.collector.answer(func(_ *collectorv1beta1.GetInfoResponse, caps *collectorv1beta1.GetCapabilitiesResponse) {
-		caps.Permissions = []*collectorv1beta1.PolicyRule{{
-			ApiGroups: []string{groupApps}, Resources: []string{resourceDeployments}, Verbs: []string{verbGet},
-		}}
-	})
-	e.now = e.now.Add(time.Minute)
-	renewed := liveSpoke(e.now)
-	reporting.report(renewed)
-
-	result, err := r.Reconcile(t.Context(), e.request)
-
-	require.NoError(t, err)
-	require.Equal(t, configcontroller.GrantReview, result.RequeueAfter, "the grant changed")
 	after := e.collectorObject().Status
 	requireStreams(t, []configv1beta1.CollectorStream{renewed}, after.Streams)
 	after.Streams = before.Streams

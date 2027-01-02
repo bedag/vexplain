@@ -78,29 +78,8 @@ const (
 	defaultDiscoveryInterval = 5 * time.Minute
 )
 
-// permissions are what the collector reads in the whole cluster: the pods and their namespaces; the CronJobs, whose pod
-// templates count as pods; the Services, EndpointSlices and Ingresses, and the Gateway API's Gateways and routes, which
-// expose them; the nodes, on whose addresses node ports and host ports are reached; the NetworkPolicies and Cilium's
-// policies, which decide how far they are reached; and the ReplicaSets and Jobs that workloads.ResolveOwner looks
-// through. It reads the namespaces, ReplicaSets and Jobs as metadata, and the Gateway API's and Cilium's kinds only
-// where the cluster serves them. It reads no other kind, and writes nothing.
-var permissions = []collector.Permission{
-	{APIGroups: []string{corev1.GroupName}, Resources: []string{"pods", "namespaces", "services", nodesResource},
-		Verbs: listAndWatch},
-	{APIGroups: []string{discoveryv1.GroupName}, Resources: []string{"endpointslices"}, Verbs: listAndWatch},
-	{APIGroups: []string{networkingv1.GroupName}, Resources: []string{"ingresses", "networkpolicies"},
-		Verbs: listAndWatch},
-	{APIGroups: []string{gatewayGroup}, Resources: []string{gatewaysResource, httpRoutesResource, tlsRoutesResource,
-		grpcRoutesResource}, Verbs: listAndWatch},
-	{APIGroups: []string{ciliumGroup}, Resources: []string{ciliumPoliciesResource, clusterwidePoliciesResource},
-		Verbs: listAndWatch},
-	{APIGroups: []string{replicaSetKind.Group}, Resources: []string{"replicasets"}, Verbs: listAndWatch},
-	{APIGroups: []string{jobKind.Group}, Resources: []string{"jobs", "cronjobs"}, Verbs: listAndWatch},
-}
-
-// The resources of the nodes and of the optional kinds, as the API discovery and RBAC name them.
+// The resources of the optional kinds, as the API discovery names them.
 const (
-	nodesResource               = "nodes"
 	gatewaysResource            = "gateways"
 	httpRoutesResource          = "httproutes"
 	tlsRoutesResource           = "tlsroutes"
@@ -195,7 +174,6 @@ func (w *Watcher) Capabilities() collector.Capabilities {
 		}},
 		Watches:        true,
 		SettingsSchema: []byte(settingsSchema),
-		Permissions:    permissions,
 	}
 }
 

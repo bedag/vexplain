@@ -35,8 +35,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	appsv1 "k8s.io/api/apps/v1"
-	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -69,20 +67,6 @@ const settingsSchema = `{
   "type": "object",
   "additionalProperties": false
 }`
-
-// permissions are what the collector reads in the whole cluster: the pods, their namespaces and nodes, the ReplicaSets
-// and Jobs that workloads.ResolveOwner looks through, and the Deployments, StatefulSets, DaemonSets, CronJobs and Jobs
-// whose own labels a record copies, all of which but the pods it reads as metadata. It reads no other kind, and writes
-// nothing.
-var permissions = []collector.Permission{
-	{APIGroups: []string{corev1.GroupName}, Resources: []string{"pods", "namespaces", "nodes"}, Verbs: listAndWatch},
-	{APIGroups: []string{appsv1.GroupName}, Resources: []string{"replicasets", "deployments", "statefulsets", "daemonsets"},
-		Verbs: listAndWatch},
-	{APIGroups: []string{batchv1.GroupName}, Resources: []string{"jobs", "cronjobs"}, Verbs: listAndWatch},
-}
-
-// listAndWatch are the verbs that an informer needs: it lists, and then watches.
-var listAndWatch = []string{"list", "watch"}
 
 // Options configure a Watcher.
 type Options struct {
@@ -221,7 +205,6 @@ func (w *Watcher) Capabilities() collector.Capabilities {
 		}},
 		Watches:        true,
 		SettingsSchema: []byte(settingsSchema),
-		Permissions:    permissions,
 	}
 }
 

@@ -16,6 +16,10 @@
 // image, that delivers evidence as records. The SDK implements these services, and the author of a
 // collector writes the handlers. The standard gRPC health checking protocol comes with them.
 //
+// A collector is healthy while it can read what it reports from, such as the Kubernetes API. After a
+// failure it is healthy again once it has caught up. While it isn't, vexplain opens no stream from it
+// and asks it for nothing, and its records go stale once its grace is over.
+//
 // A record keeps the attribute names of CloudEvents. A stream works like a Kubernetes watch.
 //
 // This version is beta: within it no field goes or changes its meaning, and an enum may get more
@@ -57,8 +61,7 @@ type IdentityClient interface {
 	// vexplain asks under v1beta1, and refuses a collector that doesn't list it.
 	GetInfo(ctx context.Context, in *GetInfoRequest, opts ...grpc.CallOption) (*GetInfoResponse, error)
 	// GetCapabilities says what the collector does: the roles it takes, the kinds it introduces, the
-	// evidence it produces and consumes, its operations, the schema of its settings and the
-	// permissions it needs.
+	// evidence it produces and consumes, its operations and the schema of its settings.
 	GetCapabilities(ctx context.Context, in *GetCapabilitiesRequest, opts ...grpc.CallOption) (*GetCapabilitiesResponse, error)
 	// ValidateSettings checks settings beyond what their schema can check.
 	ValidateSettings(ctx context.Context, in *ValidateSettingsRequest, opts ...grpc.CallOption) (*ValidateSettingsResponse, error)
@@ -112,8 +115,7 @@ type IdentityServer interface {
 	// vexplain asks under v1beta1, and refuses a collector that doesn't list it.
 	GetInfo(context.Context, *GetInfoRequest) (*GetInfoResponse, error)
 	// GetCapabilities says what the collector does: the roles it takes, the kinds it introduces, the
-	// evidence it produces and consumes, its operations, the schema of its settings and the
-	// permissions it needs.
+	// evidence it produces and consumes, its operations and the schema of its settings.
 	GetCapabilities(context.Context, *GetCapabilitiesRequest) (*GetCapabilitiesResponse, error)
 	// ValidateSettings checks settings beyond what their schema can check.
 	ValidateSettings(context.Context, *ValidateSettingsRequest) (*ValidateSettingsResponse, error)

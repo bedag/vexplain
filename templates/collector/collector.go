@@ -118,8 +118,7 @@ func (h *hello) Capabilities() collector.Capabilities {
 			Subjects: []schema.GroupKind{{Kind: "Namespace"}},
 			Schema:   []byte(helloSchema),
 		}},
-		Watches: true,
-		// Permissions list what the collector needs from the Kubernetes API, as RBAC rules. This one needs none.
+		Watches:        true,
 		SettingsSchema: []byte(settingsSchema),
 	}
 }

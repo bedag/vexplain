@@ -15,17 +15,6 @@ spec:
   #   excludeNamespaces:
   #     matchLabels:
   #       team: team-a
-  # collectors sets the policy on the permissions that collectors declare.
-  # collectors:
-  #   # Grant (the default) grants the declared permissions within the ceiling and outside the
-  #   # deny list. Check grants nothing and only checks that the service account holds them.
-  #   permissions: Grant
-  #   # deniedPermissions are never granted. Without the field, listing and watching secrets is
-  #   # denied. An empty list denies nothing.
-  #   deniedPermissions:
-  #     - apiGroups: [""]
-  #       resources: [secrets]
-  #       verbs: [list, watch]
   # agent switches the agent on the hub. Disabled stops every hand-out of a case, cancels the running
   # ones and makes vexplain-mcp refuse case calls. It defaults to Enabled.
   # agent:

@@ -155,8 +155,8 @@ All that it reads of a pod is also in the CronJob's pod template: labels, servic
 So it judges the template as one more pod, always, beside those that exist. Nothing is kept. What a changed template
 opens counts at once. What it no longer opens counts until the pods of earlier runs are gone, finished ones too.
 
-- It reads CronJobs in the whole cluster, which needs `list` and `watch` on `cronjobs`. The operator's ceiling for
-  collectors holds both already.
+- It reads CronJobs in the whole cluster, which needs `list` and `watch` on `cronjobs`. The role of `network-reach` in
+  the install has both.
 - Its cache keeps those fields of a CronJob and drops the rest, such as the environment variables of the template.
 - A host port of a CronJob without a pod has no node yet, so its address is unknown. It counts as exposed all the same.
 - A Service or a policy that selects a pod by a label that the Job controller adds, such as `job-name`, matches only

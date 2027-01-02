@@ -26,22 +26,29 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/test/bufconn"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
 	"github.com/bedag/vexplain/collectors/scanner/internal/result"
 	collectorv1beta1 "github.com/bedag/vexplain/sdk/api/collector/v1beta1"
@@ -244,9 +251,35 @@ const (
 	presencePodName    = "app-0"
 )
 
-// The collector starts without its permissions: vexplain grants them once it has read what the collector declares.
-// So it answers GetInfo and GetCapabilities with an API server that refuses it everything, without
-// reading anything of the cluster, and a scan that fails on a refused read fails alone: the collector serves on.
+// serveAs serves the collector with the account of cfg until the test ends, as serveMain does. It returns a connection
+// to it, and a channel that gets what serve returns.
+func serveAs(t *testing.T, cfg *rest.Config) (*grpc.ClientConn, <-chan error) {
+	t.Helper()
+	listener := bufconn.Listen(1 << 20)
+	health, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- serve(ctx, cfg, collector.Options{Insecure: true, GRPCListener: listener, HealthListener: health},
+			func(name string) string { return map[string]string{namespaceVariable: collectorNamespace}[name] })
+		close(done)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	conn, err := grpc.NewClient("passthrough:///bufconn",
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return listener.DialContext(ctx) }),
+		grpc.WithTransportCredentials(insecure.NewCredentials()))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	return conn, done
+}
+
+// The collector can start before whoever installs it has bound its permissions. So it answers GetInfo and
+// GetCapabilities with an API server that refuses it everything, without reading anything of the cluster, and a scan
+// that fails on a refused read fails alone: the collector serves on.
 func TestServeAnswersTheIdentityCallsWithoutAnyPermission(t *testing.T) {
 	var requests atomic.Int32
 	apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -259,25 +292,8 @@ func TestServeAnswersTheIdentityCallsWithoutAnyPermission(t *testing.T) {
 	t.Cleanup(apiServer.Close)
 	defer slog.SetDefault(slog.Default())
 	slog.SetDefault(slog.New(slog.DiscardHandler))
-	listener := bufconn.Listen(1 << 20)
-	health, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan error, 1)
-	go func() {
-		done <- serve(ctx, &rest.Config{Host: apiServer.URL},
-			collector.Options{Insecure: true, GRPCListener: listener, HealthListener: health},
-			func(name string) string { return map[string]string{namespaceVariable: collectorNamespace}[name] })
-	}()
-	t.Cleanup(func() {
-		cancel()
-		<-done
-	})
-	conn, err := grpc.NewClient("passthrough:///bufconn",
-		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return listener.DialContext(ctx) }),
-		grpc.WithTransportCredentials(insecure.NewCredentials()))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = conn.Close() })
+	ctx := t.Context()
+	conn, done := serveAs(t, &rest.Config{Host: apiServer.URL})
 	identity := collectorv1beta1.NewIdentityClient(conn)
 
 	info, err := identity.GetInfo(ctx, &collectorv1beta1.GetInfoRequest{})
@@ -285,7 +301,6 @@ func TestServeAnswersTheIdentityCallsWithoutAnyPermission(t *testing.T) {
 	require.Equal(t, defaultName, info.GetName())
 	caps, err := identity.GetCapabilities(ctx, &collectorv1beta1.GetCapabilitiesRequest{})
 	require.NoError(t, err)
-	require.NotEmpty(t, caps.GetPermissions())
 	require.Zero(t, requests.Load(), "the collector read nothing of the cluster")
 
 	require.Len(t, caps.GetOperations(), 1)
@@ -319,8 +334,7 @@ func TestServeAnswersTheIdentityCallsWithoutAnyPermission(t *testing.T) {
 }
 
 // The collector reads its own image the first time a scan needs it, and keeps it. A read that the API server refuses,
-// before vexplain has granted the collector its permissions, fails that scan with what refused it, and the next scan
-// reads again.
+// as before the collector's permissions are bound, fails that scan with what refused it, and the next scan reads again.
 func TestTheOwnImageIsReadWhenAScanFirstNeedsItAndKept(t *testing.T) {
 	pod := collectorPod(corev1.ContainerStatus{
 		Name: collectorContainer, ImageID: "artifacts.example/vexplain/scanner@" + runningDigest,
@@ -352,4 +366,106 @@ func TestTheOwnImageIsReadWhenAScanFirstNeedsItAndKept(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "artifacts.example/vexplain/scanner@"+runningDigest, got)
 	require.Equal(t, read, reads, "the image is kept once read")
+}
+
+// assetsDirectory is where the binaries of the API server are when KUBEBUILDER_ASSETS, which `make test` sets, is
+// not: the repository's bin/k8s, which `make setup-envtest` fills. The tests then also run from an editor.
+func assetsDirectory() string {
+	if os.Getenv("KUBEBUILDER_ASSETS") != "" {
+		return ""
+	}
+	root := filepath.Join("..", "..", "..", "bin", "k8s")
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return ""
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			return filepath.Join(root, entry.Name())
+		}
+	}
+	return ""
+}
+
+// checkHealth asks the collector for its health, as vexplain does.
+func checkHealth(t *testing.T, conn *grpc.ClientConn) error {
+	t.Helper()
+	_, err := healthpb.NewHealthClient(conn).Check(t.Context(), &healthpb.HealthCheckRequest{}, grpc.WaitForReady(true))
+	return err
+}
+
+// Only an API server that refuses the scanner fails its health check. One that is away for a moment doesn't, since a
+// failed check cancels the scans that run, and is logged once.
+func TestTheHealthCheckFailsOnlyWhenTheAPIServerRefuses(t *testing.T) {
+	answering := func(code int) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) }
+	}
+	for name, tc := range map[string]struct {
+		answer http.HandlerFunc
+		checks int
+		fails  string
+		logged int
+	}{
+		"a token that it doesn't take": {answer: answering(http.StatusUnauthorized), checks: 1, fails: "provide credentials"},
+		"a 503":                        {answer: answering(http.StatusServiceUnavailable), checks: 2, logged: 1},
+		// This one waits for the 5 seconds that the SDK gives the check.
+		"no answer": {answer: func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }, checks: 1, logged: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var asked atomic.Int32
+			apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				asked.Add(1)
+				tc.answer(w, r)
+			}))
+			t.Cleanup(apiServer.Close)
+			defer slog.SetDefault(slog.Default())
+			var logs bytes.Buffer
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+			conn, _ := serveAs(t, &rest.Config{Host: apiServer.URL})
+
+			for range tc.checks {
+				err := checkHealth(t, conn)
+				if tc.fails == "" {
+					require.NoError(t, err)
+				} else {
+					require.ErrorContains(t, err, tc.fails)
+				}
+			}
+
+			require.NotZero(t, asked.Load(), "the check asks the API server")
+			require.Equal(t, tc.logged, strings.Count(logs.String(), "scan Jobs"), logs.String())
+		})
+	}
+}
+
+// Without its role in its own namespace the scanner can't scan at all, and its health check says so. Nothing else that
+// it may lack fails the check: not the teams' pull secrets, nor the pods of other namespaces.
+func TestTheHealthCheckFailsWhileTheScannerCantListItsJobs(t *testing.T) {
+	defer slog.SetDefault(slog.Default())
+	slog.SetDefault(slog.New(slog.DiscardHandler))
+	env := &envtest.Environment{BinaryAssetsDirectory: assetsDirectory()}
+	admin, err := env.Start()
+	require.NoError(t, err,
+		"start the API server: KUBEBUILDER_ASSETS names its binaries, which `make setup-envtest` fetches")
+	t.Cleanup(func() { assert.NoError(t, env.Stop()) })
+	const account = "scanner-of-the-test"
+	cfg := rest.CopyConfig(admin)
+	cfg.Impersonate.UserName = account
+	conn, _ := serveAs(t, cfg)
+	check := func() error { return checkHealth(t, conn) }
+
+	require.ErrorContains(t, check(),
+		"list the scan Jobs in the namespace "+collectorNamespace+": jobs.batch is forbidden")
+
+	c, err := client.New(admin, client.Options{Scheme: clientgoscheme.Scheme})
+	require.NoError(t, err)
+	require.NoError(t, c.Create(t.Context(), &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: collectorNamespace}}))
+	meta := metav1.ObjectMeta{Namespace: collectorNamespace, Name: account}
+	require.NoError(t, c.Create(t.Context(), &rbacv1.Role{ObjectMeta: meta,
+		Rules: []rbacv1.PolicyRule{{APIGroups: []string{"batch"}, Resources: []string{"jobs"}, Verbs: []string{"list"}}}}))
+	require.NoError(t, c.Create(t.Context(), &rbacv1.RoleBinding{ObjectMeta: meta,
+		RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: account},
+		Subjects: []rbacv1.Subject{{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: account}}}))
+	require.Eventually(t, func() bool { return check() == nil }, 30*time.Second, 50*time.Millisecond)
+	require.NoError(t, check())
 }

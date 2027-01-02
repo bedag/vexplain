@@ -45,7 +45,6 @@ var (
 	image = collector.Ref{Group: evidence.KindImage.Group, Kind: evidence.KindImage.Kind, Name: "sha256:aa11"}
 	other = collector.Ref{Group: evidence.KindImage.Group, Kind: evidence.KindImage.Kind, Name: "sha256:bb22"}
 	role  = schema.GroupKind{Group: "rbac.authorization.k8s.io", Kind: "Role"}
-	read  = []string{"get", "list", "watch"}
 )
 
 // object decodes the JSON that format and args give.
@@ -136,7 +135,7 @@ func TestNoKindDeclaresNothing(t *testing.T) {
 
 // Each kind has an operation of its own, which vexplain asks about every subject of the kind, and the one type has
 // every kind as a subject. The answers stay current until replaced, since a change of an Assessment asks its subject
-// again. The collector reads the Playbooks and the Assessments, in the whole cluster, since both are cluster-scoped.
+// again.
 func TestEachKindHasAnOperation(t *testing.T) {
 	caps := Capabilities([]schema.GroupKind{evidence.KindImage, role})
 
@@ -159,10 +158,6 @@ func TestEachKindHasAnOperation(t *testing.T) {
 		require.Equal(t, []string{produced.Type}, op.Produces)
 	}
 	require.True(t, caps.Watches, "the feed's changes come on the stream")
-	require.Equal(t, []collector.Permission{
-		{APIGroups: []string{"config.vexplain.bedag.ch"}, Resources: []string{"playbooks"}, Verbs: read},
-		{APIGroups: []string{"triage.vexplain.bedag.ch"}, Resources: []string{"assessments"}, Verbs: read},
-	}, caps.Permissions)
 }
 
 func TestAnAnswerListsTheSubjectsCases(t *testing.T) {

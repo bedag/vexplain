@@ -52,7 +52,7 @@ const (
 	bySubject = "subject"
 )
 
-// The resources that the collector reads, which it declares as its permissions.
+// The resources that the collector reads, both cluster-scoped.
 var (
 	PlaybookResource = schema.GroupVersionResource{
 		Group: "config.vexplain.bedag.ch", Version: "v1beta1", Resource: "playbooks",
@@ -91,21 +91,15 @@ func Kinds(playbooks []unstructured.Unstructured) []schema.GroupKind {
 // Capabilities is what the collector declares for kinds, the subject kinds of the playbooks with a triage section: on
 // the hub, the type of its records, about subjects of those kinds and current until replaced, since a change of an
 // Assessment asks its subject again; and an operation for each kind, which vexplain asks about every subject of it.
-// Without a kind it declares neither, since no playbook would read them. It watches whatever the kinds, for its feed,
-// and reads the Playbooks and the Assessments, which are cluster-scoped.
+// Without a kind it declares neither, since no playbook would read them. It watches whatever the kinds, for its feed.
 //
 // shortcut: two kinds of one name in different groups give two operations of one name, which the SDK refuses, and
 // vexplain refuses an operation name past 63 characters and a type of more than 8 subject kinds; name the operations
 // after the group too, or split the type, once a playbook with a triage section needs such a kind.
 func Capabilities(kinds []schema.GroupKind) collector.Capabilities {
-	read := []string{"get", "list", "watch"}
 	c := collector.Capabilities{
 		Roles:   []collector.Role{collector.RoleHub},
 		Watches: true,
-		Permissions: []collector.Permission{
-			{APIGroups: []string{PlaybookResource.Group}, Resources: []string{PlaybookResource.Resource}, Verbs: read},
-			{APIGroups: []string{AssessmentResource.Group}, Resources: []string{AssessmentResource.Resource}, Verbs: read},
-		},
 	}
 	if len(kinds) == 0 {
 		return c

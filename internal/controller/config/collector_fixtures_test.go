@@ -34,10 +34,11 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
-	"google.golang.org/protobuf/proto"
+	grpcstatus "google.golang.org/grpc/status"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	eventsv1 "k8s.io/api/events/v1"
@@ -204,14 +205,13 @@ type fakeCollector struct {
 	info         *collectorv1beta1.GetInfoResponse
 	capabilities *collectorv1beta1.GetCapabilitiesResponse
 	problems     []string
-	// inTurn are the lists of permissions that GetCapabilities answers in turn, one per call, when there are any, and
-	// calls counts the calls.
-	inTurn [][]*collectorv1beta1.PolicyRule
-	calls  int
 	// fired are the schedules that Fire was called for, in order, and fireError what Fire answers, nil for a fire
 	// that the collector takes.
 	fired     []string
 	fireError error
+	// unreadable is what the health check fails with, as the SDK's does while the collector can't read its source, and
+	// nil while it can.
+	unreadable error
 }
 
 // newFakeCollector returns a collector that speaks v1beta1, and whose capabilities are helloCapabilities.
@@ -250,21 +250,7 @@ func (f *fakeCollector) GetCapabilities(context.Context, *collectorv1beta1.GetCa
 	*collectorv1beta1.GetCapabilitiesResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if len(f.inTurn) == 0 {
-		return f.capabilities, nil
-	}
-	// A copy, since the server encodes the answer after the lock is released.
-	answer, _ := proto.Clone(f.capabilities).(*collectorv1beta1.GetCapabilitiesResponse)
-	answer.Permissions = f.inTurn[f.calls%len(f.inTurn)]
-	f.calls++
-	return answer, nil
-}
-
-// answerInTurn makes the collector answer GetCapabilities with each of the lists of permissions in turn, one per call.
-func (f *fakeCollector) answerInTurn(permissions ...[]*collectorv1beta1.PolicyRule) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.inTurn = permissions
+	return f.capabilities, nil
 }
 
 func (f *fakeCollector) ValidateSettings(context.Context, *collectorv1beta1.ValidateSettingsRequest) (
@@ -322,6 +308,33 @@ func (f *fakeCollector) serve(serving bool) {
 	f.health.SetServingStatus("", status)
 }
 
+// failSource makes the health check fail as the SDK's does while the collector can't read its source, for the reason, or
+// pass again when reason is empty.
+func (f *fakeCollector) failSource(reason string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.unreadable = nil
+	if reason != "" {
+		f.unreadable = grpcstatus.Error(codes.Unavailable, "the collector can't read its source: "+reason)
+	}
+}
+
+// fakeHealth is the health service of a fake collector, whose check fails as failSource says.
+type fakeHealth struct {
+	*health.Server
+	collector *fakeCollector
+}
+
+func (h fakeHealth) Check(ctx context.Context, req *healthpb.HealthCheckRequest) (*healthpb.HealthCheckResponse, error) {
+	h.collector.mu.Lock()
+	err := h.collector.unreadable
+	h.collector.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	return h.Server.Check(ctx, req)
+}
+
 // start serves the collector with the TLS files in dir until the test ends, and returns where it listens. It
 // requires a client certificate that the authority of ca.crt signed, as the SDK's server does.
 func (f *fakeCollector) start(t fixtureT, dir string) string {
@@ -342,7 +355,7 @@ func (f *fakeCollector) start(t fixtureT, dir string) string {
 		collectorv1beta1.RegisterIdentityServer(server, f)
 		collectorv1beta1.RegisterEvidenceServer(server, f)
 	}
-	healthpb.RegisterHealthServer(server, f.health)
+	healthpb.RegisterHealthServer(server, fakeHealth{Server: f.health, collector: f})
 	listener := listen(t)
 	done := make(chan struct{})
 	go func() {

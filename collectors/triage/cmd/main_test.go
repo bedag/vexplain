@@ -19,8 +19,11 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"sync/atomic"
 	"testing"
@@ -30,6 +33,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/test/bufconn"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -38,6 +42,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/rest"
 	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/klog/v2"
 
@@ -118,6 +123,12 @@ type running struct {
 // start runs the collector on client until the test ends, as main runs it.
 func start(t *testing.T, client dynamic.Interface) *running {
 	t.Helper()
+	return startWith(t, func(ctx context.Context, opts collector.Options) error { return run(ctx, client, opts) })
+}
+
+// startWith runs the collector with serve until the test ends.
+func startWith(t *testing.T, serve func(ctx context.Context, opts collector.Options) error) *running {
+	t.Helper()
 	listener := bufconn.Listen(1 << 20)
 	health, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -125,7 +136,7 @@ func start(t *testing.T, client dynamic.Interface) *running {
 	r := &running{stopped: make(chan struct{})}
 	go func() {
 		defer close(r.stopped)
-		r.err = run(ctx, client, collector.Options{
+		r.err = serve(ctx, collector.Options{
 			Insecure: true, GRPCListener: listener, HealthListener: health, BookmarkInterval: time.Second,
 		})
 	}()
@@ -214,21 +225,21 @@ func TestANewSubjectKindStopsTheCollector(t *testing.T) {
 	r.stops(t)
 }
 
-// vexplain grants a collector the permissions that it declares, which it reads from the collector, so on a first start
-// the collector can't read the playbooks yet. It serves what it has read after a while, which declares its
-// permissions, and stops once it reads a kind that it didn't declare.
+// Whoever installs the collector may bind its permissions after it starts, so on a first start the collector may not
+// read the playbooks yet. It serves what it has read after a while, and stops once it reads a kind that it didn't
+// declare.
 func TestAFirstStartServesBeforeItCanRead(t *testing.T) {
 	previous := syncWait
 	syncWait = 100 * time.Millisecond
 	t.Cleanup(func() { syncWait = previous })
 	client := cluster(t, imagePlaybook)
-	var granted atomic.Bool
+	var bound atomic.Bool
 	refuse := func(action k8stesting.Action) (bool, runtime.Object, error) {
-		if granted.Load() {
+		if bound.Load() {
 			return false, nil, nil
 		}
 		return true, nil, apierrors.NewForbidden(action.GetResource().GroupResource(), "",
-			errors.New("the collector isn't granted its permissions yet"))
+			errors.New("the collector's permissions aren't bound yet"))
 	}
 	client.PrependReactor("list", "playbooks", refuse)
 	client.PrependReactor("list", "assessments", refuse)
@@ -236,8 +247,38 @@ func TestAFirstStartServesBeforeItCanRead(t *testing.T) {
 
 	caps := r.capabilities(t)
 	require.Empty(t, caps.Operations, "it has read no playbook")
-	require.Len(t, caps.Permissions, 2, "vexplain grants what it declares")
 
-	granted.Store(true)
+	bound.Store(true)
 	r.stops(t)
+}
+
+// The collector's informers start by themselves, so its health check says why it can't read before anybody asks it for
+// anything.
+func TestTheHealthCheckFailsWhileTheCollectorCantReadItsCluster(t *testing.T) {
+	previous := syncWait
+	syncWait = 100 * time.Millisecond
+	t.Cleanup(func() { syncWait = previous })
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"kind": "Status", "apiVersion": "v1", "status": "Failure", "reason": "Forbidden",
+			"code": 403, "message": "playbooks.config.vexplain.bedag.ch is forbidden"}`))
+	}))
+	t.Cleanup(api.Close)
+	r := startWith(t, func(ctx context.Context, opts collector.Options) error {
+		if code := serve(ctx, &rest.Config{Host: api.URL}, opts); code != 0 {
+			return fmt.Errorf("the collector exited with %d", code)
+		}
+		return nil
+	})
+
+	conn, err := r.dial(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	check := func() error {
+		_, err := healthpb.NewHealthClient(conn).Check(t.Context(), &healthpb.HealthCheckRequest{}, grpc.WaitForReady(true))
+		return err
+	}
+	require.Eventually(t, func() bool { return check() != nil }, wait, 50*time.Millisecond)
+	require.ErrorContains(t, check(), "playbooks.config.vexplain.bedag.ch is forbidden")
 }

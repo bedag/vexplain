@@ -80,9 +80,8 @@ spec:
 ```
 
 vexplain then deploys it in its own namespace, with a service account named `vexplain-collector-hello`, and gives it
-a server certificate. The collector declares the Kubernetes permissions that it needs in `Capabilities`, and vexplain
-grants them to its service account, within the ceilings that the admin sets and outside the deny list. This one needs
-none. Its record then shows with kubectl:
+a server certificate. vexplain grants a collector nothing: one that reads the Kubernetes API ships a role and its
+binding beside the `Collector`, as the guide shows. This one needs none. Its record then shows with kubectl:
 
 ```sh
 kubectl get spokeevidences -l cluster.vexplain.bedag.ch/source=hello

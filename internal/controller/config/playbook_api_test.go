@@ -27,6 +27,12 @@ import (
 	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 )
 
+// The kinds that the specs' playbooks judge and report on.
+const (
+	kindRole        = "Role"
+	kindClusterRole = "ClusterRole"
+)
+
 // These specs check the schema of the Playbook against the API server.
 var _ = Describe("Playbook API", func() {
 	// playbookNamed returns a playbook that the schema accepts.

@@ -40,7 +40,7 @@ const (
 	typeSBOM     = "com.example.sbom.v1alpha1"
 	operationRun = "scan"
 	digestA      = "sha256:aaaa"
-	// pods is the source of the tests' inputs, and the resource that a permission names.
+	// pods is the source of the tests' inputs.
 	pods              = "pods"
 	operatorNamespace = "vexplain-system"
 )

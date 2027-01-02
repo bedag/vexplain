@@ -101,20 +101,6 @@ var (
 	jobKind        = batchv1.SchemeGroupVersion.WithKind("Job")
 )
 
-// listAndWatch are the verbs that an informer needs: it lists, and then watches.
-var listAndWatch = []string{"list", "watch"}
-
-// permissions are what the collector reads in the whole cluster: the ConfigMaps and the pods, and the namespaces,
-// whose labels the scope selects by, and the ReplicaSets and Jobs that workloads.ResolveOwner looks through, as
-// metadata. It reads no other kind, and writes nothing.
-var permissions = []collector.Permission{
-	{APIGroups: []string{corev1.GroupName}, Resources: []string{"configmaps", "pods"},
-		Verbs: append([]string{"get"}, listAndWatch...)},
-	{APIGroups: []string{corev1.GroupName}, Resources: []string{"namespaces"}, Verbs: listAndWatch},
-	{APIGroups: []string{appsv1.GroupName}, Resources: []string{"replicasets"}, Verbs: listAndWatch},
-	{APIGroups: []string{batchv1.GroupName}, Resources: []string{"jobs"}, Verbs: listAndWatch},
-}
-
 // Options configure a Watcher.
 type Options struct {
 	// Version is the version that GetInfo reports.
@@ -290,7 +276,6 @@ func (w *Watcher) Capabilities() collector.Capabilities {
 		}},
 		Watches:        true,
 		SettingsSchema: []byte(settingsSchema),
-		Permissions:    permissions,
 	}
 }
 

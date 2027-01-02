@@ -56,11 +56,6 @@ func (in CollectorOperation) OpenAPIModelName() string {
 }
 
 // OpenAPIModelName returns the OpenAPI model name for this type.
-func (in CollectorPolicy) OpenAPIModelName() string {
-	return "ch.bedag.vexplain.config.v1beta1.CollectorPolicy"
-}
-
-// OpenAPIModelName returns the OpenAPI model name for this type.
 func (in CollectorRuntimeConfig) OpenAPIModelName() string {
 	return "ch.bedag.vexplain.config.v1beta1.CollectorRuntimeConfig"
 }
@@ -153,11 +148,6 @@ func (in OperatorConfigStatus) OpenAPIModelName() string {
 // OpenAPIModelName returns the OpenAPI model name for this type.
 func (in OwnerAttribution) OpenAPIModelName() string {
 	return "ch.bedag.vexplain.config.v1beta1.OwnerAttribution"
-}
-
-// OpenAPIModelName returns the OpenAPI model name for this type.
-func (in PermissionRule) OpenAPIModelName() string {
-	return "ch.bedag.vexplain.config.v1beta1.PermissionRule"
 }
 
 // OpenAPIModelName returns the OpenAPI model name for this type.

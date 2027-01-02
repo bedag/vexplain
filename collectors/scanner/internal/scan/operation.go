@@ -48,7 +48,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -124,8 +123,8 @@ type Options struct {
 	// reports.
 	Name, Version string
 	// Image finds the collector's own image, which its scan Jobs run. A scan asks for it once it holds a slot, and
-	// before it reads anything else: the collector starts without its permissions, which vexplain grants once it has
-	// read them, so the image can't be read as the collector starts. An error fails that scan alone.
+	// before it reads anything else: the collector can start before its permissions are bound, so the image can't
+	// always be read as the collector starts. An error fails that scan alone.
 	Image func(ctx context.Context) (string, error)
 	// Namespace is the collector's namespace, where its scan Jobs run.
 	Namespace string
@@ -247,32 +246,7 @@ func (s *Scanner) Capabilities() collector.Capabilities {
 			Timeout:  collector.MaxTimeout,
 		}},
 		SettingsSchema: []byte(settingsSchema),
-		Permissions:    permissions,
 	}
-}
-
-// The resources and verbs of the scanner's permissions.
-const (
-	pods    = "pods"
-	secrets = "secrets"
-	get     = "get"
-	create  = "create"
-	remove  = "delete"
-)
-
-// permissions are what the scanner needs from the Kubernetes API: in the whole cluster, the pods that the presence
-// names, and the pull secrets and service accounts of those pods, each read with get, never listed or watched, which
-// covers the pull secrets that the admin provides in the operator's namespace; in its own namespace, its scan Jobs,
-// their Secrets, their pods and their logs. A pod's platform comes from the presence, so it reads no node.
-var permissions = []collector.Permission{
-	{APIGroups: []string{corev1.GroupName}, Resources: []string{pods, secrets, "serviceaccounts"},
-		Verbs: []string{get}},
-	{APIGroups: []string{batchv1.GroupName}, Resources: []string{"jobs"},
-		Verbs: []string{create, get, "list", "watch", remove}, Namespaced: true},
-	{APIGroups: []string{corev1.GroupName}, Resources: []string{secrets}, Verbs: []string{create, get, remove},
-		Namespaced: true},
-	{APIGroups: []string{corev1.GroupName}, Resources: []string{pods}, Verbs: []string{get, "list"}, Namespaced: true},
-	{APIGroups: []string{corev1.GroupName}, Resources: []string{pods + "/log"}, Verbs: []string{get}, Namespaced: true},
 }
 
 // ---- the operation ----

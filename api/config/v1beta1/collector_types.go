@@ -372,8 +372,7 @@ type ScheduleStatus struct {
 
 // CollectorCapabilities is what a collector answered to GetCapabilities, in a bounded form. It holds the schema of
 // each type of evidence, so that each cluster's Collector answers what the collector declares. What stays with the
-// collector is the schema of its settings, the schema of each operation's parameters and the Kubernetes permissions
-// that it needs.
+// collector is the schema of its settings and the schema of each operation's parameters.
 // +k8s:openapi-gen=true
 type CollectorCapabilities struct {
 	// roles are where the collector runs: in a cluster next to its workloads, in the hub's cluster,
@@ -490,17 +489,14 @@ type CollectorStatus struct {
 	// doesn't declare or a schedule has a cron expression that the operator can't run, ProducesInvalid when
 	// spec.produces names a type that it doesn't produce or that no operation of it returns, or sets a longer
 	// maxAge than it declares,
-	// SettingsInvalid when spec.settings fail the collector's check, PermissionsNotAllowed when, in the Grant mode,
-	// the operator may not grant a permission that it declares, MissingPermissions when its service
-	// account lacks permissions that it declares, and RuntimeConfigInvalid when what its runtime config
-	// shapes can't be written. The message says what.
+	// SettingsInvalid when spec.settings fail the collector's check, and RuntimeConfigInvalid when what its runtime
+	// config shapes can't be written. The message says what.
 	// Reconciling and Stalled are present only while True, and give the reason and message of Ready,
 	// so that kstatus can tell a collector in progress from one that is stuck. Reconciling comes with
 	// Progressing and NoData: the operator waits on the rollout, or on the grace for health. Stalled
 	// comes with every reason of False: PackageInvalid, UnsupportedAPIVersion, TriggersInvalid, ProducesInvalid,
-	// SettingsInvalid, PermissionsNotAllowed, MissingPermissions and RuntimeConfigInvalid need a change
-	// of the package, the spec, the permissions or the runtime config, and CollectorFailing is reported
-	// only once the rollout and the grace are over. Healthy has neither.
+	// SettingsInvalid and RuntimeConfigInvalid need a change of the package, the spec or the runtime config, and
+	// CollectorFailing is reported only once the rollout and the grace are over. Healthy has neither.
 	// Conflicted is True with TypeConflict while a type that the collector declares is declared by a Collector of
 	// another name too, and False with NoConflict otherwise; it is absent where the operator doesn't check.
 	// +listType=map
@@ -586,7 +582,6 @@ type CollectorStatus struct {
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 // +kubebuilder:validation:XValidation:rule="self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')",message="a Collector is named with a DNS-1123 label, which has no dots"
 // +kubebuilder:validation:XValidation:rule="size(self.metadata.name) <= 44",message="a Collector's name is at most 44 characters, because the Service vexplain-collector-<name> is a DNS-1035 label of at most 63 characters, and so is the first label of the collector's TLS server name"
-// +kubebuilder:validation:XValidation:rule="!(self.metadata.name in ['defaults', 'namespaced', 'namespaced-defaults'])",message="a Collector isn't named defaults, namespaced or namespaced-defaults, because the operator grants a collector its permissions through objects named vexplain-collector-<name>, and the install's ceilings and their defaults take these names"
 // +kubebuilder:validation:XValidation:rule="!self.metadata.name.matches('^ev-[0-9]+$')",message="a Collector isn't named like an entry of the agent's ledger, such as ev-3: the outputs of the agent's tool calls are stored with their entry as their source, and deleting a Collector deletes the evidence whose source is its name"
 
 // Collector installs one collector, a source of evidence, from its package. It is cluster-scoped, and installed means enabled: deleting the Collector removes the collector,
@@ -596,10 +591,8 @@ type CollectorStatus struct {
 // and with at most 44 characters, because the operator names the Service of the collector
 // vexplain-collector-<name>. That name is a DNS-1035 label, and so is the first label of the
 // collector's TLS server name, and a label has 63 characters at most, which leaves 44 for the name.
-// It isn't defaults, namespaced or namespaced-defaults: the operator grants the collector the
-// permissions that it declares through objects named vexplain-collector-<name> too, and the
-// install's ceilings and their defaults take those names. Nor is it named like an entry of the agent's ledger,
-// such as ev-3: the outputs of the agent's tool calls are stored with their entry as their source.
+// It isn't named like an entry of the agent's ledger, such as ev-3: the outputs of the agent's tool
+// calls are stored with their entry as their source.
 // The status shows the digest that runs, what the collector describes itself as, and whether it works.
 type Collector struct {
 	metav1.TypeMeta `json:",inline"`

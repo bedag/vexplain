@@ -144,6 +144,8 @@ const (
 	kindClusterRoleBinding = "ClusterRoleBinding"
 	collectorScanner       = "scanner"
 	collectorWorkloads     = "workloads"
+	// collectorPrefix begins the name of everything that the install or vexplain makes for a Collector.
+	collectorPrefix = "vexplain-collector-"
 	// collectorVulnerabilities names the collector, and its runtime config.
 	collectorVulnerabilities = "vulnerabilities"
 	clusterRoleHub           = "ClusterRole/manager-hub"
@@ -417,7 +419,7 @@ func TestEachInstallShipsTheCollectorsOfItsRole(t *testing.T) {
 		require.Equal(t, want.runtimeConfigs, kinds(objects, "CollectorRuntimeConfig"), dir)
 		claims := map[string]string{}
 		for _, name := range kinds(objects, "PersistentVolumeClaim") {
-			if strings.HasPrefix(name, "vexplain-collector-") {
+			if strings.HasPrefix(name, collectorPrefix) {
 				claims[name] = namespaceOf(objects["PersistentVolumeClaim/"+name])
 			}
 		}
@@ -497,16 +499,12 @@ func TestEveryRoleRefOfAnInstallResolves(t *testing.T) {
 }
 
 // Each manager holds the roles of what it runs, bound to its own account: manager-role, a ClusterRole and a Role of its
-// namespace, the collectors' two ceilings, its leader election and the review of its metrics' callers. The hub's
-// manager holds manager-hub besides, a ClusterRole and a Role of its namespace, manager-triage in the namespace of the
-// triage plane's servers, and in the installs that declare its own Spoke the grant of that Spoke's token. The installs
-// that run the hub ship the scanner's defaults of the ceilings, and the spoke's alone doesn't. The test checks what
-// each install binds and ships, not what a manager may do: the ceilings aggregate the scanner's defaults, so on the
-// hub's cluster the spoke's manager holds them too.
+// namespace, its leader election and the review of its metrics' callers. The hub's manager holds manager-hub besides, a
+// ClusterRole and a Role of its namespace, manager-triage in the namespace of the triage plane's servers, and in the
+// installs that declare its own Spoke the grant of that Spoke's token. Neither holds anything of a collector's.
 func TestEachManagerHoldsWhatItsInstallGivesIt(t *testing.T) {
 	everyMode := func(prefix string) []string {
-		return []string{"ClusterRole/vexplain-collector", "ClusterRole/vexplain-collector-namespaced",
-			"ClusterRole/vexplain-manager-role", "ClusterRole/vexplain-metrics-auth-role",
+		return []string{"ClusterRole/vexplain-manager-role", "ClusterRole/vexplain-metrics-auth-role",
 			"Role/" + prefix + "leader-election-role", "Role/" + prefix + "manager-role"}
 	}
 	hubRoles := append(everyMode("vexplain-hub-"), "ClusterRole/vexplain-hub-manager-hub", "Role/vexplain-hub-manager-hub",
@@ -539,11 +537,85 @@ func TestEachManagerHoldsWhatItsInstallGivesIt(t *testing.T) {
 			slices.Sort(bound[subject])
 		}
 		require.Equal(t, want, bound, dir)
+	}
+}
 
-		_, runsTheHub := want[hub]
-		require.Equal(t, runsTheHub, slices.Contains(kinds(objects, kindClusterRole), "vexplain-scanner-defaults"), dir)
-		require.Equal(t, runsTheHub, slices.Contains(kinds(objects, kindClusterRole), "vexplain-triage-defaults"), dir)
-		require.Equal(t, runsTheHub, slices.Contains(kinds(objects, kindClusterRole), "vexplain-collector-namespaced-defaults"), dir)
+// installsWithCollectors are the installs whose collectors' permissions the tests check: the four of a release and of
+// the end-to-end suite, and the two in which an admin names the namespaces.
+var installsWithCollectors = []string{installDefault, installE2E, installHub, installSpoke, installOneNamespace,
+	installOwnNamespaces}
+
+// vexplain gives a collector no permission, so the install binds those of each built-in collector: to the account of
+// its name, in the namespace of the manager that deploys it, the roles of its name. The vulnerabilities collector reads
+// nothing of the Kubernetes API, so its account is bound to nothing.
+func TestEachInstallBringsThePermissionsOfItsCollectors(t *testing.T) {
+	for _, dir := range installsWithCollectors {
+		objects := render(t, dir)
+		want := map[rbacv1.Subject][]string{}
+		for _, name := range kinds(objects, "Collector") {
+			if name == collectorVulnerabilities {
+				continue
+			}
+			manager := spokeManager
+			if as[configv1beta1.Collector](t, objects["Collector/"+name]).Spec.Role == configv1beta1.CollectorRoleHub {
+				manager = hubManager
+			}
+			full := collectorPrefix + name
+			namespace := namespaceOf(objects[kindServiceAccount+"/"+manager])
+			require.Contains(t, objects, kindServiceAccount+"/"+full, dir)
+			require.Equal(t, namespace, namespaceOf(objects[kindServiceAccount+"/"+full]), "%s: %s", dir, name)
+			bindings := []string{kindClusterRoleBinding + "/" + full + " to " + kindClusterRole + "/" + full}
+			if name == collectorScanner {
+				bindings = append(bindings, kindRoleBinding+"/"+full+" to "+kindRole+"/"+full)
+				require.Equal(t, namespace, namespaceOf(objects[kindRoleBinding+"/"+full]), dir)
+			}
+			want[rbacv1.Subject{Kind: kindServiceAccount, Name: full, Namespace: namespace}] = bindings
+		}
+
+		bound := map[rbacv1.Subject][]string{}
+		for _, kind := range []string{kindClusterRoleBinding, kindRoleBinding} {
+			for _, name := range kinds(objects, kind) {
+				binding := as[rbacv1.RoleBinding](t, objects[kind+"/"+name])
+				for _, subject := range binding.Subjects {
+					if strings.HasPrefix(subject.Name, collectorPrefix) {
+						bound[subject] = append(bound[subject],
+							kind+"/"+name+" to "+binding.RoleRef.Kind+"/"+binding.RoleRef.Name)
+					}
+				}
+			}
+		}
+		require.Equal(t, want, bound, dir)
+	}
+}
+
+// Pull secrets lie in the teams' namespaces, and only the scanner needs them: no other ClusterRoleBinding of an install
+// leads to a rule on Secrets, and a spoke's install, which runs no scanner, has none that does. None leads to an
+// aggregated ClusterRole either, whose rules another ClusterRole could extend.
+func TestOnlyTheScannerReadsSecretsOfOtherNamespaces(t *testing.T) {
+	for _, dir := range installsWithCollectors {
+		objects := render(t, dir)
+		var reads []string
+		for _, name := range kinds(objects, kindClusterRoleBinding) {
+			ref := as[rbacv1.ClusterRoleBinding](t, objects[kindClusterRoleBinding+"/"+name]).RoleRef
+			if ref.Name == "system:auth-delegator" {
+				// Kubernetes ships it, and it reviews tokens and access alone.
+				continue
+			}
+			require.Contains(t, objects, kindClusterRole+"/"+ref.Name, "%s: %s", dir, name)
+			role := as[rbacv1.ClusterRole](t, objects[kindClusterRole+"/"+ref.Name])
+			require.Nil(t, role.AggregationRule, "%s: %s", dir, name)
+			if slices.ContainsFunc(role.Rules, func(rule rbacv1.PolicyRule) bool {
+				return (slices.Contains(rule.APIGroups, "") || slices.Contains(rule.APIGroups, rbacv1.APIGroupAll)) &&
+					(slices.Contains(rule.Resources, "secrets") || slices.Contains(rule.Resources, rbacv1.ResourceAll))
+			}) {
+				reads = append(reads, name)
+			}
+		}
+		if dir == installSpoke {
+			require.Empty(t, reads, dir)
+			continue
+		}
+		require.Equal(t, []string{collectorPrefix + collectorScanner}, reads, dir)
 	}
 }
 
@@ -908,6 +980,60 @@ func TestASpokeHoldsNothingOfTheScanner(t *testing.T) {
 	}
 }
 
+// What a collector may do is what its file in the install says, and nothing else limits it. So this holds it: the
+// collectors that watch the Kubernetes API list and watch objects alone, and no subresource, such as nodes/proxy, which
+// reaches the kubelet. The scanner's roles are held as a whole. The design promises that it can get a Secret of another
+// namespace by its name and no more: with list or watch, it could read every Secret of the cluster at once.
+func TestTheInstallLetsNoCollectorDoMoreThanItNeeds(t *testing.T) {
+	objects := render(t, installDefault)
+	for _, name := range kinds(objects, "Collector") {
+		if name == collectorScanner || name == collectorVulnerabilities {
+			continue
+		}
+		rules := as[rbacv1.ClusterRole](t, objects[kindClusterRole+"/"+collectorPrefix+name]).Rules
+		require.NotEmpty(t, rules, name)
+		for _, rule := range rules {
+			require.Equal(t, cacheVerbs, rule.Verbs, name)
+			for _, resource := range rule.Resources {
+				require.False(t, strings.ContainsAny(resource, "/*"), "%s: %s", name, resource)
+			}
+		}
+	}
+
+	const secrets = "secrets"
+	scanner := collectorPrefix + collectorScanner
+	core := []string{""}
+	require.Equal(t, []rbacv1.PolicyRule{
+		{APIGroups: core, Resources: []string{"pods", secrets, "serviceaccounts"}, Verbs: []string{verbGet}},
+	}, as[rbacv1.ClusterRole](t, objects[kindClusterRole+"/"+scanner]).Rules)
+	require.Equal(t, []rbacv1.PolicyRule{
+		{APIGroups: []string{"batch"}, Resources: []string{"jobs"},
+			Verbs: []string{verbCreate, verbGet, verbList, verbDelete}},
+		{APIGroups: core, Resources: []string{secrets}, Verbs: []string{verbCreate, verbGet}},
+		{APIGroups: core, Resources: []string{"pods"}, Verbs: []string{verbGet, verbList}},
+		{APIGroups: core, Resources: []string{"pods/log"}, Verbs: []string{verbGet}},
+	}, as[rbacv1.Role](t, objects[kindRole+"/"+scanner]).Rules)
+}
+
+// No part of an install may write a role or a binding, or even read one: whoever installs a collector binds its
+// permissions, and vexplain grants nobody anything. A rule on every API group would reach them too. Nor is a role of an
+// install aggregated, since anybody who may write a ClusterRole could extend it.
+func TestNothingOfAnInstallWritesRolesOrBindings(t *testing.T) {
+	for _, dir := range []string{installDefault, installE2E, installHub, installSpoke} {
+		for key, object := range render(t, dir) {
+			if kind, _, _ := strings.Cut(key, "/"); kind != kindClusterRole && kind != kindRole {
+				continue
+			}
+			role := as[rbacv1.ClusterRole](t, object)
+			require.Nil(t, role.AggregationRule, "%s: %s", dir, key)
+			for _, rule := range role.Rules {
+				require.NotContains(t, rule.APIGroups, rbacv1.GroupName, "%s: %s", dir, key)
+				require.NotContains(t, rule.APIGroups, rbacv1.APIGroupAll, "%s: %s", dir, key)
+			}
+		}
+	}
+}
+
 // The hub's access on a spoke, by the names that the prefix and the namespace give. The Role names the ServiceAccount,
 // which kustomize's prefix doesn't do for resourceNames.
 func TestTheHubsAccessRendersWithTheInstallsNames(t *testing.T) {
@@ -924,23 +1050,6 @@ func TestTheHubsAccessRendersWithTheInstallsNames(t *testing.T) {
 		b := as[rbacv1.RoleBinding](t, spoke[binding])
 		require.Equal(t, rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: kind, Name: "vexplain-hub-reader"}, b.RoleRef, binding)
 		require.Equal(t, []rbacv1.Subject{{Kind: kindServiceAccount, Name: hubName, Namespace: "vexplain-system"}}, b.Subjects, binding)
-	}
-}
-
-// The grant of a Collector takes the name vexplain-collector-<its name>, and replaces whatever object has it. The
-// install's own roles stay out of those names, apart from the three that the Collector kind reserves, so that no
-// Collector can take over one of them.
-func TestTheInstallsRolesDontTakeTheNamesOfCollectorGrants(t *testing.T) {
-	reserved := []string{"vexplain-collector-defaults", "vexplain-collector-namespaced", "vexplain-collector-namespaced-defaults"}
-	for _, dir := range []string{installDefault, installSpoke} {
-		for key := range render(t, dir) {
-			kind, name, _ := strings.Cut(key, "/")
-			if kind == kindClusterRole || kind == kindRole || kind == kindRoleBinding || kind == kindClusterRoleBinding {
-				if strings.HasPrefix(name, "vexplain-collector-") {
-					require.Contains(t, reserved, name, "%s: %s", dir, key)
-				}
-			}
-		}
 	}
 }
 
@@ -2057,32 +2166,24 @@ func TestTheHubsRoleHoldsWhatTheHubsControllersUse(t *testing.T) {
 	}
 }
 
-// grantWrites are the verbs with which the deployer keeps what it grants the collectors.
-var grantWrites = []string{verbCreate, verbDelete, verbGet, verbList, verbPatch, verbUpdate, verbWatch}
-
 // What the Collector deployer, with its scheduler, and the OperatorConfig controller use, by API group and resource:
 // cluster-wide, and in the operator's namespace, where the deployer runs the collectors.
 var (
 	everyModeGrants = map[string][]string{
-		groupConfig + "/collectors":                     {verbGet, verbList, verbUpdate, verbWatch},
-		groupConfig + "/collectors/status":              {verbGet, verbPatch, verbUpdate},
-		groupConfig + "/collectors/finalizers":          {verbUpdate},
-		groupConfig + "/collectorruntimeconfigs":        {verbCreate, verbGet, verbList, verbWatch},
-		groupConfig + "/operatorconfigs":                readVerbs,
-		groupConfig + "/operatorconfigs/status":         {verbGet, verbPatch, verbUpdate},
-		resourceSARs:                                    {verbCreate},
-		"events.k8s.io/events":                          {verbCreate, verbPatch},
-		"rbac.authorization.k8s.io/clusterroles":        grantWrites,
-		"rbac.authorization.k8s.io/clusterrolebindings": grantWrites,
+		groupConfig + "/collectors":              {verbGet, verbList, verbUpdate, verbWatch},
+		groupConfig + "/collectors/status":       {verbGet, verbPatch, verbUpdate},
+		groupConfig + "/collectors/finalizers":   {verbUpdate},
+		groupConfig + "/collectorruntimeconfigs": {verbCreate, verbGet, verbList, verbWatch},
+		groupConfig + "/operatorconfigs":         readVerbs,
+		groupConfig + "/operatorconfigs/status":  {verbGet, verbPatch, verbUpdate},
+		"events.k8s.io/events":                   {verbCreate, verbPatch},
 	}
 	everyModeNamespacedGrants = map[string][]string{
-		"/pods":                                  readVerbs,
-		resourceSecrets:                          {verbCreate, verbDelete, verbGet, verbUpdate},
-		"/serviceaccounts":                       {verbCreate, verbGet, verbList, verbUpdate, verbWatch},
-		"/services":                              {verbCreate, verbGet, verbList, verbUpdate, verbWatch},
-		"apps/deployments":                       {verbCreate, verbGet, verbList, verbUpdate, verbWatch},
-		"rbac.authorization.k8s.io/rolebindings": grantWrites,
-		"rbac.authorization.k8s.io/roles":        grantWrites,
+		"/pods":            readVerbs,
+		resourceSecrets:    {verbCreate, verbDelete, verbGet, verbUpdate},
+		"/serviceaccounts": {verbCreate, verbGet, verbList, verbUpdate, verbWatch},
+		"/services":        {verbCreate, verbGet, verbList, verbUpdate, verbWatch},
+		"apps/deployments": {verbCreate, verbGet, verbList, verbUpdate, verbWatch},
 	}
 )
 

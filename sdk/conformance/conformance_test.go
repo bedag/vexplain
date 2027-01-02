@@ -121,8 +121,9 @@ var goodChecks = []string{
 // observed is when the tests' records were observed.
 var observed = time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 
-// The kind and the namespace that the tests' records are about.
+// The kind, with its group, and the namespace that the tests' records are about.
 const (
+	appsGroup      = "apps"
 	kindDeployment = "Deployment"
 	namespaceA     = "team-a"
 	aboutSettings  = "settings"

@@ -1,0 +1,64 @@
+# What the workloads collector may read, in the whole cluster: the pods, whose images it reports, their namespaces, by
+# whose labels the scope selects, and their nodes, which say each image's platform; the ReplicaSets and Jobs through
+# which it finds a pod's workload; and the Deployments, StatefulSets, DaemonSets, CronJobs and Jobs whose own labels a
+# record copies. It lists and watches them, and writes nothing.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: collector-workloads
+  namespace: system
+  labels:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/managed-by: kustomize
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: collector-workloads
+  labels:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/managed-by: kustomize
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - pods
+  - namespaces
+  - nodes
+  verbs:
+  - list
+  - watch
+- apiGroups:
+  - apps
+  resources:
+  - replicasets
+  - deployments
+  - statefulsets
+  - daemonsets
+  verbs:
+  - list
+  - watch
+- apiGroups:
+  - batch
+  resources:
+  - jobs
+  - cronjobs
+  verbs:
+  - list
+  - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: collector-workloads
+  labels:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/managed-by: kustomize
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: collector-workloads
+subjects:
+- kind: ServiceAccount
+  name: collector-workloads
+  namespace: system

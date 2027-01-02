@@ -1,13 +1,12 @@
 # The manager, as the hub's part and the spoke's run it, with the names before a part's prefix: its Namespace,
-# Deployment and ServiceAccount, the bindings of that account to manager-role, the collectors' ceilings and the review
-# of its metrics' callers, and the Roles of its own namespace: manager-role's, and its leader election's. A part sets
-# the namespace, the prefix, its label, the mode and the metrics. make deploy's set-images sets the image.
+# Deployment and ServiceAccount, the bindings of that account to manager-role and the review of its metrics' callers,
+# and the Roles of its own namespace: manager-role's, and its leader election's. A part sets the namespace, the prefix,
+# its label, the mode and the metrics. make deploy's set-images sets the image.
 resources:
 - manager.yaml
 - service_account.yaml
 - role_binding.yaml
 - manager_secrets_rolebinding.yaml
-- collector_role_binding.yaml
 - metrics_auth_role_binding.yaml
 - leader_election_role.yaml
 - leader_election_role_binding.yaml

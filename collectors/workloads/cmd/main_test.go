@@ -37,6 +37,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/encoding/gzip"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/test/bufconn"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -61,6 +62,8 @@ const (
 	// byTag is the image that a pod of the tests runs, by its tag, which its container reports as its image ID:
 	// no digest.
 	byTag = "artifacts.example/team-a/app:1.0"
+	// clusterA is the cluster that the Watches of the tests name.
+	clusterA = "cluster-a"
 )
 
 // api is the API server of the tests. It starts when the first test needs it, and TestMain stops it.
@@ -131,6 +134,12 @@ type served struct {
 func serveCollector(t *testing.T) served {
 	t.Helper()
 	cfg, _ := startAPI(t)
+	return serveAs(t, cfg)
+}
+
+// serveAs is serveCollector with the account of cfg.
+func serveAs(t *testing.T, cfg *rest.Config) served {
+	t.Helper()
 	lastPods := filepath.Join(t.TempDir(), "cronjobs.json")
 	listener := bufconn.Listen(1 << 20)
 	health, err := net.Listen("tcp", "127.0.0.1:0")
@@ -138,6 +147,8 @@ func serveCollector(t *testing.T) served {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	opts := collector.Options{Insecure: true, GRPCListener: listener, HealthListener: health}
+	// serve adds to cfg, which the tests share.
+	cfg = rest.CopyConfig(cfg)
 	go func() { done <- serve(ctx, cfg, opts, lastPods) }()
 	t.Cleanup(func() {
 		cancel()
@@ -172,7 +183,7 @@ func TestConformance(t *testing.T) {
 		Dial: s.dial,
 		// The collector has no settings.
 		InvalidSettings: json.RawMessage(`{"interval": "1m"}`),
-		Context:         collector.Context{Cluster: "cluster-a"},
+		Context:         collector.Context{Cluster: clusterA},
 		Client:          c,
 	})
 	require.Eventually(t, func() bool { _, err := os.Stat(s.lastPods); return err == nil }, wait, tick)
@@ -204,7 +215,7 @@ func TestTheGaugeOfContainersWithoutADigestIsServedOnMetrics(t *testing.T) {
 	stream, err := collectorv1beta1.NewEvidenceClient(conn).Watch(ctx, &collectorv1beta1.WatchRequest{
 		Role: collectorv1beta1.Role_ROLE_SPOKE,
 		Context: &collectorv1beta1.Context{
-			Cluster: "cluster-a",
+			Cluster: clusterA,
 			Scope:   []byte(`{"includeNamespaces": {"matchLabels": {"run": "` + token + `"}}}`),
 		},
 	}, grpc.UseCompressor(gzip.Name))
@@ -243,4 +254,26 @@ func scrape(ctx context.Context, url string) (string, error) {
 	}
 	body, err := io.ReadAll(resp.Body)
 	return strings.TrimSpace(string(body)), err
+}
+
+// vexplain gives the collector's account no permission: whoever installs the collector binds its role. Until then, and
+// once it is gone, the health check says why the collector has no current records.
+func TestTheHealthCheckFailsWhileTheCollectorCantReadItsCluster(t *testing.T) {
+	cfg, _ := startAPI(t)
+	cfg = rest.CopyConfig(cfg)
+	cfg.Impersonate.UserName = "system:serviceaccount:vexplain:without-a-role"
+	conn, err := serveAs(t, cfg).dial(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	check := func() error {
+		_, err := healthpb.NewHealthClient(conn).Check(t.Context(), &healthpb.HealthCheckRequest{}, grpc.WaitForReady(true))
+		return err
+	}
+	require.NoError(t, check(), "the collector reads nothing until somebody watches")
+
+	_, err = collectorv1beta1.NewEvidenceClient(conn).Watch(t.Context(), &collectorv1beta1.WatchRequest{
+		Role: collectorv1beta1.Role_ROLE_SPOKE, Context: &collectorv1beta1.Context{Cluster: clusterA}})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return check() != nil }, wait, 50*time.Millisecond)
+	require.ErrorContains(t, check(), "is forbidden")
 }

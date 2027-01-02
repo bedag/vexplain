@@ -164,8 +164,12 @@ object of each kind that the collector watches before it answers, and leaves out
 - **If a read fails, the collector is `CollectorFailing`,** with the API server's message. vexplain closes its stream,
   and its records count as stale once its grace is over, 300 seconds by default. The findings that rest on them are then
   held open, so no old pass stands.
-- **After a failure, it is healthy again only once its own watches have started again.** That can take a minute longer.
-  Until then the collector holds its old records, and vexplain would take them for current ones.
+- **After a failure, it is healthy again only once its own watches have started again.** That can take a minute longer,
+  or as long as the answer's `Retry-After` asked for. Until then the collector holds its old records, and vexplain would
+  take them for current ones.
+- **A 404 fails the check too, as long as the collector goes on watching the kind.** It can come from a proxy in front
+  of the API server, and the collector then still holds its old records. Once the collector stops that watch, the check
+  leaves the kind out after 90 seconds.
 - **This is a health check, and it controls nothing.** An author can leave the line out, just as any program can give a
   wrong answer to a readiness probe. The old records of such a collector then go on counting after a failure. What a
   collector may do is up to the role that an admin binds, and whether it tells the truth is up to its author. So an
@@ -182,7 +186,9 @@ it. The managers need no Secret of another namespace, but for the three certific
   ClusterRoleBinding of the same name, where the hub watches its own cluster. A hub that doesn't watch it gets no
   binding: the scanner reads the pods of the hub's own cluster alone.
 - **The scanner works without it too,** and is healthy then. It watches nothing, and reads a pull secret only while it
-  scans an image. If no login works, that scan fails.
+  scans an image. If no login works, that scan fails. Its health check lists one Job of its own namespace, and fails
+  when the API server refuses that, since without its role there it can't scan at all. A network fault doesn't fail it.
+  What it found before stays right, and each image that it can't scan then says why.
 
 **An admin who wants less** leaves the binding out, or binds the same ClusterRole in single namespaces. Where the
 scanner may not read a pod that runs the image, it goes on:
@@ -221,15 +227,28 @@ APIs](api-versions.md#4-what-vexplain-promises)). Teams' pull secrets are the de
   along. A built-in collector comes back with the next `kubectl apply` of the install.
 - **An update that needs more permissions needs its file too.** Until that is applied, the collector is
   `CollectorFailing`, and `VexplainNotReady` reports it after 15 minutes.
+- **After each start of its pod, `config-secrets`, `network-reach` or `workloads` is Ready until the next check, even if
+  it can't read its cluster.** That is 30 seconds later by default. They ask for nothing until vexplain opens their
+  stream, so the first check has nothing to read. Their records aren't renewed in that time. But
+  `kubectl wait --for=condition=Ready` can succeed too early, and the 15 minutes of `VexplainNotReady` start anew.
 - **Right after a repair, an old record can still count for a moment,** if vexplain asks while the first answer to the
   collector's watch is still coming in.
 - **In one rare case it can count for up to a minute after the repair.** For that, the collector's connections have to
   be refused, not dropped, for longer than its grace, while the API server goes on for others. The collector then asks
   for its old watch again. If that is too old to go on, the API server answers with success first and sends the error
   after it, so the check takes the watch for one that runs. Some 20 lines could close this, but only by a guess from how
-  soon a watch ends.
-- **A collector's health now depends on its cluster's API server.** When that restarts, all collectors there can become
-  `CollectorFailing` at once, and they send all their records again afterwards. Within the grace, no result changes.
+  soon a watch ends. The same can happen after a time in which the API server answered `429 Too Many Requests`.
+- **A collector that goes on watching a kind that was removed on purpose stays `CollectorFailing`,** until its pod
+  restarts or the kind is back. `network-reach`, the one built-in collector that watches kinds that a cluster may not
+  have, stops such a watch by itself.
+- **The check can't see every broken answer.** If something in front of the API server answers with status 200 and a
+  page of its own, breaks the answers off midway, or fails each long list after its first page, old records can count
+  for as long as that lasts, and up to a minute after, or as long as a `Retry-After` asked for. The same goes for a
+  request that is never answered and for a watch that goes silent while its connection stays alive: the collector then
+  looks healthy for as long as that lasts. client-go's own informers don't notice it either.
+- **A collector's health now depends on its cluster's API server.** When that restarts, all collectors there that watch
+  it can become `CollectorFailing` at once, and they send all their records again afterwards. Within the grace, no
+  result changes.
 - **Whoever may write a `Collector` or a `CollectorRuntimeConfig` can run an image of their own with a collector's
   permissions,** as today. Both are only for people who are trusted with vexplain's namespaces.
 - **The scanner looks at 16 pods of an image at most,** as today. Bound in single namespaces, it can miss the one whose
@@ -250,8 +269,8 @@ once, and an MCPServer at its next check, some minutes later. Until the model's 
 tries, about four minutes, as `NoVerdict`, and its finding stays as it was.
 
 Whoever adds a collector applies its file, with the `Collector`, its role and the binding. Without the role, the
-`Collector` says so within half a minute: `the collector can't read its source: pods is forbidden: User
-"system:serviceaccount:vexplain-system:vexplain-collector-hello" cannot list resource "pods" in API group "" at the
+`Collector` says so within half a minute: `the collector can't read its source: read /api/v1/pods: pods is forbidden:
+User "system:serviceaccount:vexplain-system:vexplain-collector-hello" cannot list resource "pods" in API group "" at the
 cluster scope`.
 
 Teams see nothing of this. The address of `vexplain-mcp` inside the cluster is `vexplain-mcp.vexplain-triage.svc`. The

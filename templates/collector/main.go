@@ -37,6 +37,10 @@ func run() int {
 	// vexplain's deployer tells the collector where to listen, and where its TLS files are, in environment
 	// variables, which OptionsFromEnv reads. They default to what the deployer sets: port 9443 for the collector
 	// API, with mutual TLS, and port 8081 for /healthz, /readyz and /metrics.
+	//
+	// This collector reads nothing. One that watches Kubernetes objects sets CheckSource in these options to
+	// kubeaccess.Check(cfg), before it makes its first client from cfg. Its health check then fails while it can't
+	// read them, and vexplain doesn't take its old records for current ones.
 	if err := collector.Serve(ctx, &hello{}, collector.OptionsFromEnv()); err != nil {
 		slog.Error("The collector failed", "error", err)
 		return 1

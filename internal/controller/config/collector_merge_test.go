@@ -108,6 +108,7 @@ var _ = Describe("Shaping a collector with a runtime config", func() {
 			"spec": {"template": {
 				"metadata": {"labels": {"team": "team-a"}},
 				"spec": {
+					"serviceAccountName": "collector-identity",
 					"nodeSelector": {"kubernetes.io/os": "linux"},
 					"containers": [{
 						"name": "collector",
@@ -127,6 +128,7 @@ var _ = Describe("Shaping a collector with a runtime config", func() {
 		Expect(d.Labels).To(HaveKeyWithValue("team", "team-a"))
 		Expect(d.Spec.Template.Labels).To(And(HaveKeyWithValue("team", "team-a"), HaveKeyWithValue(collectorLabel, name)))
 		Expect(d.Spec.Template.Spec.NodeSelector).To(Equal(map[string]string{"kubernetes.io/os": "linux"}))
+		Expect(d.Spec.Template.Spec.ServiceAccountName).To(Equal("collector-identity"), "an account that the admin binds")
 		container := collectorContainer(d)
 		Expect(container.ImagePullPolicy).To(Equal(corev1.PullAlways))
 		Expect(container.Resources.Limits.Cpu().Equal(resource.MustParse("500m"))).To(BeTrue(), "the CPU limit")

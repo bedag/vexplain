@@ -87,8 +87,7 @@ var (
 	defaultMemoryRequest = resource.MustParse("64Mi")
 )
 
-// CollectorLabel labels what the deployer makes for a Collector with the Collector's name, a label value. The manager's
-// cache selects what the deployer grants a collector by it.
+// CollectorLabel labels what the deployer makes for a Collector with the Collector's name, a label value.
 const CollectorLabel = "vexplain.bedag.ch/collector"
 
 // collectorLabels are the labels of what the deployer makes for a collector: the name of its Collector. They select the

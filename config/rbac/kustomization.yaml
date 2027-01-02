@@ -4,9 +4,6 @@
 resources:
 # manager-role, a ClusterRole and a Role of the operator's namespace, which controller-gen generates.
 - role.yaml
-# The ceilings of what the operator grants the collectors, which each manager holds, and their defaults: what the
-# built-in collectors declare, but the scanner's, which config/rbac/scanner holds.
-- collector.yaml
 # The following RBAC configurations are used to protect
 # the metrics endpoint with authn/authz. These configurations
 # ensure that only authorized users and service accounts

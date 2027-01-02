@@ -24,15 +24,14 @@ import (
 	. "github.com/onsi/gomega"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
 )
 
-// These specs check the schema of two fields of the OperatorConfig: the allowlists of owner attribution, and the
-// policy on the collectors' permissions. The other fields have their own specs.
-var _ = Describe("OperatorConfig API of owner attribution and collector permissions", func() {
+// These specs check the schema of one field of the OperatorConfig, the allowlists of owner attribution. The other
+// fields have their own specs.
+var _ = Describe("OperatorConfig API", func() {
 	const (
 		timeout  = 30 * time.Second
 		interval = 100 * time.Millisecond
@@ -40,12 +39,6 @@ var _ = Describe("OperatorConfig API of owner attribution and collector permissi
 	const (
 		// singletonName is the only name that the CRD accepts.
 		singletonName = "default"
-		// collectorsField is the field of the spec that holds the policy on collectors.
-		collectorsField = "collectors"
-		// secretsResource and verbList are parts of the permission rules of the specs.
-		secretsResource = "secrets"
-		verbList        = "list"
-		verbWatch       = "watch"
 		// ownerKey is a key of a label or an annotation that the allowlists name.
 		ownerKey = "owner"
 	)
@@ -160,110 +153,6 @@ var _ = Describe("OperatorConfig API of owner attribution and collector permissi
 		})
 	})
 
-	Describe("collector permissions", func() {
-		denyRule := func(groups, resources, verbs []string) configv1beta1.PermissionRule {
-			return configv1beta1.PermissionRule{APIGroups: groups, Resources: resources, Verbs: verbs}
-		}
-		withCollectors := func(c configv1beta1.CollectorPolicy) *configv1beta1.OperatorConfig {
-			return configWith(configv1beta1.OperatorConfigSpec{Collectors: &c})
-		}
-
-		// denyListSpec is the raw spec of a deny list with rules, which is empty without any.
-		denyListSpec := func(rules ...any) map[string]any {
-			return map[string]any{collectorsField: map[string]any{"deniedPermissions": append([]any{}, rules...)}}
-		}
-
-		It("keeps a full config", func() {
-			spec := configv1beta1.OperatorConfigSpec{
-				Collectors: &configv1beta1.CollectorPolicy{
-					Permissions: ptr.To(configv1beta1.PermissionsModeCheck),
-					DeniedPermissions: []configv1beta1.PermissionRule{
-						denyRule([]string{""}, []string{secretsResource}, []string{verbList, verbWatch}),
-						denyRule([]string{"*"}, []string{"*"}, []string{"*"}),
-					},
-				},
-			}
-			Expect(k8sClient.Create(ctx, configWith(spec))).To(Succeed())
-
-			var got configv1beta1.OperatorConfig
-			Expect(k8sClient.Get(ctx, singleton, &got)).To(Succeed())
-			Expect(got.Spec.Collectors).To(Equal(spec.Collectors))
-		})
-
-		It("is optional", func() {
-			Expect(k8sClient.Create(ctx, configWith(configv1beta1.OperatorConfigSpec{}))).To(Succeed())
-
-			var got configv1beta1.OperatorConfig
-			Expect(k8sClient.Get(ctx, singleton, &got)).To(Succeed())
-			Expect(got.Spec.Collectors).To(BeNil())
-		})
-
-		It("keeps an empty deny list apart from an absent one", func() {
-			spec := denyListSpec()
-			Expect(k8sClient.Create(ctx, rawObject("OperatorConfig", singleton.Name, spec))).To(Succeed())
-
-			var got configv1beta1.OperatorConfig
-			Expect(k8sClient.Get(ctx, singleton, &got)).To(Succeed())
-			Expect(got.Spec.Collectors).NotTo(BeNil())
-			Expect(got.Spec.Collectors.DeniedPermissions).NotTo(BeNil())
-			Expect(got.Spec.Collectors.DeniedPermissions).To(BeEmpty())
-		})
-
-		It("accepts 32 deny rules", func() {
-			rules := make([]configv1beta1.PermissionRule, 32)
-			for i := range rules {
-				rules[i] = denyRule([]string{""}, []string{secretsResource}, []string{verbGet})
-			}
-			Expect(k8sClient.Create(ctx, withCollectors(configv1beta1.CollectorPolicy{DeniedPermissions: rules}))).
-				To(Succeed())
-		})
-
-		It("refuses 33 deny rules", func() {
-			rules := make([]configv1beta1.PermissionRule, 33)
-			for i := range rules {
-				rules[i] = denyRule([]string{""}, []string{secretsResource}, []string{verbGet})
-			}
-			err := k8sClient.Create(ctx, withCollectors(configv1beta1.CollectorPolicy{DeniedPermissions: rules}))
-
-			Expect(err).To(refusedWith("spec.collectors.deniedPermissions: Too many"))
-		})
-
-		It("refuses an unknown mode", func() {
-			err := k8sClient.Create(ctx, withCollectors(configv1beta1.CollectorPolicy{Permissions: ptr.To(configv1beta1.PermissionsMode("Allow"))}))
-
-			Expect(err).To(refusedWith("spec.collectors.permissions"))
-		})
-
-		DescribeTable("refuses a deny rule that lacks",
-			func(field string) {
-				rule := map[string]any{"apiGroups": []any{""}, "resources": []any{secretsResource}, "verbs": []any{verbGet}}
-				delete(rule, field)
-				spec := denyListSpec(rule)
-
-				err := k8sClient.Create(ctx, rawObject("OperatorConfig", singleton.Name, spec))
-
-				Expect(err).To(refusedWith("spec.collectors.deniedPermissions[0]." + field + ": Required value"))
-			},
-			Entry("api groups", "apiGroups"),
-			Entry("resources", "resources"),
-			Entry("a verb", "verbs"),
-		)
-
-		DescribeTable("refuses a deny rule with an empty list of",
-			func(field string) {
-				rule := map[string]any{"apiGroups": []any{""}, "resources": []any{secretsResource}, "verbs": []any{verbGet}}
-				rule[field] = []any{}
-				spec := denyListSpec(rule)
-
-				err := k8sClient.Create(ctx, rawObject("OperatorConfig", singleton.Name, spec))
-
-				Expect(err).To(refusedWith("spec.collectors.deniedPermissions[0]." + field))
-			},
-			Entry("api groups", "apiGroups"),
-			Entry("resources", "resources"),
-			Entry("verbs", "verbs"),
-		)
-	})
 })
 
 // keysNamed returns n different keys that are qualified names.

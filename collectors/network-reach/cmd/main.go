@@ -35,6 +35,7 @@ import (
 
 	"github.com/bedag/vexplain/collectors/network-reach/internal/exposure"
 	"github.com/bedag/vexplain/sdk/collector"
+	"github.com/bedag/vexplain/sdk/kubeaccess"
 )
 
 // version is the version of the collector, which GetInfo reports. The build sets it.
@@ -69,6 +70,8 @@ func run() int {
 // cache of informers of its own, which its Watches share, and asks the cluster's API discovery which optional APIs
 // it serves. A cache that fails stops the collector: nothing that it reported would stay current.
 func serve(ctx context.Context, cfg *rest.Config, opts collector.Options) error {
+	// The health check fails while the collector can't read the cluster. This comes before the first client of cfg.
+	opts.CheckSource = kubeaccess.Check(cfg)
 	informers, err := cache.New(cfg, exposure.CacheOptions())
 	if err != nil {
 		return fmt.Errorf("build the cache of the cluster: %w", err)

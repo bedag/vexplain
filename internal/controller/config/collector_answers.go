@@ -30,7 +30,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
-	authorizationv1 "k8s.io/api/authorization/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/utils/ptr"
@@ -49,6 +48,7 @@ const (
 	maxSchemaBytes         = 65536
 	maxSchemasBytes        = 524288
 	maxTypeLength          = 253
+	maxGroupLength         = 253
 	maxOperations          = 16
 	maxOperationNameLength = 63
 	maxKinds               = 16
@@ -194,21 +194,14 @@ func quote(name string) string {
 	return strconv.Quote(text.CutChars(name, maxQuotedLength))
 }
 
-// declarations is what the deployer needs of a collector's capabilities that status.capabilities doesn't record: the
-// compiled schema of its settings, nil without one, and the checks of the permissions that it declares.
-type declarations struct {
-	settings    *jsonschema.Schema
-	permissions []authorizationv1.ResourceAttributes
-}
-
-// capabilitiesOf checks a collector's answer to GetCapabilities, and returns what it declares, and what
-// status.capabilities records of it, each list sorted, so that the status doesn't change with the order of an answer.
-// It returns an error instead, which says what is malformed, for an answer that the SDK's check refuses, one that the
-// Collector's schema would refuse, and one that vexplain can't use: a role, scope, moment or answer to a change that
-// this version doesn't know, a name that isn't printable, more than the status holds, a settings schema that doesn't
-// compile, or more permissions than the deployer checks. Nothing of such an answer is recorded.
-func capabilitiesOf(answer *collectorv1beta1.GetCapabilitiesResponse, namespace string) (
-	collector.Capabilities, *configv1beta1.CollectorCapabilities, *declarations, error) {
+// capabilitiesOf checks a collector's answer to GetCapabilities, and returns what it declares, what status.capabilities
+// records of it, each list sorted, so that the status doesn't change with the order of an answer, and the compiled
+// schema of its settings, nil without one. It returns an error instead, which says what is malformed, for an answer
+// that the SDK's check refuses, one that the Collector's schema would refuse, and one that vexplain can't use: a role,
+// scope, moment or answer to a change that this version doesn't know, a name that isn't printable, more than the status
+// holds, or a settings schema that doesn't compile. Nothing of such an answer is recorded.
+func capabilitiesOf(answer *collectorv1beta1.GetCapabilitiesResponse) (
+	collector.Capabilities, *configv1beta1.CollectorCapabilities, *jsonschema.Schema, error) {
 	declared, err := collector.CapabilitiesOf(answer)
 	if err != nil {
 		return collector.Capabilities{}, nil, nil, err
@@ -236,11 +229,7 @@ func capabilitiesOf(answer *collectorv1beta1.GetCapabilitiesResponse, namespace 
 	if err != nil {
 		return collector.Capabilities{}, nil, nil, fmt.Errorf("the settings schema %w", err)
 	}
-	permissions, err := permissionChecks(answer.GetPermissions(), namespace)
-	if err != nil {
-		return collector.Capabilities{}, nil, nil, err
-	}
-	return declared, capabilities, &declarations{settings: settings, permissions: permissions}, nil
+	return declared, capabilities, settings, nil
 }
 
 // rolesOf returns the roles of an answer, sorted.

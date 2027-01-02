@@ -123,8 +123,9 @@ const (
 	ReasonWrongRole = "WrongRole"
 	// ReasonNoData means a check of the collector failed within the grace after the operator's
 	// start, or after the operator issued the collector's certificate, which the collector may not
-	// have loaded yet, so its health is not known. Ready is Unknown, and the collector is still
-	// used.
+	// have loaded yet, so its health is not known. Ready is Unknown, and until it is True the operator
+	// keeps the collector's stream closed, runs none of its operations and schedules, and doesn't renew
+	// its records, which stay current for spec.graceSeconds after the last renewal.
 	ReasonNoData = "NoData"
 	// ReasonAvailable means the last probe of a model endpoint succeeded. Ready is True.
 	ReasonAvailable = "Available"
@@ -157,7 +158,7 @@ const (
 	// ReasonProgressing means the Deployment of the collector is rolling out: the Deployment
 	// controller hasn't seen its spec yet, a replica of the spec is missing or still starting, or
 	// an older one is left. The collector that answers may be an older one, or none yet, so the
-	// operator asks it nothing. Ready is Unknown, and the collector is still used.
+	// operator asks it nothing. Ready is Unknown, and the collector isn't used, as with NoData.
 	ReasonProgressing = "Progressing"
 	// ReasonPackageInvalid means the collector's answer to GetInfo or GetCapabilities is malformed:
 	// it names no collector or version, declares a type of evidence outside the pattern or without a
@@ -179,17 +180,6 @@ const (
 	// declare as produced, or that no operation of the collector returns, or makes it longer than the
 	// collector declares it. Ready is False, and the message names the types.
 	ReasonProducesInvalid = "ProducesInvalid"
-	// ReasonMissingPermissions means the service account of the collector lacks permissions that the
-	// collector declares that it needs. Ready is False, and the message lists them. In the Check
-	// mode, an admin binds the roles that grant them. In the Grant mode, the operator granted them,
-	// and something besides RBAC refuses them, such as another authorizer.
-	ReasonMissingPermissions = "MissingPermissions"
-	// ReasonPermissionsNotAllowed means the operator, in the Grant mode, may not grant permissions
-	// that the collector declares: the ceilings don't cover them, the deny list refuses them, or the
-	// API server refuses the grant. Ready is False, the message names the rules and the guard that
-	// refuses each, or gives the API server's message, and the operator takes back what it granted
-	// the collector, until every rule is allowed again.
-	ReasonPermissionsNotAllowed = "PermissionsNotAllowed"
 	// ReasonRuntimeConfigInvalid means what the collector's CollectorRuntimeConfig shapes can't be
 	// written: a template doesn't decode as the object that it shapes, the CollectorRuntimeConfig
 	// that the Collector names doesn't exist, or the API server refuses the service account or the

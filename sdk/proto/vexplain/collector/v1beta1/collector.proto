@@ -16,6 +16,10 @@
 // image, that delivers evidence as records. The SDK implements these services, and the author of a
 // collector writes the handlers. The standard gRPC health checking protocol comes with them.
 //
+// A collector is healthy while it can read what it reports from, such as the Kubernetes API. After a
+// failure it is healthy again once it has caught up. While it isn't, vexplain opens no stream from it
+// and asks it for nothing, and its records go stale once its grace is over.
+//
 // A record keeps the attribute names of CloudEvents. A stream works like a Kubernetes watch.
 //
 // This version is beta: within it no field goes or changes its meaning, and an enum may get more
@@ -35,8 +39,7 @@ service Identity {
   rpc GetInfo(GetInfoRequest) returns (GetInfoResponse);
 
   // GetCapabilities says what the collector does: the roles it takes, the kinds it introduces, the
-  // evidence it produces and consumes, its operations, the schema of its settings and the
-  // permissions it needs.
+  // evidence it produces and consumes, its operations and the schema of its settings.
   rpc GetCapabilities(GetCapabilitiesRequest) returns (GetCapabilitiesResponse);
 
   // ValidateSettings checks settings beyond what their schema can check.
@@ -241,14 +244,6 @@ message Operation {
   int64 timeout_seconds = 7;
 }
 
-// PolicyRule is a Kubernetes permission that a collector needs, in the form of an RBAC rule.
-message PolicyRule {
-  repeated string api_groups = 1;
-  repeated string resources = 2;
-  repeated string verbs = 3;
-  bool namespaced = 4; // true: only in the collector's own namespace
-}
-
 // Schedule is work that vexplain asks a collector to do on a schedule, by calling Fire.
 message Schedule {
   // name is the name of the schedule, which Fire takes.
@@ -269,8 +264,6 @@ message GetCapabilitiesResponse {
   repeated Operation operations = 5;
   // settings_schema is the JSON Schema of the collector's settings.
   bytes settings_schema = 6;
-  // permissions are what the collector needs from the Kubernetes API.
-  repeated PolicyRule permissions = 7;
   // schedules are the schedules that vexplain runs by calling Fire.
   repeated Schedule schedules = 8;
 }
