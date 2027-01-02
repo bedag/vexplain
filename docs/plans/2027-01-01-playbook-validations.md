@@ -216,8 +216,8 @@ What decides the code:
 
 - [ ] **Step 1: `docs/triage.md`.** The sample gets the names and the new expression, as in the design's section 6. An
   entry is `{name, type, key?}`, a name and a type each stand once across the two lists, and after "the records about the
-  case's subject": "A type about something else, such as the exposure of workloads for an image, needs a `key`: without
-  one, the record never comes, and every case waits."
+  case's subject": "Under `include`, a type about something else, such as the exposure of workloads for an image, needs a
+  `key`: without one, the record never comes, and every case waits."
 
   The point on `validations` becomes:
 

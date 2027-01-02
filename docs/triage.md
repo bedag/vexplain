@@ -91,10 +91,10 @@ spec:
   Investigation's note last: the later ones can't change the contract.
 - **`evidence` is all the evidence that the agent gets.** `include` lists the types that are in the case from the
   start, and `onDemand` the types that the agent may read when it wants them. Both are records that the hub already
-  holds. An entry is `{name, type, key?}`, as a rule's input, and a name and a type each stand once across the two
-  lists: without a key it means the records about the case's subject. A type about something else, such as the exposure
-  of workloads for an image, needs a `key`: without one, the record never comes, and every case waits. Without
-  `evidence`, the agent gets the finding alone.
+  holds. An entry is `{name, type, key?}`, as a rule's input: without a key it means the records about the case's
+  subject. A name and a type each stand once across the two lists. Under `include`, a type about something else, such as
+  the exposure of workloads for an image, needs a `key`: without one, the record never comes, and every case waits.
+  Without `evidence`, the agent gets the finding alone.
 - **A type needs a producer.** While no installed collector serves a type under `evidence`, an Investigation of the
   playbook reports `Ready=False` with the reason `EvidenceTypeNotServed`, names the type and hands out nothing.
 - **`matchConditions`** narrow the playbook's cases for every Investigation. Every expression is CEL over `case`, which
@@ -149,9 +149,9 @@ When you take a new version of a type, or write a new validation, run one case f
 only then, in the reason for which the proposal is refused. Mending a validation doesn't undo an earlier decision, so
 look through those of the playbook.
 
-- **Under `include`,** all the records that the hub holds are in the case, none of them stale, and a decision stops
-  counting once one of them changes or another comes. A type under `onDemand` isn't under `evidence`, since the agent
-  may not have asked for it.
+**Under `include`,** all the records that the hub holds are in the case, none of them stale, and a decision stops
+counting once one of them changes or another comes. A type under `onDemand` isn't under `evidence`, since the agent may
+not have asked for it.
 
 The check of a proposal is code, and no model. It holds for every playbook that a claim cites entries of the run that
 exist and didn't fail, and that a pass or a skip cites at least one fresh record or one result of a tool, since

@@ -971,10 +971,10 @@ sentence in the guide. The owner accepted the first three on 2027-01-01, and the
 
    An image has a presence record for each cluster that runs it. When one cluster's record says `web` and another's says
    `shop`, this is true, and the pass gets through. Reading only the first record, `!evidence.presence[0]…`, does the
-   same. `!evidence.presence.exists(r, …)` and `evidence.presence.all(r, !…)` refuse the pass. Don't use `exists_one`
-   for what must not be there either: `!evidence.presence.exists_one(r, …)` is also true when two records say it. The
-   guide says so today and keeps the sentence: don't ask for one record that is fine. No check can refuse the form, since
-   "one SBOM covers 90% of the image" is a fair question of the same form.
+   same. `!evidence.presence.exists(r, …)` and `evidence.presence.all(r, !…)` refuse the pass. The guide says so today
+   and keeps the sentence: don't ask for one record that is fine. No check can refuse the form, since "one SBOM covers
+   90% of the image" is a fair question of the same form. Don't use `exists_one` for what must not be there either:
+   `!evidence.presence.exists_one(r, …)` is also true when two records say it.
 4. **Asking a list that the record cuts:**
 
    ```
