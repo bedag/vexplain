@@ -346,7 +346,7 @@ func newFixture(t *testing.T, runner *fakeRunner, objs ...client.Object) *fixtur
 	if objs == nil {
 		objs = defaultCluster()
 	}
-	return newFixtureNamed(t, collectorName, runner, fake.NewClientBuilder().WithObjects(objs...).Build())
+	return newFixtureOver(t, runner, fake.NewClientBuilder().WithObjects(objs...).Build())
 }
 
 // defaultCluster holds a pod on each of two nodes that runs the digest.
@@ -356,10 +356,10 @@ func defaultCluster() []client.Object {
 	}
 }
 
-// newFixtureNamed returns a scanner whose Collector has the name, over the cluster of c.
-func newFixtureNamed(t *testing.T, name string, runner *fakeRunner, c client.Client) *fixture {
+// newFixtureOver returns a scanner over the cluster of c.
+func newFixtureOver(t *testing.T, runner *fakeRunner, c client.Client) *fixture {
 	t.Helper()
-	return newFixtureFinding(t, name, runner, c, func(context.Context) (string, error) { return ownImage, nil })
+	return newFixtureFinding(t, collectorName, runner, c, func(context.Context) (string, error) { return ownImage, nil })
 }
 
 // newFixtureFinding returns a scanner whose Collector has the name, over the cluster of c, which finds its own image

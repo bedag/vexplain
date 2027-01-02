@@ -42,7 +42,8 @@ type CredentialSource interface {
 	// Credentials returns the credentials for pulling repository: the logins, in the order that the scan tries them,
 	// those of pod's pull secrets and of its service account's, as the kubelet takes them
 	// (CopyFromWorkload), then those of the Secrets named admin, which the admin provides (AdminProvided); and the
-	// Secrets named admin that gave none. A nil pod, for a scan of platforms that no pod runs, gives the admin's alone.
+	// Secrets named admin that gave none. A nil pod, for a scan of an image that no pod runs, or none that the scanner
+	// may read, gives the admin's alone.
 	Credentials(ctx context.Context, pod *corev1.Pod, repository string, admin []string) (Credentials, error)
 }
 

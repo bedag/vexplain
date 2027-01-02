@@ -528,8 +528,8 @@ func noLoginWorked(registry string, creds Credentials, refused bool) string {
 		tried = append(tried, login.Secret)
 	}
 	why = withNames(why, "; tried: ", tried)
-	// The host and the names are ASCII, so the cut falls between characters. Only a host longer than any registry's
-	// reaches it.
+	// The host and the names are ASCII, so the cut falls between characters. Only a long host reaches it: one of more
+	// than 116 characters, when there is no login and the scanner was refused a pod.
 	return why[:min(len(why), maxMessage)]
 }
 

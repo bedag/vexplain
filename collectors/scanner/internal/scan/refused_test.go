@@ -65,7 +65,7 @@ func forbidden() error {
 // refusedFixture returns a scanner over the default cluster that may not read the pods of the names.
 func refusedFixture(t *testing.T, runner *fakeRunner, names ...string) *fixture {
 	t.Helper()
-	return newFixtureNamed(t, collectorName, runner, podsFailing(forbidden(), names...))
+	return newFixtureOver(t, runner, podsFailing(forbidden(), names...))
 }
 
 // The platforms come from the presence, so the records are the same as those of a scanner that may read the pods.
@@ -98,12 +98,14 @@ func TestAScannerThatMayReadOneOfThePodsTakesItsLogins(t *testing.T) {
 }
 
 // A pull that failed says that the scanner may not read some of the pods, since their pull secrets may be what it
-// lacked. A failure of the image itself doesn't, as no login would change it.
+// lacked. A failure of the image itself doesn't, as no login would change it, and neither does a pod that is gone.
 func TestAFailedPullSaysThatThePodsAreRefused(t *testing.T) {
-	both := []string{appPod0, appPod1}
+	both := podsFailing(forbidden(), appPod0, appPod1)
+	one := podsFailing(forbidden(), appPod0)
+	gone := podsFailing(apierrors.NewNotFound(corev1.Resource("pods"), ""), appPod0, appPod1)
 	long := strings.Repeat("x", 240)
 	for name, tc := range map[string]struct {
-		refused          []string
+		pods             client.Client
 		settings, reason string
 		code             codes.Code
 		message          string
@@ -111,7 +113,7 @@ func TestAFailedPullSaysThatThePodsAreRefused(t *testing.T) {
 		"no login at all": {both, "", unauthorized, codes.PermissionDenied,
 			"registry artifacts.example: no credentials worked, no pull secret holds a login for it; the scanner isn't " +
 				"allowed to read some of the pods that run the image"},
-		"one pod read": {[]string{appPod0}, "", unauthorized, codes.PermissionDenied,
+		"one pod read": {one, "", unauthorized, codes.PermissionDenied,
 			"registry artifacts.example: no credentials worked; the scanner isn't allowed to read some of the pods that " +
 				"run the image; tried: team-a/regcred"},
 		"Secrets whose names don't fit": {both, `{"adminPullSecrets": ["` + long + `-a", "` + long + `-b"]}`, unauthorized,
@@ -124,11 +126,13 @@ func TestAFailedPullSaysThatThePodsAreRefused(t *testing.T) {
 			"the scan reported why it failed; the scanner isn't allowed to read some of the pods that run the image"},
 		"a failure of the image": {both, "", tooLargeReason, codes.FailedPrecondition,
 			"the image unpacks to more than the workspace holds, or the scan's log is more than the collector reads"},
-		"no pod refused": {nil, "", unauthorized, codes.PermissionDenied,
+		"both pods gone": {gone, "", unauthorized, codes.PermissionDenied,
+			"registry artifacts.example: no credentials worked, no pull secret holds a login for it"},
+		"no pod refused": {podsFailing(nil), "", unauthorized, codes.PermissionDenied,
 			"registry artifacts.example: no credentials worked; tried: team-a/regcred"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := refusedFixture(t, newRunner(failedFor(tc.reason)), tc.refused...)
+			f := newFixtureOver(t, newRunner(failedFor(tc.reason)), tc.pods)
 
 			records, err := f.scanner.Invoke(t.Context(), request(tc.settings))
 
@@ -179,7 +183,7 @@ func TestAnyOtherErrorOfAPodOrItsPullSecretsFailsTheScan(t *testing.T) {
 		"no answer":    context.DeadlineExceeded,
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := newFixtureNamed(t, collectorName, newRunner(scanned), podsFailing(podErr, appPod0))
+			f := newFixtureOver(t, newRunner(scanned), podsFailing(podErr, appPod0))
 
 			records, err := f.scanner.Invoke(t.Context(), request(""))
 
