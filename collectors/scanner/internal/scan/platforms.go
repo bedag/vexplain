@@ -34,8 +34,10 @@ type podRef struct{ namespace, name string }
 type presenceOf struct {
 	// repositories are the repositories that the image was pulled from, sorted, maxRepositories at most.
 	repositories []string
-	// pods are the pods of the collector's own cluster that run the image, maxPods at most: the pods whose pull
-	// secrets the collector can read. The pods of CronJobs come after all others, sorted within each part.
+	// own are those that the collector's own cluster pulled it from, sorted, maxRepositories at most.
+	own []string
+	// pods are the pods of the collector's own cluster that run the image, maxPods at most: the only pods whose pull
+	// secrets the collector may be allowed to read. The pods of CronJobs come after all others, sorted within each part.
 	pods []podRef
 	// platforms are the platforms of the pods of every cluster, sorted: the platforms that the fleet runs the image on.
 	platforms []string
@@ -55,6 +57,7 @@ type presenceOf struct {
 // failing to pull.
 func readPresence(inputs []collector.Input, cluster string) (presenceOf, error) {
 	repositories := map[string]bool{}
+	own := map[string]bool{}
 	pods := map[podRef]bool{} // whether the pod is a CronJob's
 	platforms := map[string]bool{}
 	for _, in := range inputs {
@@ -70,6 +73,9 @@ func readPresence(inputs []collector.Input, cluster string) (presenceOf, error) 
 		}
 		for _, repository := range presence.Repositories {
 			repositories[repository] = true
+			if in.Cluster == cluster {
+				own[repository] = true
+			}
 		}
 		for _, workload := range presence.Workloads {
 			cronJob := workload.APIGroup == "batch" && workload.Kind == "CronJob"
@@ -85,6 +91,7 @@ func readPresence(inputs []collector.Input, cluster string) (presenceOf, error) 
 	}
 	found := presenceOf{
 		repositories: slices.Sorted(maps.Keys(repositories)), platforms: slices.Sorted(maps.Keys(platforms)),
+		own: slices.Sorted(maps.Keys(own)),
 		pods: slices.SortedFunc(maps.Keys(pods), func(a, b podRef) int {
 			if pods[a] != pods[b] {
 				if pods[a] {
@@ -96,6 +103,7 @@ func readPresence(inputs []collector.Input, cluster string) (presenceOf, error) 
 		}),
 	}
 	found.repositories = found.repositories[:min(len(found.repositories), maxRepositories)]
+	found.own = found.own[:min(len(found.own), maxRepositories)]
 	found.pods = found.pods[:min(len(found.pods), maxPods)]
 	return found, nil
 }

@@ -297,8 +297,9 @@ func (f failure) status() error {
 //     before it has one, so that a scan that waits holds no credentials, and scans what runs once it starts.
 //   - It finds the collector's own image, which its Job runs.
 //   - It takes the pods of the presence of its own cluster, the one that the request's context names, whose status
-//     says that they run the digest, up to maxPods of them. Without any platform in the presence of any cluster, it
-//     fails with NotRunning.
+//     says that they run the digest, up to maxPods of them. It leaves out a pod that it isn't allowed to read, since an
+//     admin may leave that permission out, or give it in single namespaces alone. Without any platform in the presence
+//     of any cluster, it fails with NotRunning.
 //   - It builds the pull credentials from one of those pods: a pod that pulled the digest from one of the presence's
 //     repositories, from that repository, or else the first pod, from the first repository. They are the logins of
 //     the pod's pull secrets and of its service account's, then those of the Secrets that adminPullSecrets names,
@@ -311,9 +312,10 @@ func (f failure) status() error {
 //
 // A Job that failed gives these reasons: those of the scan's error line, TimedOut for a Job past its deadline, and
 // Internal for a scan that doesn't fit what was asked. Unauthorized, when the registry took none of the logins, names
-// the registry and the pull secrets that it tried, and nothing of their content. Each reason is a status, as
-// failure.status says. An error that is no status is for what keeps the scan from running at all, such as the
-// collector's own image, a pod or a pull secret that can't be read, or a Job that can't be created.
+// the registry and the pull secrets that it tried, and nothing of their content. The message of a pull that failed says
+// too when the scanner wasn't allowed to read a pod. Each reason is a status, as failure.status says. An error that is
+// no status is for what keeps the scan from running at all, such as the collector's own image or a pull secret that
+// can't be read, a pod that can't be read for another reason than a missing permission, or a Job that can't be created.
 //
 // The metrics count each scan that held a slot, by its result, and how long it held it.
 func (s *Scanner) Invoke(ctx context.Context, req collector.InvokeRequest) ([]collector.Record, error) {
@@ -365,7 +367,7 @@ func (s *Scanner) scan(ctx context.Context, req collector.InvokeRequest) (record
 		return nil, nil, fmt.Errorf("find the image that the scan Jobs run, the collector's own: %w", err)
 	}
 
-	pods, err := s.podsRunning(ctx, digest, presence.pods)
+	pods, refused, err := s.podsRunning(ctx, digest, presence.pods)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -381,7 +383,7 @@ func (s *Scanner) scan(ctx context.Context, req collector.InvokeRequest) (record
 			return nil, nil, err
 		}
 		origins = []origin{o}
-	} else if origins, err = s.pullOrder(ctx, presence.repositories, set); err != nil {
+	} else if origins, err = s.pullOrder(ctx, presence.own, presence.repositories, set); err != nil {
 		return nil, nil, err
 	}
 
@@ -402,8 +404,11 @@ func (s *Scanner) scan(ctx context.Context, req collector.InvokeRequest) (record
 			return records, nil, err
 		}
 		why := outcome.why
-		if outcome.reason == unauthorized {
-			why = noLoginWorked(o.from.RegistryStr(), o.creds)
+		switch {
+		case outcome.reason == unauthorized:
+			why = noLoginWorked(o.from.RegistryStr(), o.creds, refused)
+		case refused && pullFailed(outcome.reason):
+			why += podsRefused
 		}
 		failed := &failure{reason: outcome.reason, message: why}
 		if !pullFailed(outcome.reason) {
@@ -438,36 +443,42 @@ func (s *Scanner) originOf(ctx context.Context, pod *corev1.Pod, repository stri
 	return origin{repository: repository, from: from, creds: creds}, nil
 }
 
-// pullOrder returns the origins that a scan without a pod tries, in turn, until one pulls: those of the repositories
-// whose registry, or its mirror, the admin's logins cover first, then the others, each in sorted order, maxPullSources
-// at most. Clusters that pull one digest through different registries are normal in a fleet, and a registry that the
-// hub can't reach, or has no login for, mustn't fail an image that another one serves. A repository that is none is
-// left out, since no scan pulls from it: of a list of only such, the first one's error is returned.
-func (s *Scanner) pullOrder(ctx context.Context, repositories []string, set settings) ([]origin, error) {
-	var covered, others []origin
+// pullOrder returns the origins that a scan without a pod tries, in turn, until one pulls, maxPullSources at most:
+// first own, the repositories that the scanner's own cluster pulls the image from, maybe without any login, then the
+// others of repositories. In each, those whose registry, or its mirror, the admin's logins cover come first, then the
+// rest, each in the order given, which is sorted. Clusters that pull one digest through different registries are normal
+// in a fleet, and a registry that the hub can't reach, or has no login for, mustn't fail an image that another one
+// serves. A repository that is none is left out, since no scan pulls from it: where there are only such, the first
+// one's error is returned.
+func (s *Scanner) pullOrder(ctx context.Context, own, repositories []string, set settings) ([]origin, error) {
+	var origins []origin
 	var unusable error
+	others := slices.DeleteFunc(slices.Clone(repositories), func(r string) bool { return slices.Contains(own, r) })
 	// shortcut: reads the admin's Secrets once for each repository of the presence, up to 256, until it has
 	// maxPullSources that they cover; read each Secret once per scan if a fleet's requests make the reads show.
-	for _, repository := range slices.Compact(slices.Sorted(slices.Values(repositories))) {
-		from, err := set.pullFrom(repository)
-		if err != nil {
-			unusable = cmp.Or(unusable, err)
-			continue
+	for _, group := range [][]string{own, others} {
+		var covered, uncovered []origin
+		for _, repository := range group {
+			if len(origins)+len(covered) >= maxPullSources {
+				break
+			}
+			from, err := set.pullFrom(repository)
+			if err != nil {
+				unusable = cmp.Or(unusable, err)
+				continue
+			}
+			o, err := s.originOf(ctx, nil, repository, from, set)
+			switch {
+			case err != nil:
+				return nil, err
+			case len(o.creds.Logins) > 0:
+				covered = append(covered, o)
+			default:
+				uncovered = append(uncovered, o)
+			}
 		}
-		o, err := s.originOf(ctx, nil, repository, from, set)
-		switch {
-		case err != nil:
-			return nil, err
-		case len(o.creds.Logins) > 0:
-			covered = append(covered, o)
-		default:
-			others = append(others, o)
-		}
-		if len(covered) == maxPullSources {
-			break
-		}
+		origins = slices.Concat(origins, covered, uncovered)
 	}
-	origins := append(covered, others...)
 	if len(origins) == 0 {
 		return nil, unusable
 	}
@@ -492,15 +503,23 @@ const maxPlatforms = 16
 // maxMessage is the most characters of a failure's message that vexplain keeps: the spoke cuts a longer one.
 const maxMessage = 256
 
+// podsRefused is what the message of a failed pull adds when the scanner wasn't allowed to read at least one of the
+// pods: that pod's pull secrets may be what the pull lacked.
+const podsRefused = "; the scanner isn't allowed to read some of the pods that run the image"
+
 // noLoginWorked says why a scan failed whose registry took none of its logins, or wanted one where it had none, in
 // maxMessage characters at most, by names only, and never the content of the Secrets. The registry that the scan pulled
-// from comes first, then the Secrets of adminPullSecrets that gave no login, which the admin is to see: those that
-// don't exist, and those that hold no login for the registry. The pull secrets whose logins the scan tried come last,
-// by namespace and name, in the order that it tried them. A list names as many as fit, and counts the rest.
-func noLoginWorked(registry string, creds Credentials) string {
+// from comes first, then podsRefused if the scanner was refused a pod, then the Secrets of adminPullSecrets that gave
+// no login, which the admin is to see: those that don't exist, and those that hold no login for the registry. The pull
+// secrets whose logins the scan tried come last, by namespace and name, in the order that it tried them. A list names
+// as many as fit, and counts the rest.
+func noLoginWorked(registry string, creds Credentials, refused bool) string {
 	why := "registry " + registry + ": no credentials worked"
 	if len(creds.Logins) == 0 {
 		why += ", no pull secret holds a login for it"
+	}
+	if refused {
+		why += podsRefused
 	}
 	why = withNames(why, "; adminPullSecrets not found: ", creds.Missing)
 	why = withNames(why, "; adminPullSecrets without a login for it: ", creds.NoLogin)
@@ -548,16 +567,21 @@ func ownPodLabel(c collector.Context) string {
 }
 
 // podsRunning reads the pods that refs name, and returns those whose status says that they run digest. A pod that is
-// gone is left out, and so is one that runs it no more.
-func (s *Scanner) podsRunning(ctx context.Context, digest string, refs []podRef) ([]corev1.Pod, error) {
-	var running []corev1.Pod
+// gone is left out, and so is one that runs it no more, or one that the scanner isn't allowed to read. refused says
+// that the scanner wasn't allowed to read at least one of the pods.
+func (s *Scanner) podsRunning(ctx context.Context, digest string, refs []podRef) (running []corev1.Pod, refused bool,
+	err error) {
 	for _, ref := range refs {
 		var pod corev1.Pod
 		if err := s.opts.Client.Get(ctx, client.ObjectKey{Namespace: ref.namespace, Name: ref.name}, &pod); err != nil {
 			if apierrors.IsNotFound(err) {
 				continue
 			}
-			return nil, fmt.Errorf("read pod %s/%s: %w", ref.namespace, ref.name, err)
+			if apierrors.IsForbidden(err) {
+				refused = true
+				continue
+			}
+			return nil, false, fmt.Errorf("read pod %s/%s: %w", ref.namespace, ref.name, err)
 		}
 		images, _ := workloads.PodImages(&pod)
 		// An image that has no digest can't be pulled by one: its key is the hash of its reference.
@@ -565,7 +589,7 @@ func (s *Scanner) podsRunning(ctx context.Context, digest string, refs []podRef)
 			running = append(running, pod)
 		}
 	}
-	return running, nil
+	return running, refused, nil
 }
 
 // pullSource picks the pod whose credentials pull the image of digest, and the repository to pull it from, one of
