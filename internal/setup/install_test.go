@@ -999,7 +999,7 @@ func TestASpokeHoldsNothingOfTheScanner(t *testing.T) {
 // reaches the kubelet. The scanner's roles are held as a whole. The design promises that it can get a Secret of another
 // namespace by its name and no more: with list or watch, it could read every Secret of the cluster at once. Only
 // vexplain-scanner-pull-secrets gives it that, so that an admin can leave it out. Its other role is a Role of its own
-// namespace.
+// namespace, and allows there all that this one allows, so that the images that run there are scanned without it too.
 func TestTheInstallLetsNoCollectorDoMoreThanItNeeds(t *testing.T) {
 	objects := render(t, installDefault)
 	for _, name := range kinds(objects, "Collector") {
@@ -1016,21 +1016,29 @@ func TestTheInstallLetsNoCollectorDoMoreThanItNeeds(t *testing.T) {
 		}
 	}
 
-	const secrets = "secrets"
+	const secrets, serviceAccounts = "secrets", "serviceaccounts"
 	scanner := collectorPrefix + collectorScanner
 	core := []string{""}
+	pullSecrets := as[rbacv1.ClusterRole](t, objects[kindClusterRole+"/"+scannerPullSecrets]).Rules
 	require.Equal(t, []rbacv1.PolicyRule{
-		{APIGroups: core, Resources: []string{"pods", secrets, "serviceaccounts"}, Verbs: []string{verbGet}},
-	}, as[rbacv1.ClusterRole](t, objects[kindClusterRole+"/"+scannerPullSecrets]).Rules)
+		{APIGroups: core, Resources: []string{"pods", secrets, serviceAccounts}, Verbs: []string{verbGet}},
+	}, pullSecrets)
 	require.NotContains(t, objects, kindClusterRole+"/"+scanner)
 	require.Equal(t, hubNamespace, namespaceOf(objects[kindRole+"/"+scanner]))
+	own := as[rbacv1.Role](t, objects[kindRole+"/"+scanner]).Rules
+	for _, rule := range pullSecrets {
+		for _, resource := range rule.Resources {
+			require.Subset(t, verbsOn(own, "", resource), rule.Verbs, resource)
+		}
+	}
 	require.Equal(t, []rbacv1.PolicyRule{
 		{APIGroups: []string{"batch"}, Resources: []string{"jobs"},
 			Verbs: []string{verbCreate, verbGet, verbList, verbDelete}},
 		{APIGroups: core, Resources: []string{secrets}, Verbs: []string{verbCreate, verbGet}},
 		{APIGroups: core, Resources: []string{"pods"}, Verbs: []string{verbGet, verbList}},
 		{APIGroups: core, Resources: []string{"pods/log"}, Verbs: []string{verbGet}},
-	}, as[rbacv1.Role](t, objects[kindRole+"/"+scanner]).Rules)
+		{APIGroups: core, Resources: []string{serviceAccounts}, Verbs: []string{verbGet}},
+	}, own)
 }
 
 // No part of an install may write a role or a binding, or even read one: whoever installs a collector binds its
