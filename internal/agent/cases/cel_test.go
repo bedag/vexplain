@@ -19,6 +19,7 @@ package cases_test
 import (
 	"testing"
 
+	"github.com/google/cel-go/cel"
 	"github.com/stretchr/testify/require"
 
 	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
@@ -117,13 +118,13 @@ func TestAConditionPastTheCostLimitIsAnError(t *testing.T) {
 	require.False(t, match)
 
 	// Every program of the environment carries the limit, also one that its caller builds.
-	env, err := cases.Env("ledger")
+	env, err := cases.Env(nil, cel.Variable("items", cel.DynType))
 	require.NoError(t, err)
-	ast, issues := env.Compile("ledger.all(a, ledger.all(b, ledger.all(c, a + b + c >= 0)))")
+	ast, issues := env.Compile("items.all(a, items.all(b, items.all(c, a + b + c >= 0)))")
 	require.NoError(t, issues.Err())
 	program, err := env.Program(ast)
 	require.NoError(t, err)
-	_, _, err = program.Eval(map[string]any{"case": c.Object(), "ledger": items})
+	_, _, err = program.Eval(map[string]any{"case": c.Object(), "items": items})
 	require.ErrorContains(t, err, "cost limit")
 }
 

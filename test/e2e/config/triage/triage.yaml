@@ -137,7 +137,7 @@ spec:
     validations:
     - name: a-fresh-sbom
       expression: >-
-        ledger.exists(e, e.kind == "Evidence" && !e.stale && e.type == "ch.bedag.vexplain.sbom.v1")
+        evidence.sbom.exists(r, !r.stale)
       message: The case holds no fresh SBOM, so a pass or a skip can't be proposed.
     - name: pass-cites-the-sbom-and-an-advisory
       expression: >-

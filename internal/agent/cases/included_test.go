@@ -47,7 +47,7 @@ func served() *evidence.Fake {
 	f.Serve(sbom, evidence.Type{Subjects: []schema.GroupKind{{Group: group, Kind: kindImage}}})
 	f.Serve(advisory, evidence.Type{Subjects: []schema.GroupKind{{Group: "vexplain.bedag.ch", Kind: "Vulnerability"}}})
 	f.Put(sbomOf("cluster-a", `{"packages":[]}`))
-	f.Put(evidence.Record{Name: advisoryName, Type: advisory, Source: "feed", Subject: vulnerability, Time: start,
+	f.Put(evidence.Record{Name: "advisory", Type: advisory, Source: "feed", Subject: vulnerability, Time: start,
 		Data: json.RawMessage(`{"fixed":"1.0.9-2"}`)})
 	return f
 }

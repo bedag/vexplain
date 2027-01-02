@@ -175,12 +175,11 @@ func Default() *Setup {
 				Data: json.RawMessage(`{"vulnerabilities":[{"vulnerabilityID":"CVE-2026-0001",` +
 					`"packageID":"pkg:deb/debian/libbrotli1@1.0.9","fixedVersion":"1.0.9-2+deb12u2",` +
 					`"sources":["https://security.example/CVE-2026-0001"]}]}`)},
-			{Name: SBOMName, Type: SBOMType, Source: Source, Subject: ref, Time: Start, CoveragePercent: ptr.To(int32(100)),
+			{Name: "sbom", Type: SBOMType, Source: Source, Subject: ref, Time: Start, CoveragePercent: ptr.To(int32(100)),
 				Data: json.RawMessage(`{"distribution":"debian-12","packages":[{"name":"base-files","version":"12.4"},` +
 					`{"name":"libc6","version":"2.36-9"},{"name":"zlib1g","version":"1:1.2.13"},` +
 					`{"name":"libbrotli1","version":"1.0.9-2+deb12u2"}]}`)},
-			{Name: PresenceName, Type: PresenceType, Source: "workloads", Cluster: ptr.To("cluster-a"), Subject: ref,
-				Time: Start,
+			{Name: "presence", Type: PresenceType, Source: "workloads", Cluster: ptr.To("cluster-a"), Subject: ref, Time: Start,
 				Data: json.RawMessage(`{"workloads":[{"namespace":"shop","name":"web","labels":{"owner":"team-a"}}]}`)},
 		},
 		Types: map[string]evidence.Type{

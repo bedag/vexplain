@@ -93,6 +93,22 @@ func TestAValidationReadsTheCasesResultsAndItsFinding(t *testing.T) {
 	})
 }
 
+// A playbook may include the type that its findings come from. The record is then under its name whole, and the entry
+// that holds the finding alone isn't.
+func TestTheFindingsRecordIsReadWhole(t *testing.T) {
+	s := mcpservertest.Serve(t, func(c *mcpservertest.Setup) {
+		triage := c.Playbook.Spec.Triage
+		triage.Evidence.Include = append(triage.Evidence.Include,
+			configv1beta1.TriageEvidenceType{Name: "vulnerablePackages", Type: mcpservertest.FindingsType})
+		triage.Validations = []configv1beta1.TriageValidation{{Name: "the-record", Message: "It reads another record.",
+			Expression: `evidence.vulnerablePackages.map(r, r.id) == ["ev-3"] && evidence.vulnerablePackages.all(r, ` +
+				`r.data.vulnerabilities.exists(v, v.vulnerabilityID == case.finding.vulnerabilityID))`}}
+	})
+	session := s.Session(t, mcpservertest.BuiltinRunner)
+	readCase(t, s, session)
+	require.Equal(t, ended, answer(t, session, submitProposal, proposal(s.Handle, pass, ev2)))
+}
+
 func TestOneRepair(t *testing.T) {
 	s := mcpservertest.Serve(t)
 	session := s.Session(t, mcpservertest.BuiltinRunner)

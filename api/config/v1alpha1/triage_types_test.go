@@ -140,12 +140,11 @@ matchConditions:
 validations:
 - name: sbom-covers-the-image
   expression: >-
-    ledger.exists(e, e.kind == "Evidence" && !e.stale &&
-      e.type == "ch.bedag.vexplain.sbom.v1" && e.coveragePercent >= 90)
+    evidence.sbom.exists(r, !r.stale && r.coveragePercent >= 90)
   message: The SBOM covers less than 90% of the image, so a pass or a skip can't be proposed.
 - name: pass-cites-the-sbom-and-an-advisory
   expression: >-
-    proposal.cited.exists(e, e.kind == "Evidence" && e.type == "ch.bedag.vexplain.sbom.v1") &&
+    proposal.cited.exists(e, e.name == "sbom") &&
     proposal.cited.exists(e, e.kind == "ToolResult" && e.tool == "advisories__fetch")
   message: A pass must cite the SBOM and an advisory page.
 `

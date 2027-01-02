@@ -37,10 +37,11 @@ import (
 )
 
 const (
-	sbomType = "ch.bedag.vexplain.sbom.v1"
-	fetch    = "advisories__fetch"
-	group    = "vexplain.bedag.ch"
-	image    = "sha256:aa11"
+	sbomType     = "ch.bedag.vexplain.sbom.v1"
+	presenceType = "ch.bedag.vexplain.presence.v1"
+	fetch        = "advisories__fetch"
+	group        = "vexplain.bedag.ch"
+	image        = "sha256:aa11"
 
 	// The IDs of a run's entries.
 	ev1, ev2, ev3, ev4, ev5, ev6, ev9 = "ev-1", "ev-2", "ev-3", "ev-4", "ev-5", "ev-6", "ev-9"
@@ -73,14 +74,13 @@ var theCase = cases.Case{
 // The two validations of the design's playbook, as it writes them.
 var designs = []configv1beta1.TriageValidation{
 	{
-		Name: "sbom-covers-the-image",
-		Expression: `ledger.exists(e, e.kind == "Evidence" && !e.stale && ` +
-			`e.type == "ch.bedag.vexplain.sbom.v1" && e.coveragePercent >= 90)`,
-		Message: "The SBOM covers less than 90% of the image, so a pass or a skip can't be proposed.",
+		Name:       "sbom-covers-the-image",
+		Expression: `evidence.sbom.exists(r, !r.stale && r.coveragePercent >= 90)`,
+		Message:    "The SBOM covers less than 90% of the image, so a pass or a skip can't be proposed.",
 	},
 	{
 		Name: "pass-cites-the-sbom-and-an-advisory",
-		Expression: `proposal.cited.exists(e, e.kind == "Evidence" && e.type == "ch.bedag.vexplain.sbom.v1") && ` +
+		Expression: `proposal.cited.exists(e, e.name == "sbom") && ` +
 			`proposal.cited.exists(e, e.kind == "ToolResult" && e.tool == "advisories__fetch")`,
 		Message: "A pass must cite the SBOM and an advisory page.",
 	},
@@ -131,9 +131,22 @@ func citing(outcome string, ids ...string) proposal.Proposal {
 	}
 }
 
+// section is a playbook's triage section with the validations: it includes the SBOM and the presence records, and lets
+// the agent ask for the exposure.
+func section(vs ...configv1beta1.TriageValidation) *configv1beta1.PlaybookTriage {
+	return &configv1beta1.PlaybookTriage{
+		Evidence: &configv1beta1.TriageEvidence{
+			Include: []configv1beta1.TriageEvidenceType{
+				{Name: "sbom", Type: sbomType}, {Name: "presence", Type: presenceType}},
+			OnDemand: []configv1beta1.TriageEvidenceType{{Name: "exposure", Type: "ch.bedag.vexplain.exposure.v1"}},
+		},
+		Validations: vs,
+	}
+}
+
 func compiled(t *testing.T, vs ...configv1beta1.TriageValidation) *check.Validations {
 	t.Helper()
-	v, err := check.Compile(vs)
+	v, err := check.Compile(section(vs...))
 	require.NoError(t, err)
 	return v
 }
@@ -156,19 +169,19 @@ func checks(problems []check.Problem) []string {
 func TestAClaimMustCiteAnEntryThatExistsAndSucceeded(t *testing.T) {
 	entries := []ledger.Entry{sbom(ev1, 95), call(ev2, false), given(ev3)}
 	for _, id := range []string{ev9, ev2, "", "ev-01"} {
-		problems := check.Check(citing(fail, ev1, id, id), theCase, entries, nil)
+		problems := check.Check(citing(fail, ev1, id, id), theCase, entries, "", nil)
 		require.Equal(t, []string{citationCheck}, checks(problems), id)
 		require.Contains(t, problems[0].Message, fmt.Sprintf("%q", id))
 	}
 	// The ID is the model's own text, and a long one is cut.
-	problems := check.Check(citing(fail, strings.Repeat("9", 4096)), theCase, entries, nil)
+	problems := check.Check(citing(fail, strings.Repeat("9", 4096)), theCase, entries, "", nil)
 	require.Equal(t, []string{citationCheck}, checks(problems))
 	require.Less(t, len(problems[0].Message), 256)
 
 	// Each of them is named, once and in the order in which the claims cite them.
 	p := citing(fail, ev9, ev1)
 	p.Claims = append(p.Claims, proposal.Claim{Text: "The advisory names the fixed version.", EvidenceIDs: []string{ev2, ev9}})
-	problems = check.Check(p, theCase, entries, nil)
+	problems = check.Check(p, theCase, entries, "", nil)
 	require.Equal(t, []string{citationCheck, citationCheck}, checks(problems))
 	require.Contains(t, problems[0].Message, `"ev-9"`)
 	require.Contains(t, problems[1].Message, `"ev-2"`)
@@ -197,13 +210,13 @@ func TestAPassNeedsMoreThanContext(t *testing.T) {
 			{"a tool's result", []string{ev5}, []string{}},
 			{"context and a tool's result", []string{ev3, ev5}, []string{}},
 		} {
-			problems := check.Check(citing(outcome, tc.cited...), theCase, entries, held(t))
+			problems := check.Check(citing(outcome, tc.cited...), theCase, entries, "", held(t))
 			require.Equal(t, tc.want, checks(problems), "%s: %s", outcome, tc.name)
 		}
 	}
 	// A fail or a warn may rest on context alone.
 	for _, outcome := range []string{fail, warn} {
-		require.Empty(t, check.Check(citing(outcome, ev3), theCase, entries, held(t)), outcome)
+		require.Empty(t, check.Check(citing(outcome, ev3), theCase, entries, "", held(t)), outcome)
 	}
 }
 
@@ -217,18 +230,18 @@ func TestAPassRestsOnlyOnTheKindsThatSupportIt(t *testing.T) {
 	entries := []ledger.Entry{submitted, invented}
 	for _, id := range []string{ev1, ev2} {
 		for _, outcome := range []string{pass, skip} {
-			require.Equal(t, []string{supportCheck}, checks(check.Check(citing(outcome, id), theCase, entries, held(t))),
+			require.Equal(t, []string{supportCheck}, checks(check.Check(citing(outcome, id), theCase, entries, "", held(t))),
 				"%s citing %s", outcome, id)
 		}
 	}
 }
 
-// A validation that holds over an empty ledger, as an all() does, gives no pass: the pass has nothing to cite.
+// A validation that holds over an empty list, as an all() does, gives no pass: the pass has nothing to cite.
 func TestAValidationThatHoldsVacuouslyGivesNoPass(t *testing.T) {
 	v := compiled(t, configv1beta1.TriageValidation{Name: "all-covered",
-		Expression: `ledger.all(e, e.kind == "Evidence" && e.coveragePercent >= 90)`, Message: "Every record must cover."})
+		Expression: `proposal.cited.all(e, e.kind == "Evidence" && e.coveragePercent >= 90)`, Message: "Every record must cover."})
 	for _, outcome := range []string{pass, skip} {
-		problems := check.Check(citing(outcome), theCase, nil, v)
+		problems := check.Check(citing(outcome), theCase, nil, "", v)
 		require.NotEmpty(t, problems, outcome)
 		require.Contains(t, checks(problems), supportCheck, outcome)
 	}
@@ -238,10 +251,10 @@ func TestAPlaybookWithoutValidationsGetsNoPassAndNoSkip(t *testing.T) {
 	entries := []ledger.Entry{sbom(ev1, 95)}
 	for _, none := range []*check.Validations{nil, compiled(t)} {
 		for _, outcome := range []string{pass, skip} {
-			require.Equal(t, []string{validationsCheck}, checks(check.Check(citing(outcome, ev1), theCase, entries, none)), outcome)
+			require.Equal(t, []string{validationsCheck}, checks(check.Check(citing(outcome, ev1), theCase, entries, "", none)), outcome)
 		}
 		for _, outcome := range []string{fail, warn} {
-			require.Empty(t, check.Check(citing(outcome, ev1), theCase, entries, none), outcome)
+			require.Empty(t, check.Check(citing(outcome, ev1), theCase, entries, "", none), outcome)
 		}
 	}
 }
@@ -251,29 +264,31 @@ func TestTheDesignsTwoValidations(t *testing.T) {
 	covered := []ledger.Entry{sbom(ev1, 95), given(ev2), call(ev3, true)}
 	require.Equal(t,
 		[]check.Problem{{Check: designs[1].Name, Message: designs[1].Message}},
-		check.Check(citing(pass, ev1), theCase, covered, v))
+		check.Check(citing(pass, ev1), theCase, covered, "", v))
 
 	sparse := []ledger.Entry{sbom(ev1, 80), given(ev2), call(ev3, true)}
 	// Both are reported, in the playbook's order.
-	require.Equal(t, []string{designs[0].Name, designs[1].Name}, checks(check.Check(citing(skip, ev1), theCase, sparse, v)))
+	require.Equal(t, []string{designs[0].Name, designs[1].Name}, checks(check.Check(citing(skip, ev1), theCase, sparse, "", v)))
 
 	// A fail and a warn run neither.
-	require.Empty(t, check.Check(citing(warn, ev1), theCase, sparse, v))
+	require.Empty(t, check.Check(citing(warn, ev1), theCase, sparse, "", v))
 
 	// An SBOM whose coverage nobody knows covers nothing.
 	unknown := sbom(ev1, 0)
 	unknown.Record.CoveragePercent = nil
 	entries := []ledger.Entry{unknown, given(ev2), call(ev3, true)}
-	require.Equal(t, []string{designs[0].Name}, checks(check.Check(citing(pass, ev1, ev3), theCase, entries, v)))
+	require.Equal(t, []string{designs[0].Name}, checks(check.Check(citing(pass, ev1, ev3), theCase, entries, "", v)))
 }
 
 func TestAValidationThatErrsRejects(t *testing.T) {
 	const message = "Every entry must be covered."
 	notJSON := sbom(ev1, 95)
 	notJSON.Output = []byte("libbrotli1 1.0.9-2+deb12u2")
+	unknown := sbom(ev2, 0)
+	unknown.Record.CoveragePercent = nil
 	many := make([]ledger.Entry, 200)
 	for i := range many {
-		many[i] = call(fmt.Sprintf("ev-%d", i+1), true)
+		many[i] = sbom(fmt.Sprintf("ev-%d", i+1), 95)
 	}
 	for _, tc := range []struct {
 		name, expression string
@@ -281,17 +296,19 @@ func TestAValidationThatErrsRejects(t *testing.T) {
 		want             string
 	}{
 		{
-			"a field that an entry lacks", "ledger.all(e, e.coveragePercent >= 90)",
-			[]ledger.Entry{sbom(ev1, 95), call(ev2, true)},
-			message + " (the validation's expression failed)",
+			"a field that a record lacks", "evidence.sbom.all(r, r.coveragePercent >= 90)",
+			[]ledger.Entry{sbom(ev1, 95), unknown},
+			message + " (the validation's expression failed: there is no field coveragePercent)",
 		},
 		{
-			"the data of a record that is no JSON", `ledger.exists(e, e.data.packages.exists(p, p.name == "libbrotli1"))`,
+			"the data of a record that is no JSON",
+			`evidence.sbom.exists(r, r.data.packages.exists(p, p.name == "libbrotli1"))`,
 			[]ledger.Entry{notJSON},
-			message + " (the validation's expression failed)",
+			message + " (the validation's expression failed: there is no field data)",
 		},
 		{
-			"past the cost limit", "ledger.all(a, ledger.all(b, ledger.all(c, a.ok && b.ok && c.ok)))", many,
+			"past the cost limit",
+			"evidence.sbom.all(a, evidence.sbom.all(b, evidence.sbom.all(c, a.ok && b.ok && c.ok)))", many,
 			message + " (the validation's expression hit the cost limit)",
 		},
 		{
@@ -303,7 +320,7 @@ func TestAValidationThatErrsRejects(t *testing.T) {
 		for _, outcome := range []string{pass, skip} {
 			require.Equal(t,
 				[]check.Problem{{Check: "covered", Message: tc.want}},
-				check.Check(citing(outcome, ev1), theCase, tc.entries, v), "%s: %s", outcome, tc.name)
+				check.Check(citing(outcome, ev1), theCase, tc.entries, "", v), "%s: %s", outcome, tc.name)
 		}
 	}
 }
@@ -312,7 +329,7 @@ func TestEveryProblemIsReportedAtOnce(t *testing.T) {
 	entries := []ledger.Entry{sbom(ev1, 95)}
 	p := citing(pass)
 	p.Message, p.Claims = "", nil
-	problems := check.Check(p, theCase, entries, held(t))
+	problems := check.Check(p, theCase, entries, "", held(t))
 	require.Equal(t, []string{textCheck, claimsCheck, supportCheck}, checks(problems))
 	for _, problem := range problems {
 		require.NotEmpty(t, problem.Message, problem.Check)
@@ -322,17 +339,17 @@ func TestEveryProblemIsReportedAtOnce(t *testing.T) {
 	p.Summary = ""
 	want := []string{textCheck, citationCheck, supportCheck, designs[0].Name, designs[1].Name}
 	sparse := []ledger.Entry{sbom(ev1, 80)}
-	require.Equal(t, want, checks(check.Check(p, theCase, sparse, compiled(t, designs...))))
-	require.Equal(t, check.Check(p, theCase, sparse, compiled(t, designs...)), check.Check(p, theCase, sparse, compiled(t, designs...)))
+	require.Equal(t, want, checks(check.Check(p, theCase, sparse, "", compiled(t, designs...))))
+	require.Equal(t, check.Check(p, theCase, sparse, "", compiled(t, designs...)), check.Check(p, theCase, sparse, "", compiled(t, designs...)))
 }
 
 func TestAnUnknownOutcomeIsRefused(t *testing.T) {
 	entries := []ledger.Entry{sbom(ev1, 95)}
 	for _, outcome := range []string{"pass", "NotAffected", "", "PASS", "Pass "} {
-		require.Equal(t, []string{outcomeCheck}, checks(check.Check(citing(outcome, ev1), theCase, entries, held(t))), outcome)
+		require.Equal(t, []string{outcomeCheck}, checks(check.Check(citing(outcome, ev1), theCase, entries, "", held(t))), outcome)
 		// Whatever isn't known as a fail or a warn is held to what a pass needs, so that one repair can fix all.
 		require.Equal(t, []string{outcomeCheck, supportCheck, validationsCheck},
-			checks(check.Check(citing(outcome), theCase, entries, nil)), outcome)
+			checks(check.Check(citing(outcome), theCase, entries, "", nil)), outcome)
 	}
 }
 
@@ -356,7 +373,7 @@ func TestTheTextsAreHeldToTheSchemasLengths(t *testing.T) {
 		p.Properties[strings.Repeat("a", proposal.MaxPropertyNameLength)] = ""
 		return p
 	}
-	require.Empty(t, check.Check(longest(), theCase, entries, nil))
+	require.Empty(t, check.Check(longest(), theCase, entries, "", nil))
 
 	for name, mutate := range map[string]func(*proposal.Proposal){
 		"an empty message":                  func(p *proposal.Proposal) { p.Message = "" },
@@ -376,7 +393,7 @@ func TestTheTextsAreHeldToTheSchemasLengths(t *testing.T) {
 	} {
 		p := longest()
 		mutate(&p)
-		problems := check.Check(p, theCase, entries, nil)
+		problems := check.Check(p, theCase, entries, "", nil)
 		require.Equal(t, []string{textCheck}, checks(problems), name)
 		require.NotEmpty(t, problems[0].Message, name)
 	}
@@ -385,7 +402,7 @@ func TestTheTextsAreHeldToTheSchemasLengths(t *testing.T) {
 	p := longest()
 	p.Message, p.Summary = "", ""
 	p.Properties = map[string]string{"b": long(proposal.MaxPropertyValueLength + 1), "a": long(proposal.MaxPropertyValueLength + 1)}
-	problems := check.Check(p, theCase, entries, nil)
+	problems := check.Check(p, theCase, entries, "", nil)
 	require.Equal(t, []string{textCheck, textCheck, textCheck, textCheck}, checks(problems))
 	require.Contains(t, problems[2].Message, `"a"`)
 	require.Contains(t, problems[3].Message, `"b"`)
@@ -403,50 +420,56 @@ func slicesOf(s string, n int) []string {
 func TestWhatAValidationReads(t *testing.T) {
 	recordless := sbom(ev5, 95)
 	recordless.Record = nil
-	entries := []ledger.Entry{
-		sbom(ev1, 95), stale(sbom(ev2, 95)), call(ev3, true), given(ev4), recordless,
-	}
-	p := citing(pass, ev3, ev1, ev3, ev9)
+	whole := []ledger.Entry{sbom(ev1, 95), stale(sbom(ev2, 95)), call(ev3, true), given(ev4)}
+	p := citing(pass, ev3, ev1, ev3, ev4, ev9)
 	p.Properties = map[string]string{"vex.status": "not_affected"}
+	reads := func(p proposal.Proposal, entries []ledger.Entry, expression string) {
+		t.Helper()
+		v := compiled(t, configv1beta1.TriageValidation{Name: "reads", Expression: expression, Message: "It reads another value."})
+		// The ID that names no entry is the one problem.
+		require.Equal(t, []string{citationCheck}, checks(check.Check(p, theCase, entries, "", v)), expression)
+	}
 	for _, expression := range []string{
 		`proposal.outcome == "Pass" && proposal.message.startsWith("libbrotli1") && proposal.summary.startsWith("The installed")`,
 		`proposal.remediation == "" && proposal.properties == {"vex.status": "not_affected"}`,
 		`proposal.claims.size() == 1 && proposal.claims[0].text.startsWith("The image")`,
-		`proposal.claims[0].evidenceIDs == ["ev-3", "ev-1", "ev-3", "ev-9"]`,
+		`proposal.claims[0].evidenceIDs == ["ev-3", "ev-1", "ev-3", "ev-4", "ev-9"]`,
 		// Each cited entry once, in the order of the IDs; an ID that names no entry is in no list.
-		`proposal.cited.map(e, e.id) == ["ev-1", "ev-3"]`,
-		`ledger.map(e, e.id) == ["ev-1", "ev-2", "ev-3", "ev-4", "ev-5"]`,
-		`ledger.map(e, e.kind) == ["Evidence", "Evidence", "ToolResult", "Context", "Evidence"]`,
-		// Evidence without its record isn't known to be fresh, so it is stale.
-		`ledger.map(e, e.stale) == [false, true, false, false, true]`,
-		`ledger.all(e, e.ok) && ledger[0].tool == "" && ledger[2].tool == "advisories__fetch"`,
-		`ledger[0].type == "ch.bedag.vexplain.sbom.v1" && ledger[0].source == "sbom" && ledger[0].cluster == "cluster-a"`,
-		`ledger[0].coveragePercent == 95 && ledger[0].time == timestamp("2026-03-01T12:00:00Z")`,
-		`ledger[0].subject.kind == "Image" && ledger[0].subject.name == "sha256:aa11"`,
-		`ledger[0].subject.group == case.subject.group && ledger[0].subject.group == "vexplain.bedag.ch"`,
-		// An absent field of a subject or a resource is "", as in the case.
-		`ledger[0].subject.cluster == "" && ledger[0].subject.namespace == "" && ledger[0].resources[0].group == ""`,
-		`ledger[0].resources == [{"cluster": "cluster-a", "group": "", "kind": "Pod", "namespace": "team-a", "name": "app"}]`,
-		`ledger[0].data.packages[0].name == "libbrotli1"`,
+		`proposal.cited.map(e, e.id) == ["ev-1", "ev-3", "ev-4"]`,
+		`proposal.cited.map(e, e.kind) == ["Evidence", "ToolResult", "Context"]`,
+		`proposal.cited.all(e, e.ok && !e.stale) && proposal.cited.map(e, e.tool) == ["", "advisories__fetch", ""]`,
+		`proposal.cited[0] == evidence.sbom[0]`,
 		// What isn't a record has no envelope and no data.
-		`!has(ledger[2].type) && !has(ledger[2].data) && !has(ledger[3].coveragePercent) && !has(ledger[4].data)`,
+		`proposal.cited.filter(e, has(e.type) || has(e.coveragePercent) || has(e.data)).map(e, e.id) == ["ev-1"]`,
+		`evidence.sbom.map(r, r.id) == ["ev-1", "ev-2"] && evidence.sbom.map(r, r.stale) == [false, true]`,
+		`evidence.sbom.all(r, r.name == "sbom" && r.kind == "Evidence" && r.tool == "" && r.ok)`,
+		`evidence.sbom[0].type == "ch.bedag.vexplain.sbom.v1" && evidence.sbom[0].source == "sbom"`,
+		`evidence.sbom[0].cluster == "cluster-a" && evidence.sbom[0].coveragePercent == 95`,
+		`evidence.sbom[0].time == timestamp("2026-03-01T12:00:00Z")`,
+		`evidence.sbom[0].subject.kind == "Image" && evidence.sbom[0].subject.name == "sha256:aa11"`,
+		`evidence.sbom[0].subject.group == case.subject.group && evidence.sbom[0].subject.group == "vexplain.bedag.ch"`,
+		// An absent field of a subject or a resource is "", as in the case.
+		`evidence.sbom[0].subject.cluster == "" && evidence.sbom[0].subject.namespace == ""`,
+		`evidence.sbom[0].resources.size() == 1 && evidence.sbom[0].resources[0].group == ""`,
+		`evidence.sbom[0].resources.exists(r, r.cluster == "cluster-a" && r.kind == "Pod" && r.namespace == "team-a" && r.name == "app")`,
+		`evidence.sbom[0].data.packages[0].name == "libbrotli1"`,
 		`case.playbook == "container-cves" && case.results.warn == 2 && case.finding.vulnerabilityID == "CVE-2026-0001"`,
 	} {
-		v := compiled(t, configv1beta1.TriageValidation{Name: "reads", Expression: expression, Message: "It reads another value."})
-		// The ID that names no entry is the one problem.
-		require.Equal(t, []string{citationCheck}, checks(check.Check(p, theCase, entries, v)), expression)
+		reads(p, whole, expression)
 	}
+	// Evidence without its record isn't known to be fresh, so it is stale.
+	reads(citing(pass, ev1, ev5, ev9), []ledger.Entry{sbom(ev1, 95), recordless},
+		`proposal.cited.map(e, e.stale) == [false, true] && proposal.cited[1].name == "" && !has(proposal.cited[1].data)`)
 }
 
 func TestCompileRefusesAValidationThatDoesNotCompile(t *testing.T) {
 	for name, expression := range map[string]string{
-		"no CEL":              `ledger.exists(e, e.kind ==`,
-		"an unknown variable": `evidence.size() > 0`,
+		"no CEL":              `evidence.sbom.exists(r, r.kind ==`,
+		"an unknown variable": `records.size() > 0`,
 		"no boolean":          `"Pass"`,
 	} {
-		v, err := check.Compile([]configv1beta1.TriageValidation{
-			designs[0], {Name: "broken", Expression: expression, Message: "It is broken."},
-		})
+		v, err := check.Compile(section(
+			designs[0], configv1beta1.TriageValidation{Name: "broken", Expression: expression, Message: "It is broken."}))
 		require.ErrorContains(t, err, "validations[broken]", name)
 		require.Nil(t, v, name)
 	}

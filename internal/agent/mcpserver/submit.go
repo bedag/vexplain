@@ -94,7 +94,7 @@ func (s *Server) submitProposal(ctx context.Context, r *run, arguments json.RawM
 	if err != nil {
 		return nil, err
 	}
-	validations, err := check.Compile(r.playbook.Spec.Triage.Validations)
+	validations, err := check.Compile(r.playbook.Spec.Triage)
 	if err != nil {
 		return nil, fmt.Errorf("the playbook's validations don't compile, so no proposal can be checked: %w", err)
 	}
@@ -104,7 +104,11 @@ func (s *Server) submitProposal(ctx context.Context, r *run, arguments json.RawM
 			submission.Repairs++
 		}
 	}
-	problems := check.Check(args.Proposal, c, r.entries, validations)
+	finding := ""
+	if i := findingOf(r); i >= 0 {
+		finding = r.entries[i].ID
+	}
+	problems := check.Check(args.Proposal, c, r.entries, finding, validations)
 	if len(problems) == 0 {
 		submission.Proposal = &args.Proposal
 		return s.end(ctx, r, toolSubmitProposal, submission, ended{Ended: true})

@@ -25,6 +25,7 @@ import (
 	"github.com/google/cel-go/interpreter"
 	"k8s.io/apimachinery/pkg/util/version"
 	celconfig "k8s.io/apiserver/pkg/apis/cel"
+	apiservercel "k8s.io/apiserver/pkg/cel"
 	"k8s.io/apiserver/pkg/cel/environment"
 
 	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
@@ -45,15 +46,13 @@ func (costLimit) ProgramOptions() []cel.ProgramOption {
 	return []cel.ProgramOption{cel.CostLimit(rules.CostLimit), cel.InterruptCheckFrequency(celconfig.CheckFrequency)}
 }
 
-// Env returns the environment of the triage plane's expressions: case, and the variables named, each dyn. Every
-// program built from it stops at rules.CostLimit.
-func Env(variables ...string) (*cel.Env, error) {
-	opts := make([]cel.EnvOption, 0, 2+len(variables))
-	opts = append(opts, cel.Variable("case", cel.DynType), cel.Lib(costLimit{}))
-	for _, v := range variables {
-		opts = append(opts, cel.Variable(v, cel.DynType))
-	}
-	set, err := base.Extend(environment.VersionedOptions{IntroducedVersion: version.MajorMinor(1, 0), EnvOptions: opts})
+// Env returns the environment of the triage plane's expressions: case, which is dyn, and the variables given. declared
+// are the object types that they use. Every program built from it stops at rules.CostLimit.
+func Env(declared []*apiservercel.DeclType, variables ...cel.EnvOption) (*cel.Env, error) {
+	set, err := base.Extend(environment.VersionedOptions{
+		IntroducedVersion: version.MajorMinor(1, 0), DeclTypes: declared,
+		EnvOptions: append([]cel.EnvOption{cel.Variable("case", cel.DynType), cel.Lib(costLimit{})}, variables...),
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +111,7 @@ type Conditions struct{ expressions []expression }
 // CompileConditions compiles the conditions of each list in turn: the playbook's and the Investigation's. Its error
 // names the condition.
 func CompileConditions(conds ...[]configv1beta1.MatchCondition) (*Conditions, error) {
-	env, err := Env()
+	env, err := Env(nil)
 	if err != nil {
 		return nil, err
 	}
@@ -146,7 +145,7 @@ type Key struct{ expression expression }
 
 // CompileKey compiles a key's expression, which gives a string.
 func CompileKey(expr string) (*Key, error) {
-	env, err := Env()
+	env, err := Env(nil)
 	if err != nil {
 		return nil, err
 	}
