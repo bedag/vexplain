@@ -35,7 +35,8 @@ import (
 // The scanner reads the pull secrets that a pod names, its service account and that account's pull secrets, in whatever
 // namespace the pod runs, and the Secrets that the admin lists in adminPullSecrets, in the operator's, one at a time
 // with get. It never lists or watches either, so it can't enumerate the Secrets of the cluster, and the roles that the
-// install binds to its account allow it neither.
+// install binds to its account allow it neither. Those of other namespaces have a ClusterRole of their own,
+// vexplain-scanner-pull-secrets, which an admin may leave unbound: the scan then goes on with the admin's logins.
 
 // CredentialSource builds the credentials that a scan Job pulls its image with.
 type CredentialSource interface {
