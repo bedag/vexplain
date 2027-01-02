@@ -198,6 +198,11 @@ apply the install again: the collector downloads its database anew.
 
 If the database is new, the log of the hub's manager says which answers fail to be renewed.
 
+An answer counts for five days from its last match. So some hours after the alert, each image whose match keeps failing
+becomes an `error` that says why. Its known findings stay, and those that a rule or a Verdict had passed are open again.
+Once a match succeeds, the image is judged by it again, though a Verdict can take some hours to count again. If only the
+database is old, the images are matched on it again and keep their results, so this alert is the only sign.
+
 ### VexplainNotReady
 
 An object hasn't been Ready for 15 minutes: a Spoke, a Rule, a Playbook, a ModelConfig, an MCPServer or a Collector. It
@@ -405,6 +410,12 @@ Without the CVE's ID, the same command shows why a count fell although nobody pa
   action: check [VexplainHubBehind](#vexplainhubbehind) too.
 - **A cluster that can't be reached,** or one whose Spoke isn't Ready, has no count of what needs action. Findings
   that somebody passed count as open again after it, and the count comes back once all are judged again.
+- **The count of what needs action stays while the scanner is away,** unless a rule of the playbook reads the scanner's
+  evidence. After about five days without it, every image is an `error`, and what a rule or a Verdict had passed is open
+  again. Where a rule rates such a finding `Immediate`, it counts, and `VexplainActionNeeded` can fire though nothing is
+  new. `VexplainNotJudged` follows about a day later. It all ends by itself once the scanner is back and the images are
+  matched again, though a Verdict can take some hours to count again. `VexplainNotReady` has told of the scanner long
+  before, unless its Collector was deleted.
 - **The alerts judge the hub's picture, not the cluster.** A cluster that is down tells nothing about its findings.
 - **A restart of the hub** doesn't start the days of an alert anew, but the series of the metrics have a new pod name;
   chart them by `cluster`, `playbook` and `name`.

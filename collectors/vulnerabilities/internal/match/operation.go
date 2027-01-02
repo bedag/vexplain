@@ -54,6 +54,10 @@ const (
 	// take: it waits for a place, and for an update that holds the database.
 	operationName = "match"
 	matchTimeout  = 300 * time.Second
+	// maxAge is how long an image's vulnerable packages count without a new match. In normal running a new database
+	// renews them every day. When the matches fail or the SBOM is gone, a pass would otherwise stand for good. Five days
+	// outlast a long weekend, and are the age at which Grype itself refuses its database.
+	maxAge = 5 * 24 * time.Hour
 	// scheduleName is the name of the collector's one schedule, which updates the database, and scheduleCron when the
 	// operator fires it: every six hours, in UTC.
 	scheduleName = "database"
@@ -163,15 +167,16 @@ const settingsSchema = `{
 
 // Capabilities say that the collector takes the hub role. It watches, only to say that its database has been replaced,
 // and has the operation match, which reads the SBOM of an image, asked again when it changes, and answers the image's
-// vulnerable packages, for every image. The records stay until they are replaced, since the database's feed says when
-// they may have changed.
+// vulnerable packages, for every image. The database's feed says when the records may have changed, and maxAge ends
+// those that no match renews.
 func (m *Collector) Capabilities() collector.Capabilities {
 	data, _ := evidence.Schema(evidence.TypeVulnerablePackages)
 	images := []schema.GroupKind{evidence.KindImage}
 	return collector.Capabilities{
-		Roles:    []collector.Role{collector.RoleHub},
-		Produces: []collector.EvidenceType{{Type: evidence.TypeVulnerablePackages, Subjects: images, Schema: data}},
-		Watches:  true,
+		Roles: []collector.Role{collector.RoleHub},
+		Produces: []collector.EvidenceType{{Type: evidence.TypeVulnerablePackages, Subjects: images, Schema: data,
+			MaxAge: maxAge}},
+		Watches: true,
 		Operations: []collector.Operation{{
 			Name: operationName,
 			Description: "Matches the packages of an image's SBOM against the vulnerability database: the image's " +

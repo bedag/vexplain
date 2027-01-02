@@ -1121,7 +1121,7 @@ func TestTheMaintainerWaitsForAnUpdateThatRunsWhenItStops(t *testing.T) {
 
 // The capabilities say what the collector and vexplain's install agree on: the hub role, the operation match, about an
 // image, which reads the SBOM and is asked again when it changes, and produces the image's vulnerable packages, which
-// stay until they are replaced; a stream that carries no record, the schedule that updates the database, and the
+// count for five days at most; a stream that carries no record, the schedule that updates the database, and the
 // database as a feed.
 func TestTheCapabilitiesOfTheCollector(t *testing.T) {
 	m := collectorOf(newGrype(nil), t.TempDir(), newClock())
@@ -1134,7 +1134,8 @@ func TestTheCapabilitiesOfTheCollector(t *testing.T) {
 	data, ok := evidence.Schema(evidence.TypeVulnerablePackages)
 	require.True(t, ok)
 	require.Equal(t, []collector.EvidenceType{
-		{Type: evidence.TypeVulnerablePackages, Subjects: []schema.GroupKind{evidence.KindImage}, Schema: data},
+		{Type: evidence.TypeVulnerablePackages, Subjects: []schema.GroupKind{evidence.KindImage}, Schema: data,
+			MaxAge: 5 * 24 * time.Hour},
 	}, caps.Produces)
 	require.Equal(t, []collector.Operation{{
 		Name: matchName, Description: caps.Operations[0].Description, Subject: evidence.KindImage,
