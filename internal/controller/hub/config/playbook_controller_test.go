@@ -17,23 +17,29 @@ limitations under the License.
 package config_test
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
 
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
+	eventsv1 "k8s.io/api/events/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/tools/events"
 	"k8s.io/client-go/util/workqueue"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/cli-utils/pkg/kstatus/status"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	configv1beta1 "github.com/bedag/vexplain/api/config/v1beta1"
@@ -83,7 +89,22 @@ func newFixtures(pb *configv1beta1.Playbook) fixtures {
 type playbookEnv struct {
 	client client.Client
 	plans  *plans
+	events chan string
 	r      *hubconfig.PlaybookReconciler
+}
+
+// errTriage is what checkTriage finds wrong with a triage section.
+var errTriage = errors.New("validations[wrong]: it doesn't compile")
+
+// checkTriage stands for the triage plane's check of a playbook's triage section: one with a validation named wrong is
+// wrong.
+func checkTriage(triage *configv1beta1.PlaybookTriage) error {
+	for _, v := range triage.Validations {
+		if v.Name == "wrong" {
+			return errTriage
+		}
+	}
+	return nil
 }
 
 // newPlaybookEnv returns the environment of a test whose cluster holds the fixtures' playbook at generation 1, as the
@@ -96,9 +117,11 @@ func newPlaybookEnv(t *testing.T, f fixtures, others ...client.Object) *playbook
 		objs = append(objs, rule)
 	}
 	c := newFakeClient(t, objs...)
-	e := &playbookEnv{client: c, plans: &plans{held: map[string]*playbook.Plan{}}}
+	recorder := events.NewFakeRecorder(10)
+	e := &playbookEnv{client: c, plans: &plans{held: map[string]*playbook.Plan{}}, events: recorder.Events}
 	e.r = &hubconfig.PlaybookReconciler{
 		Client: c, Scheme: c.Scheme(), Catalog: f.catalog, Kinds: playbooktest.NewKinds(), Plans: e.plans,
+		Triage: checkTriage, Recorder: recorder,
 	}
 	return e
 }
@@ -111,6 +134,39 @@ func (e *playbookEnv) reconcile(t *testing.T, name string) (ctrl.Result, *config
 	var got configv1beta1.Playbook
 	require.NoError(t, e.client.Get(t.Context(), client.ObjectKey{Name: name}, &got))
 	return result, &got
+}
+
+// edit changes the playbook name as change says, and gives it the next generation, as the API server does.
+func (e *playbookEnv) edit(t *testing.T, name string, change func(*configv1beta1.PlaybookSpec)) {
+	t.Helper()
+	var pb configv1beta1.Playbook
+	require.NoError(t, e.client.Get(t.Context(), client.ObjectKey{Name: name}, &pb))
+	change(&pb.Spec)
+	pb.Generation++
+	require.NoError(t, e.client.Update(t.Context(), &pb))
+}
+
+// failWrites lets the controller's next n writes of a status fail with errWrite.
+func (e *playbookEnv) failWrites(n int) {
+	e.r.Client = interceptor.NewClient(e.client.(client.WithWatch), interceptor.Funcs{
+		SubResourceUpdate: func(ctx context.Context, c client.Client, subresource string, obj client.Object,
+			opts ...client.SubResourceUpdateOption) error {
+			if n > 0 {
+				n--
+				return errWrite
+			}
+			return c.SubResource(subresource).Update(ctx, obj, opts...)
+		},
+	})
+}
+
+// told returns the events since it was last called.
+func (e *playbookEnv) told() []string {
+	var out []string
+	for len(e.events) > 0 {
+		out = append(out, <-e.events)
+	}
+	return out
 }
 
 func TestAReadyPlaybookIsCurrentAndPublishesItsPlan(t *testing.T) {
@@ -377,6 +433,192 @@ func TestARuleReachesThePlaybooksThatNameIt(t *testing.T) {
 
 	require.ElementsMatch(t, []reconcile.Request{requestFor("role-review"), requestFor("read-only-roles")}, got)
 }
+
+// errWrite is the error of an API server that takes no status.
+var errWrite = errors.New("the status can't be written")
+
+// triageEvent is the event of a section in which checkTriage finds something wrong.
+const triageEvent = "Warning PlaybookTriageInvalid validations[wrong]: it doesn't compile"
+
+// triageWith returns a triage section with one validation, of the name given.
+func triageWith(validation string) *configv1beta1.PlaybookTriage {
+	return &configv1beta1.PlaybookTriage{
+		AgentProfileRef: configv1beta1.AgentProfileReference{Name: "default"},
+		Validations:     []configv1beta1.TriageValidation{{Name: validation, Expression: "true", Message: "No."}},
+	}
+}
+
+// requireTriage requires that got says of its triage section what checkTriage found at the generation.
+func requireTriage(t *testing.T, got *configv1beta1.Playbook, valid bool, generation int64) {
+	t.Helper()
+	c := meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionTriageValid)
+	require.NotNil(t, c, "a TriageValid condition")
+	want := metav1.Condition{Type: configv1beta1.ConditionTriageValid, Status: metav1.ConditionFalse,
+		Reason: configv1beta1.ReasonInvalid, Message: errTriage.Error(), ObservedGeneration: generation,
+		LastTransitionTime: c.LastTransitionTime}
+	if valid {
+		want.Status, want.Reason = metav1.ConditionTrue, configv1beta1.ReasonValid
+		want.Message = "The triage section's expressions compile."
+	}
+	require.Equal(t, want, *c)
+}
+
+func TestTheTriageConditionSaysWhatIsWrong(t *testing.T) {
+	f := newFixtures(playbooktest.RoleReview())
+	f.pb.Spec.Triage = triageWith("wrong")
+	e := newPlaybookEnv(t, f)
+
+	_, got := e.reconcile(t, f.pb.Name)
+
+	requireTriage(t, got, false, 1)
+	require.Equal(t, metav1.ConditionTrue, readyIn(t, got.Status.Conditions).Status, "the rules keep judging")
+	require.Equal(t, status.CurrentStatus, kstatus(t, got))
+	require.Contains(t, e.plans.held, f.pb.Name)
+	require.Equal(t, []string{triageEvent}, e.told())
+
+	_, again := e.reconcile(t, f.pb.Name)
+	require.Equal(t, got.ResourceVersion, again.ResourceVersion, "a second look writes nothing")
+	require.Empty(t, e.told())
+
+	// An edit that leaves it wrong isn't told again: the condition was false already.
+	e.edit(t, f.pb.Name, func(s *configv1beta1.PlaybookSpec) { s.Rules = s.Rules[:1] })
+	_, got = e.reconcile(t, f.pb.Name)
+	requireTriage(t, got, false, 2)
+	require.Empty(t, e.told())
+
+	e.edit(t, f.pb.Name, func(s *configv1beta1.PlaybookSpec) { s.Triage = triageWith("mended") })
+	_, got = e.reconcile(t, f.pb.Name)
+	requireTriage(t, got, true, 3)
+	require.Empty(t, e.told())
+
+	e.edit(t, f.pb.Name, func(s *configv1beta1.PlaybookSpec) { s.Triage = triageWith("wrong") })
+	_, got = e.reconcile(t, f.pb.Name)
+	requireTriage(t, got, false, 4)
+	require.Equal(t, []string{triageEvent}, e.told(), "it turned false again")
+}
+
+func TestALongMessageOfTheTriageConditionIsCut(t *testing.T) {
+	f := newFixtures(playbooktest.RoleReview())
+	f.pb.Spec.Triage = triageWith("any")
+	e := newPlaybookEnv(t, f)
+	e.r.Triage = func(*configv1beta1.PlaybookTriage) error { return errors.New(strings.Repeat("é", 2*messageLimit)) }
+
+	_, got := e.reconcile(t, f.pb.Name)
+
+	c := meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionTriageValid)
+	require.NotNil(t, c)
+	require.Equal(t, messageLimit, utf8.RuneCountInString(c.Message))
+}
+
+// The check needs the playbook's text alone. A catalog that hasn't loaded, or a cluster that the hub can't reach, holds
+// it up neither for a new playbook nor for one that was edited.
+func TestTheTriageSectionIsCheckedBeforeTheCatalogIsRead(t *testing.T) {
+	for name, hold := range map[string]func(fixtures, *playbookEnv){
+		"the catalog isn't synced": func(f fixtures, _ *playbookEnv) { f.catalog.SetSynced(false) },
+		"no cluster is read": func(_ fixtures, e *playbookEnv) {
+			e.r.Kinds = clusters.Kinds(clusters.NewRegistry(), e.client)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixtures(playbooktest.CVEs())
+			f.pb.Spec.Triage = triageWith("wrong")
+			e := newPlaybookEnv(t, f, spokeOf("cluster-a"))
+			hold(f, e)
+
+			_, got := e.reconcile(t, f.pb.Name)
+
+			require.Equal(t, metav1.ConditionUnknown, readyIn(t, got.Status.Conditions).Status)
+			require.Equal(t, status.InProgressStatus, kstatus(t, got))
+			requireTriage(t, got, false, 1)
+
+			e.edit(t, f.pb.Name, func(s *configv1beta1.PlaybookSpec) { s.Triage = triageWith("mended") })
+			_, got = e.reconcile(t, f.pb.Name)
+			requireTriage(t, got, true, 2)
+			require.Equal(t, status.InProgressStatus, kstatus(t, got), "the rules aren't compiled yet")
+			require.Empty(t, e.plans.held)
+		})
+	}
+}
+
+func TestTheRulesTakeEffectWhenTheTriageConditionCantBeWritten(t *testing.T) {
+	f := newFixtures(playbooktest.RoleReview())
+	f.pb.Spec.Triage = triageWith("right")
+	e := newPlaybookEnv(t, f)
+	e.reconcile(t, f.pb.Name)
+	require.Equal(t, []string{playbooktest.PlatformDefault, playbooktest.ReadOnly}, e.plans.held[f.pb.Name].Order())
+
+	e.edit(t, f.pb.Name, func(s *configv1beta1.PlaybookSpec) { s.Rules, s.Triage = s.Rules[:1], triageWith("wrong") })
+	e.failWrites(2)
+	result, err := e.r.Reconcile(t.Context(), requestFor(f.pb.Name))
+
+	require.ErrorIs(t, err, errWrite)
+	require.Zero(t, result)
+	require.Equal(t, []string{playbooktest.PlatformDefault}, e.plans.held[f.pb.Name].Order())
+	require.Empty(t, e.told(), "nothing is told that the status doesn't say")
+}
+
+// The write of Ready comes after that of the triage condition, on the same object. Where only the first fails, the
+// second must not store the condition on the side: it would be false without its event, and no retry would tell it.
+func TestTheEventComesOnceTheTriageConditionIsWritten(t *testing.T) {
+	f := newFixtures(playbooktest.RoleReview())
+	f.pb.Spec.Triage = triageWith("right")
+	e := newPlaybookEnv(t, f)
+	e.reconcile(t, f.pb.Name)
+	e.edit(t, f.pb.Name, func(s *configv1beta1.PlaybookSpec) { s.Triage = triageWith("wrong") })
+
+	e.failWrites(1)
+	_, err := e.r.Reconcile(t.Context(), requestFor(f.pb.Name))
+
+	require.ErrorIs(t, err, errWrite)
+	require.Empty(t, e.told())
+	var got configv1beta1.Playbook
+	require.NoError(t, e.client.Get(t.Context(), client.ObjectKey{Name: f.pb.Name}, &got))
+	require.Equal(t, int64(2), readyIn(t, got.Status.Conditions).ObservedGeneration)
+	requireTriage(t, &got, true, 1)
+
+	_, after := e.reconcile(t, f.pb.Name)
+	requireTriage(t, after, false, 2)
+	require.Equal(t, []string{triageEvent}, e.told())
+}
+
+func TestTheTriageConditionGoesWithTheSection(t *testing.T) {
+	f := newFixtures(playbooktest.RoleReview())
+	f.pb.Spec.Triage = triageWith("wrong")
+	e := newPlaybookEnv(t, f)
+	_, got := e.reconcile(t, f.pb.Name)
+	requireTriage(t, got, false, 1)
+
+	e.edit(t, f.pb.Name, func(s *configv1beta1.PlaybookSpec) { s.Triage = nil })
+	_, got = e.reconcile(t, f.pb.Name)
+
+	require.Nil(t, meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionTriageValid))
+	require.Equal(t, int64(2), readyIn(t, got.Status.Conditions).ObservedGeneration)
+}
+
+// The suite's manager is wired as a hub's, so this is the triage plane's own check, and a real API server's events.
+var _ = Describe("A playbook's triage section", func() {
+	It("is checked where it is written, and told in an event", func() {
+		pb := playbooktest.RoleReview()
+		pb.ObjectMeta = metav1.ObjectMeta{Name: apiName("triage")}
+		pb.Spec.Triage = triageWith("wrong")
+		pb.Spec.Triage.Validations[0].Expression = "evidence.sbon.exists(r, true)"
+		createObject(pb)
+
+		const message = `validations[wrong]: no type under include has the name "sbon" (there are none)`
+		Eventually(func(g Gomega) {
+			var got configv1beta1.Playbook
+			g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(pb), &got)).To(Succeed())
+			c := meta.FindStatusCondition(got.Status.Conditions, configv1beta1.ConditionTriageValid)
+			g.Expect(c).NotTo(BeNil())
+			g.Expect(c.Status).To(Equal(metav1.ConditionFalse))
+			g.Expect(c.Message).To(Equal(message))
+			var list eventsv1.EventList
+			g.Expect(k8sClient.List(ctx, &list, client.MatchingFields{"reason": "PlaybookTriageInvalid"})).To(Succeed())
+			g.Expect(list.Items).To(ContainElement(And(
+				HaveField("Regarding.Name", pb.Name), HaveField("Note", message))))
+		}, waitTimeout, waitPoll).Should(Succeed())
+	})
+})
 
 // errDiscovery is the error of a RESTMapper whose discovery of the API fails.
 var errDiscovery = errors.New("the discovery of the API failed")

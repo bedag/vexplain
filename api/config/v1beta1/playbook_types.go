@@ -273,6 +273,7 @@ type PlaybookStatus struct {
 // +kubebuilder:validation:XValidation:rule="size(self.metadata.name) <= 63 && self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')",message="a Playbook is named with a DNS-1123 label, which is at most 63 characters and has no dots"
 // +kubebuilder:printcolumn:name="Subject",type=string,JSONPath=`.spec.subject.kind`
 // +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`
+// +kubebuilder:printcolumn:name="Triage",type=string,JSONPath=`.status.conditions[?(@.type=="TriageValid")].status`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
 // Playbook is a use case: it names what is judged, where the results are reported, and the rules in

@@ -23,9 +23,12 @@ import (
 	"slices"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/tools/events"
 	"k8s.io/client-go/util/workqueue"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
@@ -53,6 +56,13 @@ const (
 	kindWait = time.Minute
 )
 
+const (
+	// eventReasonPlaybookTriageInvalid is the reason of the event of a playbook whose triage section turns wrong.
+	eventReasonPlaybookTriageInvalid = "PlaybookTriageInvalid"
+	// eventActionReconcile is what the controller was doing when it recorded an event, which the events API requires.
+	eventActionReconcile = "Reconcile"
+)
+
 // ruleIndex is the field index of the playbooks by the Rules that they name, through which a Rule's change reaches the
 // playbooks that name it.
 const ruleIndex = "spec.rules.rule"
@@ -74,23 +84,85 @@ type PlaybookReconciler struct {
 	Catalog playbook.Catalog
 	Kinds   playbook.Kinds
 	Plans   PlanSink
-	Changes <-chan event.GenericEvent // playbooks to compile again, since the catalog changed; nil: none
+	// Triage returns what is wrong with a playbook's triage section. It is the triage plane's check, which the manager's
+	// setup hands in; nil: nothing checks the section, and no condition is written.
+	Triage   func(*configv1beta1.PlaybookTriage) error
+	Recorder events.EventRecorder
+	Changes  <-chan event.GenericEvent // playbooks to compile again, since the catalog changed; nil: none
 	// Clusters receives when the clusters whose discovery Kinds knows changed, which can change any playbook's kinds:
 	// every playbook compiles again then; nil: never.
 	Clusters <-chan struct{}
 }
 
-// The controller reads Playbooks and the Rules that they name, and writes only the Playbooks' status.
+// The controller reads Playbooks and the Rules that they name, and writes only the Playbooks' status and events, which
+// manager-role grants.
 // +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=playbooks,verbs=get;list;watch
 // +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=playbooks/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=rules,verbs=get;list;watch
 
-// Reconcile compiles the Playbook with the Rules that it names, as the cache holds them, and hands the plan to Plans,
+// Reconcile checks the Playbook's triage section, then compiles the Playbook. The section comes first, since the check
+// needs the Playbook's text alone: a catalog that hasn't loaded, or a cluster out of reach, doesn't hold it up. Its error
+// doesn't hold up the rules either: the plan reaches the engine all the same, and the Playbook is reconciled again. A
+// Playbook that is gone withdraws its plan.
+func (r *PlaybookReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	var pb configv1beta1.Playbook
+	if err := r.Get(ctx, req.NamespacedName, &pb); err != nil {
+		if apierrors.IsNotFound(err) {
+			r.Plans.DeletePlan(req.Name)
+		}
+		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+	triageErr := r.checkTriage(ctx, &pb)
+	result, err := r.compile(ctx, &pb)
+	if err := errors.Join(triageErr, err); err != nil {
+		return ctrl.Result{}, err
+	}
+	return result, nil
+}
+
+// checkTriage writes into the Playbook's status whether its triage section is valid, and removes the condition of a
+// Playbook without the section. Once the status is written, it records an event when the condition turned False.
+//
+// It sets the condition in a copy, which pb becomes once it is written. So after a write that failed, the write of Ready
+// that follows doesn't store the condition without its event, and after one that succeeded, it doesn't conflict.
+func (r *PlaybookReconciler) checkTriage(ctx context.Context, pb *configv1beta1.Playbook) error {
+	if r.Triage == nil {
+		return nil
+	}
+	next := pb.DeepCopy()
+	var changed, turnedFalse bool
+	if pb.Spec.Triage == nil {
+		changed = meta.RemoveStatusCondition(&next.Status.Conditions, configv1beta1.ConditionTriageValid)
+	} else {
+		valid := metav1.Condition{Type: configv1beta1.ConditionTriageValid, Status: metav1.ConditionTrue,
+			Reason: configv1beta1.ReasonValid, Message: "The triage section's expressions compile.",
+			ObservedGeneration: pb.Generation}
+		if err := r.Triage(pb.Spec.Triage); err != nil {
+			valid.Status, valid.Reason = metav1.ConditionFalse, configv1beta1.ReasonInvalid
+			valid.Message = text.TruncateChars(err.Error())
+			turnedFalse = !meta.IsStatusConditionFalse(pb.Status.Conditions, configv1beta1.ConditionTriageValid)
+		}
+		changed = meta.SetStatusCondition(&next.Status.Conditions, valid)
+	}
+	if !changed {
+		return nil
+	}
+	if err := r.Status().Update(ctx, next); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	*pb = *next
+	if turnedFalse {
+		r.Recorder.Eventf(pb, nil, corev1.EventTypeWarning, eventReasonPlaybookTriageInvalid, eventActionReconcile, "%s",
+			meta.FindStatusCondition(pb.Status.Conditions, configv1beta1.ConditionTriageValid).Message)
+	}
+	return nil
+}
+
+// compile compiles the Playbook with the Rules that it names, as the cache holds them, and hands the plan to Plans,
 // Ready or not, so that the results of a playbook that can't run say why, in place of what they last said. The
 // status gets the plan's readiness: Ready True with reason Valid, or False, and Stalled, with the plan's reason and
 // message, cut in characters, as the engine cuts the results that repeat it; the rules that nothing feeds, in
-// unfedRules; and the generation. A playbook that names a kind which isn't found is compiled again after kindWait. A
-// Playbook that is gone withdraws its plan.
+// unfedRules; and the generation. A playbook that names a kind which isn't found is compiled again after kindWait.
 //
 // Until the catalog has loaded, it compiles nothing and looks again after catalogWait, since a type that the catalog
 // doesn't know yet reads as one that nothing produces. Meanwhile a Playbook without a status gets Ready Unknown, with
@@ -100,16 +172,9 @@ type PlaybookReconciler struct {
 // with reason ClustersLoading and the clusters' names. Another error of Kinds, such as a failed discovery of a
 // cluster's API, says nothing of the kinds, so it is returned, and the playbook compiled again; one that says that the
 // hub has no Spoke makes a plan that isn't Ready, which says so.
-func (r *PlaybookReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	var pb configv1beta1.Playbook
-	if err := r.Get(ctx, req.NamespacedName, &pb); err != nil {
-		if apierrors.IsNotFound(err) {
-			r.Plans.DeletePlan(req.Name)
-		}
-		return ctrl.Result{}, client.IgnoreNotFound(err)
-	}
+func (r *PlaybookReconciler) compile(ctx context.Context, pb *configv1beta1.Playbook) (ctrl.Result, error) {
 	if !r.Catalog.Synced() {
-		return r.wait(ctx, &pb, configv1beta1.ReasonCatalogLoading, "the engine hasn't loaded the hub's evidence yet",
+		return r.wait(ctx, pb, configv1beta1.ReasonCatalogLoading, "the engine hasn't loaded the hub's evidence yet",
 			catalogWait)
 	}
 	generation := r.Plans.CatalogGeneration()
@@ -123,10 +188,10 @@ func (r *PlaybookReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 			return ctrl.Result{}, err
 		}
 	}
-	plan, err := playbook.Compile(&pb, byName, r.Catalog, generation, r.Kinds)
+	plan, err := playbook.Compile(pb, byName, r.Catalog, generation, r.Kinds)
 	if errors.Is(err, playbook.ErrUnread) {
 		// A Spoke that is never Ready leaves its cluster unread for as long.
-		return r.wait(ctx, &pb, configv1beta1.ReasonClustersLoading, err.Error(), kindWait)
+		return r.wait(ctx, pb, configv1beta1.ReasonClustersLoading, err.Error(), kindWait)
 	}
 	if err != nil {
 		return ctrl.Result{}, err
@@ -147,7 +212,7 @@ func (r *PlaybookReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	pb.Status.UnfedRules = readiness.Unfed
 	// A playbook that isn't Ready can't run until it, a Rule that it names or the collectors change: the controller is
 	// stalled.
-	if err := conditions.WriteReady(ctx, r.Client, &pb, &pb.Status.Conditions, &pb.Status.ObservedGeneration,
+	if err := conditions.WriteReady(ctx, r.Client, pb, &pb.Status.Conditions, &pb.Status.ObservedGeneration,
 		pb.Generation, ready, conditions.Stalled, unfedChanged); err != nil {
 		return ctrl.Result{}, err
 	}

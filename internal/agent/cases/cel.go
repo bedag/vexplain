@@ -65,18 +65,19 @@ type expression struct {
 	program cel.Program
 }
 
-// compile compiles expr, named name, over case; it must give want or dyn.
+// compile compiles expr, named name, over case; it must give want or dyn. Its error is one line, as a condition's
+// message shows it.
 func compile(env *cel.Env, name, expr string, want *cel.Type) (expression, error) {
 	ast, issues := env.Compile(expr)
 	if err := issues.Err(); err != nil {
-		return expression{}, fmt.Errorf("%s: %w", name, err)
+		return expression{}, fmt.Errorf("%s: %s", name, rules.OneLine(err.Error()))
 	}
 	if got := ast.OutputType(); got.Kind() != types.DynKind && !got.IsExactType(want) {
 		return expression{}, fmt.Errorf("%s: gives %s, not %s", name, got, want)
 	}
 	program, err := env.Program(ast)
 	if err != nil {
-		return expression{}, fmt.Errorf("%s: %w", name, err)
+		return expression{}, fmt.Errorf("%s: %s", name, rules.OneLine(err.Error()))
 	}
 	return expression{name: name, program: program}, nil
 }
