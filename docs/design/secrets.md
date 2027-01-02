@@ -269,8 +269,8 @@ once, and an MCPServer at its next check, some minutes later. Until the model's 
 tries, about four minutes, as `NoVerdict`, and its finding stays as it was.
 
 Whoever adds a collector applies its file, with the `Collector`, its role and the binding. Without the role, the
-`Collector` says so within half a minute: `the collector can't read its source: pods is forbidden: User
-"system:serviceaccount:vexplain-system:vexplain-collector-hello" cannot list resource "pods" in API group "" at the
+`Collector` says so within half a minute: `the collector can't read its source: read /api/v1/pods: pods is forbidden:
+User "system:serviceaccount:vexplain-system:vexplain-collector-hello" cannot list resource "pods" in API group "" at the
 cluster scope`.
 
 Teams see nothing of this. The address of `vexplain-mcp` inside the cluster is `vexplain-mcp.vexplain-triage.svc`. The

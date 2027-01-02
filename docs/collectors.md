@@ -230,6 +230,8 @@ collector does this.
   or `NoData` in the first two minutes after it was created or its manager started. vexplain opens no stream from it
   and asks it for nothing. Its last records count until its grace is over ([the heartbeat](#the-heartbeat)). From
   then on they are out of date, and the findings that rest on them are held open.
+- **A collector that starts to read only when vexplain opens its stream passes the first check after each start of its
+  pod,** also without its role, and fails the next one.
 
 ## The record
 
@@ -1077,7 +1079,7 @@ only while a pod exists.
 
 ### triage
 
-- It reads the hub's Playbooks and Assessments, with get, list and watch, and nothing else. For each subject kind of
+- It reads the hub's Playbooks and Assessments, with list and watch, and nothing else. For each subject kind of
   the playbooks with a `triage` section, its operation `cases-<kind>` answers about every subject of that kind with one
   record: the triage cases about the subject, of every playbook, and an empty list when there is none. The answers are
   current until replaced.
