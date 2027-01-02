@@ -84,7 +84,7 @@ spec:
       message: A pass must cite a fresh SBOM and an advisory page.
 ```
 
-**After each edit, look whether the section is right:**
+**A few seconds after each edit, look whether the section is right:**
 
 ```sh
 kubectl get playbooks
@@ -1311,10 +1311,13 @@ its claims cite entries that nobody can read.
 - **Nothing is handed out:** read the Investigation's `Ready` message (see above), the AgentProfile's `Ready` and the
   ModelConfig's. A case isn't handed out while the agent is disabled, while its profile is not ready, while one of its
   `include` records is missing or stale, while the playbook's triage section is wrong, and while `maxCases` is spent.
-- **The playbook's triage section was wrong while cases ran:** some may have ended without a verdict, and they aren't
-  handed out again, since their evidence is the same. Delete their Assessments, and start an Investigation if the last
-  one is done or has spent its `maxCases`. Their ledgers go with them, so if you want to know why a case failed, read
-  its ledger first. The command also takes the cases that the agent gave up for another reason:
+- **The playbook's triage section was wrong while cases ran, or one of its validations failed for every case:** some may
+  have ended without a verdict, and they aren't handed out again, since their evidence is the same. Delete their
+  Assessments, and start an Investigation if the last one is done or has spent its `maxCases`. Their ledgers go with
+  them, so if you want to know why a case failed, read its ledger first. The command also takes the cases that the agent
+  gave up for another reason, and those that a person has decided since. Their ledgers go too, and their findings are
+  open again until they are judged anew. Then the Verdict decides them again if it still selects them. To see which
+  these are, run `kubectl get assessments` with the same labels first: the column `Verdict` names the decision.
 
   ```sh
   kubectl delete assessments \

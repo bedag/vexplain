@@ -307,9 +307,10 @@ What this costs:
 - **Such a case can end without a verdict, and isn't asked again by itself.** An agent that is at work when the section
   breaks can't submit its proposal, and probably gives up. A validation that fails for every case refuses the proposal
   twice. Either run is recorded for the case's evidence, and mending the expression changes no evidence. To have these
-  cases judged again, delete their Assessments, and start an Investigation if the last one is done. Their ledgers go with
-  them, so whoever wants to know why a case failed reads its ledger first. The command also takes the cases that the
-  agent gave up for another reason:
+  cases judged again, delete their Assessments, and start an Investigation if the last one is done. Their ledgers go
+  with them, so whoever wants to know why a case failed reads its ledger first. The command also takes the cases that
+  the agent gave up for another reason, and those that a person has decided since: their ledgers go too, and their
+  findings are open again until they are judged anew. The guide says how to see them first.
 
   ```sh
   kubectl delete assessments \
