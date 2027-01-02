@@ -918,8 +918,9 @@ validations:
 - **`evidence.<name>` is a list,** since a type has a record for each cluster or source that delivers one. Each record
   has the fields of a cited entry (section 12).
 - **A record's own fields have types, and its `data` is open.** So `r.coverage` in place of `r.coveragePercent`, or
-  `r.workloads` in place of `r.data.workloads`, doesn't compile, also inside `has(…)`. What a type has in its `data` is
-  in its schema, which the Playbook's text doesn't tell. A field of it that is misspelled fails in a run.
+  `r.workloads` in place of `r.data.workloads`, doesn't compile, also inside `has(…)`, unless the expression wraps the
+  record in `dyn(…)`, which turns this check off. What a type has in its `data` is in its schema, which the Playbook's
+  text doesn't tell. A field of it that is misspelled fails in a run.
 - **A name that isn't under `include` doesn't compile,** and `TriageValid` says which (section 6.1). That holds for a
   name under `onDemand` too: the agent may not have asked for it, so nothing follows from its absence.
 - **A name without a record fails, and so the proposal is refused.** It is never an empty list, for which "no record
@@ -945,19 +946,23 @@ sentence in the guide. The owner accepted the first three on 2027-01-01, and the
 1. **`!proposal.cited.exists(…)`, for something that a record says.** The agent chooses what it cites, so it can read
    the record and not cite it. The guide says: ask `evidence.<name>` for what must not be. The other way is to refuse
    every expression with `!proposal.cited`, which also refuses fair ones, such as "the pass cites nothing stale".
-2. **Asking whether a field of `data` is there, in something that must not be:**
+2. **Asking whether a field of `data`, or `coveragePercent`, is there, in something that must not be:**
 
    ```
    !evidence.presence.exists(r, has(r.data.workloads) && r.data.workloads.exists(w, w.namespace == "shop"))
    ```
 
    When the field's name is misspelled, or a new version of the type has the field under another name, this is true, and
-   the pass gets through. Without `has(…)`, both fail and the pass is refused. CEL's other ways to ask do the same as
-   `has(…)`: `r.data.?workloads.orValue([])`, `r.data.?workloads.hasValue()` and `"workloads" in r.data`. The guide says:
-   ask whether a field is there only where the type's schema leaves it optional, check the spelling of its name, and look
-   at it again when you change the type's version. Rules have the same limit ([collectors](../collectors.md)). The other
-   way is to check each field against the type's schema. That would catch a misspelled field, and not an optional one that
-   a record leaves out. `TriageValid` would then depend on the collectors.
+   the pass gets through. Without `has(…)`, both fail and the pass is refused. `coveragePercent` can't be misspelled,
+   since that doesn't compile, but it is missing when the collector states none. So
+   `!evidence.sbom.exists(r, has(r.coveragePercent) && r.coveragePercent < 90)` lets a pass through for an SBOM that
+   states no coverage. The same holds for a field that the type's schema marks as a detail: the run's records come
+   without it (section 11). CEL's other ways to ask do the same as `has(…)`: `r.data.?workloads.orValue([])`,
+   `r.data.?workloads.hasValue()` and `"workloads" in r.data`. The guide says: ask whether a field is there only where
+   the type's schema leaves it optional, check the spelling of its name, look at it again when you change the type's
+   version, and compare `coveragePercent` without asking whether it is there. Rules have the same limit
+   ([collectors](../collectors.md)). The other way is to check each field against the type's schema. That would catch a
+   misspelled field, and not an optional one that a record leaves out. `TriageValid` would then depend on the collectors.
 3. **Asking for one record that is fine,** when none may say what must not be:
 
    ```
@@ -966,9 +971,10 @@ sentence in the guide. The owner accepted the first three on 2027-01-01, and the
 
    An image has a presence record for each cluster that runs it. When one cluster's record says `web` and another's says
    `shop`, this is true, and the pass gets through. Reading only the first record, `!evidence.presence[0]…`, does the
-   same. `!evidence.presence.exists(r, …)` and `evidence.presence.all(r, !…)` refuse the pass. The guide says so today
-   and keeps the sentence: don't ask for one record that is fine. No check can refuse the form, since "one SBOM covers
-   90% of the image" is a fair question of the same form.
+   same. `!evidence.presence.exists(r, …)` and `evidence.presence.all(r, !…)` refuse the pass. Don't use `exists_one`
+   for what must not be there either: `!evidence.presence.exists_one(r, …)` is also true when two records say it. The
+   guide says so today and keeps the sentence: don't ask for one record that is fine. No check can refuse the form, since
+   "one SBOM covers 90% of the image" is a fair question of the same form.
 4. **Asking a list that the record cuts:**
 
    ```

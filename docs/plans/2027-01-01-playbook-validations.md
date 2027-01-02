@@ -125,7 +125,7 @@ what the validations call the type: evidence.<name> is the list of its records."
 **Files:** modify `internal/agent/check/check.go`, `internal/agent/cases/cel.go`, `internal/rules/env.go` and `rules.go`,
 `internal/agent/mcpserver/submit.go` and `casefile.go`, the two YAML files and the fixtures of task 1; tests
 `internal/agent/check/check_test.go` and `sample_test.go`, a new `names_test.go` beside them,
-`internal/agent/cases/cel_test.go`, `internal/agent/mcpserver/submit_test.go`.
+`internal/agent/cases/cel_test.go`, `internal/agent/mcpserver/submit_test.go`, `api/config/v1alpha1/triage_types_test.go`.
 
 **Interfaces, produced:**
 
@@ -278,7 +278,7 @@ What decides the code:
 - [ ] **Step 4:** look for what is left:
 
   ```sh
-  git grep -n 'ledger.exists\|ledger.all' -- docs config test internal ':!docs/plans' ':!docs/design/triage-plane.md'
+  git grep -n 'ledger.exists\|ledger.all' -- api docs config test internal ':!docs/plans' ':!docs/design/triage-plane.md'
   ```
 
   Expected: nothing but tests that say `ledger` doesn't compile, and the cost test in `cases`. Then the checks of "Global
@@ -338,7 +338,8 @@ Recorder events.EventRecorder
   Expected: FAIL to compile.
 - [ ] **Step 3: write the code.** `registerEngine` in `setup.go` passes `check.Triage` and
   `mgr.GetEventRecorder(eventSource)`.
-- [ ] **Step 4:** the checks of "Global constraints". `make lint` also shows that depguard is content. Expected: PASS.
+- [ ] **Step 4:** the checks of "Global constraints".
+  `git grep -n 'vexplain/internal/agent' -- internal/controller/hub/config` finds nothing. Expected: PASS.
 - [ ] **Step 5:** commit, `feat: check a playbook's triage section where it is written`.
 
 ### Task 5: cases wait for the condition

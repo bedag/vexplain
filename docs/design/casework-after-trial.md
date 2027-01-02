@@ -307,7 +307,7 @@ agent reads them all (section 2.1):
 | `messageExpression`, `propertiesExpression`, and each variable that they use | refused: their values go to models |
 | An input's `key` or `keys`, and the playbook's `findings.key` | refused **[call]**: a key is a name, and names show, in `meta`, in labels and in the names of cases |
 | `condition`, `outcomeExpression`, `urgencyExpression`, and a variable that only they use | allowed: they choose among fixed values. Where one fails, the result's message says which, and not why **[call]**, since CEL's error can quote what it read |
-| The triage section's `matchConditions`, an Investigation's too, its `validations`, and a `key` under its `evidence` | allowed: they pick cases and records. Where one fails, the message says which, and not why: so it is today for the last two, and new for the conditions **[call]**, whose error goes into the Investigation's status and into `start_investigation`'s answer |
+| The triage section's `matchConditions`, an Investigation's too, its `validations`, and a `key` under its `evidence` | allowed: they pick cases and records. Where one fails, the message says which, and not why: so it is today for the last two, and new for the conditions **[call]**, whose error goes into the Investigation's status and into `start_investigation`'s answer. For a validation it also names a field that isn't there, and never what was read |
 
 - **Where:** in the playbook's compile, not the Rule's. A Rule compiles alone, without types, since it doesn't know
   which records it will read; the Playbook controller compiles it again with the schemas
