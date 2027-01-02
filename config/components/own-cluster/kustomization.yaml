@@ -2,7 +2,8 @@
 # the grant that lets the hub's manager request the token of vexplain-hub there, and the binding that lets the scanner
 # read the pull secrets of the cluster's pods. The replacements take the namespaces from the three accounts, as the
 # parts set them, so that they are written once. An overlay that moves a part afterwards, as one that puts all parts in
-# one namespace, sets them again.
+# one namespace, sets them again. Otherwise the scanner's binding names an account in a namespace that the install
+# doesn't own, and whoever creates that namespace and the account may get every Secret of the cluster by its name.
 apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component
 

@@ -600,8 +600,8 @@ func TestEachInstallBringsThePermissionsOfItsCollectors(t *testing.T) {
 
 // Pull secrets lie in the teams' namespaces, and only the scanner needs them, for the pods of the hub's own cluster: no
 // other ClusterRoleBinding of an install leads to a rule on Secrets. A spoke's install, which runs no scanner, has none
-// that does, and neither has a hub that doesn't watch its own cluster. None leads to an aggregated ClusterRole either,
-// whose rules another ClusterRole could extend.
+// that does, and neither has a hub that doesn't watch its own cluster. The scanner's binding names its account alone.
+// None leads to an aggregated ClusterRole either, whose rules another ClusterRole could extend.
 func TestOnlyTheScannerReadsSecretsOfOtherNamespaces(t *testing.T) {
 	for _, dir := range installsWithCollectors {
 		objects := render(t, dir)
@@ -627,6 +627,9 @@ func TestOnlyTheScannerReadsSecretsOfOtherNamespaces(t *testing.T) {
 			continue
 		}
 		require.Equal(t, []string{scannerPullSecrets}, reads, dir)
+		binding := as[rbacv1.ClusterRoleBinding](t, objects[kindClusterRoleBinding+"/"+scannerPullSecrets])
+		require.Equal(t, []rbacv1.Subject{{Kind: kindServiceAccount, Name: collectorPrefix + collectorScanner,
+			Namespace: namespaceOf(objects[kindServiceAccount+"/"+hubManager])}}, binding.Subjects, dir)
 	}
 }
 

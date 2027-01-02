@@ -1,5 +1,6 @@
-# Without this binding the scanner can't read the pull secrets of the teams' pods, and pulls with the logins that an
-# admin adds. The role and the account are named by their final names, and the namespace is the hub's part's.
+# Lets the scanner read the pull secrets of the teams' pods in the whole cluster. Without this binding it reads those of
+# the namespaces alone in which an admin binds the role, and pulls with the logins that an admin adds. The role and the
+# account are named by their final names, and the namespace is the hub's part's.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
