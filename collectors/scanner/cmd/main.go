@@ -59,6 +59,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -69,6 +70,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 	"github.com/prometheus/client_golang/prometheus"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/kubernetes"
@@ -162,8 +164,9 @@ func serveMain(ctx context.Context, args []string, getenv func(string) string) i
 // Jobs run the image of its own pod, in its namespace, with the environment that its settings' scanPod.env give them,
 // and the pull secrets that the admin provides are in that namespace too, the operator's. It reads nothing of the
 // cluster before it serves, since whoever installs the collector may bind its permissions later: its health check fails
-// while it can't list the scan Jobs, since it can't scan at all then. Without the teams' pull secrets alone it is
-// healthy, as it can still scan images that need none of them. /metrics serves the scanner's metrics with the SDK's.
+// while the API server refuses to list the scan Jobs, since it can't scan at all then. Without the teams' pull secrets
+// alone it is healthy, as it can still scan images that need none of them. /metrics serves the scanner's metrics with
+// the SDK's.
 func serve(ctx context.Context, cfg *rest.Config, opts collector.Options, getenv func(string) string) error {
 	namespace := getenv(namespaceVariable)
 	if namespace == "" {
@@ -191,19 +194,7 @@ func serve(ctx context.Context, cfg *rest.Config, opts collector.Options, getenv
 		return fmt.Errorf("register the scanner's metrics: %w", err)
 	}
 	opts.Registry = registry
-	// The check has no limit on its requests: behind those of the running scans, it could wait until it fails.
-	unlimited := rest.CopyConfig(cfg)
-	unlimited.QPS = -1
-	checking, err := kubernetes.NewForConfig(unlimited)
-	if err != nil {
-		return fmt.Errorf("build the client of the health check: %w", err)
-	}
-	opts.CheckSource = func(ctx context.Context) error {
-		if _, err := checking.BatchV1().Jobs(namespace).List(ctx, metav1.ListOptions{Limit: 1}); err != nil {
-			return fmt.Errorf("list the scan Jobs in the namespace %s: %w", namespace, err)
-		}
-		return nil
-	}
+	opts.CheckSource = mayListJobs(clientset, namespace)
 	return collector.Serve(ctx, scan.New(scan.Options{
 		Name:        collectorName,
 		Version:     version,
@@ -214,6 +205,25 @@ func serve(ctx context.Context, cfg *rest.Config, opts collector.Options, getenv
 		Runner:      jobs.NewRunner(c, jobs.NewLogReader(clientset), namespace),
 		Metrics:     metrics,
 	}), opts)
+}
+
+// mayListJobs returns the scanner's health check, which lists one scan Job, and fails only when the API server refuses
+// that. Any other error, such as a timeout, passes, and only the first in a row is logged. A collector that watches
+// fails on those too, since it goes on with an old state that may be wrong by then. The scanner holds none, and a
+// failed check would cancel the scans that run.
+func mayListJobs(clientset kubernetes.Interface, namespace string) func(context.Context) error {
+	var unanswered atomic.Bool
+	return func(ctx context.Context) error {
+		_, err := clientset.BatchV1().Jobs(namespace).List(ctx, metav1.ListOptions{Limit: 1})
+		if apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) {
+			unanswered.Store(false)
+			return fmt.Errorf("list the scan Jobs in the namespace %s: %w", namespace, err)
+		}
+		if logged := unanswered.Swap(err != nil); err != nil && !logged {
+			slog.Warn("The health check couldn't list the scan Jobs, and passes all the same", "error", err)
+		}
+		return nil
+	}
 }
 
 // ownImageOnce returns how the scans find the collector's own image, which their Jobs run: the first scan that needs it

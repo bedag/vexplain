@@ -1673,10 +1673,14 @@ func TestACollectorThatNeverCouldReadItsSourceIsNeverUsed(t *testing.T) {
 	e.makeAvailable()
 	e.serve()
 
-	require.Equal(t, configv1beta1.ReasonNoData, e.reconcile(r).Reason)
+	ready := e.reconcile(r)
+	require.Equal(t, configv1beta1.ReasonNoData, ready.Reason)
+	require.Contains(t, ready.Message, "pods is forbidden")
 	require.Nil(t, recorded.last())
 	e.now = e.now.Add(configcontroller.HealthGrace)
-	require.Equal(t, configv1beta1.ReasonCollectorFailing, e.reconcile(r).Reason)
+	ready = e.reconcile(r)
+	require.Equal(t, configv1beta1.ReasonCollectorFailing, ready.Reason)
+	require.Contains(t, ready.Message, "pods is forbidden")
 	require.Nil(t, recorded.last())
 }
 

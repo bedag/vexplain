@@ -388,6 +388,57 @@ func assetsDirectory() string {
 	return ""
 }
 
+// checkHealth asks the collector for its health, as vexplain does.
+func checkHealth(t *testing.T, conn *grpc.ClientConn) error {
+	t.Helper()
+	_, err := healthpb.NewHealthClient(conn).Check(t.Context(), &healthpb.HealthCheckRequest{}, grpc.WaitForReady(true))
+	return err
+}
+
+// Only an API server that refuses the scanner fails its health check. One that is away for a moment doesn't, since a
+// failed check cancels the scans that run, and is logged once.
+func TestTheHealthCheckFailsOnlyWhenTheAPIServerRefuses(t *testing.T) {
+	answering := func(code int) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) }
+	}
+	for name, tc := range map[string]struct {
+		answer http.HandlerFunc
+		checks int
+		fails  string
+		logged int
+	}{
+		"a token that it doesn't take": {answer: answering(http.StatusUnauthorized), checks: 1, fails: "provide credentials"},
+		"a 503":                        {answer: answering(http.StatusServiceUnavailable), checks: 2, logged: 1},
+		// This one waits for the 5 seconds that the SDK gives the check.
+		"no answer": {answer: func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }, checks: 1, logged: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var asked atomic.Int32
+			apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				asked.Add(1)
+				tc.answer(w, r)
+			}))
+			t.Cleanup(apiServer.Close)
+			defer slog.SetDefault(slog.Default())
+			var logs bytes.Buffer
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+			conn, _ := serveAs(t, &rest.Config{Host: apiServer.URL})
+
+			for range tc.checks {
+				err := checkHealth(t, conn)
+				if tc.fails == "" {
+					require.NoError(t, err)
+				} else {
+					require.ErrorContains(t, err, tc.fails)
+				}
+			}
+
+			require.NotZero(t, asked.Load(), "the check asks the API server")
+			require.Equal(t, tc.logged, strings.Count(logs.String(), "scan Jobs"), logs.String())
+		})
+	}
+}
+
 // Without its role in its own namespace the scanner can't scan at all, and its health check says so. Nothing else that
 // it may lack fails the check: not the teams' pull secrets, nor the pods of other namespaces.
 func TestTheHealthCheckFailsWhileTheScannerCantListItsJobs(t *testing.T) {
@@ -401,13 +452,8 @@ func TestTheHealthCheckFailsWhileTheScannerCantListItsJobs(t *testing.T) {
 	const account = "scanner-of-the-test"
 	cfg := rest.CopyConfig(admin)
 	cfg.Impersonate.UserName = account
-	// Running scans can use up the client's limit, and the check must not wait behind them.
-	cfg.QPS, cfg.Burst = 0.001, 1
 	conn, _ := serveAs(t, cfg)
-	check := func() error {
-		_, err := healthpb.NewHealthClient(conn).Check(t.Context(), &healthpb.HealthCheckRequest{}, grpc.WaitForReady(true))
-		return err
-	}
+	check := func() error { return checkHealth(t, conn) }
 
 	require.ErrorContains(t, check(),
 		"list the scan Jobs in the namespace "+collectorNamespace+": jobs.batch is forbidden")

@@ -182,8 +182,9 @@ it. The managers need no Secret of another namespace, but for the three certific
   ClusterRoleBinding of the same name, where the hub watches its own cluster. A hub that doesn't watch it gets no
   binding: the scanner reads the pods of the hub's own cluster alone.
 - **The scanner works without it too,** and is healthy then. It watches nothing, and reads a pull secret only while it
-  scans an image. If no login works, that scan fails. Its health check lists one Job of its own namespace, since without
-  its role there it can't scan at all.
+  scans an image. If no login works, that scan fails. Its health check lists one Job of its own namespace, and fails
+  when the API server refuses that, since without its role there it can't scan at all. A network fault doesn't fail it.
+  What it found before stays right, and each image that it can't scan then says why.
 
 **An admin who wants less** leaves the binding out, or binds the same ClusterRole in single namespaces. Where the
 scanner may not read a pod that runs the image, it goes on:
@@ -222,9 +223,9 @@ APIs](api-versions.md#4-what-vexplain-promises)). Teams' pull secrets are the de
   along. A built-in collector comes back with the next `kubectl apply` of the install.
 - **An update that needs more permissions needs its file too.** Until that is applied, the collector is
   `CollectorFailing`, and `VexplainNotReady` reports it after 15 minutes.
-- **After each start of its pod, a collector that can't read its cluster is Ready until the next check,** 30 seconds
-  later by default. `config-secrets`, `network-reach` and `workloads` ask for nothing until vexplain opens their stream,
-  so the first check has nothing to read. Their records aren't renewed in that time. But
+- **After each start of its pod, `config-secrets`, `network-reach` or `workloads` is Ready until the next check, even if
+  it can't read its cluster.** That is 30 seconds later by default. They ask for nothing until vexplain opens their
+  stream, so the first check has nothing to read. Their records aren't renewed in that time. But
   `kubectl wait --for=condition=Ready` can succeed too early, and the 15 minutes of `VexplainNotReady` start anew.
 - **Right after a repair, an old record can still count for a moment,** if vexplain asks while the first answer to the
   collector's watch is still coming in.
