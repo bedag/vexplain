@@ -33,9 +33,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/dynamic/dynamicinformer"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/cache"
 
 	"github.com/bedag/vexplain/sdk/kubeaccess"
 )
@@ -44,6 +46,8 @@ const (
 	// wait bounds how long a test waits for what must happen, and tick is how often it looks.
 	wait = 30 * time.Second
 	tick = 50 * time.Millisecond
+	// address is the cluster whose API server a transport stands in for.
+	address = "http://cluster-a.example"
 	// pods is the path that the tests watch, and watched a request of an informer for it.
 	pods    = "/api/v1/pods"
 	watched = pods + "?resourceVersion=7&watch=true"
@@ -134,7 +138,7 @@ func TestTheCheckFollowsAnInformer(t *testing.T) {
 func TestTheCheckWaitsUntilTheInformerHasReadAgain(t *testing.T) {
 	// cluster is an API server whose every answer is respond, and the check of a collector that watches it.
 	cluster := func(t *testing.T, respond *transport) (*rest.Config, func() error) {
-		cfg := &rest.Config{Host: "http://cluster-a.example", Transport: transport(
+		cfg := &rest.Config{Host: address, Transport: transport(
 			func(req *http.Request) (*http.Response, error) { return (*respond)(req) })}
 		check := kubeaccess.Check(cfg)
 		return cfg, func() error { return check(t.Context()) }
@@ -266,6 +270,199 @@ func TestTheCheckWaitsUntilTheInformerHasReadAgain(t *testing.T) {
 				require.ErrorContains(t, check(), "try again later")
 				respond = serves
 				require.ErrorContains(t, check(), fmt.Sprintf("the watch of %s failed (%d ", pods, code))
+			})
+		})
+	}
+}
+
+// held is a cluster with one pod, whose informer holds it, in a bubble of testing/synctest, and the check of the
+// collector that the informer belongs to.
+type held struct {
+	t *testing.T
+	// run is the check, pods are what the informer holds, and stop stops the informer.
+	run  func(context.Context) error
+	pods cache.Store
+	stop func()
+
+	mu sync.Mutex
+	// pod is the cluster's pod, broken answers in place of the API server unless it is nil, and changed ends the
+	// watches that are open when one of them changes.
+	pod     string
+	broken  transport
+	changed chan struct{}
+}
+
+// hold starts the informer, and waits until it holds the pod "old".
+func hold(t *testing.T) *held {
+	t.Helper()
+	// Their backoff sleeps until the real date in a bubble, and the informer would never ask again.
+	handlers := utilruntime.ErrorHandlers
+	utilruntime.ErrorHandlers = nil
+	t.Cleanup(func() { utilruntime.ErrorHandlers = handlers })
+
+	h := &held{t: t, pod: "old", changed: make(chan struct{})}
+	cfg := &rest.Config{Host: address, Transport: transport(h.answer)}
+	h.run = kubeaccess.Check(cfg)
+	client, err := dynamic.NewForConfig(cfg)
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	informers := dynamicinformer.NewDynamicSharedInformerFactory(client, 0)
+	h.pods = informers.ForResource(schema.GroupVersionResource{Version: "v1", Resource: "pods"}).Informer().GetStore()
+	h.stop = func() { cancel(); informers.Shutdown() }
+	t.Cleanup(h.stop)
+	informers.Start(ctx.Done())
+	time.Sleep(time.Second)
+	require.Equal(t, []string{"team-a/old"}, h.pods.ListKeys())
+	require.NoError(t, h.check())
+	return h
+}
+
+// change replaces the cluster's pod by "new", and has broken answer in place of its API server unless that is nil.
+func (h *held) change(broken transport) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.pod, h.broken = "new", broken
+	close(h.changed)
+	h.changed = make(chan struct{})
+}
+
+// answer answers a request as the cluster's API server does.
+func (h *held) answer(req *http.Request) (*http.Response, error) {
+	h.mu.Lock()
+	pod, broken, changed := h.pod, h.broken, h.changed
+	h.mu.Unlock()
+	if broken != nil {
+		return broken(req)
+	}
+	if !req.URL.Query().Has("watch") {
+		return answer(req, http.StatusOK, "{}"), nil
+	}
+	event := func(kind, name, annotations string) string {
+		return fmt.Sprintf(`{"type": %q, "object": {"kind": "Pod", "apiVersion": "v1", "metadata": {"namespace": "team-a",
+			"name": %q, "resourceVersion": "7", "annotations": {%s}}}}`, kind, name, annotations)
+	}
+	events := event("ADDED", pod, "")
+	if req.URL.Query().Has("sendInitialEvents") {
+		events += event("BOOKMARK", "", `"k8s.io/initial-events-end": "true"`)
+	} else if pod != "old" {
+		events += event("DELETED", "old", "")
+	}
+	body, server := io.Pipe()
+	go func() {
+		_, _ = io.WriteString(server, events)
+		select {
+		case <-changed:
+		case <-req.Context().Done():
+		}
+		_ = server.Close()
+	}()
+	resp := answer(req, http.StatusOK, "")
+	resp.Body = body
+	return resp, nil
+}
+
+// check runs the check as the collector's server does.
+func (h *held) check() error {
+	ctx, cancel := context.WithTimeout(h.t.Context(), 5*time.Second)
+	defer cancel()
+	return h.run(ctx)
+}
+
+// failsUntilRead requires that no check passes until the informer holds the pod "new", and that one passes then.
+func (h *held) failsUntilRead() {
+	h.t.Helper()
+	for start := time.Now(); h.check() != nil; time.Sleep(time.Second) {
+		require.Less(h.t, time.Since(start), time.Hour, "the informer never read again")
+	}
+	synctest.Wait()
+	require.Equal(h.t, []string{"team-a/new"}, h.pods.ListKeys(), "the check passed while the informer held old objects")
+}
+
+// A 404 can come from a proxy in front of the API server, and the informer goes on holding what it read before.
+func TestA404FailsTheCheckAsLongAsTheInformerAsks(t *testing.T) {
+	notFound := transport(func(req *http.Request) (*http.Response, error) {
+		return answer(req, http.StatusNotFound, status(http.StatusNotFound, "the server could not find the resource")), nil
+	})
+	synctest.Test(t, func(t *testing.T) {
+		h := hold(t)
+		h.change(notFound)
+		for start := time.Now(); time.Since(start) < 3*time.Minute; {
+			time.Sleep(time.Second)
+			require.ErrorContains(t, h.check(), "the server could not find the resource")
+		}
+		h.change(nil)
+		h.failsUntilRead()
+
+		// The collector stops the informer of a kind that is gone, and the check leaves the kind out. An informer asks at
+		// once after a watch that ends, but not after one that ended within a second.
+		time.Sleep(2 * time.Second)
+		h.change(notFound)
+		time.Sleep(time.Second)
+		require.Error(t, h.check())
+		h.stop()
+		require.Error(t, h.check())
+		time.Sleep(90 * time.Second)
+		require.NoError(t, h.check())
+	})
+}
+
+// client-go waits for as long as the answer says before it asks again.
+func TestTheCheckWaitsAsLongAsRetryAfterAsks(t *testing.T) {
+	// refusing answers with the code and the header.
+	refusing := func(code int, retryAfter string) transport {
+		return func(req *http.Request) (*http.Response, error) {
+			resp := answer(req, code, status(code, "try again later"))
+			resp.Header.Set("Retry-After", retryAfter)
+			return resp, nil
+		}
+	}
+	t.Run("until the informer has read again", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			h := hold(t)
+			h.change(refusing(http.StatusServiceUnavailable, "300"))
+			time.Sleep(20 * time.Second)
+			h.change(nil)
+			h.failsUntilRead()
+		})
+	})
+	t.Run("and says why when its own read waits for that too", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			h := hold(t)
+			h.change(refusing(http.StatusServiceUnavailable, "300"))
+			time.Sleep(time.Second)
+			require.EqualError(t, h.check(), "the watch of "+pods+" failed (503 Service Unavailable) and hasn't started "+
+				"again yet")
+		})
+	})
+	for _, c := range []struct {
+		name, retryAfter string
+		code             int
+		// waits is how long the check waits for the informer.
+		waits time.Duration
+	}{
+		{"429", "300", http.StatusTooManyRequests, 390 * time.Second},
+		{"a code that client-go doesn't wait for", "300", http.StatusForbidden, 90 * time.Second},
+		{"a date, which client-go doesn't read", "Fri, 01 Jan 2100 00:00:00 GMT", http.StatusServiceUnavailable,
+			90 * time.Second},
+		{"a negative number", "-300", http.StatusServiceUnavailable, 90 * time.Second},
+		{"a number that isn't an int", "99999999999999999999", http.StatusServiceUnavailable, 90 * time.Second},
+		{"a number whose duration overflows", "9223372037", http.StatusServiceUnavailable, 90 * time.Second},
+		{"a number whose duration just fits", "9223372036", http.StatusServiceUnavailable, 1000 * time.Hour},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				respond := refusing(c.code, c.retryAfter)
+				cfg := &rest.Config{Host: address, Transport: transport(
+					func(req *http.Request) (*http.Response, error) { return respond(req) })}
+				check := kubeaccess.Check(cfg)
+				require.NoError(t, ask(t.Context(), t, cfg, watched))
+				respond = func(req *http.Request) (*http.Response, error) { return answer(req, http.StatusOK, "{}"), nil }
+				time.Sleep(c.waits - time.Second)
+				require.ErrorContains(t, check(t.Context()), "hasn't started again yet")
+				if c.waits < time.Hour {
+					time.Sleep(time.Second)
+					require.NoError(t, check(t.Context()))
+				}
 			})
 		})
 	}

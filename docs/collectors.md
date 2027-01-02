@@ -214,7 +214,8 @@ collector does this.
 
   `kubeaccess` is a package of [the SDK](#the-go-sdk). At each health check it reads one object of each kind that
   the collector's informers list and watch, and only its metadata. After a failure it also waits until they have
-  read again.
+  read again. So watch only kinds that the cluster serves, and stop the informer of one that it no longer serves. One
+  that goes on asking keeps the check failing.
 - **For another source,** such as a repository, give `CheckSource` a function of your own. The simplest returns the
   error of the last read, and nil if that worked. Keep reading while it fails, on a timer or in the check itself:
   vexplain asks the collector for nothing then, so the last error would stay for good. It has 5 seconds. The error ends
@@ -229,6 +230,8 @@ collector does this.
   or `NoData` in the first two minutes after it was created or its manager started. vexplain opens no stream from it
   and asks it for nothing. Its last records count until its grace is over ([the heartbeat](#the-heartbeat)). From
   then on they are out of date, and the findings that rest on them are held open.
+- **A collector that starts to read only when vexplain opens its stream passes the first check after each start of its
+  pod,** also without its role, and fails the next one.
 
 ## The record
 
@@ -1080,7 +1083,7 @@ only while a pod exists.
 
 ### triage
 
-- It reads the hub's Playbooks and Assessments, with get, list and watch, and nothing else. For each subject kind of
+- It reads the hub's Playbooks and Assessments, with list and watch, and nothing else. For each subject kind of
   the playbooks with a `triage` section, its operation `cases-<kind>` answers about every subject of that kind with one
   record: the triage cases about the subject, of every playbook, and an empty list when there is none. The answers are
   current until replaced.

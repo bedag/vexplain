@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -35,7 +36,8 @@ import (
 )
 
 // nextTry is how long after a failed request the check waits for the informer's next one. An informer waits for up to
-// a minute between two tries, and a try can take 30 seconds to fail. One that was stopped never asks again.
+// a minute between two tries, or for as long as the failed answer's Retry-After says besides, and a try can take 30
+// seconds to fail. One that was stopped never asks again.
 const nextTry = 90 * time.Second
 
 // metadataOnly asks for a list of objects without what they hold, which may be a secret.
@@ -46,8 +48,8 @@ const metadataOnly = "application/json;as=PartialObjectMetadataList;g=meta.k8s.i
 //
 // At each call, CheckSource reads one object of each kind that the informers asked for, in the namespace and by the
 // selectors that they asked with, and only its metadata. It returns the first error. After a request of an informer
-// failed, it also fails until the informer has asked again, since the collector holds its old state until then. A kind
-// that the cluster doesn't serve any more is left out until an informer asks for it again.
+// failed, it also fails until the informer has asked again, since the collector holds its old state until then. A path
+// that answers 404 is left out once no informer asks for it any more: until then, the collector holds its old objects.
 //
 // It is meant for a collector whose informers stay the same. A path that no informer asks for any more is read until
 // the cluster answers 404, so a permission that is taken away for it later fails the check. A get of a single object
@@ -88,11 +90,15 @@ func listOf(u *url.URL) (list, bool) {
 	return list{path: u.Path, query: one.Encode()}, true
 }
 
-// outcome is how the last request for a list ended: what it failed with, and when, or an empty failure.
+// outcome is how the last request for a list ended: what it failed with, and until when the informer must have asked
+// again unless it was stopped, or an empty failure.
 type outcome struct {
 	failure string
-	at      time.Time
+	until   time.Time
 }
+
+// pending says whether the last request failed and the informer may still ask again.
+func (o *outcome) pending() bool { return o != nil && o.failure != "" && time.Now().Before(o.until) }
 
 // followed are the lists that the informers asked for. Each has the outcome of its last request, which is never
 // changed but replaced, so that an outcome that is still there shows that no other request has ended since.
@@ -110,11 +116,12 @@ func (f *followed) asked(l list) {
 	}
 }
 
-// ended notes how a request for l ended.
-func (f *followed) ended(l list, failure string) {
+// ended notes how a request for l ended, and for how long the answer has the informer wait before it asks again.
+func (f *followed) ended(l list, failure string, wait time.Duration) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.lists[l] = &outcome{failure: failure, at: time.Now()}
+	// Two steps, since the sum of the durations could overflow.
+	f.lists[l] = &outcome{failure: failure, until: time.Now().Add(nextTry).Add(wait)}
 }
 
 // last returns the outcome of the last request for l.
@@ -151,9 +158,16 @@ func (f *followed) check(ctx context.Context, client *rest.RESTClient) error {
 		seen := f.last(l)
 		uri := url.URL{Path: strings.TrimPrefix(l.path, root), RawQuery: l.query}
 		err := client.Get().RequestURI(uri.String()).SetHeader("Accept", metadataOnly).Do(ctx).Error()
-		if apierrors.IsNotFound(err) {
+		// Asked once: a failure that ran out between two looks would let an error pass.
+		last := f.last(l)
+		pending := last.pending()
+		if apierrors.IsNotFound(err) && !pending {
 			f.forget(l, seen)
 			continue
+		}
+		// The read waits for a Retry-After too, and its deadline alone wouldn't say what is wrong.
+		if pending && (err == nil || errors.Is(err, context.DeadlineExceeded)) {
+			return fmt.Errorf("the watch of %s failed (%s) and hasn't started again yet", l.path, last.failure)
 		}
 		if failed := (*url.Error)(nil); errors.As(err, &failed) {
 			// The address that it names has the selectors, which can name an object.
@@ -161,9 +175,6 @@ func (f *followed) check(ctx context.Context, client *rest.RESTClient) error {
 		}
 		if err != nil {
 			return fmt.Errorf("read %s: %w", l.path, err)
-		}
-		if last := f.last(l); last != nil && last.failure != "" && time.Since(last.at) < nextTry {
-			return fmt.Errorf("the watch of %s failed (%s) and hasn't started again yet", l.path, last.failure)
 		}
 	}
 	return nil
@@ -187,11 +198,25 @@ func (f *follower) RoundTrip(req *http.Request) (*http.Response, error) {
 	case err != nil && errors.Is(req.Context().Err(), context.Canceled):
 		// The collector stopped asking, which says nothing about its source.
 	case err != nil:
-		f.followed.ended(l, err.Error())
+		f.followed.ended(l, err.Error(), 0)
 	case resp.StatusCode != http.StatusOK:
-		f.followed.ended(l, resp.Status)
+		f.followed.ended(l, resp.Status, retryAfter(resp))
 	default:
-		f.followed.ended(l, "")
+		f.followed.ended(l, "", 0)
 	}
 	return resp, err
+}
+
+// retryAfter is how long client-go waits before it sends the request again that got resp: the seconds of Retry-After,
+// for a 429 and from 500 on. It reads no date, and doesn't wait for a negative time, which a huge number can overflow
+// to.
+func retryAfter(resp *http.Response) time.Duration {
+	if resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode < http.StatusInternalServerError {
+		return 0
+	}
+	seconds, err := strconv.Atoi(resp.Header.Get("Retry-After"))
+	if err != nil {
+		return 0
+	}
+	return max(0, time.Duration(seconds)*time.Second)
 }
