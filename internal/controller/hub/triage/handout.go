@@ -163,7 +163,8 @@ func (r *assessments) dispatch(ctx context.Context, profileName string, now time
 		case inv == nil || !enabled(inv):
 			// Its withdrawal is its own reconcile's.
 		case now.Before(due):
-			// Its Ready message says when it is due, since its failed hand-out.
+			// Its Ready message says when it is due, since its failed hand-out, unless another reason to wait has
+			// replaced it.
 			if next.IsZero() || due.Before(next) {
 				next = due
 			}

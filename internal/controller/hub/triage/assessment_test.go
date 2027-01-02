@@ -1516,6 +1516,35 @@ func TestDispatchWaitsForThePlaybooksCheck(t *testing.T) {
 	}
 }
 
+// A playbook whose triage section is wrong holds back its own cases alone: another playbook's case of the same profile
+// still goes out. The wrong one's case is listed first.
+func TestAWrongSectionHoldsItsOwnPlaybooksCasesAlone(t *testing.T) {
+	const other = "licenses"
+	subject := triagev1alpha1.Subject{Group: subjectGroup, Kind: subjectKind, Name: "a"}
+	name := triagev1alpha1.CaseName(other, subject, nil)
+	r := newRuns(t, queuedBy, func(s *runsSetup) {
+		inv := investigationWith(10, nil)
+		inv.Name, inv.UID, inv.Spec.PlaybookRef.Name = other, runInvestigationUID, other
+		s.objects = append(s.objects, triagePlaybook(other), inv, &triagev1alpha1.Assessment{
+			ObjectMeta: metav1.ObjectMeta{Name: name, UID: "uid-other",
+				Labels:     map[string]string{triagev1alpha1.LabelPlaybook: other},
+				Finalizers: []string{ledgerFinalizer}},
+			Spec: triagev1alpha1.AssessmentSpec{PlaybookRef: triagev1alpha1.PlaybookReference{Name: other},
+				Subject: subject},
+			Status: queuedBy(inv, time.Time{}),
+		})
+	})
+	require.Less(t, r.name, name)
+	changePlaybook(t, r.c, sectionChecks["false"].change)
+
+	r.reconcile(t)
+
+	require.Equal(t, "The triage section of the Playbook cves isn't valid: "+wrongSection, readyOf(r.get(t)).Message)
+	handle := cases.Handle(name, "uid-other", 1)
+	require.Eventually(t, func() bool { return slices.Equal(r.runner.handles(), []string{handle}) },
+		waiting, 10*time.Millisecond)
+}
+
 // An edit of a playbook wakes each of its queued cases once. None is written while the edit isn't checked, so that no
 // write wakes it again, and the tick's one look then finds every case waiting for a free place as before.
 func TestAnEditWakesALongQueueOnce(t *testing.T) {
