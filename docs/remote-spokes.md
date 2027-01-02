@@ -321,8 +321,9 @@ patch above.
 
 An image that was never scanned and that the scanner can't pull has no findings. In a playbook that lists findings, each
 workload that runs it then has an error as its result. What was scanned before stays. A login in `adminPullSecrets`, as
-below, lets the scanner pull the image. [What can't be judged](upgrading.md#what-cant-be-judged) has the command that
-lists these workloads, with the reason.
+below, lets the scanner pull the image. After a login or a binding is added, it can take up to an hour until vexplain
+has a failed image scanned again. [What can't be judged](upgrading.md#what-cant-be-judged) has the command that lists
+these workloads, with the reason.
 
 **The remote clusters.** The hub's scanner pulls every cluster's images itself, so a private registry of a remote
 cluster needs a login on the hub. The pull secrets of the cluster's workloads stay on the cluster. A login is a Secret
@@ -349,7 +350,8 @@ Name it in your overlay's patches, so that applying the install again keeps it:
         - registry-b
 ```
 
-A registry that takes none of the logins fails the image's scan with `Unauthorized`, which names the registry.
+A registry that takes none of the logins fails the image's scan with `PermissionDenied`, and the message names the
+registry.
 
 ## A cluster out of reach
 
