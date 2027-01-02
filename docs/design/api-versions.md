@@ -50,7 +50,8 @@ changes.
 | the collector API | `v1beta1` | |
 
 Two beta kinds hold a part for the agent, `spec.triage` of a Playbook and `spec.agent` of the OperatorConfig. Their
-descriptions say that they are a preview.
+descriptions say that they are a preview. What tells whether `spec.triage` is valid is a preview too: the Playbook's
+condition `TriageValid`, the column `Triage` and the series of `vexplain_ready` with the kind `Playbook triage`.
 
 ## 4. What vexplain promises
 

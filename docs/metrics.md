@@ -68,7 +68,7 @@ Add a row to this table for every series that vexplain gains: the name in backti
 | `vexplain_containers_without_digest` | containers in scope whose image has no digest | `cluster`; `reason`: `Unparsable`, `Pending` |
 | `vexplain_cronjobs_without_image` | CronJobs in the namespaces in scope of which no image is known, so they have no findings: they never ran, or no run got as far as its images. The collector's log names them | `cluster` |
 | `vexplain_up_to_date_timestamp_seconds` | when a part of the picture was last up to date: each part is in the table below | `part`: `collector`, `evidence`, `reports`, `rows`, `results`, `decisions`, `answers`; `cluster`; `name`, the collector |
-| `vexplain_ready` | 1 for an object whose `Ready` condition is `True` and whose status speaks about its latest change, else 0: Spokes, Rules, Playbooks, ModelConfigs, MCPServers, and the Collectors of every cluster while the hub reads them (those of a cluster whose Spoke is not Ready have no series) | `kind`; `name`; `cluster`, the Spoke's name for a Spoke, the cluster of a Collector, else empty |
+| `vexplain_ready` | 1 for an object whose `Ready` condition is `True` and whose status speaks about its latest change, else 0: Spokes, Rules, Playbooks, ModelConfigs, MCPServers, and the Collectors of every cluster while the hub reads them (those of a cluster whose Spoke is not Ready have no series). A playbook's triage section has a series of its own, with the kind `Playbook triage`: 1 while its `TriageValid` is `True` for the playbook's latest change, else 0 | `kind`; `name`; `cluster`, the Spoke's name for a Spoke, the cluster of a Collector, else empty |
 | `vexplain_records_refused_total` | records of a collector that its cluster's manager refused, or that the hub did not copy; a counter that only grows. The hub offers a refused record again every 10 minutes and counts it each time, so one record counts many times. What was refused before the hub knew the cluster does not show as an increase: the series appears with that sum, and an increase counts from a series' first value | `cluster`; `name`, the Collector |
 | `vexplain_verdict_awaited_since_timestamp_seconds` | when the oldest proposal of a playbook that waits for a person's verdict was made; a playbook with none has no series | `playbook` |
 | `vexplain_results` | the results that the hub holds, one for each finding and resource that a playbook judges; some have no report (a namespace that is gone or ending, a kind the cluster can't place, a report the cluster refused), so a cluster's total can exceed its reports' summaries. A playbook is told once the hub has read its stored results, so after a restart it is missing for a while rather than partly counted | `playbook`; `cluster`; `outcome`: `pass`, `fail`, `warn`, `error`, `skip`; `rule`, the rule that the result names, empty where none settled it |
@@ -206,7 +206,8 @@ database is old, the images are matched on it again and keep their results, so t
 ### VexplainNotReady
 
 An object hasn't been Ready for 15 minutes: a Spoke, a Rule, a Playbook, a ModelConfig, an MCPServer or a Collector. It
-isn't in effect, or its last change wasn't picked up. The alert names its kind, its name and its cluster.
+isn't in effect, or its last change wasn't picked up. The alert names its kind, its name and its cluster. It also fires
+for a playbook's triage section that isn't valid, with the kind `Playbook triage`.
 
 ```sh
 kubectl describe <kind> <name>
@@ -220,6 +221,9 @@ missing storage class.
 The message of its `Ready` condition says why. A Playbook that isn't Ready judges nothing, and its findings are not on
 the list of what needs action. A broken Rule makes the Playbooks that use it not Ready, so several alerts may come
 from one Rule; fix the Rule first.
+
+For the kind `Playbook triage`, run `kubectl describe playbook <name>` and read `TriageValid`. Its rules go on judging,
+but the agent gets none of its cases.
 
 ### VexplainNotJudged
 

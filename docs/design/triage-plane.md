@@ -7,7 +7,7 @@
   the owner that day: what people do through `vexplain-mcp`, in sections 3, 4, 7, 9, 10.5, 11, 13, 14, 16, 17 and 21.
   Its revision of 2027-01-01 was approved by the owner that day, and the fourth limit of section 12.2 on 2027-01-02: how
   validations read the evidence, and that the Playbook alone checks its triage section, in sections 3, 6, 7, 12, 17, 19
-  and 21. It is built by the plan in [docs/plans](../plans/2027-01-01-playbook-validations.md).
+  and 21. It was built on 2027-01-02, by the plan in [docs/plans](../plans/2027-01-01-playbook-validations.md).
 - **Part of:** the [architecture](architecture.md); it builds on the [data plane](data-plane.md) and the
   [collector API](collector-api.md). Statements marked **[call]** are the designer's proposals. The rest follows the
   owner's decisions of 2026-12-04 or the approved designs.
@@ -1354,7 +1354,7 @@ decisions [0015](../decisions/0015-mcp-deployment-and-collector-boundary.md) and
 [0016](../decisions/0016-a2a-dispatch-for-triage.md), which gain a note in their status line.
 
 Its revision of 2027-01-01, how validations read the evidence
-([decision 0059](../decisions/0059-validations-read-evidence-by-name.md)), changes these when it is built:
+([decision 0059](../decisions/0059-validations-read-evidence-by-name.md)), changes these:
 
 - **Every playbook with a `triage` section:** each entry under `evidence` needs a `name`, and a validation that reads
   `ledger` is rewritten. Nobody upgrades before version 1 ([the versions of the APIs](api-versions.md)), so nothing
