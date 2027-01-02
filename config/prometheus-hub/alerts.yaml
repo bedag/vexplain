@@ -91,7 +91,7 @@ spec:
     # ---- The picture has holes ----
 
     # The fewest errors of half an hour. During an outage, every image can be an error. The hub then leaves out the count of
-    # what needs action, and so this one is left out too.
+    # what needs action, and so this one is left out too. Not in the scanner's outage, unless a rule reads its evidence.
     - record: playbook_cluster:vexplain_results:errors
       expr: |
         min_over_time((
